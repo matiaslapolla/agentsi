@@ -31,8 +31,10 @@ step() {
   if [ "$code" -eq 0 ] && bash -c "$check" _ "$out"; then
     devflow e2e step --flow "$flow" --step "$name" --status pass --duration-ms $((t1 - t0)) --evidence "$flow-$name.txt"
   else
+    local why="exit $code"
+    [ "$code" -eq 0 ] && why="check failed"
     devflow e2e step --flow "$flow" --step "$name" --status fail --duration-ms $((t1 - t0)) \
-      --evidence "$flow-$name.txt" --error "exit $code: $(tail -3 "$out" | tr '\n' ' ')"
+      --evidence "$flow-$name.txt" --error "$why: $(tail -3 "$out" | tr '\n' ' ')"
     return 1
   fi
 }
