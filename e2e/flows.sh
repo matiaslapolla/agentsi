@@ -11,7 +11,11 @@ AGENTSI_ZIG=$("$REPO/scripts/zig.sh") || exit 1
 export AGENTSI_ZIG
 # Each run builds the current sources, so the break test runs the broken program.
 (cd "$REPO" && cargo build -q -p agentsi-cli -p agentsi-core --bins) || exit 1
-BUILT=$CARGO_TARGET_DIR/debug
+# Other worktrees build into the same target folder: copy the two programs at once, and
+# every flow of this run uses the copies.
+BUILT=$(mktemp -d /tmp/agentsi-e2e-bin.XXXXXX) || exit 1
+trap 'rm -rf "$BUILT"' EXIT
+cp "$CARGO_TARGET_DIR/debug/agentsi" "$CARGO_TARGET_DIR/debug/agentsi-core" "$BUILT/" || exit 1
 
 # step FLOW STEP CHECK -- CMD...: run CMD, keep its output as evidence, then run CHECK.
 # CHECK gets the evidence file as $1, so it can read the file more than one time.
