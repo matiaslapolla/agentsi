@@ -38,8 +38,8 @@ step() {
 }
 
 # The work folder of one flow: the two programs, a PATH with only git, a data root with an
-# owner-only registry, a stage with a brief and a roster, and a product repo with a README,
-# one doc and two commits. The socket path must stay under 108 bytes, so the folder is in /tmp.
+# owner-only registry (not a git repo, as CONTEXT.md defines it), a stage with a brief and
+# a roster, and a product repo with a README, one doc and two commits. The socket path must stay under 108 bytes, so the folder is in /tmp.
 work() {
   W=$(mktemp -d /tmp/agentsi-e2e.XXXXXX) || return
   export W
@@ -58,8 +58,7 @@ work() {
 EOF
   echo "# Lumen" >"$W/repo/README.md"
   echo "# Launch plan" >"$W/repo/docs/plan.md"
-  wgit "$W/root" init -q -b main && wgit "$W/root" add -A && wgit "$W/root" commit -q -m "chore: the registry" &&
-    wgit "$W/repo" init -q -b main && wgit "$W/repo" add README.md && wgit "$W/repo" commit -q -m "feat: start" &&
+  wgit "$W/repo" init -q -b main && wgit "$W/repo" add README.md && wgit "$W/repo" commit -q -m "feat: start" &&
     wgit "$W/repo" add docs && wgit "$W/repo" commit -q -m "docs: the launch plan"
 }
 
@@ -107,7 +106,7 @@ register() {
 flow_decision() {
   trap 'finish decision' EXIT
   work || { echo "decision: the work folder could not be made" >&2; return 1; }
-  step decision register 'grep -qxF "Aplicado y commiteado." "$1"' -- register || return
+  step decision register 'grep -qxF "Aplicado, sin commit nuevo." "$1"' -- register || return
   step decision whoami 'grep -qF "\"product\": \"lumen\"" "$1" && grep -qxF "$W/root  (AGENTSI_HOME)" "$1"' \
     -- eval 'ag whoami && ag whoami --home' || return
   step decision add 'grep -qxF "Decision 1 pending in lumen." "$1"' \
@@ -134,7 +133,7 @@ assert \"decisions_error\" not in d, d[\"decisions_error\"]
 flow_desk() {
   trap 'finish desk' EXIT
   work || { echo "desk: the work folder could not be made" >&2; return 1; }
-  step desk register 'grep -qxF "Aplicado y commiteado." "$1"' -- register || return
+  step desk register 'grep -qxF "Aplicado, sin commit nuevo." "$1"' -- register || return
   step desk index 'grep -qE "^lumen: 1 repos \(0 unchanged\), 2 docs, 2 commits, 0 issues, 0 minutes, 0 memory, [0-9.]+s$" "$1"' \
     -- ag index || return
   step desk desk "$DESK_CHECK" -- ag desk || return
