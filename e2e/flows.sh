@@ -86,6 +86,7 @@ ag() { (cd "$W/repo" && isolated "$W/bin/agentsi" "$@"); }
 # It runs in the EXIT trap, so a core that does not stop fails the flow with `exit 1`.
 finish() {
   local flow=$1 pid stuck=0
+  [ -n "${W:-}" ] || return 0
   if [ -s "$W/core.lock" ]; then
     pid=$(cat "$W/core.lock")
     if kill -TERM "$pid" 2>/dev/null && ! devflow e2e wait --timeout 10 -- "! kill -0 $pid"; then
@@ -104,8 +105,8 @@ register() {
 }
 
 flow_decision() {
-  work || return
   trap 'finish decision' EXIT
+  work || { echo "decision: the work folder could not be made" >&2; return 1; }
   step decision register 'grep -qxF "Aplicado y commiteado." "$1"' -- register || return
   step decision whoami 'grep -qF "\"product\": \"lumen\"" "$1" && grep -qxF "$W/root  (AGENTSI_HOME)" "$1"' \
     -- eval 'ag whoami && ag whoami --home' || return
@@ -131,8 +132,8 @@ assert \"decisions_error\" not in d, d[\"decisions_error\"]
 "'
 
 flow_desk() {
-  work || return
   trap 'finish desk' EXIT
+  work || { echo "desk: the work folder could not be made" >&2; return 1; }
   step desk register 'grep -qxF "Aplicado y commiteado." "$1"' -- register || return
   step desk index 'grep -qE "^lumen: 1 repos \(0 unchanged\), 2 docs, 2 commits, 0 issues, 0 minutes, 0 memory, [0-9.]+s$" "$1"' \
     -- ag index || return
