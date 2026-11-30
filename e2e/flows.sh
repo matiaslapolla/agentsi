@@ -83,16 +83,20 @@ wgit() {
 ag() { (cd "$W/repo" && isolated "$W/bin/agentsi" "$@"); }
 
 # Stops the core of the work folder, keeps its log as evidence, and deletes the folder.
+# It runs in the EXIT trap, so a core that does not stop fails the flow with `exit 1`.
 finish() {
-  local flow=$1 pid
+  local flow=$1 pid stuck=0
   if [ -s "$W/core.lock" ]; then
     pid=$(cat "$W/core.lock")
-    if kill -TERM "$pid" 2>/dev/null; then
-      devflow e2e wait --timeout 10 -- "! kill -0 $pid"
+    if kill -TERM "$pid" 2>/dev/null && ! devflow e2e wait --timeout 10 -- "! kill -0 $pid"; then
+      echo "$flow: the core $pid did not stop on SIGTERM, so the suite killed it" >&2
+      kill -KILL "$pid"
+      stuck=1
     fi
   fi
   [ -f "$W/core.log" ] && cp "$W/core.log" "$E2E_EVIDENCE/$flow-core.log"
   rm -rf "$W"
+  [ "$stuck" -eq 0 ] || exit 1
 }
 
 register() {
