@@ -1,0 +1,7 @@
+{
+  "tests": ["e2e/flows.sh"],
+  "flows": {
+    "decision": ["register", "whoami", "add", "pending", "approve", "cleared"],
+    "desk": ["register", "index", "desk"]
+  }
+}
