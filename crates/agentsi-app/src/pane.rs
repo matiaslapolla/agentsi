@@ -25,7 +25,7 @@ use agentsi_proto::voice_api::{
 use agentsi_term_view::{Link as PaneLink, PaneEvent, PaneOptions, PaneOutput, TerminalPane};
 use agentsi_ui::bench::Bench;
 use agentsi_ui::components::{ChangesDot, StateMark, StatusDot, Switch, state_icon, status_tag};
-use agentsi_ui::style::{self, StyleExt as _};
+use agentsi_ui::style::{self, StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::WorkState;
 use agentsi_ui::tokens::label::Hue;
 use agentsi_ui::tokens::{Status, control, line, radius, size, space, surface, text, weight};
@@ -787,23 +787,53 @@ impl Render for PaneHeader {
             .child(StatusDot(status_of(term)))
             .child(
                 div()
-                    .min_w_0()
-                    .truncate()
+                    .id(SharedString::from(format!("header-title:{}", self.id)))
+                    .debug_selector(|| "header-title".into())
+                    .shrink_text()
                     .text_color(text::primary())
                     .font_weight(weight::MEDIUM)
+                    .full_text(title.clone())
                     .child(title),
             )
             .when_some(place, |el, p| {
-                el.child(div().flex_none().text_color(text::tertiary()).child(p))
+                el.child(
+                    div()
+                        .id(SharedString::from(format!("header-place:{}", self.id)))
+                        .debug_selector(|| "header-place".into())
+                        .max_w(control::TRAILING_MAX)
+                        .shrink_text()
+                        .text_color(text::tertiary())
+                        .full_text(p.clone())
+                        .child(p),
+                )
             })
             .child(div().flex_1())
-            .when_some(closed, |el, why| el.child(status_tag(why, Status::Off)))
+            .when_some(closed, |el, why| {
+                el.child(
+                    div()
+                        .id(SharedString::from(format!("header-closed:{}", self.id)))
+                        .debug_selector(|| "header-closed".into())
+                        .flex()
+                        .min_w_0()
+                        .full_text(why.clone())
+                        .child(status_tag(why, Status::Off)),
+                )
+            })
             .when_some(attention, |el, msg| {
-                el.child(StateMark::new(WorkState::Blocked).reason(msg))
-                    .when_some(probe, |el, probe| el.child(probe.element(Marker::Pane)))
+                el.child(
+                    div()
+                        .id(SharedString::from(format!("header-attention:{}", self.id)))
+                        .debug_selector(|| "header-attention".into())
+                        .flex()
+                        .min_w_0()
+                        .full_text(msg.clone())
+                        .child(StateMark::new(WorkState::Blocked).reason(msg)),
+                )
+                .when_some(probe, |el, probe| el.child(probe.element(Marker::Pane)))
             })
             .child(
                 div()
+                    .debug_selector(|| "header-voice".into())
                     .flex()
                     .flex_none()
                     .items_center()
@@ -1225,6 +1255,47 @@ mod tests {
             self.0
                 .update(cx, |p, cx| p.title(window, cx).into_any_element())
         }
+    }
+
+    #[gpui::test]
+    fn the_header_keeps_a_long_title_place_and_question_inside_the_pane(cx: &mut TestAppContext) {
+        use crate::overflow_tests::{assert_before, assert_inside, draw, sentence, word};
+        use agentsi_proto::desk_api::ProductInfo;
+        let (link, _socket) = host_link();
+        let core = cx.new(|_| CoreState::new(link));
+        core.update(cx, |s, cx| {
+            s.set_products(
+                vec![ProductInfo {
+                    id: "a".into(),
+                    name: word(),
+                    path: None,
+                    archived: false,
+                }],
+                cx,
+            );
+            s.put(
+                serde_json::from_value(serde_json::json!({
+                    "id": "t1-a", "argv": ["sh"], "cwd": "/", "product": "a", "pid": 1,
+                    "cols": 80, "rows": 24, "title": sentence(), "state": "blocked",
+                    "kind": "question", "msg": word(), "running": true, "code": null,
+                }))
+                .unwrap(),
+            )
+        });
+        let header = cx.new(|cx| super::PaneHeader::new("t1-a".into(), core, None, cx));
+        let cx = draw(cx, move |_, _| header.clone());
+        assert_inside(
+            cx,
+            &[
+                "header-title",
+                "header-place",
+                "header-attention",
+                "header-voice",
+            ],
+        );
+        assert_before(cx, "header-title", "header-place");
+        assert_before(cx, "header-place", "header-attention");
+        assert_before(cx, "header-attention", "header-voice");
     }
 
     #[gpui::test]
