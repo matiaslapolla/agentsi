@@ -7,6 +7,7 @@
 
 use agentsi_ui::appearance::Fonts;
 use agentsi_ui::components::{ItemRow, Switch};
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, control, font, line, radius, size, space, text};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -192,7 +193,10 @@ impl SettingsScreen {
                     .text_color(text::secondary())
                     .child("A click applies the family to the whole app at once. The list shows the bundled families first, then the families of this system."),
             )
-            .child(pair("Text of the app", div().child(now.ui.clone())))
+            .child(pair(
+                "Text of the app",
+                div().shrink_text().child(now.ui.clone()),
+            ))
             .child(self.font_picker(Which::Ui, &now.ui, &ui_query, cx))
             .child(sample(font::ui(), "font-sample:ui"))
             .child(pair(
@@ -200,8 +204,9 @@ impl SettingsScreen {
                 div()
                     .flex()
                     .items_center()
+                    .min_w_0()
                     .gap(space(3))
-                    .child(now.mono.clone())
+                    .child(div().shrink_text().child(now.mono.clone()))
                     .child(
                         Switch::new("font-mono-only")
                             .checked(self.fonts.mono_only)

@@ -8,6 +8,7 @@
 
 use agentsi_proto::voice_api::{KeepTime, ModelsKeep, ModelsKeepParams, ModelsKeepResult};
 use agentsi_ui::components::Button;
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, size, space, text};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -180,6 +181,7 @@ impl SettingsScreen {
                 .text_color(text::secondary())
                 .child("Reading…"),
             Load::Failed(e) => div()
+                .wrap_text()
                 .text_size(size::sm())
                 .text_color(Status::Danger.color())
                 .child(format!("The keep time was not read: {e}")),

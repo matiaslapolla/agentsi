@@ -32,7 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::git_config::GitConfigEditor;
-use super::parts::{Load, column, mono, notice, section};
+use super::parts::{Load, column, mono, mono_line, notice, section};
 use crate::columns::{self, ScreenColumn};
 use crate::hosts::{Hosts, HostsGlobal, RemoteHost};
 use crate::keys::{self, Captured};
@@ -806,13 +806,17 @@ impl SettingsScreen {
                         e.term.clone(),
                         div()
                             .flex()
+                            .min_w_0()
                             .items_center()
                             .gap(space(2))
-                            .child(mono(if e.heard.is_empty() {
-                                "no heard forms".to_string()
-                            } else {
-                                e.heard.join(" · ")
-                            }))
+                            .child(mono_line(
+                                ("vocab-heard", i),
+                                if e.heard.is_empty() {
+                                    "no heard forms".to_string()
+                                } else {
+                                    e.heard.join(" · ")
+                                },
+                            ))
                             .child(
                                 Button::new(("vocab-edit", i))
                                     .secondary()
@@ -1189,14 +1193,23 @@ impl SettingsScreen {
                             .min_w_0()
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("model-name:{}", m.id)))
+                                    .debug_selector(|| "model-name".into())
+                                    .shrink_text()
                                     .text_size(size::md())
                                     .font_weight(weight::SEMIBOLD)
                                     .text_color(text::primary())
+                                    .full_text(m.name.clone())
                                     .child(m.name.clone()),
                             )
                             .child(tag),
                     )
-                    .child(actions),
+                    .child(
+                        div()
+                            .debug_selector(|| "model-actions".into())
+                            .flex_none()
+                            .child(actions),
+                    ),
             )
             .child(
                 div()
@@ -1290,15 +1303,19 @@ pub(crate) fn value_side() -> Div {
         .overflow_hidden()
 }
 
-fn voice_rows(v: &VoicesResult) -> Div {
+pub(crate) fn voice_rows(v: &VoicesResult) -> Div {
     let value = |voice: &str, note: Option<&String>| {
         div()
             .flex()
             .flex_col()
             .items_end()
+            .min_w_0()
+            .max_w_full()
             .gap(space(1))
             .child(
                 div()
+                    .debug_selector(|| "voice-id".into())
+                    .shrink_text()
                     .font_family(font::mono())
                     .text_size(size::sm())
                     .text_color(text::secondary())
@@ -1307,6 +1324,8 @@ fn voice_rows(v: &VoicesResult) -> Div {
             .when_some(note.cloned(), |el, n| {
                 el.child(
                     div()
+                        .debug_selector(|| "voice-note".into())
+                        .wrap_text()
                         .text_size(size::xs())
                         .text_color(Status::Warn.color())
                         .child(n),
@@ -1334,7 +1353,7 @@ fn voice_rows(v: &VoicesResult) -> Div {
 }
 
 /// The state tag and the detail lines of one SSH host.
-fn host_value(h: &RemoteHost) -> Div {
+pub(crate) fn host_value(h: &RemoteHost) -> Div {
     let (status, word) = crate::sidebar::host_status(&h.state);
     let tag = status_tag(word, status);
     let products = match h.products.len() {
@@ -1349,11 +1368,21 @@ fn host_value(h: &RemoteHost) -> Div {
         .flex()
         .flex_col()
         .items_end()
+        .min_w_0()
+        .max_w_full()
         .gap(space(1))
         .child(tag)
-        .child(mono(format!("ssh {} · {products}", h.ssh)))
+        .child(
+            mono_line(
+                SharedString::from(format!("host-ssh:{}", h.name)),
+                format!("ssh {} · {products}", h.ssh),
+            )
+            .debug_selector(|| "host-ssh".into()),
+        )
         .children(why.into_iter().chain(h.note.clone()).map(|t| {
             div()
+                .debug_selector(|| "host-note".into())
+                .wrap_text()
                 .text_size(size::xs())
                 .text_color(text::tertiary())
                 .child(t)

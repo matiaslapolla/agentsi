@@ -297,3 +297,53 @@ mod prompt {
         assert_inside(cx, &["name-row", "path-row", "palette-label"]);
     }
 }
+
+mod settings {
+    use agentsi_proto::models_api::{RoleVoice, VoicesResult};
+    use gpui::{ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_inside, draw, sentence, word};
+    use crate::hosts::RemoteHost;
+    use crate::model::HostState;
+    use crate::screens::settings::{host_value, pair, voice_rows};
+
+    #[gpui::test]
+    fn a_long_voice_and_a_long_host_stay_inside_their_settings_rows(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            let host = RemoteHost {
+                name: word(),
+                ssh: word(),
+                state: HostState::Off(sentence()),
+                products: Vec::new(),
+                note: Some(word()),
+            };
+            let voices = VoicesResult {
+                source: word(),
+                lang: "en".into(),
+                default: word(),
+                default_note: Some(word()),
+                roles: vec![RoleVoice {
+                    role: word(),
+                    voice: word(),
+                    note: Some(word()),
+                }],
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(pair(host.name.clone(), host_value(&host)))
+                .child(voice_rows(&voices))
+        });
+        assert_inside(
+            cx,
+            &[
+                "pair-label",
+                "pair-value",
+                "host-ssh",
+                "host-note",
+                "voice-id",
+                "voice-note",
+            ],
+        );
+    }
+}

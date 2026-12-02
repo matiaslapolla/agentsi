@@ -1,6 +1,7 @@
 //! The Guide line: a button that opens the Guide screen.
 
 use agentsi_ui::components::Button;
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{size, space, text};
 use gpui_kit::*;
 
@@ -23,6 +24,7 @@ impl SettingsScreen {
                     .gap(space(3))
                     .child(
                         div()
+                            .wrap_text()
                             .text_size(size::sm())
                             .text_color(text::secondary())
                             .child("How to install, start and use AgentSI. It opens in a tab."),
