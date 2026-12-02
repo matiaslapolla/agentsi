@@ -157,6 +157,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             agentsi_ui::init(cx);
+            agentsi_term_view::bind_keys(cx);
             let opts = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,

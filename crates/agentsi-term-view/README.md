@@ -52,7 +52,9 @@ pane.update(cx, |p, cx| p.feed(&bytes, read_at, cx));
 | Wheel | wheel reports | scrollback, or arrow keys on the alternate screen with mode 1007 |
 | `Shift` + mouse | the pane's own selection and scrollback | same |
 
-- `Ctrl+Shift+C` copies the selection. `Ctrl+Shift+V` pastes, bracketed when the program set mode 2004. A finished selection also goes to the primary selection.
+- `Ctrl+Shift+C`, `Ctrl+Insert` and `Super+C` copy the selection. `Ctrl+Shift+V`, `Shift+Insert` and `Super+V` paste, bracketed when the program set mode 2004. `Ctrl+Shift+A` selects the scrollback and the screen. These keys are the actions `Copy`, `Paste` and `SelectAll` in the key context `Terminal`: a host calls `bind_keys` once. With no selection, a copy key does nothing and the program does not get it.
+- A copy reads the selection from the scrollback and the screen. It drops the trailing blanks of each line and joins a soft-wrapped line with the next. A finished selection, and Select all, also go to the primary selection.
+- A program may write the clipboard or primary with OSC 52 while the setting `osc52_write` is on. No program can read the clipboard.
 - `Shift+PageUp`, `Shift+PageDown`, `Shift+Home` and `Shift+End` move the viewport. A key that makes bytes moves the viewport back to the live screen.
 
 ## Drawing
