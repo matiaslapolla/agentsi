@@ -83,10 +83,17 @@ pub fn notice(message: impl Into<SharedString>, hint: Option<String>) -> Div {
         .gap(space(2))
         .p(space(8))
         .text_color(text::secondary())
-        .child(div().text_size(size::base()).child(message.into()))
+        .child(
+            div()
+                .debug_selector(|| "notice".into())
+                .wrap_text()
+                .text_size(size::base())
+                .child(message.into()),
+        )
         .when_some(hint, |el, h| {
             el.child(
                 div()
+                    .wrap_text()
                     .text_size(size::sm())
                     .text_color(text::tertiary())
                     .child(h),
@@ -110,6 +117,8 @@ pub fn section(title: &str, count: Option<usize>) -> Div {
         .gap(space(2))
         .child(
             div()
+                .debug_selector(|| "section".into())
+                .wrap_text()
                 .text_size(size::md())
                 .font_weight(weight::SEMIBOLD)
                 .text_color(text::primary())
@@ -118,6 +127,7 @@ pub fn section(title: &str, count: Option<usize>) -> Div {
         .when_some(count, |el, n| {
             el.child(
                 div()
+                    .flex_none()
                     .text_size(size::sm())
                     .text_color(text::tertiary())
                     .child(n.to_string()),
@@ -130,9 +140,12 @@ pub fn stat(label: &str, value: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .flex_col()
+        .min_w_0()
+        .max_w_full()
         .gap(space(1))
         .child(
             div()
+                .wrap_text()
                 .text_size(size::xs())
                 .font_weight(weight::MEDIUM)
                 .text_color(text::tertiary())
@@ -140,6 +153,8 @@ pub fn stat(label: &str, value: impl Into<SharedString>) -> Div {
         )
         .child(
             div()
+                .debug_selector(|| "stat".into())
+                .wrap_text()
                 .text_size(size::lg())
                 .font_weight(weight::SEMIBOLD)
                 .text_color(text::primary())
@@ -162,13 +177,20 @@ pub fn stats(items: Vec<Div>) -> Div {
         .children(items)
 }
 
-/// Text in the mono font, for ids and commands.
+/// Text in the mono font, for ids and commands. It wraps in a column. In a row, an id or a
+/// command adds `shrink_text`.
 pub fn mono(s: impl Into<SharedString>) -> Div {
     div()
+        .wrap_text()
         .font_family(font::mono())
         .text_size(size::xs())
         .text_color(text::tertiary())
         .child(s.into())
+}
+
+/// A path in the mono font, on one line. An ellipsis replaces its start, so the file name stays.
+pub fn mono_path(path: impl Into<SharedString>) -> Div {
+    mono(path).shrink_path()
 }
 
 /// The tag of a minutes status.
@@ -256,6 +278,8 @@ pub fn flash_line(flash: &Flash) -> Div {
         Flash::Failed(m) => (status::danger(), Status::Danger.tint(), status::danger(), m),
     };
     div()
+        .debug_selector(|| "flash-line".into())
+        .wrap_text()
         .p(space(3))
         .rounded(radius::md())
         .border_1()
@@ -269,6 +293,8 @@ pub fn flash_line(flash: &Flash) -> Div {
 /// A line that tells the owner what failed, in the color of `WorkState::Failed`.
 pub fn failed_text(message: impl Into<SharedString>) -> Div {
     div()
+        .debug_selector(|| "failed-text".into())
+        .wrap_text()
         .text_size(size::sm())
         .text_color(WorkState::Failed.color())
         .child(message.into())

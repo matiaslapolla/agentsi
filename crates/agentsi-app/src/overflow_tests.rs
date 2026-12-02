@@ -1,0 +1,173 @@
+//! The overflow rules of `docs/specs/agentsi-desktop-text-overflow.md`: each test puts long
+//! text in one element of a narrow box, and checks that the element stays inside the box.
+
+use agentsi_ui::tokens::grid;
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    Styled as _, TestAppContext, VisualTestContext, Window, div,
+};
+
+/// The width of the box of the spec: 200 px.
+pub const NARROW: Pixels = grid(50);
+
+/// A word of 300 chars with no break.
+pub fn word() -> String {
+    "x".repeat(300)
+}
+
+/// A sentence of 300 chars.
+pub fn sentence() -> String {
+    "a long name ".repeat(25)
+}
+
+/// A path of 200 chars.
+pub fn path() -> String {
+    format!("/home/{}/src/main.rs", "folder/".repeat(26))
+}
+
+type Build = Box<dyn Fn(&mut Window, &mut gpui::App) -> AnyElement>;
+
+/// A box of `width` that holds the element of `build`.
+pub struct Narrow {
+    width: Pixels,
+    build: Build,
+}
+
+impl Render for Narrow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "narrow".into())
+            .w(self.width)
+            .flex()
+            .flex_col()
+            .child((self.build)(window, cx))
+    }
+}
+
+/// Draws the element of `build` in a box of [`NARROW`].
+pub fn draw<E: IntoElement>(
+    cx: &mut TestAppContext,
+    build: impl Fn(&mut Window, &mut gpui::App) -> E + 'static,
+) -> &mut VisualTestContext {
+    draw_in(cx, NARROW, build)
+}
+
+/// Draws the element of `build` in a box of `width`.
+pub fn draw_in<E: IntoElement>(
+    cx: &mut TestAppContext,
+    width: Pixels,
+    build: impl Fn(&mut Window, &mut gpui::App) -> E + 'static,
+) -> &mut VisualTestContext {
+    cx.update(agentsi_ui::init);
+    let (_, cx) = cx.add_window_view(move |_, _| Narrow {
+        width,
+        build: Box::new(move |w, cx| build(w, cx).into_any_element()),
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx
+}
+
+/// Panics when an element of `names` is not drawn, or reaches out of the box.
+pub fn assert_inside(cx: &mut VisualTestContext, names: &[&'static str]) {
+    let host = cx.debug_bounds("narrow").expect("the box is drawn");
+    for name in names {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(
+            b.left() >= host.left() && b.right() <= host.right(),
+            "{name} spans {:?} to {:?}, out of the box {:?} to {:?}",
+            b.left(),
+            b.right(),
+            host.left(),
+            host.right()
+        );
+    }
+}
+
+/// The height of the element `name`.
+pub fn height(cx: &mut VisualTestContext, name: &'static str) -> Pixels {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} is drawn"))
+        .size
+        .height
+}
+
+/// Panics when `a` and `b` overlap on the x axis: `a` must end before `b` starts.
+pub fn assert_before(cx: &mut VisualTestContext, a: &'static str, b: &'static str) {
+    let (ba, bb) = (cx.debug_bounds(a).unwrap(), cx.debug_bounds(b).unwrap());
+    assert!(
+        ba.right() <= bb.left(),
+        "{a} ends at {:?}, after {b} starts at {:?}",
+        ba.right(),
+        bb.left()
+    );
+}
+
+/// Panics when `a` and `b` overlap on the y axis: `a` must end before `b` starts.
+pub fn assert_above(cx: &mut VisualTestContext, a: &'static str, b: &'static str) {
+    let (ba, bb) = (cx.debug_bounds(a).unwrap(), cx.debug_bounds(b).unwrap());
+    assert!(
+        ba.bottom() <= bb.top(),
+        "{a} ends at {:?}, below the start of {b} at {:?}",
+        ba.bottom(),
+        bb.top()
+    );
+}
+
+mod shared {
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_inside, draw, height, path, word};
+    use crate::screens::parts::{
+        Flash, failed_text, flash_line, mono, mono_path, notice, section, stat,
+    };
+
+    #[gpui::test]
+    fn the_shared_texts_wrap_a_long_word_inside_the_box(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(section(&word(), Some(3)))
+                .child(stat(&word(), word()))
+                .child(flash_line(&Flash::Failed(word())))
+                .child(
+                    div()
+                        .debug_selector(|| "failed-long".into())
+                        .child(failed_text(word())),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "short".into())
+                        .child(failed_text("short")),
+                )
+                .child(div().h_32().child(notice(word(), Some(word()))))
+        });
+        assert_inside(
+            cx,
+            &["section", "stat", "flash-line", "failed-long", "notice"],
+        );
+        // The word breaks: 300 chars cannot fit in three lines of 200 px.
+        assert!(height(cx, "failed-long") > height(cx, "short") * 3.);
+    }
+
+    #[gpui::test]
+    fn a_mono_id_wraps_in_a_column_and_a_mono_path_keeps_one_line(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(mono(word()).debug_selector(|| "mono".into()))
+                .child(mono_path(path()).debug_selector(|| "path".into()))
+                .child(
+                    div()
+                        .flex()
+                        .child(mono_path(path()).debug_selector(|| "path-in-row".into()))
+                        .child(div().flex_none().child("tag")),
+                )
+        });
+        assert_inside(cx, &["mono", "path", "path-in-row"]);
+        assert!(height(cx, "mono") > height(cx, "path") * 3.);
+    }
+}

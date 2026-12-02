@@ -27,6 +27,8 @@ mod look;
 mod menus;
 mod model;
 mod nav;
+#[cfg(test)]
+mod overflow_tests;
 mod palette;
 mod pane;
 mod pane_bar;
