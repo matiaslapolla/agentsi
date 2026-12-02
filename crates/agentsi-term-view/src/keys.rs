@@ -1,28 +1,73 @@
 //! GPUI keystrokes to key events for the encoder of libghostty-vt, and the keys that the pane keeps.
 
 use agentsi_vt::{Key, KeyAction, KeyEvent, Mods};
-use gpui_kit::Keystroke;
+use gpui_kit::{App, KeyBinding, Keystroke};
+
+gpui_kit::actions!(
+    terminal,
+    [
+        /// Copies the selection of the focused terminal pane to the clipboard.
+        Copy,
+        /// Pastes the clipboard into the focused terminal pane.
+        Paste,
+        /// Selects the scrollback and the screen of the focused terminal pane.
+        SelectAll,
+    ]
+);
+
+/// The key context of the pane.
+pub const CONTEXT: &str = "Terminal";
 
 /// A key that the pane handles itself, so the program never sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,
     Paste,
+    SelectAll,
     PageUp,
     PageDown,
     Top,
     Bottom,
 }
 
-/// `Ctrl+Shift+C` and `Ctrl+Shift+V` copy and paste. `Shift` with Page Up, Page Down, Home and End
-/// moves the viewport.
+/// The keys of the clipboard actions: Ghostty's keys on Linux, and the copy and paste keys of
+/// the owner's desktop (`Ctrl+Insert`, `Shift+Insert`).
+pub const CLIPBOARD_KEYS: [(&str, Shortcut); 7] = [
+    ("ctrl-shift-c", Shortcut::Copy),
+    ("ctrl-insert", Shortcut::Copy),
+    ("super-c", Shortcut::Copy),
+    ("ctrl-shift-v", Shortcut::Paste),
+    ("shift-insert", Shortcut::Paste),
+    ("super-v", Shortcut::Paste),
+    ("ctrl-shift-a", Shortcut::SelectAll),
+];
+
+/// Binds [`CLIPBOARD_KEYS`] to their actions in the key context of the pane.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(CLIPBOARD_KEYS.map(|(keys, sc)| match sc {
+        Shortcut::Copy => KeyBinding::new(keys, Copy, Some(CONTEXT)),
+        Shortcut::Paste => KeyBinding::new(keys, Paste, Some(CONTEXT)),
+        _ => KeyBinding::new(keys, SelectAll, Some(CONTEXT)),
+    }));
+}
+
+/// The keys of the pane: [`CLIPBOARD_KEYS`], and `Shift` with Page Up, Page Down, Home and End,
+/// which move the viewport.
 pub fn shortcut(ks: &Keystroke) -> Option<Shortcut> {
     let m = &ks.modifiers;
-    let only_shift = m.shift && !m.control && !m.alt && !m.platform;
-    let ctrl_shift = m.shift && m.control && !m.alt && !m.platform;
+    let exactly = |control, shift, platform| {
+        m.control == control && m.shift == shift && m.platform == platform && !m.alt && !m.function
+    };
+    let only_shift = exactly(false, true, false);
+    let ctrl_shift = exactly(true, true, false);
+    let only_ctrl = exactly(true, false, false);
+    let only_super = exactly(false, false, true);
     match ks.key.as_str() {
-        "c" if ctrl_shift => Some(Shortcut::Copy),
-        "v" if ctrl_shift => Some(Shortcut::Paste),
+        "c" if ctrl_shift || only_super => Some(Shortcut::Copy),
+        "insert" if only_ctrl => Some(Shortcut::Copy),
+        "v" if ctrl_shift || only_super => Some(Shortcut::Paste),
+        "insert" if only_shift => Some(Shortcut::Paste),
+        "a" if ctrl_shift => Some(Shortcut::SelectAll),
         "pageup" if only_shift => Some(Shortcut::PageUp),
         "pagedown" if only_shift => Some(Shortcut::PageDown),
         "home" if only_shift => Some(Shortcut::Top),
@@ -122,12 +167,52 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_keeps_its_own_shortcuts() {
-        assert_eq!(shortcut(&ks("ctrl-shift-c", None)), Some(Shortcut::Copy));
-        assert_eq!(shortcut(&ks("ctrl-shift-v", None)), Some(Shortcut::Paste));
+    fn keys_each_clipboard_key_maps_to_its_action() {
+        for (keys, action) in CLIPBOARD_KEYS {
+            assert_eq!(shortcut(&ks(keys, None)), Some(action), "{keys}");
+        }
+        let copy = [Shortcut::Copy; 3];
+        let paste = [Shortcut::Paste; 3];
+        let of = |keys: [&'static str; 3]| keys.map(|k| shortcut(&ks(k, None)).unwrap());
+        assert_eq!(of(["ctrl-shift-c", "ctrl-insert", "super-c"]), copy);
+        assert_eq!(of(["ctrl-shift-v", "shift-insert", "super-v"]), paste);
+        assert_eq!(
+            shortcut(&ks("ctrl-shift-a", None)),
+            Some(Shortcut::SelectAll)
+        );
+    }
+
+    #[test]
+    fn keys_of_the_program_go_to_the_program() {
+        for keys in [
+            "ctrl-c",
+            "super-l",
+            "ctrl-v",
+            "ctrl-a",
+            "insert",
+            "alt-insert",
+            "ctrl-shift-insert",
+            "super-shift-c",
+            "ctrl-super-v",
+            "ctrl-alt-shift-c",
+            "pageup",
+        ] {
+            assert_eq!(shortcut(&ks(keys, None)), None, "{keys}");
+        }
+        let mut t = Terminal::new(Options::default()).unwrap();
+        assert_eq!(encode(&mut t, "ctrl-c", None), b"\x03");
+        assert_eq!(encode(&mut t, "ctrl-v", None), b"\x16");
+        assert!(!encode(&mut t, "super-l", Some("l")).is_empty());
+    }
+
+    #[test]
+    fn keys_of_the_viewport_stay() {
         assert_eq!(shortcut(&ks("shift-pageup", None)), Some(Shortcut::PageUp));
+        assert_eq!(
+            shortcut(&ks("shift-pagedown", None)),
+            Some(Shortcut::PageDown)
+        );
+        assert_eq!(shortcut(&ks("shift-home", None)), Some(Shortcut::Top));
         assert_eq!(shortcut(&ks("shift-end", None)), Some(Shortcut::Bottom));
-        assert_eq!(shortcut(&ks("ctrl-c", None)), None);
-        assert_eq!(shortcut(&ks("pageup", None)), None);
     }
 }

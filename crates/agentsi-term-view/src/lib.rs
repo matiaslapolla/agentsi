@@ -15,6 +15,6 @@ mod pane;
 mod selection;
 mod shapes;
 
-pub use keys::shortcut;
+pub use keys::{Copy, Paste, SelectAll, bind_keys, shortcut};
 pub use links::Link;
 pub use pane::{PaneEvent, PaneOptions, PaneOutput, TerminalPane};

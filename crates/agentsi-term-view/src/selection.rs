@@ -54,6 +54,16 @@ impl Selection {
         }
     }
 
+    /// Selects the cells from `start` to `end`, both included.
+    pub fn range(start: Point, end: Point) -> Selection {
+        Selection {
+            unit: Unit::Cell,
+            anchor: (start, end),
+            start,
+            end,
+        }
+    }
+
     /// Moves the free end of the selection to `to`. `row` holds the cells of the row of `to`.
     pub fn extend(&mut self, to: Point, row: &[Cell]) {
         let (a, b) = expand(to, self.unit, row);
@@ -87,38 +97,6 @@ impl Selection {
             cols - 1
         };
         (from <= to).then_some((from, to))
-    }
-
-    /// The selected text of the rows in `rows`, as (absolute row, cells) pairs in order. Trailing
-    /// blanks of each line go, and lines join with `\n`. Rows that `rows` lacks are left out.
-    pub fn text<'a>(&self, rows: impl IntoIterator<Item = (u64, &'a [Cell])>) -> String {
-        let mut lines = Vec::new();
-        for (row, cells) in rows {
-            if row < self.start.row || row > self.end.row {
-                continue;
-            }
-            let from = if row == self.start.row {
-                usize::from(self.start.col)
-            } else {
-                0
-            };
-            let to = if row == self.end.row {
-                usize::from(self.end.col) + 1
-            } else {
-                cells.len()
-            };
-            let mut line = String::new();
-            for cell in cells.iter().take(to.min(cells.len())).skip(from) {
-                match cell.width {
-                    Width::SpacerTail | Width::SpacerHead => {}
-                    _ if cell.text.is_empty() => line.push(' '),
-                    _ => line.push_str(&cell.text),
-                }
-            }
-            line.truncate(line.trim_end().len());
-            lines.push(line);
-        }
-        lines.join("\n")
     }
 }
 
@@ -199,6 +177,40 @@ fn same_class(a: Class, kind: Class) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Selection {
+        /// The selected text of the rows in `rows`, as the pane reads it from the terminal for
+        /// rows with no wrap. Rows that `rows` lacks are left out.
+        fn text<'a>(&self, rows: impl IntoIterator<Item = (u64, &'a [Cell])>) -> String {
+            let mut lines = Vec::new();
+            for (row, cells) in rows {
+                if row < self.start.row || row > self.end.row {
+                    continue;
+                }
+                let from = if row == self.start.row {
+                    usize::from(self.start.col)
+                } else {
+                    0
+                };
+                let to = if row == self.end.row {
+                    usize::from(self.end.col) + 1
+                } else {
+                    cells.len()
+                };
+                let mut line = String::new();
+                for cell in cells.iter().take(to.min(cells.len())).skip(from) {
+                    match cell.width {
+                        Width::SpacerTail | Width::SpacerHead => {}
+                        _ if cell.text.is_empty() => line.push(' '),
+                        _ => line.push_str(&cell.text),
+                    }
+                }
+                line.truncate(line.trim_end().len());
+                lines.push(line);
+            }
+            lines.join("\n")
+        }
+    }
 
     fn row(text: &str) -> Vec<Cell> {
         let mut cells = Vec::new();

@@ -35,7 +35,7 @@ use gpui_kit::{
 use gpui_kit::component::tooltip::Tooltip;
 
 use crate::frame::{CursorCell, Frame, FrameCache, Run};
-use crate::keys::{self, Shortcut};
+use crate::keys::{self, Copy, Paste, SelectAll, Shortcut};
 use crate::links::{self, Found, Link};
 use crate::selection::{Point as CellPoint, Selection, Unit};
 use crate::shapes::{Shape, line_width, shapes};
@@ -96,6 +96,7 @@ struct Look {
     line_height: f32,
     colors: terminal::Colors,
     option_as_alt: bool,
+    osc52_write: bool,
     /// The cursor settings: the frame applies them when it builds the cursor.
     cursor: (
         agentsi_ui::appearance::CursorStyle,
@@ -111,6 +112,7 @@ impl Look {
             line_height: terminal::line_height(),
             colors: terminal::colors(),
             option_as_alt: with_terminal(|t| t.option_as_meta),
+            osc52_write: with_terminal(|t| t.osc52_write),
             cursor: with_terminal(|t| (t.cursor_style, t.cursor_blink)),
         }
     }
@@ -268,15 +270,30 @@ impl Screen {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The selected text, from the scrollback and the screen, as a copy gives it.
     fn selected_text(&self) -> Option<String> {
         let s = self.selection.as_ref()?;
-        let rows = self
-            .grid()
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (self.top + i as u64, r.as_slice()));
-        Some(s.text(rows)).filter(|t| !t.is_empty())
+        let start = (s.start.row, s.start.col);
+        let end = (s.end.row, s.end.col);
+        self.term
+            .text_between(start, end)
+            .ok()
+            .filter(|t| !t.is_empty())
+    }
+
+    /// Moves the free end of the selection to the cell under `pos`. The viewport may have moved
+    /// since the last frame, so the rows are read again first, unless a synchronized update holds
+    /// the screen.
+    fn extend_selection(&mut self, pos: Point<Pixels>, sync_wait: bool) {
+        if !sync_wait {
+            self.refresh();
+        }
+        let to = self.cell_at(pos);
+        let row = self.row_cells(to.row).to_vec();
+        if let Some(sel) = self.selection.as_mut() {
+            sel.extend(to, &row);
+        }
+        self.dirty = true;
     }
 
     fn geometry(&self) -> MouseGeometry {
@@ -347,6 +364,7 @@ impl TerminalPane {
         let _ = term.resize(cols, rows, px_u32(metrics.cell_w), px_u32(metrics.cell_h));
         let _ = term.set_palette(&palette(&look.colors));
         term.set_option_as_alt(look.option_as_alt);
+        term.set_clipboard_write(look.osc52_write);
         let screen = Rc::new(RefCell::new(Screen {
             term,
             metrics,
@@ -449,6 +467,14 @@ impl TerminalPane {
                 agentsi_vt::Event::Reply(b) => cx.emit(PaneEvent::Output(PaneOutput::Auto(b))),
                 agentsi_vt::Event::Title(t) => cx.emit(PaneEvent::Title(t)),
                 agentsi_vt::Event::Bell => cx.emit(PaneEvent::Bell),
+                agentsi_vt::Event::ClipboardWrite { primary, text } => {
+                    let item = ClipboardItem::new_string(text);
+                    if primary {
+                        cx.write_to_primary(item);
+                    } else {
+                        cx.write_to_clipboard(item);
+                    }
+                }
                 _ => {}
             }
         }
@@ -507,6 +533,7 @@ impl TerminalPane {
                 let _ = s.term.set_palette(&palette(&look.colors));
             }
             s.term.set_option_as_alt(look.option_as_alt);
+            s.term.set_clipboard_write(look.osc52_write);
             s.cache = FrameCache::default();
             s.dirty = true;
         }
@@ -702,19 +729,7 @@ impl TerminalPane {
         cx.stop_propagation();
         self.last_activity = Instant::now();
         if let Some(sc) = keys::shortcut(&ev.keystroke) {
-            let page =
-                isize::try_from(self.screen.borrow().rows.saturating_sub(1).max(1)).unwrap_or(1);
-            match sc {
-                Shortcut::Copy => self.copy(cx),
-                Shortcut::Paste => {
-                    let text = cx.read_from_clipboard().and_then(|i| i.text());
-                    self.paste(text, cx);
-                }
-                Shortcut::PageUp => self.scroll_view(Scroll::Lines(-page), cx),
-                Shortcut::PageDown => self.scroll_view(Scroll::Lines(page), cx),
-                Shortcut::Top => self.scroll_view(Scroll::Top, cx),
-                Shortcut::Bottom => self.scroll_view(Scroll::Bottom, cx),
-            }
+            self.run(sc, cx);
             return;
         }
         let action = if ev.is_held {
@@ -723,6 +738,21 @@ impl TerminalPane {
             KeyAction::Press
         };
         self.send_key(&keys::key_event(&ev.keystroke, action), cx);
+    }
+
+    /// Runs a key of the pane. The keys of the clipboard reach it as actions in the app, and as
+    /// keys in a host that did not call [`keys::bind_keys`].
+    fn run(&mut self, sc: Shortcut, cx: &mut Context<Self>) {
+        let page = isize::try_from(self.screen.borrow().rows.saturating_sub(1).max(1)).unwrap_or(1);
+        match sc {
+            Shortcut::Copy => self.copy(cx),
+            Shortcut::Paste => self.paste_clipboard(cx),
+            Shortcut::SelectAll => self.select_all(cx),
+            Shortcut::PageUp => self.scroll_view(Scroll::Lines(-page), cx),
+            Shortcut::PageDown => self.scroll_view(Scroll::Lines(page), cx),
+            Shortcut::Top => self.scroll_view(Scroll::Top, cx),
+            Shortcut::Bottom => self.scroll_view(Scroll::Bottom, cx),
+        }
     }
 
     fn on_key_up(&mut self, ev: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -752,19 +782,75 @@ impl TerminalPane {
         }
     }
 
-    fn copy(&mut self, cx: &mut Context<Self>) {
+    /// True when some text is selected.
+    pub fn has_selection(&self) -> bool {
+        self.screen.borrow().selection.is_some()
+    }
+
+    /// Copies the selection to the clipboard. With no selection, nothing happens.
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.screen.borrow().selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
+    }
+
+    /// Pastes the text of the clipboard. With no text in the clipboard, nothing happens.
+    pub fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|i| i.text());
+        self.paste(text, cx);
+    }
+
+    /// Selects the scrollback and the screen. The text goes to the primary selection, as a
+    /// selection with the mouse does.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        {
+            let mut s = self.screen.borrow_mut();
+            let (Ok(bar), cols) = (s.term.scrollbar(), s.cols) else {
+                return;
+            };
+            if bar.total == 0 || cols == 0 {
+                return;
+            }
+            let start = CellPoint { row: 0, col: 0 };
+            let end = CellPoint {
+                row: bar.total - 1,
+                col: cols - 1,
+            };
+            s.selection = Some(Selection::range(start, end));
+            s.selecting = false;
+            s.dirty = true;
+        }
+        self.selection_done(cx);
+        self.cells.update(cx, |_, cx| cx.notify());
+    }
+
+    /// A finished selection goes to the primary selection, and to the clipboard with copy on select.
+    fn selection_done(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.screen.borrow().selected_text() else {
+            return;
+        };
+        if with_terminal(|t| t.copy_on_select) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        }
+        cx.write_to_primary(ClipboardItem::new_string(text));
     }
 
     fn paste(&mut self, text: Option<String>, cx: &mut Context<Self>) {
         let Some(text) = text.filter(|t| !t.is_empty()) else {
             return;
         };
-        let bytes = self.screen.borrow().term.encode_paste(&text);
+        let bytes = {
+            let mut s = self.screen.borrow_mut();
+            let bytes = s.term.encode_paste(&text);
+            if bytes.is_ok() && !s.term.scrollbar().is_ok_and(|b| b.at_bottom()) {
+                s.term.scroll(Scroll::Bottom);
+                s.dirty = true;
+            }
+            bytes
+        };
         if let Ok(b) = bytes {
             self.emit_input(b, cx);
+            self.redraw(cx);
         }
     }
 
@@ -859,20 +945,14 @@ impl TerminalPane {
         self.pressed = None;
         let selecting = std::mem::take(&mut self.screen.borrow_mut().selecting);
         if selecting && button == VtButton::Left {
-            let text = {
+            {
                 let mut s = self.screen.borrow_mut();
                 if s.selection.as_ref().is_some_and(Selection::is_single_cell) {
                     s.selection = None;
                     s.dirty = true;
                 }
-                s.selected_text()
-            };
-            if let Some(t) = text {
-                if with_terminal(|t| t.copy_on_select) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
-                }
-                cx.write_to_primary(ClipboardItem::new_string(t));
             }
+            self.selection_done(cx);
             self.cells.update(cx, |_, cx| cx.notify());
             return;
         }
@@ -902,15 +982,10 @@ impl TerminalPane {
         }
         if self.screen.borrow().selecting {
             if ev.pressed_button == Some(MouseButton::Left) {
-                {
-                    let mut s = self.screen.borrow_mut();
-                    let to = s.cell_at(ev.position);
-                    let row = s.row_cells(to.row).to_vec();
-                    if let Some(sel) = s.selection.as_mut() {
-                        sel.extend(to, &row);
-                    }
-                    s.dirty = true;
-                }
+                let sync_wait = self.sync_wait;
+                self.screen
+                    .borrow_mut()
+                    .extend_selection(ev.position, sync_wait);
                 self.cells.update(cx, |_, cx| cx.notify());
             }
             return;
@@ -980,6 +1055,25 @@ impl TerminalPane {
             return;
         }
         self.scroll_view(Scroll::Lines(-rows), cx);
+        // A scroll during a drag moves the free end with the text under the pointer.
+        if self.screen.borrow().selecting
+            && let Some(pos) = self.pointer
+        {
+            let sync_wait = self.sync_wait;
+            self.screen.borrow_mut().extend_selection(pos, sync_wait);
+        }
+    }
+
+    fn on_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy(cx);
+    }
+
+    fn on_paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(cx);
+    }
+
+    fn on_select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_all(cx);
     }
 }
 
@@ -1033,7 +1127,10 @@ impl Render for TerminalPane {
             .relative()
             .bg(self.look.colors.background.hsla())
             .track_focus(&self.focus)
-            .key_context("Terminal")
+            .key_context(keys::CONTEXT)
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_paste))
+            .on_action(cx.listener(Self::on_select_all))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .on_modifiers_changed(cx.listener(Self::on_modifiers))
@@ -1436,7 +1533,10 @@ mod tests {
         cols: u16,
         rows: u16,
     ) -> (Entity<Host>, &mut VisualTestContext) {
-        cx.update(agentsi_ui::init);
+        cx.update(|cx| {
+            agentsi_ui::init(cx);
+            keys::bind_keys(cx);
+        });
         let (host, cx) = cx.add_window_view(|window, cx| {
             let pane = cx.new(|cx| TerminalPane::new(PaneOptions::default(), window, cx));
             let m = pane.read(cx).screen.borrow().metrics.clone();
@@ -1963,5 +2063,169 @@ mod tests {
                 col: None
             })
         );
+    }
+
+    fn focus(pane: &Entity<TerminalPane>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.activate_window();
+            let handle = pane.read(cx).focus.clone();
+            window.focus(&handle, cx);
+        });
+        draw(cx);
+    }
+
+    fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|i| i.text()))
+    }
+
+    fn set_clipboard(text: &str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+    }
+
+    fn drag(
+        pane: &Entity<TerminalPane>,
+        from: (u16, u16),
+        to: (u16, u16),
+        cx: &mut VisualTestContext,
+    ) {
+        let (a, b) = (cell(pane, from.0, from.1, cx), cell(pane, to.0, to.1, cx));
+        cx.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(b, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(b, MouseButton::Left, Modifiers::default());
+    }
+
+    #[gpui::test]
+    fn each_copy_key_puts_the_selected_rows_in_the_clipboard(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx, 20, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| {
+            p.feed(b"first row   \r\nsecond row\r\nthird", Instant::now(), cx)
+        });
+        focus(&pane, cx);
+        for keys in ["ctrl-shift-c", "ctrl-insert", "super-c"] {
+            pane.update(cx, |p, _| p.screen.borrow_mut().selection = None);
+            set_clipboard("before", cx);
+            cx.simulate_keystrokes(keys);
+            assert_eq!(
+                clipboard(cx).as_deref(),
+                Some("before"),
+                "{keys} with no selection"
+            );
+            drag(&pane, (0, 0), (1, 19), cx);
+            assert!(pane.read_with(cx, |p, _| p.has_selection()));
+            cx.simulate_keystrokes(keys);
+            assert_eq!(
+                clipboard(cx).as_deref(),
+                Some("first row\nsecond row"),
+                "{keys}"
+            );
+        }
+        assert!(
+            inputs(&host, cx).is_empty(),
+            "no copy key reached the program"
+        );
+    }
+
+    #[gpui::test]
+    fn each_paste_key_sends_the_clipboard_bracketed_when_the_program_asks(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx, 20, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        focus(&pane, cx);
+        set_clipboard("a\nb", cx);
+        // Inside the marks the line feed stays, as Ghostty sends it.
+        for (mode, expected) in [
+            (&b"\x1b[?2004h"[..], &b"\x1b[200~a\nb\x1b[201~"[..]),
+            (b"\x1b[?2004l", b"a\rb"),
+        ] {
+            pane.update(cx, |p, cx| p.feed(mode, Instant::now(), cx));
+            for keys in ["ctrl-shift-v", "shift-insert", "super-v"] {
+                host.update(cx, |h, _| h.events.clear());
+                cx.simulate_keystrokes(keys);
+                assert_eq!(inputs(&host, cx), expected, "{keys}");
+            }
+        }
+        // With no text in the clipboard, a paste sends nothing.
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
+        host.update(cx, |h, _| h.events.clear());
+        cx.simulate_keystrokes("shift-insert");
+        assert!(inputs(&host, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_selection_that_starts_in_the_scrollback_copies_it_whole(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx, 20, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let lines: Vec<String> = (0..30).map(|i| format!("line {i}")).collect();
+        pane.update(cx, |p, cx| {
+            p.feed(lines.join("\r\n").as_bytes(), Instant::now(), cx)
+        });
+        focus(&pane, cx);
+        // Up one page: the top row is "line 21".
+        cx.simulate_keystrokes("shift-pageup");
+        draw(cx);
+        assert_eq!(pane.read_with(cx, |p, _| p.text_lines())[0], "line 21");
+        let start = cell(&pane, 0, 0, cx);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        // Back to the live screen during the drag, and on to its last row.
+        cx.simulate_keystrokes("shift-end");
+        let end = cell(&pane, 4, 19, cx);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        cx.simulate_keystrokes("ctrl-shift-c");
+        assert_eq!(clipboard(cx), Some(lines[21..].join("\n")));
+        assert!(inputs(&host, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn select_all_selects_the_scrollback_and_the_screen_and_joins_wrapped_lines(
+        cx: &mut TestAppContext,
+    ) {
+        let (host, cx) = host(cx, 10, 3);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| {
+            p.feed(
+                b"one\r\ntwo\r\nthree\r\nfour\r\nabcdefghijklmn",
+                Instant::now(),
+                cx,
+            )
+        });
+        focus(&pane, cx);
+        cx.simulate_keystrokes("ctrl-shift-a");
+        cx.simulate_keystrokes("ctrl-shift-c");
+        assert_eq!(
+            clipboard(cx).as_deref(),
+            Some("one\ntwo\nthree\nfour\nabcdefghijklmn")
+        );
+        assert!(inputs(&host, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn an_osc_52_write_reaches_the_clipboard_unless_the_setting_is_off(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 20, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| {
+            p.feed(b"\x1b]52;c;aGVsbG8=\x07", Instant::now(), cx)
+        });
+        assert_eq!(clipboard(cx).as_deref(), Some("hello"));
+        set_clipboard("kept", cx);
+        let off = TerminalSettings {
+            osc52_write: false,
+            ..TerminalSettings::default()
+        };
+        cx.update(|_, cx| off.apply(cx));
+        draw(cx);
+        pane.update(cx, |p, cx| {
+            p.feed(b"\x1b]52;c;aGVsbG8=\x07", Instant::now(), cx)
+        });
+        assert_eq!(clipboard(cx).as_deref(), Some("kept"));
+        // A read of the clipboard gets no answer.
+        pane.update(cx, |p, cx| p.feed(b"\x1b]52;c;?\x07", Instant::now(), cx));
+        let replies = host.read_with(cx, |h, _| {
+            h.events
+                .iter()
+                .any(|e| matches!(e, PaneEvent::Output(PaneOutput::Auto(_))))
+        });
+        assert!(!replies);
     }
 }
