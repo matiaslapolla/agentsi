@@ -24,6 +24,7 @@ use agentsi_proto::setup_api::{
 };
 use agentsi_proto::story_api::{StoryConfig, StoryConfigGet, StoryConfigParams};
 use agentsi_ui::components::{Button, neutral_tag, status_tag};
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
@@ -31,7 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ScreenSpec;
-use super::parts::{column, failed_text, mono, section};
+use super::parts::{column, failed_text, mono, mono_line, section};
 use super::roles::apply_lines;
 use super::setup_stage::{
     Extra, Fields, Form, GLOBAL_ROLES, Model, Objective, Problem, STAGES, Source, Stories,
@@ -1070,13 +1071,16 @@ impl SetupScreen {
 
 // ---- drawing ----
 
-fn label(text: &str, changed: bool, no_data: bool) -> Div {
+pub(crate) fn label(text: &str, changed: bool, no_data: bool) -> Div {
     div()
         .flex()
+        .min_w_0()
         .items_center()
         .gap(space(2))
         .child(
             div()
+                .debug_selector(|| "setup-label".into())
+                .wrap_text()
                 .text_size(size::xs())
                 .font_weight(weight::MEDIUM)
                 .text_color(text::tertiary())
@@ -1084,6 +1088,21 @@ fn label(text: &str, changed: bool, no_data: bool) -> Div {
         )
         .when(changed, |el| el.child(status_tag("changed", Status::Info)))
         .when(no_data, |el| el.child(status_tag("no data", Status::Warn)))
+}
+
+/// The id of an agent in the models form: a box of a fixed width, so the inputs line up.
+pub(crate) fn model_id(id: &str) -> Div {
+    div()
+        .debug_selector(|| "setup-model-id".into())
+        .w(space(32))
+        .flex_none()
+        .child(
+            mono_line(
+                SharedString::from(format!("setup-model:{id}")),
+                id.to_string(),
+            )
+            .debug_selector(|| "setup-model-id-text".into()),
+        )
 }
 
 /// The line next to the Review button when the check found `n` problems.
@@ -1480,7 +1499,7 @@ impl SetupScreen {
                     .flex()
                     .items_end()
                     .gap(space(2))
-                    .child(div().w(space(32)).child(mono(id.clone())))
+                    .child(model_id(id))
                     .child(
                         self.text_field(
                             &format!("model.{id}"),

@@ -537,3 +537,29 @@ mod call {
         assert!(height(cx, "call-segment-text") > height(cx, "call-segment-role") * 3.);
     }
 }
+
+mod setup {
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_before, assert_inside, draw, word};
+    use crate::screens::setup::{label, model_id};
+
+    #[gpui::test]
+    fn a_long_field_label_wraps_and_a_long_agent_id_keeps_its_box(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(label(&word(), true, true))
+                .child(
+                    div()
+                        .flex()
+                        .child(model_id(&word()))
+                        .child(div().debug_selector(|| "input".into()).flex_1().child("x")),
+                )
+        });
+        assert_inside(cx, &["setup-label", "setup-model-id", "input"]);
+        assert_before(cx, "setup-model-id", "input");
+        assert_before(cx, "setup-model-id-text", "input");
+    }
+}
