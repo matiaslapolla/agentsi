@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use super::tree::Decorate;
 use super::{ClickHandler, Force, Look, fade, focus_ring, look, use_interaction, wire};
-use crate::style::StyleExt as _;
+use crate::style::{StyleExt as _, TipExt as _};
 use crate::tokens::label::Hue;
 use crate::tokens::{Color, control, radius, size, space, state, surface, text, weight};
 
@@ -131,6 +131,7 @@ impl RenderOnce for TabChip {
                     .rounded(radius::sm())
                     .bg(ink.hsla()),
             )
+            .full_text(self.name.clone())
             .child(div().max_w(NAME_WIDTH).shrink_text().child(self.name))
             .when(self.collapsed, |el| {
                 el.child(
