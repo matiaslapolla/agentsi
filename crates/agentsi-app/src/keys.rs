@@ -215,7 +215,7 @@ pub(crate) fn edit(
 pub enum Refusal {
     /// A key with no `Ctrl`, `Alt` or `Super`, and no function key.
     NoModifier { key: String },
-    /// A key that the terminal pane keeps: copy, paste and scrolling.
+    /// A key that the terminal pane keeps: copy, paste, select all and scrolling.
     PaneKey { key: String },
     /// `Ctrl` with one letter and no other modifier: terminal programs read these keys.
     ProgramKey { key: String },
@@ -239,7 +239,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::PaneKey { key } => write!(
                 f,
-                "{key} is a key of the terminal pane (copy, paste and scroll)."
+                "{key} is a key of the terminal pane (copy, paste, select all and scroll)."
             ),
             Refusal::ProgramKey { key } => write!(
                 f,
@@ -826,10 +826,19 @@ mod tests {
         let pane = keys.check("roles", &ks("ctrl-shift-c")).unwrap_err();
         assert!(matches!(pane, Refusal::PaneKey { .. }), "{pane}");
         assert!(pane.to_string().contains("terminal pane"));
-        assert!(matches!(
-            keys.check("roles", &ks("ctrl-shift-v")),
-            Err(Refusal::PaneKey { .. })
-        ));
+        for key in [
+            "ctrl-shift-v",
+            "ctrl-insert",
+            "shift-insert",
+            "super-c",
+            "super-v",
+            "ctrl-shift-a",
+        ] {
+            assert!(
+                matches!(keys.check("roles", &ks(key)), Err(Refusal::PaneKey { .. })),
+                "{key}"
+            );
+        }
         let taken = keys.check("roles", &ks("ctrl-k")).unwrap_err();
         assert_eq!(
             taken.to_string(),
@@ -868,7 +877,7 @@ mod tests {
             "ctrl-0",
             "ctrl-.",
             "alt-c",
-            "super-c",
+            "super-x",
         ] {
             assert_eq!(keys.check("minutes", &ks(key)), Ok(()), "{key}");
         }
@@ -912,7 +921,7 @@ mod tests {
         );
         // The default of an action is not exempt here: the compositor would take it.
         assert!(keys.check_dictation(&ks("ctrl-k")).is_err());
-        for ok in ["super-f10", "f9", "ctrl-alt-v", "super-v"] {
+        for ok in ["super-f10", "f9", "ctrl-alt-v", "super-x"] {
             assert_eq!(keys.check_dictation(&ks(ok)), Ok(()), "{ok}");
         }
     }

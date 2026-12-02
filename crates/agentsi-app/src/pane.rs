@@ -350,6 +350,16 @@ impl TerminalPanel {
             .is_some_and(|t| t.running)
     }
 
+    /// Some text of the pane is selected, for its context menu.
+    pub fn has_selection(&self, cx: &App) -> bool {
+        self.pane.read(cx).has_selection()
+    }
+
+    /// The view of the terminal, for the clipboard entries of the context menu.
+    pub fn view(&self) -> Entity<TerminalPane> {
+        self.pane.clone()
+    }
+
     /// The link under the pointer in the pane, for its context menu.
     pub fn link_at_pointer(&self, cx: &App) -> Option<PaneLink> {
         self.pane.read(cx).link_at_pointer()

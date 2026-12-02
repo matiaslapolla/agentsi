@@ -78,6 +78,9 @@ impl Shell {
                     running: t.running,
                     voice: t.voice,
                     link: self.menu_link.is_some(),
+                    selection: self
+                        .pane_panel(p, cx)
+                        .is_some_and(|panel| panel.read(cx).has_selection(cx)),
                     folder: !t.cwd.is_empty(),
                     local: p.host.is_none(),
                     tabbed: tab.is_some(),
@@ -686,6 +689,15 @@ impl Shell {
 
     fn pane_cmd(&mut self, pane: PaneRef, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
+            Cmd::Copy | Cmd::Paste | Cmd::SelectAll => {
+                if let Some(view) = self.pane_panel(&pane, cx).map(|p| p.read(cx).view()) {
+                    view.update(cx, |p, cx| match cmd {
+                        Cmd::Copy => p.copy(cx),
+                        Cmd::Paste => p.paste_clipboard(cx),
+                        _ => p.select_all(cx),
+                    });
+                }
+            }
             Cmd::OpenLink | Cmd::CopyLink => {
                 let Some(link) = self.menu_link.take() else {
                     self.notice("The mouse is on no link of this pane.", cx);
@@ -1393,6 +1405,9 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
         CopyPaneFolder => (Pane, CopyFolder),
         OpenPaneLink => (Pane, OpenLink),
         CopyPaneLink => (Pane, CopyLink),
+        CopyPaneSelection => (Pane, Copy),
+        PasteIntoPane => (Pane, Paste),
+        SelectAllOfPane => (Pane, SelectAll),
         ClosePane => (Pane, ClosePane),
         OpenStorySession => (Story, Open),
         ReviewStory => (Story, Review),

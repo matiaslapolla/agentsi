@@ -212,6 +212,8 @@ fn each_entry_of_the_pane_menu_runs_its_action_and_a_running_pane_asks_one_confi
     assert_eq!(
         entries(&f, cx, &t2()),
         [
+            Cmd::Paste,
+            Cmd::SelectAll,
             Cmd::Rename,
             Cmd::ColorPane,
             Cmd::PinTab,
@@ -718,7 +720,7 @@ fn the_pane_menu_on_a_link_opens_and_copies_it_and_a_path_opens_in_the_editor(
     assert!(!entries(&f, cx, &t2()).contains(&Cmd::OpenLink));
     let url = Link::Url("https://example.com".into());
     set_link(&f, cx, Some(url.clone()));
-    assert_eq!(entries(&f, cx, &t2())[..2], [Cmd::OpenLink, Cmd::CopyLink]);
+    assert_eq!(entries(&f, cx, &t2())[2..4], [Cmd::OpenLink, Cmd::CopyLink]);
     run(&f, cx, t2(), Cmd::CopyLink);
     let copied = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("https://example.com"));
@@ -758,4 +760,56 @@ fn the_pane_menu_on_a_link_opens_and_copies_it_and_a_path_opens_in_the_editor(
             .any(|n| n.contains("gone.rs does not exist"))
     });
     assert!(noted);
+}
+
+#[gpui::test]
+fn the_pane_menu_copies_only_a_selection_and_selects_all(cx: &mut TestAppContext) {
+    let dir = folder("menu-clipboard");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    four_tabs(&f, cx);
+    let t2 = || pane("t2-a");
+    let view = f.shell.read_with(cx, |s, cx| {
+        let panel = s
+            .open
+            .borrow()
+            .terminals
+            .iter()
+            .filter_map(|t| t.upgrade())
+            .find(|t| t.read(cx).id == "t2-a")
+            .expect("the panel of t2-a");
+        panel.read(cx).view()
+    });
+    view.update(cx, |p, cx| {
+        p.feed(b"menu text", std::time::Instant::now(), cx)
+    });
+    redraw(cx);
+    let first = |f: &Fixture, cx: &mut VisualTestContext| {
+        let facts = f.shell.read_with(cx, |s, cx| s.menu_facts(&t2(), cx));
+        menus::items(&t2(), &facts)
+            .into_iter()
+            .take(3)
+            .filter_map(|i| match i {
+                Item::Entry(e) => Some((e.label, e.enabled)),
+                Item::Separator => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        first(&f, cx),
+        [("Copy", false), ("Paste", true), ("Select all", true)]
+    );
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    run(&f, cx, t2(), Cmd::Copy);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("before"),
+        "Copy with no selection copies nothing"
+    );
+    run(&f, cx, t2(), Cmd::SelectAll);
+    assert_eq!(first(&f, cx)[0], ("Copy", true));
+    run(&f, cx, t2(), Cmd::Copy);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("menu text")
+    );
 }

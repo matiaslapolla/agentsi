@@ -111,6 +111,9 @@ pub enum Cmd {
     Archive,
     RestoreProduct,
     // A pane.
+    Copy,
+    Paste,
+    SelectAll,
     OpenLink,
     CopyLink,
     Rename,
@@ -203,6 +206,8 @@ pub struct Facts {
     pub archived: bool,
     /// The menu of a pane opened with the pointer on a link.
     pub link: bool,
+    /// Some text of the pane is selected.
+    pub selection: bool,
 }
 
 impl Facts {
@@ -224,6 +229,7 @@ impl Facts {
             ticket: Some(TicketState::Open),
             archived: false,
             link: true,
+            selection: true,
         }
     }
 }
@@ -317,7 +323,12 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
             on(Archive, "Archive"),
         ],
         Target::Pane(_) => {
-            let mut v = Vec::new();
+            let mut v = vec![
+                when(Copy, "Copy", f.selection),
+                on(Paste, "Paste"),
+                on(SelectAll, "Select all"),
+                Item::Separator,
+            ];
             if f.link {
                 v.extend([
                     on(OpenLink, "Open link"),
@@ -489,6 +500,9 @@ pub fn palette(kind: Kind, cmd: Cmd) -> &'static str {
         (_, CopyFilePath) => "Copy the path of the selected file or folder",
         (_, Reveal) => "Reveal the selected file or folder in the system",
         (Kind::Folder, AddToFavorites) => "Add the selected folder to the favorites",
+        (_, Copy) => "Copy the selection of the focused pane",
+        (_, Paste) => "Paste the clipboard into the focused pane",
+        (_, SelectAll) => "Select all of the focused pane",
         (_, OpenLink) => "Open the link under the mouse in the focused pane",
         (_, CopyLink) => "Copy the link under the mouse in the focused pane",
         (_, Rename) => "Rename the active pane",
@@ -737,6 +751,9 @@ mod tests {
         assert_eq!(
             labels(&t[1]),
             [
+                "Copy",
+                "Paste",
+                "Select all",
                 "Open link",
                 "Copy link",
                 "Rename",
@@ -920,6 +937,21 @@ mod tests {
             )
         });
         assert!(checked);
+        // Copy needs a selection. Paste and Select all are always on.
+        let pane_off = enabled(&t[1], &off);
+        assert_eq!(
+            pane_off[..3],
+            [
+                (Cmd::Copy, false),
+                (Cmd::Paste, true),
+                (Cmd::SelectAll, true)
+            ]
+        );
+        let selected = Facts {
+            selection: true,
+            ..Facts::default()
+        };
+        assert_eq!(enabled(&t[1], &selected)[0], (Cmd::Copy, true));
     }
 
     #[test]

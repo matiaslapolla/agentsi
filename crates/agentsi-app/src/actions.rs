@@ -3,7 +3,8 @@
 //! The terminal pane stops each key down event, so a shortcut of the app must be
 //! an action with a key binding: GPUI matches the bindings before the key listeners.
 //! A new action gets a line in `key_table!` and an entry in `ENTRIES`. A binding never takes a
-//! key of the pane (`Ctrl+Shift+C`, `Ctrl+Shift+V`) or a common key of a terminal program.
+//! key of the pane (`agentsi_term_view::shortcut`: copy, paste, select all and scroll) or a
+//! common key of a terminal program.
 //! The owner changes each key in `keys.toml`: see `keys.rs`.
 
 use gpui_kit::component::IconName;
@@ -256,6 +257,12 @@ gpui_kit::actions!(
         OpenPaneLink,
         /// Copies the link under the mouse in the focused pane.
         CopyPaneLink,
+        /// Copies the selection of the focused pane to the clipboard.
+        CopyPaneSelection,
+        /// Pastes the clipboard into the focused pane.
+        PasteIntoPane,
+        /// Selects the scrollback and the screen of the focused pane.
+        SelectAllOfPane,
         /// Closes the focused pane. A running program asks one Confirm.
         ClosePane,
         /// Opens the story session that the owner used last.
@@ -469,6 +476,7 @@ pub fn bind(cx: &mut App) {
 /// Registers the handlers and the keys in effect: the defaults and the key file at `path`.
 pub fn bind_from(cx: &mut App, path: Option<std::path::PathBuf>) {
     on_writes(cx);
+    agentsi_term_view::bind_keys(cx);
     crate::keys::install(cx, path);
 }
 
@@ -1139,6 +1147,24 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(CopyPaneLink),
     },
     Entry {
+        label: "Copy the selection of the focused pane",
+        icon: IconName::Copy,
+        keywords: &["copy", "selection", "text", "pane", "terminal", "clipboard"],
+        action: || Box::new(CopyPaneSelection),
+    },
+    Entry {
+        label: "Paste the clipboard into the focused pane",
+        icon: IconName::Copy,
+        keywords: &["paste", "clipboard", "text", "pane", "terminal"],
+        action: || Box::new(PasteIntoPane),
+    },
+    Entry {
+        label: "Select all of the focused pane",
+        icon: IconName::Copy,
+        keywords: &["select", "all", "scrollback", "text", "pane", "terminal"],
+        action: || Box::new(SelectAllOfPane),
+    },
+    Entry {
         label: "Close the focused pane",
         icon: IconName::Close,
         keywords: &["close", "kill", "pane", "terminal", "tab"],
@@ -1672,10 +1698,15 @@ mod tests {
 
     #[test]
     fn no_binding_takes_a_key_of_the_pane_or_of_a_common_program_key() {
-        // Copy and paste of the pane, and keys that shells and editors use.
-        const TAKEN: [&str; 8] = [
+        // Copy, paste and select all of the pane, and keys that shells and editors use.
+        const TAKEN: [&str; 13] = [
             "secondary-shift-c",
             "secondary-shift-v",
+            "secondary-shift-a",
+            "ctrl-insert",
+            "shift-insert",
+            "super-c",
+            "super-v",
             "secondary-w",
             "secondary-r",
             "secondary-q",
