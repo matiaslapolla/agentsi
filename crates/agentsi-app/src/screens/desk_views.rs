@@ -28,6 +28,7 @@ use agentsi_proto::story_api::{
 };
 use agentsi_proto::ticket_api::{Ticket, TicketGet, TicketGetParams, TicketGetResult};
 use agentsi_ui::components::{Button, Card, ListRow, neutral_tag};
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{WorkState, control, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -555,6 +556,7 @@ impl DeskConversation {
                 .trailing(
                     div()
                         .flex()
+                        .min_w_0()
                         .gap(space(2))
                         .child(crate::screens::ticket::kind_tag(t.kind))
                         .child(crate::screens::ticket::state_tag(t)),
@@ -1012,11 +1014,13 @@ fn view_title(kind: &str, title: &str) -> Div {
         .child(neutral_tag(kind.to_string()))
         .child(
             div()
-                .min_w_0()
-                .truncate()
+                .id(SharedString::from(format!("view-title:{kind}:{title}")))
+                .debug_selector(|| "view-title".into())
+                .shrink_text()
                 .text_size(size::sm())
                 .font_weight(weight::SEMIBOLD)
                 .text_color(text::primary())
+                .full_text(title.to_string())
                 .child(title.to_string()),
         )
 }

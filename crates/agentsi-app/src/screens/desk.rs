@@ -16,6 +16,7 @@ use agentsi_proto::marks_api::{
     PendingDecisionItem, PendingItem, PendingPriority, Verdict,
 };
 use agentsi_ui::components::{Button, Card, Force, ListRow, neutral_tag, status_tag};
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,8 +27,8 @@ use super::memory::decision_flash;
 use super::minutes::cursor_after;
 use super::parts::{
     Flash, Live, Load, Writes, column, first_screen_ready, flash_line, minutes_meta,
-    minutes_status, mono, notice, role_label, section, stat, stats, write_through,
-    write_through_with,
+    minutes_status, mono, mono_line, mono_path_line, notice, role_label, section, stat, stats,
+    write_through, write_through_with,
 };
 use crate::columns::{self, ScreenColumn};
 use crate::format;
@@ -801,27 +802,12 @@ impl DeskScreen {
             .flex()
             .flex_col()
             .gap(space(2))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(3))
-                    .child(
-                        div()
-                            .text_size(size::xl())
-                            .font_weight(weight::SEMIBOLD)
-                            .text_color(text::primary())
-                            .child(d.product.name.clone()),
-                    )
-                    .child(mono(d.product.id.clone()))
-                    .when_some(d.status.as_deref(), |el, s| {
-                        el.child(match s {
-                            "active" => status_tag("active", Status::Ok),
-                            other => neutral_tag(other.to_string()),
-                        })
-                    }),
-            )
-            .when_some(hint, |el, p| el.child(mono(p)))
+            .child(product_line(
+                &d.product.name,
+                &d.product.id,
+                d.status.as_deref(),
+            ))
+            .when_some(hint, |el, p| el.child(mono_path_line("desk-path", p)))
             .when(!d.roles.is_empty(), |el| {
                 el.child(super::agent_row::row(super::agent_row::desk_cards(
                     &d.roles, &product, &self.core, cx,
@@ -1030,6 +1016,46 @@ impl DeskScreen {
             )
             .into_any_element()
     }
+}
+
+/// The name, the id and the status of the product, on one line of the desk header.
+pub(crate) fn product_line(name: &str, id: &str, status: Option<&str>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(space(3))
+        .child(
+            div()
+                .id("desk-product-name")
+                .debug_selector(|| "desk-product-name".into())
+                .shrink_text()
+                .text_size(size::xl())
+                .font_weight(weight::SEMIBOLD)
+                .text_color(text::primary())
+                .full_text(name.to_string())
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .debug_selector(|| "desk-product-id".into())
+                .flex()
+                .min_w_0()
+                .max_w_1_3()
+                .child(mono_line("desk-product-id", id.to_string())),
+        )
+        .when_some(status, |el, s| {
+            el.child(
+                div()
+                    .debug_selector(|| "desk-product-status".into())
+                    .flex()
+                    .min_w_0()
+                    .max_w_1_3()
+                    .child(match s {
+                        "active" => status_tag("active", Status::Ok),
+                        other => neutral_tag(other.to_string()),
+                    }),
+            )
+        })
 }
 
 #[cfg(test)]

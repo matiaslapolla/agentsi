@@ -881,6 +881,7 @@ impl DeskConversation {
                 .child(l.clone())
                 .into_any_element(),
             Row::Note(t) => div()
+                .wrap_text()
                 .text_size(size::xs())
                 .text_color(text::tertiary())
                 .child(t.clone())
@@ -1179,6 +1180,7 @@ impl Render for DeskConversation {
                 .p(space(4))
                 .child(
                     div()
+                        .wrap_text()
                         .text_size(size::sm())
                         .text_color(text::secondary())
                         .child(format!("The conversation did not load: {e}")),
@@ -1238,6 +1240,7 @@ impl Render for DeskConversation {
                 .gap(space(2))
                 .child(
                     div()
+                        .wrap_text()
                         .text_size(size::sm())
                         .text_color(text::secondary())
                         .child(message),

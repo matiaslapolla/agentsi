@@ -347,3 +347,36 @@ mod settings {
         );
     }
 }
+
+mod desk {
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_before, assert_inside, draw, word};
+    use crate::screens::desk::product_line;
+
+    #[gpui::test]
+    fn a_long_product_name_id_and_status_share_the_desk_header(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div().debug_selector(|| "line".into()).child(product_line(
+                &word(),
+                &word(),
+                Some(&word()),
+            ))
+        });
+        assert_inside(
+            cx,
+            &[
+                "desk-product-name",
+                "desk-product-id",
+                "desk-product-status",
+            ],
+        );
+        assert_before(cx, "desk-product-name", "desk-product-id");
+        assert_before(cx, "desk-product-id", "desk-product-status");
+        let name = cx.debug_bounds("desk-product-name").unwrap();
+        assert!(
+            name.size.width > gpui::Pixels::ZERO,
+            "the name keeps a part"
+        );
+    }
+}
