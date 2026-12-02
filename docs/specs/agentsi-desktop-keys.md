@@ -48,7 +48,7 @@ key = "SUPER + F10"
 - The palette and `VOICE_KEY` hints read the keys in effect.
 - The rule at the top of `actions.rs` stays. The editor refuses, with one line that gives the reason:
   - a key with no `Ctrl`, `Alt` or `Super`, except a function key,
-  - a key of the pane (`Ctrl+Shift+C`, `Ctrl+Shift+V`),
+  - a key of the pane: copy (`Ctrl+Shift+C`, `Ctrl+Insert`, `Super+C`), paste (`Ctrl+Shift+V`, `Shift+Insert`, `Super+V`), select all (`Ctrl+Shift+A`) and the scroll keys (`agentsi-desktop-terminal-clipboard.md`),
   - `Ctrl` with one letter and no other modifier (`Ctrl+C`, `Ctrl+D`, `Ctrl+W`), because terminal programs read these keys. An action may keep its own default: `Ctrl+K` and `Ctrl+T` are defaults, so they stay,
   - a key that another action already has, naming that action.
 

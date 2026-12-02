@@ -160,7 +160,7 @@ One page of the settings screen, with an id (`appearance`, `terminal`…) and a 
 _Avoid_: Tab, pane, page (when you mean the section)
 
 **Terminal settings**:
-The values of the settings section "Terminal": font size, line height, cursor, scrollback, shell, colors and two switches. `<config>/agentsi/terminal.toml` keeps them.
+The values of the settings section "Terminal": font size, line height, cursor, scrollback, shell, colors, the link key and three switches. `<config>/agentsi/terminal.toml` keeps them.
 _Avoid_: Terminal config, pane settings
 
 **Synthesis**:
@@ -470,6 +470,14 @@ _Avoid_: Badge, header
 **Context menu**:
 The menu that opens with a right click, or with Shift+F10 or the Menu key, on a product row, an item row, a product group header, a tab, a chip, the story screen, the meeting screen, a ticket row or the Ticket screen. It lists the actions of its object (`menus.rs`). Each entry has a palette entry that acts on the active product, the focused pane, the story screen in view or the group of the active tab. A command that stops a program, spends money or hides a product asks one Confirm first. Accept and Reject of a story keep the Confirm of the story screen.
 _Avoid_: Right-click menu, popup, dropdown
+
+**Clipboard**:
+The system clipboard, which Ctrl+V reads in other apps. In a terminal pane, Ctrl+Shift+C, Ctrl+Insert and Super+C copy the selection to it, and Ctrl+Shift+V, Shift+Insert and Super+V paste it. A program in a pane may write it with OSC 52 while `osc52_write` is on, and no program can read it.
+_Avoid_: Copy buffer, pasteboard (on Linux)
+
+**Primary**:
+The Linux primary selection, which a middle click pastes. A finished selection of a terminal pane, and Select all, go to it.
+_Avoid_: Selection clipboard, X selection
 
 **Menu key**:
 Shift+F10 (the action "Context menu" in `keys.toml`) and the Menu key (fixed). In the sidebar they open the menu of the row under the cursor. Elsewhere they open the menu of the focused pane. A terminal program does not get these two keys.

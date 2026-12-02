@@ -147,7 +147,7 @@ The front desk has two columns. The left column is the state of the product. The
 - `Ctrl+T` opens a terminal in the active product. `Ctrl+1` to `Ctrl+9` select a product. macOS uses `Cmd` in place of `Ctrl`.
 - `Ctrl+Shift+T` opens `claude` in the active product. `Ctrl+Shift+D` shows its front desk. `Ctrl+Shift+L` shows its minutes (U13). `Ctrl+Shift+M` turns voice mode of the focused pane on or off (U11). `Ctrl+,` opens the settings (U15c). The palette closes the window.
 - The writes of U20 bind no global key. Their keys work only in the focused screen, and the palette has the same actions.
-- The app binds no key of the pane (`Ctrl+Shift+C` and `Ctrl+Shift+V` copy and paste). It binds no other key that a terminal program needs, for example `Ctrl+W`, `Ctrl+R` or `Ctrl+Q`. The keys of this list are the exceptions: `Ctrl+K` and `Ctrl+T` do not reach the program of a pane.
+- The app binds no key of the pane. `Ctrl+Shift+C`, `Ctrl+Insert` and `Super+C` copy. `Ctrl+Shift+V`, `Shift+Insert` and `Super+V` paste. `Ctrl+Shift+A` selects all (`agentsi-desktop-terminal-clipboard.md`). It binds no other key that a terminal program needs, for example `Ctrl+W`, `Ctrl+R` or `Ctrl+Q`. The keys of this list are the exceptions: `Ctrl+K` and `Ctrl+T` do not reach the program of a pane.
 - Focus moves with `Tab` and shows a 2 px focus ring.
 - A list takes focus as one element and moves a cursor with `Up`, `Down`, `Page Up`, `Page Down`, `Home` and `End`. `Enter` opens the row of the cursor. Its rows have no focus handles. In the gallery, a focus handle in each row cost 3 ms of CPU in each frame of a scroll.
 
