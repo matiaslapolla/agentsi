@@ -35,6 +35,12 @@ pub enum Event {
     Title(String),
     Pwd(String),
     Bell,
+    /// The program wrote the clipboard with OSC 52. `primary` names the primary selection.
+    /// Only while [`Terminal::set_clipboard_write`] is on.
+    ClipboardWrite {
+        primary: bool,
+        text: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +66,7 @@ struct Shared {
     events: Vec<Event>,
     records: StatusRecords,
     size: Option<sys::SizeReportSize>,
+    clipboard_write: bool,
 }
 
 pub struct Terminal {
@@ -119,6 +126,7 @@ impl Terminal {
                 cell_width: 0,
                 cell_height: 0,
             }),
+            clipboard_write: true,
         })));
         // From here on `Drop` frees whatever is set. The null handles are skipped.
         let mut terminal = Terminal {
@@ -197,6 +205,8 @@ impl Terminal {
         // With this option set, the library parses OSC 7501, answers `OSC 7501 ; ?` itself
         // and calls back for each valid report.
         self.set(Opt::PROGRAM_STATUS, cb_program_status as *const c_void)?;
+        // No `CLIPBOARD_READ`: a program must not read the clipboard of the owner.
+        self.set(Opt::CLIPBOARD_WRITE, cb_clipboard_write as *const c_void)?;
         let scrollback = options.scrollback_bytes;
         self.set(Opt::SCROLLBACK_MAX_BYTES, ptr::from_ref(&scrollback).cast())?;
         // `replay` needs the unfinished sequence at the end of the input.
@@ -230,6 +240,13 @@ impl Terminal {
     pub fn status(&self) -> &StatusRecords {
         // SAFETY: as in `take_events`. A shared borrow of `self` rules out a running `write`.
         &unsafe { self.shared.as_ref() }.records
+    }
+
+    /// With `on`, a clipboard write of the program (OSC 52) queues an [`Event::ClipboardWrite`].
+    /// Off, the terminal denies it. On by default.
+    pub fn set_clipboard_write(&mut self, on: bool) {
+        // SAFETY: as in `take_events`.
+        unsafe { self.shared.as_mut() }.clipboard_write = on;
     }
 
     /// The state of the program itself (the record with the empty id).
@@ -488,6 +505,58 @@ impl Terminal {
             offset: bar.offset,
             len: bar.len,
         })
+    }
+
+    /// The text from `start` to `end`, both included, as a copy gives it: trailing blanks of each
+    /// line go, and a soft-wrapped line joins the next with no line break. A point is
+    /// `(row, col)`, and the row counts from the first row of the scrollback.
+    pub fn text_between(&self, start: (u64, u16), end: (u64, u16)) -> Result<String> {
+        let total = self.scrollbar()?.total;
+        let cols = self.cols()?;
+        if total == 0 || cols == 0 {
+            return Ok(String::new());
+        }
+        let grid_ref = |(row, col): (u64, u16)| -> Result<sys::GridRef> {
+            let point = sys::Point {
+                tag: sys::PointTag::SCREEN,
+                value: sys::PointValue {
+                    coordinate: sys::PointCoordinate {
+                        x: col.min(cols - 1),
+                        y: u32::try_from(row.min(total - 1)).map_err(|_| Error::InvalidValue)?,
+                    },
+                },
+            };
+            let mut at = sys::GridRef {
+                size: std::mem::size_of::<sys::GridRef>(),
+                ..Default::default()
+            };
+            // SAFETY: `raw` is live and `at` is a sized out value.
+            check(unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut at) })?;
+            Ok(at)
+        };
+        let selection = sys::Selection {
+            size: std::mem::size_of::<sys::Selection>(),
+            start: grid_ref(start)?,
+            end: grid_ref(end)?,
+            rectangle: false,
+        };
+        // Plain text, unwrapped and trimmed: Ghostty's own copy.
+        let options = sys::TerminalSelectionFormatOptions {
+            size: std::mem::size_of::<sys::TerminalSelectionFormatOptions>(),
+            emit: sys::FormatterFormat::PLAIN,
+            unwrap: true,
+            trim: true,
+            selection: &selection,
+        };
+        let raw = self.raw;
+        let bytes = encode_into(|buf, len, out| {
+            // SAFETY: the grid refs of `selection` were read just now, and no call changed the
+            // terminal since. The library writes at most `len` bytes to `buf`.
+            unsafe {
+                sys::ghostty_terminal_selection_format_buf(raw, options, buf.cast(), len, out)
+            }
+        })?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// True when the program asked for mouse reports.
@@ -1261,6 +1330,49 @@ unsafe extern "C" fn cb_size(
                 true
             }
             None => false,
+        }
+    }
+}
+
+unsafe extern "C" fn cb_clipboard_write(
+    _: sys::Terminal,
+    ud: *mut c_void,
+    write: *const sys::ClipboardWrite,
+) {
+    // SAFETY: library callback contract. `write` and the contents it points to are valid for the
+    // call, and the text is copied here. A reply is valid only inside this call.
+    unsafe {
+        let shared = shared(ud);
+        let write = &*write;
+        let contents = if write.contents.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(write.contents, write.contents_len)
+        };
+        let text = contents
+            .iter()
+            .find(|c| lossy(c.mime).starts_with("text/plain"))
+            .or(contents.first())
+            .map(|c| lossy(c.data));
+        let result = match text {
+            Some(text) if shared.clipboard_write => {
+                shared.events.push(Event::ClipboardWrite {
+                    primary: write.location != sys::ClipboardLocation::STANDARD,
+                    text,
+                });
+                sys::ClipboardWriteResult::SUCCESS
+            }
+            // A clear of the clipboard (no contents) is not done: the owner's clipboard stays.
+            None if shared.clipboard_write => sys::ClipboardWriteResult::UNSUPPORTED,
+            _ => sys::ClipboardWriteResult::DENIED,
+        };
+        if let Some(reply) = write.reply {
+            let answer = sys::ClipboardWriteReply {
+                size: std::mem::size_of::<sys::ClipboardWriteReply>(),
+                result,
+                remember: false,
+            };
+            reply(write, &answer);
         }
     }
 }

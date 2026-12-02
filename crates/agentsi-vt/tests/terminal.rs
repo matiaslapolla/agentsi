@@ -577,3 +577,70 @@ fn a_soft_wrap_marks_its_row() {
     let grid = t.grid().unwrap();
     assert_eq!(grid.wrapped, [true, false, false, false]);
 }
+
+fn clipboard_writes(events: &[Event]) -> Vec<(bool, String)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ClipboardWrite { primary, text } => Some((*primary, text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_osc_52_write_queues_the_text_and_a_read_is_not_answered() {
+    let mut t = term();
+    t.write(b"\x1b]52;c;aGVsbG8=\x07");
+    t.write(format!("\x1b]52;p;{}\x1b\\", b64("primary text")).as_bytes());
+    t.write(b"\x1b]52;c;?\x07");
+    let events = t.take_events();
+    assert_eq!(
+        clipboard_writes(&events),
+        [(false, "hello".into()), (true, "primary text".into())]
+    );
+    assert!(
+        replies(&events).is_empty(),
+        "no reply to a read: {events:?}"
+    );
+}
+
+#[test]
+fn an_osc_52_write_with_the_write_off_queues_nothing() {
+    let mut t = term();
+    t.set_clipboard_write(false);
+    t.write(b"\x1b]52;c;aGVsbG8=\x07");
+    assert!(clipboard_writes(&t.take_events()).is_empty());
+}
+
+#[test]
+fn the_text_between_two_points_reads_the_scrollback_and_unwraps() {
+    let mut t = Terminal::new(Options {
+        cols: 10,
+        rows: 3,
+        scrollback_bytes: 100_000,
+    })
+    .unwrap();
+    for i in 0..6 {
+        t.write(format!("line {i}   \r\n").as_bytes());
+    }
+    // A line of 14 characters wraps once.
+    t.write(b"abcdefghijklmn\r\nend");
+    let bar = t.scrollbar().unwrap();
+    assert!(bar.offset > 0, "rows are in the scrollback: {bar:?}");
+    assert_eq!(
+        t.text_between((0, 0), (2, 9)).unwrap(),
+        "line 0\nline 1\nline 2"
+    );
+    assert_eq!(
+        t.text_between((5, 2), (8, 2)).unwrap(),
+        "ne 5\nabcdefghijklmn\nend"
+    );
+    assert_eq!(
+        t.text_between((0, 0), (u64::MAX, u16::MAX))
+            .unwrap()
+            .lines()
+            .count(),
+        8
+    );
+}
