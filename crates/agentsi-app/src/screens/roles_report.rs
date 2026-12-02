@@ -5,7 +5,7 @@
 use agentsi_proto::agency_api::AuditReport;
 use agentsi_proto::roles_api::BriefView;
 use agentsi_ui::components::{neutral_tag, status_tag};
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, line, size, space, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -197,16 +197,26 @@ fn block() -> Div {
 
 /// A table of text. The first column holds the agent.
 pub(crate) fn table<const N: usize>(head: [&str; N], rows: Vec<[String; N]>) -> Div {
-    let cell = |s: String, first: bool| {
+    let cell = |s: String, first: Option<usize>| {
         let c = div()
             .debug_selector(|| "report-cell".into())
             .flex_1()
             .shrink_text()
             .text_size(size::sm());
-        if first {
-            c.text_color(text::primary()).child(s)
-        } else {
-            c.text_right().text_color(text::secondary()).child(s)
+        match first {
+            // The agent keeps a readable width, and its tooltip holds the whole name.
+            Some(row) => c
+                .id(("report-agent", row))
+                .min_w(space(24))
+                .text_color(text::primary())
+                .full_text(s.clone())
+                .child(s)
+                .into_any_element(),
+            None => c
+                .text_right()
+                .text_color(text::secondary())
+                .child(s)
+                .into_any_element(),
         }
     };
     div()
@@ -223,18 +233,23 @@ pub(crate) fn table<const N: usize>(head: [&str; N], rows: Vec<[String; N]>) -> 
                 .children(head.iter().enumerate().map(|(i, h)| {
                     let c = div().flex_1().min_w_0();
                     if i == 0 {
-                        c.child(label(h))
+                        c.min_w(space(24)).child(label(h))
                     } else {
                         c.text_right().child(label(h))
                     }
                 })),
         )
-        .children(rows.into_iter().map(|row| {
-            div().flex().gap(space(3)).children(
-                row.into_iter()
-                    .enumerate()
-                    .map(|(i, s)| cell(if i == 0 { role_label(&s) } else { s }, i == 0)),
-            )
+        .children(rows.into_iter().enumerate().map(|(r, row)| {
+            div()
+                .flex()
+                .gap(space(3))
+                .children(row.into_iter().enumerate().map(|(i, s)| {
+                    if i == 0 {
+                        cell(role_label(&s), Some(r))
+                    } else {
+                        cell(s, None)
+                    }
+                }))
         }))
 }
 
