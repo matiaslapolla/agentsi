@@ -18,7 +18,7 @@ use agentsi_proto::meeting_api::{
 use agentsi_proto::roles_api::{RolesList, RolesListParams};
 use agentsi_proto::rpc::Notification;
 use agentsi_ui::components::{Button, Tag, status_tag};
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{
     Status, WorkState, control, font, line, radius, size, space, surface, text, weight,
 };
@@ -1176,7 +1176,11 @@ impl MeetingScreen {
                     .p(space(2))
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .children(pane.lines.iter().map(|l| div().child(l.clone())))
+                    .children(
+                        pane.lines
+                            .iter()
+                            .map(|l| div().wrap_text().child(l.clone())),
+                    )
                     .when(empty, |el| {
                         el.child(
                             div()
@@ -1184,7 +1188,7 @@ impl MeetingScreen {
                                 .child("Waiting for the first line…"),
                         )
                     })
-                    .when_some(failure, |el, e| el.child(div().child(e))),
+                    .when_some(failure, |el, e| el.child(div().wrap_text().child(e))),
             )
     }
 
@@ -1249,10 +1253,8 @@ impl Render for MeetingScreen {
             ));
         };
         let roster: Vec<String> = self.roster.iter().map(|(id, _)| id.clone()).collect();
+        let question = Some(run.question.clone()).filter(|q| !q.is_empty());
         let mut notes: Vec<String> = Vec::new();
-        if !run.question.is_empty() {
-            notes.push(run.question.clone());
-        }
         if let MeetingState::Failed(e) = &run.state {
             notes.push(e.clone());
         }
@@ -1260,30 +1262,49 @@ impl Render for MeetingScreen {
         if run.lost_events {
             notes.push("The core dropped some events, so a pane can miss lines.".into());
         }
-        root.child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(space(1))
+        root.child(notes_block(question, notes))
+            .child(
+                super::agent_row::row(super::agent_row::meeting_cards(
+                    &run,
+                    &roster,
+                    self.core.read(cx).remote.as_deref(),
+                    cx,
+                ))
                 .pad_x(space(4))
-                .pt(space(2))
-                .text_size(size::sm())
-                .text_color(text::secondary())
-                .children(notes.into_iter().map(|n| div().child(n))),
-        )
-        .child(
-            super::agent_row::row(super::agent_row::meeting_cards(
-                &run,
-                &roster,
-                self.core.read(cx).remote.as_deref(),
-                cx,
-            ))
-            .pad_x(space(4))
-            .pt(space(2)),
-        )
-        .child(self.panes(&run))
+                .pt(space(2)),
+            )
+            .child(self.panes(&run))
     }
+}
+
+/// The question of a meeting in at most three lines, then its failure and its warnings. The
+/// block takes no room from the panes for a long question, and the tooltip holds all of it.
+pub(crate) fn notes_block(question: Option<String>, notes: Vec<String>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(space(1))
+        .pad_x(space(4))
+        .pt(space(2))
+        .text_size(size::sm())
+        .text_color(text::secondary())
+        .when_some(question, |el, q| {
+            el.child(
+                div()
+                    .id("meeting-question")
+                    .debug_selector(|| "meeting-question".into())
+                    .clamp_text(3)
+                    .full_text(q.clone())
+                    .child(q),
+            )
+        })
+        .children(notes.into_iter().map(|n| {
+            div()
+                .debug_selector(|| "meeting-note".into())
+                .wrap_text()
+                .child(n)
+        }))
 }
 
 #[cfg(test)]

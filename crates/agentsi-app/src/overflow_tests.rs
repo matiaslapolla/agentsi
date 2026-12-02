@@ -380,3 +380,27 @@ mod desk {
         );
     }
 }
+
+mod meeting {
+    use agentsi_ui::tokens::size;
+    use gpui::TestAppContext;
+
+    use super::{assert_inside, draw, height, sentence, word};
+    use crate::screens::meeting::notes_block;
+
+    #[gpui::test]
+    fn a_long_question_takes_three_lines_and_a_long_note_wraps(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            notes_block(Some(sentence().repeat(4)), vec![word()])
+        });
+        assert_inside(cx, &["meeting-question", "meeting-note"]);
+        // A question of 1,200 chars needs more than ten lines of 200 px. It shows three, and
+        // the word of the note shows in full.
+        let question = height(cx, "meeting-question");
+        assert!(
+            question < size::sm() * 6.,
+            "the question is {question:?} high"
+        );
+        assert!(height(cx, "meeting-note") > question * 2.);
+    }
+}
