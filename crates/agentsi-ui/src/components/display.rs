@@ -37,8 +37,9 @@ fn tag(label: SharedString, fill: Color, fg: Color) -> Tag {
         .px(space(2))
         .text_size(size::xs())
         .font_weight(weight::MEDIUM)
-        .shrink_text()
-        .child(label)
+        .min_w_0()
+        .overflow_hidden()
+        .child(div().shrink_text().child(label))
 }
 
 /// The `gpui-component` key hint for `keystroke`, for example `ctrl-k`, at the meta text size.
