@@ -12,6 +12,7 @@ use agentsi_proto::reflect_api::{
     ReflectRevertParams, ReflectRun, ReflectRunParams, ReflectionEntry, Signal,
 };
 use agentsi_ui::components::{Button, Card, Force, neutral_tag, status_tag};
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,7 +20,8 @@ use gpui_kit::*;
 
 use super::minutes::cursor_after;
 use super::parts::{
-    Flash, Load, column, first_screen_ready, flash_line, mono, notice, role_label, section,
+    Flash, Load, column, first_screen_ready, flash_line, mono, mono_line, mono_path_line, notice,
+    role_label, section,
 };
 use crate::format::date_of;
 use crate::model::CoreState;
@@ -418,10 +420,16 @@ fn item_tags(i: &MemoryEntry) -> Div {
                 Status::Danger,
             ))
         })
-        .child(mono(i.source.clone()))
+        .child(
+            mono_line(
+                SharedString::from(format!("memory-source:{}", i.id)),
+                i.source.clone(),
+            )
+            .debug_selector(|| "memory-source".into()),
+        )
 }
 
-fn item_text(i: &MemoryEntry) -> Div {
+pub(crate) fn item_text(i: &MemoryEntry) -> Div {
     div()
         .flex()
         .flex_col()
@@ -429,12 +437,27 @@ fn item_text(i: &MemoryEntry) -> Div {
         .min_w_0()
         .gap(space(1))
         .child(
-            div().flex().gap(space(2)).child(mono(i.id.clone())).child(
-                div()
-                    .text_size(size::base())
-                    .text_color(text::primary())
-                    .child(i.text.clone()),
-            ),
+            div()
+                .flex()
+                .min_w_0()
+                .gap(space(2))
+                .child(
+                    mono_line(
+                        SharedString::from(format!("memory-id:{}", i.id)),
+                        i.id.clone(),
+                    )
+                    .debug_selector(|| "memory-id".into())
+                    .max_w_1_3(),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "memory-text".into())
+                        .flex_1()
+                        .wrap_text()
+                        .text_size(size::base())
+                        .text_color(text::primary())
+                        .child(i.text.clone()),
+                ),
         )
         .child(item_tags(i))
 }
@@ -565,17 +588,22 @@ impl MemoryScreen {
             .child(
                 div()
                     .flex()
+                    .min_w_0()
                     .items_center()
                     .gap(space(2))
                     .child(
                         div()
+                            .shrink_text()
                             .text_size(size::base())
                             .font_weight(weight::SEMIBOLD)
                             .text_color(text::primary())
                             .child(format!("Prompt of {}", role_label(&p.agent))),
                     )
-                    .child(mono(p.target.clone()))
-                    .child(proposal_tag(&p.status)),
+                    .child(mono_path_line(
+                        SharedString::from(format!("memory-target:{}", p.agent)),
+                        p.target.clone(),
+                    ))
+                    .child(div().flex().flex_none().child(proposal_tag(&p.status))),
             )
             .when(!p.rationale.is_empty(), |el| {
                 el.child(small(p.rationale.clone()))
@@ -630,12 +658,25 @@ impl MemoryScreen {
             .child(
                 div()
                     .flex()
+                    .flex_1()
+                    .min_w_0()
                     .items_center()
                     .gap(space(2))
-                    .child(mono(e.id.clone()))
-                    .child(mono(date_of(&e.created_at)))
+                    .child(mono_line(
+                        SharedString::from(format!("reflection-id:{}", e.id)),
+                        e.id.clone(),
+                    ))
+                    .child(mono(date_of(&e.created_at)).flex_none())
                     .when_some(e.reverts.clone(), |el, target| {
-                        el.child(neutral_tag(format!("reverts {target}")))
+                        let tag = format!("reverts {target}");
+                        el.child(
+                            div()
+                                .id(SharedString::from(format!("reflection-reverts:{}", e.id)))
+                                .flex()
+                                .min_w_0()
+                                .full_text(tag.clone())
+                                .child(neutral_tag(tag)),
+                        )
                     })
                     .when(e.status == "reverted", |el| {
                         el.child(status_tag("reverted", Status::Warn))

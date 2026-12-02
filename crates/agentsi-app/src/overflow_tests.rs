@@ -349,7 +349,7 @@ mod settings {
 }
 
 mod desk {
-    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+    use gpui::{InteractiveElement as _, ParentElement as _, TestAppContext, div};
 
     use super::{assert_before, assert_inside, draw, word};
     use crate::screens::desk::product_line;
@@ -470,5 +470,34 @@ mod ticket {
         });
         assert_inside(cx, &["ticket-field-value"]);
         assert!(height(cx, "ticket-field-value") < agentsi_ui::tokens::size::sm() * 2.);
+    }
+}
+
+mod memory {
+    use agentsi_proto::reflect_api::MemoryEntry;
+    use gpui::{ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_before, assert_inside, draw, height, word};
+    use crate::screens::memory::item_text;
+
+    #[gpui::test]
+    fn a_long_memory_item_wraps_its_text_and_shrinks_its_id_and_source(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            let item = MemoryEntry {
+                id: word(),
+                text: word(),
+                kind: "lesson".into(),
+                helpful: 1,
+                harmful: 0,
+                source: word(),
+                created_at: "2026-12-02T00:00:00Z".into(),
+                retired_at: None,
+                retired_why: None,
+            };
+            div().flex().child(item_text(&item))
+        });
+        assert_inside(cx, &["memory-id", "memory-text", "memory-source"]);
+        assert_before(cx, "memory-id", "memory-text");
+        assert!(height(cx, "memory-text") > agentsi_ui::tokens::size::base() * 4.);
     }
 }
