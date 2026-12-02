@@ -1147,21 +1147,23 @@ impl MeetingScreen {
                     .border_color(line::border())
                     .child(
                         div()
+                            .id(("meeting-pane-role", i))
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
+                            .shrink_text()
                             .font_family(font::mono())
                             .text_size(size::sm())
                             .text_color(text::primary())
+                            .full_text(pane.role.clone())
                             .child(pane.role.clone()),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .text_size(size::xs())
                             .text_color(text::tertiary())
                             .child(pane_figures(pane)),
                     )
-                    .child(pane_tag(&pane.state)),
+                    .child(div().flex().flex_none().child(pane_tag(&pane.state))),
             )
             .child(
                 div()
