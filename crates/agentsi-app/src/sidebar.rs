@@ -21,7 +21,7 @@ use agentsi_proto::desk_api::ProductInfo;
 use agentsi_ui::components::{
     GroupHeader, ItemRow, Kbd, ProductRow, StateMark, StatusDot, neutral_tag, running_chip,
 };
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{
     Status, WorkState, accent, control, line, size, space, surface, text, weight,
 };
@@ -100,7 +100,10 @@ struct DraggedFavorite {
 
 impl Render for DraggedFavorite {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        neutral_tag(self.label.clone())
+        div()
+            .max_w(control::TAB_MAX_WIDTH)
+            .flex()
+            .child(neutral_tag(self.label.clone()))
     }
 }
 
@@ -116,7 +119,10 @@ struct DraggedProduct {
 
 impl Render for DraggedProduct {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        neutral_tag(self.name.clone())
+        div()
+            .max_w(control::TAB_MAX_WIDTH)
+            .flex()
+            .child(neutral_tag(self.name.clone()))
     }
 }
 
@@ -693,8 +699,10 @@ impl Sidebar {
                     }));
                 let git = crate::git_marks::of_product(core.read(cx), &p.id, cx)
                     .map(crate::git_marks::meta);
-                if let Some(meta) = git.or_else(|| p.path.clone()) {
-                    row = row.meta(meta);
+                match (git, p.path.clone()) {
+                    (Some(meta), _) => row = row.meta(meta),
+                    (None, Some(path)) => row = row.meta_path(path),
+                    (None, None) => {}
                 }
                 this.stops.push(key.clone());
                 let mut rows = vec![this.placed(key, row)];
@@ -1046,8 +1054,9 @@ fn product_hint(n: usize, cx: &App) -> Option<Kbd> {
     product_id(n).map(|id| keys::hint(cx, id))
 }
 
-fn caption(s: impl Into<SharedString>) -> Div {
+pub(crate) fn caption(s: impl Into<SharedString>) -> Div {
     div()
+        .wrap_text()
         .text_size(size::xs())
         .font_weight(weight::MEDIUM)
         .text_color(text::tertiary())
@@ -1065,8 +1074,9 @@ pub fn host_status(state: &HostState) -> (Status, &'static str) {
 }
 
 /// The header line of one host group.
-fn host_header(state: &HostState, name: impl Into<SharedString>) -> Div {
+pub(crate) fn host_header(state: &HostState, name: impl Into<SharedString>) -> Div {
     let (status, word) = host_status(state);
+    let name = name.into();
     div()
         .flex()
         .items_center()
@@ -1076,12 +1086,20 @@ fn host_header(state: &HostState, name: impl Into<SharedString>) -> Div {
         .child(StatusDot(status))
         .child(
             div()
+                .id(SharedString::from(format!("host-header:{name}")))
+                .debug_selector(|| "host-header-name".into())
+                .shrink_text()
                 .text_size(size::sm())
                 .font_weight(weight::MEDIUM)
                 .text_color(text::secondary())
-                .child(name.into()),
+                .full_text(name.clone())
+                .child(name),
         )
-        .child(caption(word))
+        .child(
+            caption(word)
+                .flex_none()
+                .debug_selector(|| "host-header-word".into()),
+        )
 }
 
 impl Render for Sidebar {

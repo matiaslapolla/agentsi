@@ -185,3 +185,42 @@ mod shared {
         assert_inside(cx, &["pair-label", "pair-value", "pair-row-left"]);
     }
 }
+
+mod sidebar {
+    use agentsi_ui::components::ProductRow;
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_before, assert_inside, draw, height, path, word};
+    use crate::model::HostState;
+    use crate::sidebar::{caption, host_header};
+
+    #[gpui::test]
+    fn a_long_host_a_long_notice_and_a_long_folder_stay_inside_the_sidebar(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(host_header(&HostState::Up, word()))
+                .child(
+                    div()
+                        .debug_selector(|| "notice".into())
+                        .child(caption(word())),
+                )
+                .child(div().debug_selector(|| "short".into()).child(caption("x")))
+                .child(ProductRow::new("p", word()).meta_path(path()))
+        });
+        assert_inside(
+            cx,
+            &[
+                "host-header-name",
+                "host-header-word",
+                "notice",
+                "tree-row:p:meta",
+            ],
+        );
+        assert_before(cx, "host-header-name", "host-header-word");
+        assert!(height(cx, "notice") > height(cx, "short") * 3.);
+    }
+}

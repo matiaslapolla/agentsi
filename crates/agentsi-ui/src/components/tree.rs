@@ -68,6 +68,7 @@ pub struct ProductRow {
     label: Option<SharedString>,
     hue: Option<Hue>,
     meta: Option<SharedString>,
+    meta_is_path: bool,
     open: bool,
     trailing: Option<AnyElement>,
     selected: bool,
@@ -88,6 +89,7 @@ impl ProductRow {
             label: None,
             hue: None,
             meta: None,
+            meta_is_path: false,
             open: false,
             trailing: None,
             selected: false,
@@ -118,6 +120,12 @@ impl ProductRow {
     }
     pub fn meta(mut self, meta: impl Into<SharedString>) -> Self {
         self.meta = Some(meta.into());
+        self
+    }
+    /// A folder as the meta line: a long one loses its start, so its last folders stay.
+    pub fn meta_path(mut self, path: impl Into<SharedString>) -> Self {
+        self.meta = Some(path.into());
+        self.meta_is_path = true;
         self
     }
     pub fn open(mut self, open: bool) -> Self {
@@ -268,7 +276,10 @@ impl RenderOnce for ProductRow {
                                 .debug_selector(|| format!("{selector}:meta"))
                                 .text_size(size::xs())
                                 .text_color(text::tertiary().hsla())
-                                .shrink_text()
+                                .map(|d| match self.meta_is_path {
+                                    true => d.shrink_path(),
+                                    false => d.shrink_text(),
+                                })
                                 .child(m),
                         )
                     }),
