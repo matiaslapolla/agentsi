@@ -421,3 +421,38 @@ fn a_new_file_is_selected_once_its_folder_has_read(cx: &mut TestAppContext) {
     let selected = ui.files.read_with(ui.cx, |f, cx| f.selected(cx).unwrap());
     assert_eq!(selected.path, "new.txt");
 }
+
+#[gpui::test]
+fn a_long_name_and_a_long_folder_error_keep_one_row_in_a_narrow_pane(cx: &mut TestAppContext) {
+    use crate::overflow_tests::{NARROW, word};
+    let mut ui = ui(cx);
+    ui.cx.simulate_resize(gpui::size(
+        NARROW,
+        agentsi_ui::tokens::control::WINDOW_HEIGHT,
+    ));
+    ui.load(
+        "",
+        vec![
+            entry("docs", FileKind::Folder, None),
+            entry(&word(), FileKind::File, None),
+        ],
+    );
+    ui.open("docs");
+    assert_eq!(ui.list_request(), "docs");
+    ui.files.update(ui.cx, |f, cx| {
+        f.loaded(&mine(), "docs".into(), Err(word()), cx)
+    });
+    ui.draw();
+    for name in ["file-name", "file-note"] {
+        let b = ui
+            .cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(b.right() <= NARROW, "{name} reaches {:?}", b.right());
+        assert!(
+            b.size.height < agentsi_ui::tokens::control::height_sm(),
+            "{name} is {:?} high: it wraps out of its row",
+            b.size.height
+        );
+    }
+}

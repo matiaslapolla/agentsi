@@ -18,7 +18,7 @@ use agentsi_proto::files_api::{
     FileEntry, FileGit, FileKind, FilesCreate, FilesCreateParams, FilesList, FilesListResult,
     FilesPathParams, FilesRename, FilesRenameParams, FilesTrash, NewKind,
 };
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Color, control, size, space, status, text};
 use futures::FutureExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -891,7 +891,17 @@ impl Render for FileTree {
                 };
             }
             if row.note {
-                return item.child(line.text_color(text::tertiary()).child(row.name.clone()));
+                return item.child(
+                    line.text_color(text::tertiary()).child(
+                        div()
+                            .id(SharedString::from(format!("file-note:{id}")))
+                            .debug_selector(|| "file-note".into())
+                            .flex_1()
+                            .shrink_text()
+                            .full_text(row.name.clone())
+                            .child(row.name.clone()),
+                    ),
+                );
             }
             let target = {
                 let this = this.clone();
@@ -924,9 +934,9 @@ impl Render for FileTree {
                 )
                 .child(
                     div()
+                        .debug_selector(|| "file-name".into())
                         .flex_1()
-                        .min_w_0()
-                        .truncate()
+                        .shrink_text()
                         .text_color(git_color(row.git))
                         .child(row.name.clone()),
                 ),
@@ -972,6 +982,8 @@ impl Render for FileTree {
             .when_some(self.note.clone(), |el, note| {
                 el.child(
                     div()
+                        .debug_selector(|| "files-note".into())
+                        .wrap_text()
                         .text_size(size::xs())
                         .text_color(status::danger())
                         .child(note),
@@ -980,6 +992,8 @@ impl Render for FileTree {
             .map(|el| match message.map(str::to_string).or(root_error) {
                 Some(m) => el.child(
                     div()
+                        .debug_selector(|| "files-message".into())
+                        .wrap_text()
                         .pad_x(space(2))
                         .text_size(size::sm())
                         .text_color(text::secondary())
