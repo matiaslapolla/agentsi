@@ -6,6 +6,7 @@ use gpui_kit::*;
 use super::{
     ClickHandler, Force, Look, fade, focus_handle, focus_ring, look, use_interaction, wire,
 };
+use crate::style::StyleExt as _;
 use crate::tokens::{accent, control, line, radius, size, space, state, surface, text, weight};
 
 /// A raised card. With a click handler it takes focus, Enter and Space activate it,
@@ -212,7 +213,7 @@ impl RenderOnce for ListRow {
                             .text_size(size::sm())
                             .font_weight(weight::MEDIUM)
                             .text_color(text::primary().hsla())
-                            .truncate()
+                            .shrink_text()
                             .child(self.title),
                     )
                     .when_some(self.meta, |el, m| {
@@ -220,7 +221,7 @@ impl RenderOnce for ListRow {
                             div()
                                 .text_size(size::xs())
                                 .text_color(text::tertiary().hsla())
-                                .truncate()
+                                .shrink_text()
                                 .child(m),
                         )
                     }),

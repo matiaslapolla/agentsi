@@ -415,3 +415,113 @@ fn the_activity_line_of_an_agent_card_has_its_full_height(cx: &mut TestAppContex
         line.size.height
     );
 }
+
+/// A 200 px box that holds one element, for the overflow rules.
+struct Narrow(fn() -> gpui::AnyElement);
+
+const NARROW: gpui::Pixels = px(200.);
+
+impl Render for Narrow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "narrow".into())
+            .w(NARROW)
+            .flex()
+            .flex_col()
+            .child((self.0)())
+    }
+}
+
+/// A word of 300 chars with no break, and a sentence of 300 chars.
+fn long_texts() -> [String; 2] {
+    ["x".repeat(300), "a long name ".repeat(25)]
+}
+
+fn draw_narrow(cx: &mut TestAppContext, el: fn() -> gpui::AnyElement) -> &mut VisualTestContext {
+    cx.update(crate::init);
+    let (_, cx) = cx.add_window_view(move |_, _| Narrow(el));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx
+}
+
+fn assert_inside(cx: &mut VisualTestContext, names: &[&'static str]) {
+    let host = cx.debug_bounds("narrow").expect("the box is drawn");
+    for name in names {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(
+            b.left() >= host.left() && b.right() <= host.right(),
+            "{name} spans {:?} to {:?}, out of the box",
+            b.left(),
+            b.right()
+        );
+    }
+}
+
+/// Each overflow rule in a row next to a tag that must stay whole.
+fn rules_in_a_row() -> gpui::AnyElement {
+    use crate::style::StyleExt as _;
+    let [word, sentence] = long_texts();
+    let row = |name: &'static str, text: String, rule: fn(gpui::Div) -> gpui::Div| {
+        div()
+            .flex()
+            .gap(px(4.))
+            .child(rule(div().debug_selector(move || name.into())).child(text))
+            .child(div().flex_none().child("tag"))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(row("shrink-word", word.clone(), |d| d.shrink_text()))
+        .child(row("shrink-sentence", sentence.clone(), |d| {
+            d.shrink_text()
+        }))
+        .child(row("path", format!("/home/{word}/file.rs"), |d| {
+            d.shrink_path()
+        }))
+        .child(row("wrap-word", word, |d| d.wrap_text()))
+        .child(row("wrap-sentence", sentence.clone(), |d| d.wrap_text()))
+        .child(row("clamp", sentence, |d| d.clamp_text(2)))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn each_overflow_rule_keeps_a_long_text_inside_a_narrow_box(cx: &mut TestAppContext) {
+    let cx = draw_narrow(cx, rules_in_a_row);
+    assert_inside(
+        cx,
+        &[
+            "shrink-word",
+            "shrink-sentence",
+            "path",
+            "wrap-word",
+            "wrap-sentence",
+            "clamp",
+        ],
+    );
+    let line = cx.debug_bounds("shrink-word").unwrap().size.height;
+    assert_eq!(
+        cx.debug_bounds("shrink-sentence").unwrap().size.height,
+        line
+    );
+    assert_eq!(cx.debug_bounds("path").unwrap().size.height, line);
+    // A wrapped word breaks: 300 chars cannot fit in three lines of 200 px.
+    assert!(cx.debug_bounds("wrap-word").unwrap().size.height > line * 3.);
+    assert!(cx.debug_bounds("wrap-sentence").unwrap().size.height > line * 3.);
+    assert_eq!(cx.debug_bounds("clamp").unwrap().size.height, line * 2.);
+}
+
+fn long_list_row() -> gpui::AnyElement {
+    let [word, sentence] = long_texts();
+    ListRow::new("row", word)
+        .meta(sentence.clone())
+        .trailing(status_tag(sentence, Status::Warn))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_list_row_with_long_texts_stays_inside_its_box(cx: &mut TestAppContext) {
+    let cx = draw_narrow(cx, long_list_row);
+    assert_inside(cx, &["list-row-title"]);
+}

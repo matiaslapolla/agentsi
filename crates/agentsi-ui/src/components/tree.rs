@@ -244,12 +244,11 @@ impl RenderOnce for ProductRow {
                             .child(
                                 div()
                                     .debug_selector(|| format!("{selector}:title"))
-                                    .min_w_0()
                                     .flex_shrink(1.)
                                     .text_size(size::sm())
                                     .font_weight(weight::MEDIUM)
                                     .text_color(text::primary().hsla())
-                                    .truncate()
+                                    .shrink_text()
                                     .child(self.title),
                             )
                             .when_some(self.label, |el, l| {
@@ -269,7 +268,7 @@ impl RenderOnce for ProductRow {
                                 .debug_selector(|| format!("{selector}:meta"))
                                 .text_size(size::xs())
                                 .text_color(text::tertiary().hsla())
-                                .truncate()
+                                .shrink_text()
                                 .child(m),
                         )
                     }),
@@ -418,21 +417,19 @@ impl RenderOnce for ItemRow {
                 div()
                     .debug_selector(|| format!("{selector}:title"))
                     .flex_1()
-                    .min_w_0()
                     .text_size(size::sm())
                     .text_color(text::primary().hsla())
-                    .truncate()
+                    .shrink_text()
                     .child(self.title),
             )
             .when_some(self.meta, |el, m| {
                 el.child(
                     div()
                         .flex_shrink(1.)
-                        .min_w_0()
                         .max_w(control::TRAILING_MAX)
                         .text_size(size::xs())
                         .text_color(text::tertiary().hsla())
-                        .truncate()
+                        .shrink_text()
                         .child(m),
                 )
             })
@@ -560,11 +557,10 @@ impl RenderOnce for GroupHeader {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
                     .text_size(size::xs())
                     .font_weight(weight::SEMIBOLD)
                     .text_color(text::secondary().hsla())
-                    .truncate()
+                    .shrink_text()
                     .child(self.name),
             )
             .child(

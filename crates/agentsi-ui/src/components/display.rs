@@ -5,6 +5,7 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::style::StyleExt as _;
 use crate::tokens::label::Hue;
 use crate::tokens::{
     Color, Status, WorkState, accent, control, grid, radius, size, space, status, surface, text,
@@ -36,8 +37,7 @@ fn tag(label: SharedString, fill: Color, fg: Color) -> Tag {
         .px(space(2))
         .text_size(size::xs())
         .font_weight(weight::MEDIUM)
-        .min_w_0()
-        .truncate()
+        .shrink_text()
         .child(label)
 }
 
@@ -168,7 +168,7 @@ impl RenderOnce for StateMark {
                     .into_any_element(),
             })
             .when(!self.compact, |el| {
-                el.child(div().min_w_0().truncate().child(word))
+                el.child(div().shrink_text().child(word))
             })
     }
 }
@@ -264,7 +264,7 @@ impl RenderOnce for AgentCard {
             .child(
                 div()
                     .max_w_full()
-                    .truncate()
+                    .shrink_text()
                     .text_size(size::sm())
                     .font_weight(weight::MEDIUM)
                     .text_color(
@@ -284,7 +284,7 @@ impl RenderOnce for AgentCard {
                     .max_w_full()
                     .h(size::xs_line())
                     .line_height(size::xs_line())
-                    .truncate()
+                    .shrink_text()
                     .text_size(size::xs())
                     .text_color(text::tertiary().hsla())
                     .child(self.activity),

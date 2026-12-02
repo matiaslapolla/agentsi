@@ -1,6 +1,7 @@
 //! Style helpers for screens. A screen of `agentsi-app` writes no `px(…)`, so the
 //! check `rg 'px\(' crates/agentsi-app/src` stays empty.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
 use crate::tokens::{WorkState, control, motion, radius};
@@ -80,6 +81,32 @@ pub trait StyleExt: Styled + Sized {
         self.pl(v).pr(v)
     }
 
+    /// One line that ends in an ellipsis when it is too long: names, titles, labels, ids and
+    /// commands in a row.
+    fn shrink_text(self) -> Self {
+        self.min_w_0().truncate()
+    }
+
+    /// One line that starts with an ellipsis when it is too long, so the end of a path stays.
+    fn shrink_path(self) -> Self {
+        self.min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_start()
+    }
+
+    /// Lines that wrap inside the width of the parent, and break a long word: messages, errors
+    /// and notes in a column.
+    fn wrap_text(self) -> Self {
+        self.min_w_0().max_w_full()
+    }
+
+    /// At most `lines` lines inside the width of the parent, and an ellipsis at the end of the
+    /// last one: a long text in a fixed row.
+    fn clamp_text(self, lines: usize) -> Self {
+        self.min_w_0().line_clamp(lines).text_ellipsis()
+    }
+
     /// The glow of `state` around this element. See [`glow`].
     fn glow(self, key: impl Into<ElementId>, state: Option<WorkState>) -> Self
     where
@@ -93,3 +120,14 @@ pub trait StyleExt: Styled + Sized {
 }
 
 impl<T: Styled> StyleExt for T {}
+
+pub trait TipExt: StatefulInteractiveElement + Sized {
+    /// A tooltip with the full text of an element that can end in an ellipsis. Use it when no
+    /// other place shows that text.
+    fn full_text(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+    }
+}
+
+impl<T: StatefulInteractiveElement> TipExt for T {}
