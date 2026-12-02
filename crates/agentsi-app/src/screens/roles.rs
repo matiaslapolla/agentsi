@@ -18,6 +18,7 @@ use agentsi_proto::roles_api::{
     RolesValidateParams, RolesValidateResult, RosterEntry,
 };
 use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::IconName;
 use gpui_kit::component::checkbox::Checkbox;
@@ -26,7 +27,9 @@ use gpui_kit::*;
 
 use super::ScreenSpec;
 use super::form::{Form, FormEvent};
-use super::parts::{Load, column, first_screen_ready, mono, notice, role_label, section};
+use super::parts::{
+    Load, column, first_screen_ready, mono, mono_line, notice, role_label, section,
+};
 use super::roles_report;
 use crate::model::CoreState;
 use crate::nav::Nav;
@@ -555,19 +558,31 @@ impl RolesScreen {
             .child(
                 div()
                     .flex()
+                    .min_w_0()
                     .items_center()
                     .gap(space(2))
                     .child(
                         div()
+                            .debug_selector(|| "roles-agent-name".into())
+                            .shrink_text()
                             .text_size(size::md())
                             .font_weight(weight::SEMIBOLD)
                             .text_color(text::primary())
                             .child(role_label(&e.id)),
                     )
-                    .child(mono(e.id.clone()))
+                    .child(
+                        mono_line(
+                            SharedString::from(format!("roles-agent-id:{}", e.id)),
+                            e.id.clone(),
+                        )
+                        .debug_selector(|| "roles-agent-id".into()),
+                    )
                     .children(source_tag(e.source))
                     .when(e.id.contains('.'), |el| el.child(neutral_tag("specialist")))
-                    .children(model.map(mono)),
+                    .children(model.map(|m| {
+                        mono_line(SharedString::from(format!("roles-agent-model:{}", e.id)), m)
+                            .debug_selector(|| "roles-agent-model".into())
+                    })),
             )
             .when_some(e.error.clone(), |el, error| {
                 el.child(
@@ -641,16 +656,26 @@ impl RolesScreen {
             .child(
                 div()
                     .flex()
+                    .min_w_0()
                     .items_center()
                     .gap(space(2))
                     .child(
                         div()
+                            .id(SharedString::from(format!(
+                                "roles-general-name:{}",
+                                g.role.id
+                            )))
+                            .shrink_text()
                             .text_size(size::md())
                             .font_weight(weight::SEMIBOLD)
                             .text_color(text::primary())
+                            .full_text(g.role.name.clone())
                             .child(g.role.name.clone()),
                     )
-                    .child(mono(g.role.id.clone()))
+                    .child(mono_line(
+                        SharedString::from(format!("roles-general-id:{}", g.role.id)),
+                        g.role.id.clone(),
+                    ))
                     .child(neutral_tag("general")),
             )
             .when(!g.role.description.is_empty(), |el| {
@@ -982,6 +1007,8 @@ impl Render for RolesScreen {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .gap(space(1))
                     .child(
                         div()
@@ -990,12 +1017,15 @@ impl Render for RolesScreen {
                             .text_color(text::primary())
                             .child("Roles"),
                     )
-                    .child(mono(format!(
-                        "{} · {} agents · {} global roles",
-                        r.product,
-                        roster.len(),
-                        r.globals.len()
-                    ))),
+                    .child(mono_line(
+                        "roles-product",
+                        format!(
+                            "{} · {} agents · {} global roles",
+                            r.product,
+                            roster.len(),
+                            r.globals.len()
+                        ),
+                    )),
             )
             .child(
                 div()

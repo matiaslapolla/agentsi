@@ -5,6 +5,7 @@
 use agentsi_proto::agency_api::AuditReport;
 use agentsi_proto::roles_api::BriefView;
 use agentsi_ui::components::{neutral_tag, status_tag};
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, line, size, space, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -195,9 +196,13 @@ fn block() -> Div {
 }
 
 /// A table of text. The first column holds the agent.
-fn table<const N: usize>(head: [&str; N], rows: Vec<[String; N]>) -> Div {
+pub(crate) fn table<const N: usize>(head: [&str; N], rows: Vec<[String; N]>) -> Div {
     let cell = |s: String, first: bool| {
-        let c = div().flex_1().text_size(size::sm());
+        let c = div()
+            .debug_selector(|| "report-cell".into())
+            .flex_1()
+            .shrink_text()
+            .text_size(size::sm());
         if first {
             c.text_color(text::primary()).child(s)
         } else {
@@ -216,7 +221,7 @@ fn table<const N: usize>(head: [&str; N], rows: Vec<[String; N]>) -> Div {
                 .border_b_1()
                 .border_color(line::border())
                 .children(head.iter().enumerate().map(|(i, h)| {
-                    let c = div().flex_1();
+                    let c = div().flex_1().min_w_0();
                     if i == 0 {
                         c.child(label(h))
                     } else {

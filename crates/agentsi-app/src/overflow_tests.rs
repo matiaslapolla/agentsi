@@ -104,17 +104,6 @@ pub fn assert_before(cx: &mut VisualTestContext, a: &'static str, b: &'static st
     );
 }
 
-/// Panics when `a` and `b` overlap on the y axis: `a` must end before `b` starts.
-pub fn assert_above(cx: &mut VisualTestContext, a: &'static str, b: &'static str) {
-    let (ba, bb) = (cx.debug_bounds(a).unwrap(), cx.debug_bounds(b).unwrap());
-    assert!(
-        ba.bottom() <= bb.top(),
-        "{a} ends at {:?}, below the start of {b} at {:?}",
-        ba.bottom(),
-        bb.top()
-    );
-}
-
 mod shared {
     use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
 
@@ -499,5 +488,24 @@ mod memory {
         assert_inside(cx, &["memory-id", "memory-text", "memory-source"]);
         assert_before(cx, "memory-id", "memory-text");
         assert!(height(cx, "memory-text") > agentsi_ui::tokens::size::base() * 4.);
+    }
+}
+
+mod roles {
+    use gpui::TestAppContext;
+
+    use super::{assert_inside, draw, word};
+    use crate::screens::roles_report::table;
+
+    #[gpui::test]
+    fn a_long_agent_name_keeps_the_report_columns_inside_the_box(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            table(
+                ["Agent", "Never helpful", "Unresolved"],
+                vec![[word(), word(), "3".to_string()]],
+            )
+        });
+        // The last cell drawn is the right one of the row.
+        assert_inside(cx, &["report-cell"]);
     }
 }
