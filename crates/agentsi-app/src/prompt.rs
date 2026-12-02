@@ -9,7 +9,7 @@
 //! the text, or with the suggestion under the cursor after `Down`. A choice prompt has the list
 //! only. `Escape` and a click outside cancel.
 
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::label::Hue;
 use agentsi_ui::tokens::{control, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -266,7 +266,13 @@ impl Render for Prompt {
                     .when(c.hue.is_some() || self.input.is_none(), |el| {
                         el.child(swatch(c.hue))
                     })
-                    .child(c.label.clone())
+                    .full_text(c.label.clone())
+                    .child(
+                        div()
+                            .debug_selector(|| "prompt-choice-label".into())
+                            .shrink_text()
+                            .child(c.label.clone()),
+                    )
                     .on_click(
                         cx.listener(move |_, _, _, cx| cx.emit(PromptEvent::Answer(value.clone()))),
                     )
@@ -295,6 +301,7 @@ impl Render for Prompt {
                     .key_context("Prompt")
                     .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
                     .w(control::PALETTE_WIDTH)
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .gap(space(2))
@@ -304,6 +311,8 @@ impl Render for Prompt {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
+                            .debug_selector(|| "prompt-title".into())
+                            .wrap_text()
                             .text_size(size::md())
                             .font_weight(weight::SEMIBOLD)
                             .text_color(text::primary())
@@ -314,6 +323,8 @@ impl Render for Prompt {
                     .when_some(self.hint.clone(), |el, h| {
                         el.child(
                             div()
+                                .debug_selector(|| "prompt-hint".into())
+                                .wrap_text()
                                 .text_size(size::xs())
                                 .text_color(text::tertiary())
                                 .child(h),

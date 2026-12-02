@@ -23,9 +23,10 @@ use std::time::Duration;
 use agentsi_proto::files_api::{FilesFind, FilesFindParams, FilesFindResult};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{control, radius, size, space, surface, text};
-use gpui_kit::component::IconName;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dock::PanelId;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::ProductRef;
@@ -143,10 +144,39 @@ impl PaletteItem {
             .icon(self.icon.clone())
             .keywords(self.keywords.iter().cloned());
         match &self.run {
+            // The kit row draws the key of an action, and an action has a short label.
             Run::Action(a) => item.action(a.boxed_clone()),
-            _ => item,
+            run => {
+                let (label, icon) = (self.label.clone(), self.icon.clone());
+                let path = matches!(run, Run::File(..));
+                item.child(move |_, _| label_row(icon.clone(), label.clone(), path))
+            }
         }
     }
+}
+
+/// The icon and the label of an item with no key: a name ends in an ellipsis, a path starts
+/// with one.
+pub(crate) fn label_row(icon: IconName, label: SharedString, path: bool) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .gap(space(2))
+        .items_center()
+        .child(Icon::new(icon).flex_none().size_4())
+        .child(
+            div()
+                .debug_selector(|| "palette-label".into())
+                .map(|d| {
+                    if path {
+                        d.shrink_path()
+                    } else {
+                        d.shrink_text()
+                    }
+                })
+                .child(label),
+        )
 }
 
 /// One kind of result: the items of a query, and what an item does.
@@ -365,6 +395,7 @@ impl Shell {
                             .placeholder("Type a command, a tab, a setting or / and a file")
                             .empty(move |_, _, _| {
                                 div()
+                                    .wrap_text()
                                     .p(space(3))
                                     .text_size(size::sm())
                                     .text_color(text::tertiary())

@@ -224,3 +224,76 @@ mod sidebar {
         assert!(height(cx, "notice") > height(cx, "short") * 3.);
     }
 }
+
+mod prompt {
+    use agentsi_ui::tokens::control;
+    use gpui::TestAppContext;
+
+    use super::{NARROW, sentence, word};
+    use crate::prompt::{Choice, Prompt};
+
+    #[gpui::test]
+    fn a_long_choice_keeps_one_line_and_a_long_title_wraps_in_a_narrow_window(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(agentsi_ui::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            Prompt::pick(
+                word(),
+                vec![Choice::new(sentence(), "a"), Choice::new(word(), "b")],
+                0,
+                window,
+                cx,
+            )
+            .with_hint(word())
+        });
+        cx.simulate_resize(gpui::size(NARROW, control::WINDOW_HEIGHT));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for name in [
+            "prompt-title",
+            "prompt-hint",
+            "prompt-choice:a",
+            "prompt-choice:b",
+            "prompt-choice-label",
+        ] {
+            let b = cx
+                .debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is drawn"));
+            assert!(b.right() <= NARROW, "{name} reaches {:?}", b.right());
+        }
+        let (a, b) = (
+            cx.debug_bounds("prompt-choice:a").unwrap(),
+            cx.debug_bounds("prompt-choice:b").unwrap(),
+        );
+        assert_eq!(a.size.height, control::height_md());
+        assert!(a.bottom() <= b.top(), "choice a draws over choice b");
+        assert!(cx.debug_bounds("prompt-title").unwrap().size.height > control::height_md());
+    }
+
+    #[gpui::test]
+    fn a_palette_row_keeps_a_long_name_and_a_long_path_on_one_line(cx: &mut TestAppContext) {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, div};
+        use gpui_kit::component::IconName;
+
+        use super::{assert_inside, draw, path};
+        use crate::palette::label_row;
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .debug_selector(|| "name-row".into())
+                        .child(label_row(IconName::File, word().into(), false)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .debug_selector(|| "path-row".into())
+                        .child(label_row(IconName::File, path().into(), true)),
+                )
+        });
+        assert_inside(cx, &["name-row", "path-row", "palette-label"]);
+    }
+}
