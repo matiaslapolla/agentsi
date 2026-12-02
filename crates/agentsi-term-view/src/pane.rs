@@ -448,7 +448,22 @@ impl TerminalPane {
             let source = s
                 .source
                 .filter(|&(c, r)| s.term.resize(c, r, cw, ch).is_ok());
+            let before = (
+                s.term.alternate_screen(),
+                s.term.scrollbar().map(|b| b.total),
+            );
             s.term.write(bytes);
+            // The rows of a selection belong to one screen. A switch of screen, or a clear of
+            // the scrollback (`ESC [ 3 J`), leaves it on other text.
+            let (alt, total) = (
+                s.term.alternate_screen(),
+                s.term.scrollbar().map(|b| b.total),
+            );
+            if s.selection.is_some()
+                && (alt != before.0 || matches!((before.1, total), (Ok(a), Ok(b)) if b < a))
+            {
+                s.selection = None;
+            }
             if let Some(size) = source {
                 s.selection = None;
                 if !s.sized || s.term.resize(s.cols, s.rows, cw, ch).is_err() {
@@ -2227,5 +2242,26 @@ mod tests {
                 .any(|e| matches!(e, PaneEvent::Output(PaneOutput::Auto(_))))
         });
         assert!(!replies);
+    }
+
+    #[gpui::test]
+    fn a_switch_of_screen_or_a_clear_of_the_scrollback_ends_the_selection(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx, 20, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let lines: Vec<String> = (0..30).map(|i| format!("line {i}")).collect();
+        pane.update(cx, |p, cx| {
+            p.feed(lines.join("\r\n").as_bytes(), Instant::now(), cx)
+        });
+        focus(&pane, cx);
+        for switch in [&b"\x1b[?1049h"[..], b"\x1b[?1049l", b"\x1b[3J"] {
+            drag(&pane, (0, 0), (1, 5), cx);
+            assert!(pane.read_with(cx, |p, _| p.has_selection()));
+            pane.update(cx, |p, cx| p.feed(switch, Instant::now(), cx));
+            assert!(!pane.read_with(cx, |p, _| p.has_selection()), "{switch:?}");
+        }
+        // Output on the same screen keeps it.
+        drag(&pane, (0, 0), (1, 5), cx);
+        pane.update(cx, |p, cx| p.feed(b"\r\nmore", Instant::now(), cx));
+        assert!(pane.read_with(cx, |p, _| p.has_selection()));
     }
 }

@@ -56,7 +56,7 @@ pub fn bind_keys(cx: &mut App) {
 pub fn shortcut(ks: &Keystroke) -> Option<Shortcut> {
     let m = &ks.modifiers;
     let exactly = |control, shift, platform| {
-        m.control == control && m.shift == shift && m.platform == platform && !m.alt && !m.function
+        m.control == control && m.shift == shift && m.platform == platform && !m.alt
     };
     let only_shift = exactly(false, true, false);
     let ctrl_shift = exactly(true, true, false);

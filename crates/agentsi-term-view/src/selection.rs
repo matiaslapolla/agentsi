@@ -54,11 +54,11 @@ impl Selection {
         }
     }
 
-    /// Selects the cells from `start` to `end`, both included.
+    /// Selects the cells from `start` to `end`, both included. A drag from it keeps `start`.
     pub fn range(start: Point, end: Point) -> Selection {
         Selection {
             unit: Unit::Cell,
-            anchor: (start, end),
+            anchor: (start, start),
             start,
             end,
         }
