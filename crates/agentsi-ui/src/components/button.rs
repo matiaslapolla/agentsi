@@ -7,6 +7,7 @@ use gpui_kit::*;
 use super::{
     ClickHandler, Force, Look, fade, focus_handle, focus_ring, look, use_interaction, wire,
 };
+use crate::style::StyleExt as _;
 use crate::tokens::{
     Color, Status, accent, control, danger_fill_hover, danger_fill_press, line, radius, size,
     state, status, surface, text, weight,
@@ -177,6 +178,7 @@ impl RenderOnce for Button {
             .relative()
             .flex()
             .flex_none()
+            .max_w_full()
             .items_center()
             .justify_center()
             .gap(control::ICON_GAP)
@@ -194,9 +196,16 @@ impl RenderOnce for Button {
             .children(focus_ring(ring, radius::md()))
             .when(self.disabled, |el| el.opacity(state::DISABLED_ALPHA))
             .when_some(self.icon, |el, icon| {
-                el.child(Icon::new(icon).size(icon_size).text_color(fg))
+                el.child(Icon::new(icon).size(icon_size).flex_none().text_color(fg))
             })
-            .when_some(self.label, |el, l| el.child(l));
+            .when_some(self.label, |el, l| {
+                el.child(
+                    div()
+                        .debug_selector(|| format!("button:{}:label", self.id))
+                        .shrink_text()
+                        .child(l),
+                )
+            });
         if self.disabled {
             el
         } else {

@@ -512,6 +512,20 @@ fn each_overflow_rule_keeps_a_long_text_inside_a_narrow_box(cx: &mut TestAppCont
     assert_eq!(cx.debug_bounds("clamp").unwrap().size.height, line * 2.);
 }
 
+fn long_button() -> gpui::AnyElement {
+    let [word, _] = long_texts();
+    div()
+        .flex()
+        .child(Button::new("long").label(word))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_button_with_a_long_label_stays_inside_its_box(cx: &mut TestAppContext) {
+    let cx = draw_narrow(cx, long_button);
+    assert_inside(cx, &["button:long", "button:long:label"]);
+}
+
 fn long_list_row() -> gpui::AnyElement {
     let [word, sentence] = long_texts();
     ListRow::new("row", word)
