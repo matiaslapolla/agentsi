@@ -509,3 +509,31 @@ mod roles {
         assert_inside(cx, &["report-cell"]);
     }
 }
+
+mod call {
+    use gpui::{ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_before, assert_inside, draw, height, word};
+    use crate::screens::call::{segment_head, segment_text};
+
+    #[gpui::test]
+    fn a_long_speaker_and_segment_stay_inside_the_card(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(segment_head(&word(), Some("01:02".into()), true))
+                .child(segment_text(&word()))
+        });
+        assert_inside(
+            cx,
+            &[
+                "call-segment-role",
+                "call-segment-start",
+                "call-segment-text",
+            ],
+        );
+        assert_before(cx, "call-segment-role", "call-segment-start");
+        assert!(height(cx, "call-segment-text") > height(cx, "call-segment-role") * 3.);
+    }
+}

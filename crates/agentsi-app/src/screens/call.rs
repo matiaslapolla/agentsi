@@ -17,6 +17,7 @@ use agentsi_proto::call_api::{
     CallGetResult, CallHeard, CallHeardParams, CallRender, CallRenderParams, Segment, decode_pcm,
 };
 use agentsi_ui::components::{AgentCard, Button, Card, Force, neutral_tag, status_tag};
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
     Status, WorkState, accent, line, radius, size, space, surface, text, weight,
 };
@@ -26,8 +27,8 @@ use std::time::Duration;
 
 use super::ScreenSpec;
 use super::parts::{
-    Flash, Live, Load, column, first_screen_ready, flash_line, mono, notice, render_name,
-    role_label, stat, stats,
+    Flash, Live, Load, column, first_screen_ready, flash_line, mono, mono_line, notice,
+    render_name, role_label, stat, stats,
 };
 use crate::model::CoreState;
 use crate::nav::Nav;
@@ -731,9 +732,10 @@ impl Render for CallScreen {
             .flex()
             .flex_col()
             .gap(space(3))
-            .child(mono(c.minutes_id.clone()).truncate())
+            .child(mono_line("call-minutes-id", c.minutes_id.clone()))
             .child(
                 div()
+                    .wrap_text()
                     .text_size(size::lg())
                     .font_weight(weight::SEMIBOLD)
                     .text_color(text::primary())
@@ -791,30 +793,8 @@ impl Render for CallScreen {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.seek_segment(i, true, cx);
                         }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(space(3))
-                                .child(
-                                    div()
-                                        .text_size(size::sm())
-                                        .font_weight(weight::SEMIBOLD)
-                                        .text_color(if now {
-                                            accent::base()
-                                        } else {
-                                            text::primary()
-                                        })
-                                        .child(role_label(&s.role)),
-                                )
-                                .when(c.timed, |el| el.child(mono(clock(s.start)))),
-                        )
-                        .child(
-                            div()
-                                .text_size(size::base())
-                                .text_color(text::secondary())
-                                .child(s.text.clone()),
-                        )
+                        .child(segment_head(&s.role, c.timed.then(|| clock(s.start)), now))
+                        .child(segment_text(&s.text))
                 }));
 
         let figures = stats(vec![
@@ -840,6 +820,41 @@ impl Render for CallScreen {
                 .child(segments),
         )
     }
+}
+
+/// The speaker of a segment and its start, on one line.
+pub(crate) fn segment_head(role: &str, start: Option<String>, now: bool) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .items_baseline()
+        .gap(space(3))
+        .child(
+            div()
+                .debug_selector(|| "call-segment-role".into())
+                .shrink_text()
+                .text_size(size::sm())
+                .font_weight(weight::SEMIBOLD)
+                .text_color(if now { accent::base() } else { text::primary() })
+                .child(role_label(role)),
+        )
+        .when_some(start, |el, t| {
+            el.child(
+                mono(t)
+                    .flex_none()
+                    .debug_selector(|| "call-segment-start".into()),
+            )
+        })
+}
+
+/// The text of a segment.
+pub(crate) fn segment_text(text: &str) -> Div {
+    div()
+        .debug_selector(|| "call-segment-text".into())
+        .wrap_text()
+        .text_size(size::base())
+        .text_color(text::secondary())
+        .child(text.to_string())
 }
 
 #[cfg(test)]
