@@ -129,3 +129,46 @@ fn opening_settings_ends_the_alerts_of_the_models(cx: &mut TestAppContext) {
         "Settings is the target of a model alert"
     );
 }
+
+#[gpui::test]
+fn a_long_alert_keeps_its_who_its_text_and_open_inside_the_log(cx: &mut TestAppContext) {
+    use crate::overflow_tests::word;
+    let look = folder("alert-long").join("look.toml");
+    let (f, cx) = fixture(cx, Persist::None, &look);
+    with_tabs(&f, cx);
+    let n = note(
+        "terminal.state",
+        json!({"id": "t1-a", "state": "blocked", "kind": "question", "msg": word()}),
+    );
+    cx.update(|_, cx| {
+        let center = Alerts::try_get(cx).expect("the fixture installs the center");
+        center.update(cx, |c, cx| {
+            c.take(
+                None,
+                &n,
+                &|_| Name {
+                    title: word(),
+                    product: Some("a".into()),
+                },
+                cx,
+            )
+        });
+    });
+    redraw(cx);
+    click(cx, "pane-toggle:alerts:hidden");
+    let log = at(cx, "alert-log").expect("the pane opens");
+    for name in ["alert-who-0", "alert-text-0", "button:alert-open-0"] {
+        let b = at(cx, name).unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(
+            b.left() >= log.left() && b.right() <= log.right(),
+            "{name} spans {:?} to {:?}, out of the log",
+            b.left(),
+            b.right()
+        );
+    }
+    let (text, open) = (
+        at(cx, "alert-text-0").unwrap(),
+        at(cx, "button:alert-open-0").unwrap(),
+    );
+    assert!(text.right() <= open.left(), "the text draws over Open");
+}

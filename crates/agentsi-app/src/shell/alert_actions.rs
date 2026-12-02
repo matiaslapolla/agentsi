@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use agentsi_ui::components::{Button, StateMark, state_icon};
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{line, size, space, text};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
 use gpui_kit::component::{Icon, WindowExt as _};
@@ -258,8 +258,15 @@ impl Render for AlertLog {
                             .gap(space(2))
                             .text_size(size::sm())
                             .text_color(text::tertiary())
-                            .child(format_time(local_minute(alert.at)))
-                            .child(who),
+                            .child(div().flex_none().child(format_time(local_minute(alert.at))))
+                            .child(
+                                div()
+                                    .id(("alert-who", i))
+                                    .debug_selector(|| format!("alert-who-{i}"))
+                                    .shrink_text()
+                                    .full_text(who.clone())
+                                    .child(who),
+                            ),
                     )
                     .child(
                         div()
@@ -267,7 +274,15 @@ impl Render for AlertLog {
                             .items_center()
                             .justify_between()
                             .gap(space(2))
-                            .child(StateMark::new(alert.state).reason(alert.text.clone()))
+                            .child(
+                                div()
+                                    .id(("alert-text", i))
+                                    .debug_selector(|| format!("alert-text-{i}"))
+                                    .flex()
+                                    .min_w_0()
+                                    .full_text(alert.text.clone())
+                                    .child(StateMark::new(alert.state).reason(alert.text.clone())),
+                            )
                             .child(
                                 Button::new(("alert-open", i))
                                     .small()
