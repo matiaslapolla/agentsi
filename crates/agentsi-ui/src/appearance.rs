@@ -396,6 +396,8 @@ pub struct TerminalSettings {
     pub option_as_meta: bool,
     /// What a click on a link needs to open it.
     pub link_modifier: LinkModifier,
+    /// A program in a pane may write the clipboard with OSC 52.
+    pub osc52_write: bool,
 }
 
 impl TerminalSettings {
@@ -417,6 +419,7 @@ impl Default for TerminalSettings {
             copy_on_select: false,
             option_as_meta: true,
             link_modifier: LinkModifier::Ctrl,
+            osc52_write: true,
         }
     }
 }
