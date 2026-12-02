@@ -456,3 +456,19 @@ mod minute {
         assert_before(cx, "minute-role", "minute-role-model");
     }
 }
+
+mod ticket {
+    use gpui::{ParentElement as _, Styled as _, TestAppContext, div};
+
+    use super::{assert_inside, draw, height, word};
+    use crate::screens::ticket::field;
+
+    #[gpui::test]
+    fn a_long_ticket_field_keeps_one_line_inside_the_box(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div().flex().flex_col().child(field("Assignee", word()))
+        });
+        assert_inside(cx, &["ticket-field-value"]);
+        assert!(height(cx, "ticket-field-value") < agentsi_ui::tokens::size::sm() * 2.);
+    }
+}

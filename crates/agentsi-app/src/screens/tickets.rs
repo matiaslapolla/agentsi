@@ -391,6 +391,7 @@ impl Render for TicketsScreen {
                     .trailing(
                         div()
                             .flex()
+                            .min_w_0()
                             .gap(space(2))
                             .child(kind_tag(t.kind))
                             .child(state_tag(&t)),

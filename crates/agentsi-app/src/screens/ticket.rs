@@ -7,6 +7,7 @@ use agentsi_proto::ticket_api::{
     TicketUpdateParams,
 };
 use agentsi_ui::components::{Button, Tag, neutral_tag, status_tag};
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
@@ -427,7 +428,8 @@ fn act_label(act: Act) -> &'static str {
     }
 }
 
-fn field(name: &str, value: impl Into<SharedString>) -> Div {
+pub(crate) fn field(name: &str, value: impl Into<SharedString>) -> Div {
+    let value = value.into();
     div()
         .flex()
         .gap(space(3))
@@ -441,9 +443,13 @@ fn field(name: &str, value: impl Into<SharedString>) -> Div {
         )
         .child(
             div()
-                .min_w_0()
+                .id(SharedString::from(format!("ticket-field:{name}")))
+                .debug_selector(|| "ticket-field-value".into())
+                .flex_1()
+                .shrink_text()
                 .text_color(text::secondary())
-                .child(value.into()),
+                .full_text(value.clone())
+                .child(value),
         )
 }
 
@@ -501,11 +507,22 @@ impl TicketScreen {
                 .gap(space(2))
                 .children(t.links.iter().enumerate().map(|(i, l)| {
                     let link = l.clone();
-                    Button::new(("ticket-link", i))
-                        .small()
-                        .ghost()
-                        .label(format!("{} {}", l.kind.as_str(), l.reference))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_link(&link, cx)))
+                    let label = format!("{} {}", l.kind.as_str(), l.reference);
+                    div()
+                        .id(("ticket-link-tip", i))
+                        .flex()
+                        .min_w_0()
+                        .max_w_full()
+                        .full_text(label.clone())
+                        .child(
+                            Button::new(("ticket-link", i))
+                                .small()
+                                .ghost()
+                                .label(label)
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.open_link(&link, cx)),
+                                ),
+                        )
                 })),
         )
     }
@@ -686,6 +703,7 @@ impl Render for TicketScreen {
                                 .gap(space(2))
                                 .child(
                                     div()
+                                        .wrap_text()
                                         .text_size(size::xl())
                                         .font_weight(weight::SEMIBOLD)
                                         .text_color(text::primary())
@@ -706,7 +724,7 @@ impl Render for TicketScreen {
                                 div()
                                     .flex()
                                     .gap(space(2))
-                                    .child(div().flex_1().child(Input::new(&input)))
+                                    .child(div().flex_1().min_w_0().child(Input::new(&input)))
                                     .child(
                                         Button::new("ticket-wait-go")
                                             .small()
