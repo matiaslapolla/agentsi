@@ -535,6 +535,7 @@ impl DeskConversation {
             .flex_col()
             .gap(space(1))
             .child(view_title(
+                row,
                 "Tickets",
                 &format!(
                     "{} ticket{}",
@@ -579,6 +580,7 @@ impl DeskConversation {
             .flex_col()
             .gap(space(2))
             .child(view_title(
+                row,
                 "Priorities",
                 &format!("{} · {}", m.id, m.question),
             ))
@@ -771,6 +773,7 @@ impl DeskConversation {
             .flex_col()
             .gap(space(2))
             .child(view_title(
+                row,
                 "Diff",
                 &format!("{} · {}", d.story.story.id, d.story.story.title),
             ))
@@ -829,7 +832,7 @@ fn table_view(row: usize, title: &str, columns: &[String], rows: &[Vec<String>])
         .flex()
         .flex_col()
         .gap(space(2))
-        .child(view_title("Table", title))
+        .child(view_title(row, "Table", title))
         .child(
             div()
                 .id(SharedString::from(format!("deskv-{row}-table")))
@@ -909,7 +912,7 @@ fn chart_view(
         .flex()
         .flex_col()
         .gap(space(2))
-        .child(view_title("Chart", title))
+        .child(view_title(row, "Chart", title))
         .child(div().h(control::DESK_CHART_HEIGHT).w_full().child(chart))
         .into_any_element()
 }
@@ -927,6 +930,7 @@ fn checklist_view(
         .flex_col()
         .gap(space(2))
         .child(view_title(
+            row,
             "Checklist",
             &format!("{title} · {} of {}", shown.checked.len(), items.len()),
         ))
@@ -951,7 +955,7 @@ fn page_view(
 ) -> AnyElement {
     let (weak, seq) = (weak.clone(), shown.seq);
     Card::new(SharedString::from(format!("deskv-{row}-page")))
-        .child(view_title("Page", title))
+        .child(view_title(row, "Page", title))
         .children(shown.html_len.map(|n| {
             muted(&format!(
                 "{n} characters of HTML. The app does not draw it."
@@ -1005,7 +1009,7 @@ fn pending_line<T>(load: Option<&Load<T>>, what: &str) -> AnyElement {
     }
 }
 
-fn view_title(kind: &str, title: &str) -> Div {
+fn view_title(row: usize, kind: &str, title: &str) -> Div {
     div()
         .flex()
         .items_center()
@@ -1014,7 +1018,7 @@ fn view_title(kind: &str, title: &str) -> Div {
         .child(neutral_tag(kind.to_string()))
         .child(
             div()
-                .id(SharedString::from(format!("view-title:{kind}:{title}")))
+                .id(SharedString::from(format!("view-title:{row}")))
                 .debug_selector(|| "view-title".into())
                 .shrink_text()
                 .text_size(size::sm())

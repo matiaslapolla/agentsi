@@ -727,9 +727,10 @@ impl Panel for ScreenPanel {
             .child(
                 div()
                     .id(SharedString::from(format!(
-                        "tab-title:{}:{}",
+                        "tab-title:{}:{}:{}",
                         self.kind.name(),
-                        self.product
+                        self.product,
+                        self.arg.as_deref().unwrap_or_default()
                     )))
                     .shrink_text()
                     .full_text(title.clone())

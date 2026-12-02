@@ -682,7 +682,7 @@ pub(crate) fn usage(m: &MinutesDetail) -> Div {
             .text_color(text::tertiary())
             .child(s.to_string())
     };
-    let name = |role: SharedString, model: SharedString| {
+    let name = |i: usize, role: SharedString, model: SharedString| {
         div()
             .flex_1()
             .min_w_0()
@@ -698,8 +698,7 @@ pub(crate) fn usage(m: &MinutesDetail) -> Div {
                     .child(role.clone()),
             )
             .child(
-                mono_line(SharedString::from(format!("usage-model:{role}")), model)
-                    .debug_selector(|| "minute-usage-model".into()),
+                mono_line(("usage-model", i), model).debug_selector(|| "minute-usage-model".into()),
             )
     };
     let row = || {
@@ -737,9 +736,9 @@ pub(crate) fn usage(m: &MinutesDetail) -> Div {
                 .child(head("Cache write"))
                 .child(head("Cost")),
         )
-        .children(m.usage.iter().map(|u| {
+        .children(m.usage.iter().enumerate().map(|(i, u)| {
             row()
-                .child(name(role_label(&u.role).into(), u.model.clone().into()))
+                .child(name(i, role_label(&u.role).into(), u.model.clone().into()))
                 .child(cell(format::compact(u.input_tokens)))
                 .child(cell(format::compact(u.output_tokens)))
                 .child(cell(format::compact(u.cache_read)))
