@@ -591,6 +591,7 @@ fn clipboard_writes(events: &[Event]) -> Vec<(bool, String)> {
 #[test]
 fn an_osc_52_write_queues_the_text_and_a_read_is_not_answered() {
     let mut t = term();
+    t.set_clipboard_write(true);
     t.write(b"\x1b]52;c;aGVsbG8=\x07");
     t.write(format!("\x1b]52;p;{}\x1b\\", b64("primary text")).as_bytes());
     t.write(b"\x1b]52;c;?\x07");
@@ -607,10 +608,16 @@ fn an_osc_52_write_queues_the_text_and_a_read_is_not_answered() {
 
 #[test]
 fn an_osc_52_write_with_the_write_off_queues_nothing() {
+    // Off by default: the screen of the core takes no write.
     let mut t = term();
-    t.set_clipboard_write(false);
     t.write(b"\x1b]52;c;aGVsbG8=\x07");
     assert!(clipboard_writes(&t.take_events()).is_empty());
+    t.set_clipboard_write(true);
+    t.set_clipboard_write(false);
+    t.write(b"\x1b]52;c;aGVsbG8=\x07");
+    let events = t.take_events();
+    assert!(clipboard_writes(&events).is_empty());
+    assert!(replies(&events).is_empty(), "{events:?}");
 }
 
 #[test]

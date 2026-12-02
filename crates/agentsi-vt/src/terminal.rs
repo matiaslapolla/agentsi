@@ -66,7 +66,6 @@ struct Shared {
     events: Vec<Event>,
     records: StatusRecords,
     size: Option<sys::SizeReportSize>,
-    clipboard_write: bool,
 }
 
 pub struct Terminal {
@@ -126,7 +125,6 @@ impl Terminal {
                 cell_width: 0,
                 cell_height: 0,
             }),
-            clipboard_write: true,
         })));
         // From here on `Drop` frees whatever is set. The null handles are skipped.
         let mut terminal = Terminal {
@@ -205,8 +203,6 @@ impl Terminal {
         // With this option set, the library parses OSC 7501, answers `OSC 7501 ; ?` itself
         // and calls back for each valid report.
         self.set(Opt::PROGRAM_STATUS, cb_program_status as *const c_void)?;
-        // No `CLIPBOARD_READ`: a program must not read the clipboard of the owner.
-        self.set(Opt::CLIPBOARD_WRITE, cb_clipboard_write as *const c_void)?;
         let scrollback = options.scrollback_bytes;
         self.set(Opt::SCROLLBACK_MAX_BYTES, ptr::from_ref(&scrollback).cast())?;
         // `replay` needs the unfinished sequence at the end of the input.
@@ -243,10 +239,17 @@ impl Terminal {
     }
 
     /// With `on`, a clipboard write of the program (OSC 52) queues an [`Event::ClipboardWrite`].
-    /// Off, the terminal denies it. On by default.
+    /// Off, the terminal ignores it, as a terminal with no clipboard does. Off by default, so a
+    /// headless terminal (the screen of the core) never answers a write for its panes.
+    /// No option reads the clipboard: a program must not read the clipboard of the owner.
     pub fn set_clipboard_write(&mut self, on: bool) {
-        // SAFETY: as in `take_events`.
-        unsafe { self.shared.as_mut() }.clipboard_write = on;
+        let callback = if on {
+            cb_clipboard_write as *const c_void
+        } else {
+            ptr::null()
+        };
+        // Setting a callback or null fails only on an invalid option, and the option is fixed.
+        let _ = self.set(sys::TerminalOption::CLIPBOARD_WRITE, callback);
     }
 
     /// The state of the program itself (the record with the empty id).
@@ -548,15 +551,27 @@ impl Terminal {
             trim: true,
             selection: &selection,
         };
-        let raw = self.raw;
-        let bytes = encode_into(|buf, len, out| {
-            // SAFETY: the grid refs of `selection` were read just now, and no call changed the
-            // terminal since. The library writes at most `len` bytes to `buf`.
-            unsafe {
-                sys::ghostty_terminal_selection_format_buf(raw, options, buf.cast(), len, out)
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        // One pass over the rows: a select all of a long scrollback formats it once.
+        // SAFETY: the grid refs of `selection` were read just now, and no call changed the
+        // terminal since. The buffer comes from the default allocator, is copied, and is freed
+        // with the same allocator and length.
+        unsafe {
+            check(sys::ghostty_terminal_selection_format_alloc(
+                self.raw,
+                ptr::null(),
+                options,
+                &mut out,
+                &mut len,
+            ))?;
+            if out.is_null() {
+                return Ok(String::new());
             }
-        })?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+            let text = String::from_utf8_lossy(std::slice::from_raw_parts(out, len)).into_owned();
+            sys::ghostty_free(ptr::null(), out, len);
+            Ok(text)
+        }
     }
 
     /// True when the program asked for mouse reports.
@@ -1352,19 +1367,17 @@ unsafe extern "C" fn cb_clipboard_write(
         let text = contents
             .iter()
             .find(|c| lossy(c.mime).starts_with("text/plain"))
-            .or(contents.first())
             .map(|c| lossy(c.data));
+        // A clear (no contents) or a write with no text is not done: the clipboard stays.
         let result = match text {
-            Some(text) if shared.clipboard_write => {
+            Some(text) => {
                 shared.events.push(Event::ClipboardWrite {
                     primary: write.location != sys::ClipboardLocation::STANDARD,
                     text,
                 });
                 sys::ClipboardWriteResult::SUCCESS
             }
-            // A clear of the clipboard (no contents) is not done: the owner's clipboard stays.
-            None if shared.clipboard_write => sys::ClipboardWriteResult::UNSUPPORTED,
-            _ => sys::ClipboardWriteResult::DENIED,
+            None => sys::ClipboardWriteResult::UNSUPPORTED,
         };
         if let Some(reply) = write.reply {
             let answer = sys::ClipboardWriteReply {
