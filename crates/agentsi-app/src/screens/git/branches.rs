@@ -3,13 +3,13 @@
 //! switch with changes in the tree shows `dirty` and the files.
 
 use super::GitScreen;
-use crate::screens::parts::{Load, mono, notice, section};
+use crate::screens::parts::{Load, mono, mono_line, mono_path_line, notice, section};
 use agentsi_proto::git_api::{
     GitBranch, GitBranchCreate, GitBranchCreateParams, GitBranches, GitBranchesResult, GitDone,
     GitFile, GitOutcome, GitSwitch, GitSwitchParams, GitSwitchResult,
 };
 use agentsi_ui::components::{Button, ListRow};
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -235,7 +235,7 @@ impl GitScreen {
             .py(space(2))
             .border_b_1()
             .border_color(line::border())
-            .child(mono(b.name.clone()))
+            .child(mono_line("git-branch-name", b.name.clone()))
             .child(div().flex_1())
             .child(
                 Button::new("git-branch-switch")
@@ -385,7 +385,7 @@ impl GitScreen {
                             .pad_x(space(2))
                             .child(section("Worktrees", Some(b.worktrees.len()))),
                     )
-                    .children(b.worktrees.iter().map(|w| {
+                    .children(b.worktrees.iter().enumerate().map(|(i, w)| {
                         let branch = w
                             .branch
                             .clone()
@@ -393,16 +393,21 @@ impl GitScreen {
                         div()
                             .debug_selector(|| "git-worktree".into())
                             .flex()
+                            .min_w_0()
                             .gap(space(2))
                             .pad_x(space(3))
                             .py(space(1))
                             .child(
                                 div()
+                                    .id(("git-worktree-branch", i))
+                                    .max_w_1_2()
+                                    .shrink_text()
                                     .text_size(size::sm())
                                     .text_color(text::primary())
+                                    .full_text(branch.clone())
                                     .child(branch),
                             )
-                            .child(mono(w.path.clone()))
+                            .child(mono_path_line(("git-worktree-path", i), w.path.clone()))
                     })),
             )
             .into_any_element()

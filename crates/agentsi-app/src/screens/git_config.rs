@@ -16,7 +16,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::parts::{Load, mono, section};
+use super::parts::{Load, mono, mono_line, section};
 use crate::model::CoreState;
 
 /// The table that an action writes.
@@ -419,20 +419,19 @@ impl Render for GitConfigEditor {
                 el.child(section("Override for this product", Some(d.product.len())))
                     .child(self.rows("git-product", Table::Product, &d.product, cx))
                     .child(section("Result for this product", Some(d.result.len())))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(space(1))
-                            .children(d.result.iter().map(|r| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(space(2))
-                                    .child(mono(format!("{} = {}", r.key, r.value)))
-                                    .child(neutral_tag(r.source.clone()))
-                            })),
-                    )
+                    .child(div().flex().flex_col().gap(space(1)).children(
+                        d.result.iter().enumerate().map(|(i, r)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(space(2))
+                                .child(mono_line(
+                                    ("git-config-result", i),
+                                    format!("{} = {}", r.key, r.value),
+                                ))
+                                .child(neutral_tag(r.source.clone()).flex_none())
+                        }),
+                    ))
             })
             .child(
                 div()

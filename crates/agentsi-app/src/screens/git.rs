@@ -21,7 +21,7 @@ use agentsi_proto::git_api::{
     GitRepoParams, GitStage, GitStatus, GitStatusResult, GitUnstage,
 };
 use agentsi_ui::components::{Button, ListRow, neutral_tag, status_tag};
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{Status, control, line, size, space, surface, text, weight};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -30,7 +30,7 @@ use gpui_kit::*;
 
 use super::git_config::GitConfigEditor;
 use super::minutes::cursor_after;
-use super::parts::{Load, first_screen_ready, mono, notice};
+use super::parts::{Load, first_screen_ready, mono, mono_line, mono_path_line, notice};
 use crate::columns::{self, ScreenColumn};
 use crate::model::{CoreState, GitNotice};
 use agentsi_proto::Event as _;
@@ -613,14 +613,19 @@ impl GitScreen {
             .border_color(line::border())
             .child(
                 div()
+                    .id("git-branch")
                     .debug_selector(|| "git-branch".into())
+                    .shrink_text()
                     .text_size(size::md())
                     .font_weight(weight::SEMIBOLD)
                     .text_color(text::primary())
+                    .full_text(head.0.clone())
                     .child(head.0),
             )
             .children(head.2)
-            .when_some(head.1, |el, up| el.child(mono(up)))
+            .when_some(head.1, |el, up| {
+                el.child(mono_line("git-upstream", up).debug_selector(|| "git-upstream".into()))
+            })
             .child(div().flex_1())
             .children(self.sync_buttons(cx))
             .child(tab("git-tab-changes", "Changes", Tab::Changes, cx))
@@ -741,11 +746,17 @@ impl GitScreen {
             .pad_x(space(3))
             .border_b_1()
             .border_color(line::border())
-            .child(mono(format!(
-                "{} · {}",
-                shown.path,
-                if shown.staged { "staged" } else { "not staged" }
-            )))
+            .child(
+                mono_path_line(
+                    "git-diff-path",
+                    format!(
+                        "{} · {}",
+                        shown.path,
+                        if shown.staged { "staged" } else { "not staged" }
+                    ),
+                )
+                .debug_selector(|| "git-diff-path".into()),
+            )
             .child(
                 Button::new("git-toggle")
                     .secondary()
@@ -1026,6 +1037,58 @@ mod tests {
             self.core
                 .update(self.cx, |_, cx| cx.emit(crate::model::GitNotice(n)));
         }
+    }
+
+    #[gpui::test]
+    fn a_long_branch_upstream_and_path_stay_inside_the_toolbar_and_the_diff_header(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::overflow_tests::{path, word};
+        use agentsi_ui::tokens::control;
+        let mut ui = ui(cx);
+        let width = control::WINDOW_WIDTH * 0.625;
+        ui.cx
+            .simulate_resize(gpui::size(width, control::WINDOW_HEIGHT));
+        let long = path();
+        let mut s = status(&[(long.as_str(), None, Some("M"))]);
+        s.branch = Some("b".repeat(120));
+        s.upstream = Some(format!("origin/{}", word()));
+        ui.status(s);
+        assert_eq!(ui.fake.request()["method"], "git.diff");
+        ui.screen.update(ui.cx, |s, cx| {
+            s.diff_loaded(
+                &long,
+                false,
+                Ok(GitDiffResult {
+                    patch: String::new(),
+                    truncated: false,
+                }),
+                cx,
+            )
+        });
+        ui.draw();
+        let at = |ui: &mut Ui, name: &'static str| {
+            ui.cx
+                .debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is drawn"))
+        };
+        let (branch, upstream, changes) = (
+            at(&mut ui, "git-branch"),
+            at(&mut ui, "git-upstream"),
+            at(&mut ui, "button:git-tab-changes"),
+        );
+        assert!(
+            branch.right() <= upstream.left(),
+            "the branch draws over the upstream"
+        );
+        assert!(
+            upstream.right() <= changes.left(),
+            "the upstream draws over the tabs"
+        );
+        assert!(at(&mut ui, "button:git-refresh").right() <= width);
+        let header = at(&mut ui, "git-diff-path");
+        assert!(header.right() <= at(&mut ui, "button:git-toggle").left());
+        assert!(header.size.height <= control::row());
     }
 
     fn commit(id: &str, subject: &str) -> Value {

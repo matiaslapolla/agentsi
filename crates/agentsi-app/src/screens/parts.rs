@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use agentsi_ui::components::{neutral_tag, status_tag};
-use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::{StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{
     Status, WorkState, control, font, line, radius, size, space, status, surface, text, weight,
 };
@@ -191,6 +191,19 @@ pub fn mono(s: impl Into<SharedString>) -> Div {
 /// A path in the mono font, on one line. An ellipsis replaces its start, so the file name stays.
 pub fn mono_path(path: impl Into<SharedString>) -> Div {
     mono(path).shrink_path()
+}
+
+/// A mono id or command on one line in a row. It ends in an ellipsis, and its tooltip holds
+/// the full text.
+pub fn mono_line(id: impl Into<ElementId>, s: impl Into<SharedString>) -> Stateful<Div> {
+    let s = s.into();
+    mono(s.clone()).id(id).shrink_text().full_text(s)
+}
+
+/// A mono path on one line in a row, with the full path as its tooltip.
+pub fn mono_path_line(id: impl Into<ElementId>, path: impl Into<SharedString>) -> Stateful<Div> {
+    let path = path.into();
+    mono_path(path.clone()).id(id).full_text(path)
 }
 
 /// The tag of a minutes status.

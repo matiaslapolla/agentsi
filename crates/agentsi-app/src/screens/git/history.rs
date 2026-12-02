@@ -3,7 +3,7 @@
 
 use super::{DiffView, GitScreen, cut_line, day, diff_body, patch_view, state_tag};
 use crate::columns::{self, ScreenColumn};
-use crate::screens::parts::{Load, mono, notice};
+use crate::screens::parts::{Load, mono_path_line, notice};
 use agentsi_proto::git_api::{GitShow, GitShowFile, GitShowParams, GitShowResult};
 use agentsi_ui::components::ListRow;
 use agentsi_ui::style::StyleExt as _;
@@ -189,11 +189,14 @@ impl GitScreen {
                 .pad_x(space(3))
                 .border_b_1()
                 .border_color(line::border())
-                .child(mono(format!(
-                    "{} · {}",
-                    show.commit.id.chars().take(8).collect::<String>(),
-                    path
-                ))),
+                .child(mono_path_line(
+                    "git-commit-path",
+                    format!(
+                        "{} · {}",
+                        show.commit.id.chars().take(8).collect::<String>(),
+                        path
+                    ),
+                )),
         )
         .when(show.truncated, |el| el.child(cut_line("git-commit-cut")))
         .child(
