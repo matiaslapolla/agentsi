@@ -620,7 +620,7 @@ impl Sidebar {
                 let n = first + numbers.iter().position(|x| *x == i).unwrap_or(i);
                 let running = tree::running(list);
                 let trailing: AnyElement = if off {
-                    caption("device off").into_any_element()
+                    caption("device off").shrink_text().into_any_element()
                 } else {
                     let mark: Option<AnyElement> = if attention.contains(&p.id) {
                         Some(
