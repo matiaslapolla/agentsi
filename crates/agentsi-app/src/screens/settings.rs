@@ -24,6 +24,7 @@ use agentsi_proto::vocabulary_api::{
 };
 use agentsi_ui::components::{Button, Card, ItemRow, neutral_tag, status_tag};
 use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::style::TipExt as _;
 use agentsi_ui::tokens::{Status, accent, font, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -38,7 +39,7 @@ use crate::keys::{self, Captured};
 
 mod alerts;
 mod appearance;
-mod data;
+pub(crate) mod data;
 mod dictation;
 mod fonts;
 mod git;
@@ -1252,7 +1253,10 @@ fn bar(fraction: f32) -> Div {
 }
 
 /// One `label  value` line of the read-only rows.
-fn pair(label: impl Into<SharedString>, value: impl IntoElement) -> Div {
+/// A label on the left and its value on the right. The label shrinks first. The value keeps
+/// its width up to two thirds of the row, and a text value in it adds `shrink_text`.
+pub(crate) fn pair(label: impl Into<SharedString>, value: impl IntoElement) -> Div {
+    let label = label.into();
     div()
         .flex()
         .items_center()
@@ -1263,11 +1267,27 @@ fn pair(label: impl Into<SharedString>, value: impl IntoElement) -> Div {
         .border_color(line::border())
         .child(
             div()
+                .id(SharedString::from(format!("pair:{label}")))
+                .debug_selector(|| "pair-label".into())
+                .flex_1()
+                .shrink_text()
                 .text_size(size::base())
                 .text_color(text::primary())
-                .child(label.into()),
+                .full_text(label.clone())
+                .child(label),
         )
-        .child(value)
+        .child(value_side().child(value))
+}
+
+/// The right side of a settings row: as wide as its content, at most two thirds of the row.
+pub(crate) fn value_side() -> Div {
+    div()
+        .debug_selector(|| "pair-value".into())
+        .flex()
+        .justify_end()
+        .min_w_0()
+        .max_w_2_3()
+        .overflow_hidden()
 }
 
 fn voice_rows(v: &VoicesResult) -> Div {

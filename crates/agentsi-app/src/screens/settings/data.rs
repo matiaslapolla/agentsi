@@ -805,7 +805,7 @@ impl SettingsScreen {
 }
 
 /// A row of the table: the choice on the left, the product and date on the right.
-fn pair_row(left: Div, right: Div) -> Div {
+pub(crate) fn pair_row(left: Div, right: Div) -> Div {
     div()
         .flex()
         .items_start()
@@ -814,8 +814,14 @@ fn pair_row(left: Div, right: Div) -> Div {
         .py(space(2))
         .border_b_1()
         .border_color(line::border())
-        .child(left)
-        .child(right)
+        .child(
+            div()
+                .debug_selector(|| "pair-row-left".into())
+                .flex_1()
+                .min_w_0()
+                .child(left),
+        )
+        .child(super::value_side().child(right))
 }
 
 #[cfg(test)]

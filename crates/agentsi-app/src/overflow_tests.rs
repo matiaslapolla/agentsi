@@ -118,10 +118,12 @@ pub fn assert_above(cx: &mut VisualTestContext, a: &'static str, b: &'static str
 mod shared {
     use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
 
-    use super::{assert_inside, draw, height, path, word};
+    use super::{assert_inside, draw, height, path, sentence, word};
     use crate::screens::parts::{
         Flash, failed_text, flash_line, mono, mono_path, notice, section, stat,
     };
+    use crate::screens::settings::data::pair_row;
+    use crate::screens::settings::pair;
 
     #[gpui::test]
     fn the_shared_texts_wrap_a_long_word_inside_the_box(cx: &mut TestAppContext) {
@@ -169,5 +171,17 @@ mod shared {
         });
         assert_inside(cx, &["mono", "path", "path-in-row"]);
         assert!(height(cx, "mono") > height(cx, "path") * 3.);
+    }
+
+    #[gpui::test]
+    fn a_settings_pair_keeps_its_label_and_its_value_inside_the_row(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(pair(word(), mono(sentence())))
+                .child(pair_row(div().child(word()), div().child(path())))
+        });
+        assert_inside(cx, &["pair-label", "pair-value", "pair-row-left"]);
     }
 }
