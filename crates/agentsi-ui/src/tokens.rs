@@ -853,6 +853,8 @@ pub mod control {
     pub const SELECTION_INSET: Pixels = px(10.);
     /// The widest trailing element of a list row. The title keeps the rest.
     pub const TRAILING_MAX: Pixels = px(160.);
+    /// The widest tab of the dock. A longer title ends in an ellipsis.
+    pub const TAB_MAX_WIDTH: Pixels = px(240.);
     /// The width of a side list, for example the branches of the git screen.
     pub const SIDEBAR_WIDTH: Pixels = px(248.);
     /// The first width of a pane column, and the width that a double click on its edge gives.

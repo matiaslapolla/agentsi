@@ -283,8 +283,7 @@ impl Render for TabPreview {
             .pad_x(space(3))
             .py(space(1))
             .max_w(space(48))
-            .overflow_hidden()
-            .whitespace_nowrap()
+            .shrink_text()
             .border_1()
             .border_color(line::strong())
             .rounded(radius::md())
@@ -393,6 +392,7 @@ impl GroupedTabs {
 
         let last = group.panels().len();
         TabBar::new("tab-bar")
+            .max_width(control::TAB_MAX_WIDTH)
             .track_scroll(&self.scroll)
             .children(children)
             .last_empty_space(

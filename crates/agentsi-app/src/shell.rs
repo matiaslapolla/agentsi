@@ -2408,6 +2408,43 @@ mod tests {
         redraw(cx);
     }
 
+    #[gpui::test]
+    fn a_tab_bar_of_ten_long_titles_keeps_each_tab_within_its_max_width(cx: &mut TestAppContext) {
+        let dir = folder("long-tabs");
+        let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
+        let (f, cx) = fixture(cx, Persist::File(layout_file), &look_file);
+        let ids: Vec<String> = (0..10).map(|i| format!("long{i}-a")).collect();
+        f.core.update(cx, |s, _| {
+            for (i, id) in ids.iter().enumerate() {
+                s.put(terminal(
+                    id,
+                    "a",
+                    &format!("{i}{}", "long title ".repeat(11)),
+                ));
+            }
+        });
+        for id in &ids {
+            let core = f.core.clone();
+            f.shell.update_in(cx, |s, window, cx| {
+                s.add_terminal_panel(id.clone(), core, window, cx);
+            });
+        }
+        redraw(cx);
+        let mut drawn = 0;
+        for id in &ids {
+            let Some(tab) = tab_at(&f, id, cx) else {
+                continue;
+            };
+            drawn += 1;
+            assert!(
+                tab.size.width <= control::TAB_MAX_WIDTH,
+                "the tab of {id} is {:?} wide",
+                tab.size.width
+            );
+        }
+        assert!(drawn >= 2, "the bar draws the tabs that fit");
+    }
+
     pub(super) fn make_group(f: &Fixture, id: &str, name: &str, cx: &mut VisualTestContext) {
         let tab = tab_of(f, id, cx);
         click(cx, &tab);

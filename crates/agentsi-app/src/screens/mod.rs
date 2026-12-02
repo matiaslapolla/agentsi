@@ -46,7 +46,7 @@ use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelSt
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use agentsi_ui::style;
+use agentsi_ui::style::{self, StyleExt as _, TipExt as _};
 use agentsi_ui::tokens::{control, space, text};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -724,7 +724,17 @@ impl Panel for ScreenPanel {
                     format!("tab-color:{}:{}", self.kind.name(), self.product),
                 ))
             })
-            .child(div().min_w_0().truncate().child(title))
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "tab-title:{}:{}",
+                        self.kind.name(),
+                        self.product
+                    )))
+                    .shrink_text()
+                    .full_text(title.clone())
+                    .child(title),
+            )
     }
 
     fn inner_padding(&self, _: &App) -> bool {

@@ -966,7 +966,8 @@ impl Panel for TerminalPanel {
         let work = work_state_of(term);
         let git = git_marks::of_terminal(core, &self.id, cx);
         let dirty = git.is_some_and(|g| g.changed > 0);
-        let tooltip = tooltip_lines([shown.tooltip, git.map(git_marks::tooltip)]);
+        let tooltip = tooltip_lines([shown.tooltip, git.map(git_marks::tooltip)])
+            .or_else(|| Some(title.clone()));
         let glow = glow_with_alert(term, core.remote.as_deref(), &self.id, cx);
         let glow_key = format!("tab-glow:{}:{}", self.id, glow.map_or(0, |g| g.1));
         div()
@@ -995,8 +996,7 @@ impl Panel for TerminalPanel {
             .child(
                 div()
                     .id(SharedString::from(format!("tab-title:{}", self.id)))
-                    .min_w_0()
-                    .truncate()
+                    .shrink_text()
                     .when_some(tooltip, |el, tooltip| {
                         el.tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
