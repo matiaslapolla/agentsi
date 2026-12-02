@@ -21,6 +21,7 @@ use agentsi_proto::marks_api::{
     MarkSetParams,
 };
 use agentsi_ui::components::{Button, Card, Force, neutral_tag, status_tag};
+use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
     Status, control, font, line, radius, size, space, status, surface, text, weight,
 };
@@ -31,7 +32,8 @@ use gpui_kit::*;
 use super::minutes::cursor_after;
 use super::parts::{
     CallInfo, Flash, Live, Load, Writes, column, decision_tag, first_screen_ready, flash_line,
-    mark_tag, minutes_status, mono, notice, render_name, role_label, stat, stats, write_through,
+    mark_tag, minutes_status, mono, mono_line, notice, render_name, role_label, stat, stats,
+    write_through,
 };
 use crate::format;
 use crate::model::CoreState;
@@ -491,11 +493,15 @@ fn priorities(
                         .child(
                             div()
                                 .flex()
+                                .flex_1()
+                                .min_w_0()
                                 .items_start()
                                 .gap(space(3))
-                                .child(mono(format!("{}", p.idx + 1)))
+                                .child(mono(format!("{}", p.idx + 1)).flex_none())
                                 .child(
                                     div()
+                                        .debug_selector(|| "minute-priority-title".into())
+                                        .wrap_text()
                                         .text_size(size::md())
                                         .font_weight(weight::SEMIBOLD)
                                         .text_color(text::primary())
@@ -571,7 +577,7 @@ fn disagreements(m: &MinutesDetail) -> Div {
         }))
 }
 
-fn decisions(m: &MinutesDetail) -> Div {
+pub(crate) fn decisions(m: &MinutesDetail) -> Div {
     div()
         .flex()
         .flex_col()
@@ -589,12 +595,21 @@ fn decisions(m: &MinutesDetail) -> Div {
                         .gap(space(3))
                         .child(
                             div()
+                                .debug_selector(|| "minute-decision".into())
+                                .flex_1()
+                                .wrap_text()
                                 .text_size(size::md())
                                 .font_weight(weight::SEMIBOLD)
                                 .text_color(text::primary())
                                 .child(d.text.clone()),
                         )
-                        .child(decision_tag(&d.status, d.id.is_some())),
+                        .child(
+                            div()
+                                .debug_selector(|| "minute-decision-tag".into())
+                                .flex()
+                                .flex_none()
+                                .child(decision_tag(&d.status, d.id.is_some())),
+                        ),
                 )
                 .when_some(d.why.as_deref(), |el, w| el.child(body(w.to_string())))
                 .when_some(d.action.as_deref(), |el, a| {
@@ -606,7 +621,7 @@ fn decisions(m: &MinutesDetail) -> Div {
         }))
 }
 
-fn roles(m: &MinutesDetail) -> Div {
+pub(crate) fn roles(m: &MinutesDetail) -> Div {
     div()
         .flex()
         .flex_col()
@@ -616,17 +631,23 @@ fn roles(m: &MinutesDetail) -> Div {
                 .child(
                     div()
                         .flex()
+                        .min_w_0()
                         .items_baseline()
                         .gap(space(3))
                         .child(
                             div()
+                                .debug_selector(|| "minute-role".into())
+                                .shrink_text()
                                 .text_size(size::md())
                                 .font_weight(weight::SEMIBOLD)
                                 .text_color(text::primary())
                                 .child(role_label(&r.role)),
                         )
                         .when_some(r.model.as_deref(), |el, model| {
-                            el.child(mono(model.to_string()))
+                            el.child(
+                                mono_line(("minute-role-model", i), model.to_string())
+                                    .debug_selector(|| "minute-role-model".into()),
+                            )
                         }),
                 )
                 .child(body(if r.answer.is_empty() {
@@ -650,7 +671,7 @@ fn cell(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
-fn usage(m: &MinutesDetail) -> Div {
+pub(crate) fn usage(m: &MinutesDetail) -> Div {
     let head = |s: &str| {
         div()
             .w(control::NUM_COLUMN)
@@ -670,11 +691,16 @@ fn usage(m: &MinutesDetail) -> Div {
             .items_baseline()
             .child(
                 div()
+                    .debug_selector(|| "minute-usage-role".into())
+                    .shrink_text()
                     .text_size(size::sm())
                     .text_color(text::primary())
-                    .child(role),
+                    .child(role.clone()),
             )
-            .child(mono(model))
+            .child(
+                mono_line(SharedString::from(format!("usage-model:{role}")), model)
+                    .debug_selector(|| "minute-usage-model".into()),
+            )
     };
     let row = || {
         div()

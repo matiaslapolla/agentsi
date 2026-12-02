@@ -404,3 +404,55 @@ mod meeting {
         assert!(height(cx, "meeting-note") > question * 2.);
     }
 }
+
+mod minute {
+    use agentsi_proto::desk_api::MinutesDetail;
+    use gpui::{ParentElement as _, Styled as _, TestAppContext, div};
+    use serde_json::json;
+
+    use super::{assert_before, assert_inside, draw, word};
+    use crate::screens::minute::{decisions, roles, usage};
+
+    fn long_minutes() -> MinutesDetail {
+        serde_json::from_value(json!({
+            "id": "m1", "product": "demo", "scope": null, "question": word(), "status": "valid",
+            "created_at": null, "archived": false, "heard": false, "check": null,
+            "priorities": [], "disagreements": [],
+            "decisions": [{"id": null, "text": word(), "why": word(), "action": null,
+                           "status": "pending"}],
+            "roles": [{"role": word(), "model": word(), "answer": word(), "concerns": [],
+                       "memory_notes": []}],
+            "usage": [{"role": word(), "model": word(), "input_tokens": 1, "output_tokens": 2,
+                       "cache_read": 3, "cache_write": 4, "cost_usd": 0.5}],
+            "usage_totals": {"rows": 1, "input_tokens": 1, "output_tokens": 2,
+                             "cache_read": 3, "cache_write": 4, "cost_usd": 0.5}
+        }))
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn a_long_decision_role_and_model_stay_inside_their_cards(cx: &mut TestAppContext) {
+        let cx = draw(cx, |_, _| {
+            let m = long_minutes();
+            div()
+                .flex()
+                .flex_col()
+                .child(decisions(&m))
+                .child(roles(&m))
+                .child(usage(&m))
+        });
+        assert_inside(
+            cx,
+            &[
+                "minute-decision",
+                "minute-decision-tag",
+                "minute-role",
+                "minute-role-model",
+                "minute-usage-role",
+                "minute-usage-model",
+            ],
+        );
+        assert_before(cx, "minute-decision", "minute-decision-tag");
+        assert_before(cx, "minute-role", "minute-role-model");
+    }
+}
