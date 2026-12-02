@@ -103,6 +103,21 @@ The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Cla
 
 The window has the pane bar at the top, the panes in a column at each side, and the dock in the middle. The dock holds tabs. A tab is a terminal or a screen.
 
+A terminal pane copies and pastes with the keys of Ghostty, and with the keys of most Linux desktops:
+
+| Action | Keys |
+|---|---|
+| Copy the selection | `Ctrl+Shift+C`, `Ctrl+Insert`, `Super+C` |
+| Paste the clipboard | `Ctrl+Shift+V`, `Shift+Insert`, `Super+V` |
+| Select the scrollback and the screen | `Ctrl+Shift+A` |
+| Paste the primary selection | middle click |
+
+- Drag to select. A double click selects a word, and a triple click a line. A selection can start in the scrollback.
+- A copy drops the trailing spaces of each line, and joins a wrapped line with the next.
+- With no selection, a copy key does nothing. The program in the pane does not get it.
+- The menu of a pane has Copy, Paste and Select all at the top.
+- A program in the pane can copy to the clipboard (OSC 52), for example `nvim` or `tmux` over SSH. The switch "Programs write the clipboard" of the section "Terminal" turns this off. No program can read your clipboard.
+
 ### The sidebar tree
 
 The sidebar lists your products, grouped by host. A host that does not answer shows "device off".
@@ -198,7 +213,7 @@ The section "Appearance" has these choices, and each applies at once:
 
 The section "Fonts" picks the font family of the app and the font family of the terminals. Each list shows the bundled fonts first, then the fonts of your system, with a search field.
 
-The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new panes. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
+The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and three switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new panes. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
 
 The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the SSH hosts, the Git config, Health and Data. The section "Guide" opens this page.
 
@@ -564,7 +579,7 @@ The section "Keys" of the Settings screen lists each action with its key. Press 
 The editor refuses a key and says why in these cases:
 
 - the key has no `Ctrl`, `Alt` or `Super` (a function key is fine),
-- the key belongs to the pane (`Ctrl+Shift+C` and `Ctrl+Shift+V`),
+- the key belongs to the pane: copy, paste, select all or scroll (see [The window](#the-window)),
 - the key is `Ctrl` with one letter, which terminal programs read,
 - another action has the key. The message names that action.
 
