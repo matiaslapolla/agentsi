@@ -1300,7 +1300,6 @@ pub(crate) fn value_side() -> Div {
         .justify_end()
         .min_w_0()
         .max_w_2_3()
-        .overflow_hidden()
 }
 
 pub(crate) fn voice_rows(v: &VoicesResult) -> Div {
@@ -1314,8 +1313,10 @@ pub(crate) fn voice_rows(v: &VoicesResult) -> Div {
             .gap(space(1))
             .child(
                 div()
+                    .id(SharedString::from(format!("voice-id:{voice}")))
                     .debug_selector(|| "voice-id".into())
                     .shrink_text()
+                    .full_text(voice.to_string())
                     .font_family(font::mono())
                     .text_size(size::sm())
                     .text_color(text::secondary())

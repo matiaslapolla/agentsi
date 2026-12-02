@@ -581,6 +581,7 @@ impl SettingsScreen {
             "Mode",
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap(space(2))
                 .child(button(
@@ -691,6 +692,7 @@ impl SettingsScreen {
             "Conversation key",
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap(space(2))
                 .child(converse_shown)
@@ -738,6 +740,7 @@ impl SettingsScreen {
             "Key",
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap(space(2))
                 .child(shown)
@@ -781,7 +784,7 @@ impl SettingsScreen {
                     "State",
                     div()
                         .flex()
-                        .items_center()
+                        .min_w_0().items_center()
                         .gap(space(2))
                         .child(state)
                         .when(out_of_date, |el| {
