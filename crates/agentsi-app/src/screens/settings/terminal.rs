@@ -301,6 +301,17 @@ impl SettingsScreen {
             ))
             .child(hint("A selection with the mouse also goes to the clipboard."))
             .child(pair(
+                "Programs write the clipboard",
+                Switch::new("terminal-osc52-write")
+                    .checked(t.osc52_write)
+                    .accessibility_label("Programs write the clipboard")
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.change_terminal(|t| t.osc52_write = on, cx)
+                    })),
+            ))
+            .child(hint("A program in a pane may copy to the clipboard (OSC 52). No program can read it."))
+            .child(pair(
                 "Option as Meta",
                 Switch::new("terminal-option-as-meta")
                     .checked(t.option_as_meta)

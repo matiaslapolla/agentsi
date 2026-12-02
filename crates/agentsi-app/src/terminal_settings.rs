@@ -11,6 +11,7 @@
 //! copy_on_select = false
 //! option_as_meta = true
 //! link_modifier = "ctrl"   # ctrl or none: what a click on a link needs to open it
+//! osc52_write = true        # a program may write the clipboard with OSC 52
 //! ```
 //!
 //! - A missing file means the defaults. An unknown key, a bad value or a file that does not
@@ -124,6 +125,10 @@ fn parse(text: &str, path: &Path) -> (TerminalSettings, Option<String>) {
                 Some(b) => t.option_as_meta = b,
                 None => bad("must be true or false.".into()),
             },
+            "osc52_write" => match item.as_bool() {
+                Some(b) => t.osc52_write = b,
+                None => bad("must be true or false.".into()),
+            },
             "link_modifier" => match item.as_str().and_then(LinkModifier::from_key) {
                 Some(v) => t.link_modifier = v,
                 None => bad(format!(
@@ -220,6 +225,7 @@ fn write(path: &Path, t: &TerminalSettings) -> Result<(), String> {
         doc["copy_on_select"] = value(t.copy_on_select);
         doc["option_as_meta"] = value(t.option_as_meta);
         doc["link_modifier"] = value(t.link_modifier.key());
+        doc["osc52_write"] = value(t.osc52_write);
         Ok(())
     })
 }
@@ -261,7 +267,7 @@ mod tests {
             )
         );
         assert!(t.shell.is_empty());
-        assert!(!t.copy_on_select && t.option_as_meta);
+        assert!(!t.copy_on_select && t.option_as_meta && t.osc52_write);
         assert_eq!(t.link_modifier, LinkModifier::Ctrl);
     }
 
@@ -270,7 +276,8 @@ mod tests {
         let (t, note) = of(
             "font_size = 16\nline_height = 1.4\ncursor_style = \"bar\"\ncursor_blink = \"off\"\n\
              scrollback_mb = 50\nshell = \"/usr/bin/fish\"\npalette = \"agentsi-light\"\n\
-             copy_on_select = true\noption_as_meta = false\nlink_modifier = \"none\"\n",
+             copy_on_select = true\noption_as_meta = false\nlink_modifier = \"none\"\n\
+             osc52_write = false\n",
         );
         assert_eq!(note, None);
         assert_eq!(
@@ -286,6 +293,7 @@ mod tests {
                 copy_on_select: true,
                 option_as_meta: false,
                 link_modifier: LinkModifier::None,
+                osc52_write: false,
             }
         );
         assert_eq!(of("line_height = 1").0.line_height, 1.0);
