@@ -1,12 +1,17 @@
 #!/bin/bash
 # Takes the screenshots of the guide (docs/guide/img/<name>.png).
 #
-#   scripts/guide-shots.sh [--bin-dir <dir>] [--out <dir>] [--only <name>[,<name>...]] [--keep] [--list]
+#   scripts/guide-shots.sh [--bin-dir <dir>] [--out <dir>] [--only <name>[,<name>...]] [--seed long]
+#                          [--width <px>] [--keep] [--list]
 #
 #   --bin-dir <dir>  Folder with agentsi, agentsi-core and agentsi-app.
 #                    Default: ${CARGO_TARGET_DIR:-<checkout>/target}/release.
 #   --out <dir>      Where the PNG files go. Default: docs/guide/img.
 #   --only <names>   Take only these shots. Default: all.
+#   --seed long      Load scripts/guide-shots/long.sql after seed.sql: long text in each field, a branch
+#                    of 120 chars, a product folder of 200 chars and an SSH host of 60 chars. For the
+#                    text overflow audit, not for the guide.
+#   --width <px>     The width of the nested monitor, so of the app window. Default: 1600.
 #   --keep           Keep the work folder, and print its path.
 #   --list           Print the shot names and stop.
 #
@@ -27,6 +32,8 @@ root=$(cd "$here/.." && pwd)
 bin_dir="${CARGO_TARGET_DIR:-$root/target}/release"
 out="$root/docs/guide/img"
 only=""
+seed=""
+width=1600
 keep=0
 
 # The shots in page order. Each name is the file name of an image in docs/guide/README.md.
@@ -37,14 +44,18 @@ while [ $# -gt 0 ]; do
     --bin-dir) bin_dir=${2:?--bin-dir needs a folder}; shift 2 ;;
     --out) out=${2:?--out needs a folder}; shift 2 ;;
     --only) only=$(echo "${2:?--only needs names}" | tr ',' ' '); shift 2 ;;
+    --seed) seed=${2:?--seed needs a name}; shift 2 ;;
+    --width) width=${2:?--width needs a number}; shift 2 ;;
     --keep) keep=1; shift ;;
     --list) echo $SHOTS | tr ' ' '\n'; exit 0 ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "guide-shots: unknown option $1" >&2; exit 2 ;;
   esac
 done
 
 die() { echo "guide-shots: $*" >&2; exit 1; }
+case "$seed" in "" | long) ;; *) die "no seed named $seed. The seeds: long." ;; esac
+case "$width" in *[!0-9]* | "") die "--width needs a number of pixels." ;; esac
 for tool in Hyprland hyprctl grim wtype jq sqlite3 ffmpeg git; do
   command -v "$tool" >/dev/null || die "$tool is not installed."
 done
@@ -141,6 +152,28 @@ cat > "$home/data/agentsi.config.json" <<EOF
 EOF
 echo "$home/data" > "$home/.config/agentsi/home"
 
+# The long seed: the text that lives outside the database. The folder of Lumen is a link of
+# 200 chars to its repo, Lumen sits on a branch of 120 chars, and an SSH host has 60 chars.
+long_path=""
+if [ "$seed" = long ]; then
+  base="$work/repos/"
+  pad=$((200 - ${#base} - 6))
+  [ "$pad" -gt 0 ] || die "the work folder $work is too long for a folder of 200 chars."
+  long_dir=$(printf 'a-folder-with-a-long-name-%.0s' $(seq 1 10) | cut -c1-"$pad")
+  long_path="$base$long_dir/lumen"
+  mkdir -p "$base$long_dir"
+  ln -s "$work/repos/lumen" "$long_path"
+  long_branch=$(printf 'feature/the-retry-rule-of-the-reminder-queue-%.0s' $(seq 1 3) | cut -c1-120)
+  git -C "$work/repos/lumen" checkout -q -b "$long_branch"
+  long_host=$(printf 'clinic-server-in-the-back-office-%.0s' $(seq 1 2) | cut -c1-60)
+  printf '[[host]]\nname = "%s"\nssh = "%s.example.invalid"\n' "$long_host" "$long_host" \
+    > "$home/.config/agentsi/hosts.toml"
+  jq --arg p "$long_path" --arg n "$(sed -n "s/^update products set name = '\([^']*\)'.*id = 'lumen';/\1/p" "$here/guide-shots/long.sql")" \
+    '(.products[] | select(.id == "lumen")) |= (.paths = [$p] | .name = $n)' \
+    "$home/data/agentsi.config.json" > "$work/config.json"
+  mv "$work/config.json" "$home/data/agentsi.config.json"
+fi
+
 # One call of 24 s: a tone, and the times of its 4 segments (the text is in seed.sql).
 call_dir=$home/data/workspace/lumen/audio/lumen-001
 mkdir -p "$call_dir"
@@ -180,12 +213,15 @@ for f in "$root"/crates/agentsi-store/sql/[0-9]*.sql; do
 done
 sqlite3 "$db" "pragma user_version = $version;"
 sed "s|{{WORK}}|$work|g" "$here/guide-shots/seed.sql" | sqlite3 "$db"
+if [ -n "$seed" ]; then
+  sed -e "s|{{WORK}}|$work|g" -e "s|{{LONG}}|$long_path|g" "$here/guide-shots/$seed.sql" | sqlite3 "$db"
+fi
 start_core
 
 # --- Nested Hyprland ---------------------------------------------------------------------------
 
-cat > "$work/hypr.conf" <<'EOF'
-monitor = , 1600x1000@60, 0x0, 1
+cat > "$work/hypr.conf" <<EOF
+monitor = , ${width}x1000@60, 0x0, 1
 input {
     kb_layout = us
     resolve_binds_by_sym = true
@@ -288,7 +324,7 @@ shot() {
 }
 
 # Move the pointer out of the window, so a shot shows no cursor.
-park_pointer() { hc dispatch movecursor 1599 999 >/dev/null 2>&1 || true; }
+park_pointer() { hc dispatch movecursor $((width - 1)) 999 >/dev/null 2>&1 || true; }
 
 # The helper that talks to the core: the desk conversation and a speaking role.
 desk_py() { python3 "$here/guide-shots/desk.py" "$core_sock" "$@"; }

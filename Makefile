@@ -59,8 +59,8 @@ install: release ## Install the programs in ~/.local/bin (add ENABLE=1 to start 
 guide: ## Open the usage guide (docs/guide/README.md) with the default program
 	xdg-open docs/guide/README.md >/dev/null 2>&1 || true
 
-guide-shots: ## Take the screenshots of the guide again, in a nested Hyprland
-	scripts/guide-shots.sh
+guide-shots: ## Take the screenshots of the guide again, in a nested Hyprland (GUIDE_SHOTS_ARGS="--seed long --width 800")
+	scripts/guide-shots.sh $(GUIDE_SHOTS_ARGS)
 
 clean: ## Delete the build folders (target/ and the worker folders)
 	cargo clean
