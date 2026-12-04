@@ -60,6 +60,7 @@ use crate::sidebar::{
     CloseTab, NewProduct, OpenFavorite, OpenItem, SelectProduct, Sidebar, TreeChanged,
 };
 use crate::tabs::{GroupId, SpaceId, TabGroups};
+use crate::tickets_pane::{SectionsChanged, TicketsPane};
 use crate::tree::ItemKey;
 use agentsi_ui::tokens::label::Hue;
 
@@ -203,6 +204,8 @@ pub struct Shell {
     escape: Option<Subscription>,
     /// The content of the Alerts pane.
     alert_log: Entity<alert_actions::AlertLog>,
+    /// The content of the Tickets pane.
+    tickets_pane: Entity<TicketsPane>,
     /// The context menu that is open.
     menu: Option<menu_actions::OpenMenu>,
     /// The link under the pointer when the menu of a pane opened, for Open link and Copy link.
@@ -346,6 +349,12 @@ impl Shell {
                 this.open_alert_target(&e.0, window, cx)
             },
         ));
+        let tickets_pane = cx.new(|cx| TicketsPane::new(cores.clone(), cx));
+        subscriptions.push(
+            cx.subscribe(&tickets_pane, |this, _, _: &SectionsChanged, cx| {
+                this.schedule_save(cx)
+            }),
+        );
         if let Some(center) = Alerts::try_get(cx) {
             // The count of the Alerts toggle.
             subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
@@ -369,6 +378,7 @@ impl Shell {
             gesture: None,
             escape: None,
             alert_log,
+            tickets_pane,
             menu: None,
             menu_link: None,
             persist,
@@ -632,6 +642,10 @@ impl Shell {
                     .map(|p| p.folders.clone())
                     .unwrap_or_default();
                 self.sidebar.update(cx, |s, cx| s.set_folders(folders, cx));
+                if let Some(p) = &saved.panes {
+                    self.tickets_pane
+                        .update(cx, |t, cx| t.set_closed(&p.tickets_closed, cx));
+                }
                 self.set_panes(panes, window, cx);
                 cx.set_global(ScreenColumns::load(&saved.columns));
                 // Before the dock loads, so a saved settings screen opens at the section.
@@ -646,7 +660,10 @@ impl Shell {
                 // A product that left the lists since the save gives its place to the first one,
                 // so the keys of the active product work also with panes on the screen.
                 let active = self.cores.keep_active(active.as_ref(), cx);
-                self.core.update(cx, |s, _| s.active = active.clone());
+                self.core.update(cx, |s, cx| {
+                    s.active = active.clone();
+                    cx.notify();
+                });
                 let dropped = self.restore_spaces(spaces, &known, window, cx);
                 if !dropped.is_empty() {
                     let note = format!(
@@ -737,6 +754,7 @@ impl Shell {
                 .map(|s| s.0.id().to_string()),
             panes: Some(crate::panes::PanesSave {
                 folders: sidebar.folders(),
+                tickets_closed: self.tickets_pane.read(cx).closed(),
                 ..self.panes.save()
             }),
             columns: cx
