@@ -179,13 +179,13 @@ _Avoid_: Transcript, podcast script
 The audio of a call script, played with the speaking role shown.
 _Avoid_: Recording, podcast, meeting
 
-**Meetings pane**:
-The pane that lists the running meeting and the minutes of the active product, with a start row for a new meeting. A row opens its Meeting, Minute or Call screen in the dock.
-_Avoid_: Meetings sidebar, minutes pane
+**Meetings page**:
+The page of kind `Minutes` for one product, titled "Meetings". It shows the running meeting, a start row for a new meeting and the minutes. A row opens its Meeting, Minute or Call screen in the dock. `Ctrl+Shift+G` opens it for the active product, or focuses it when it is open.
+_Avoid_: Meetings pane, meetings sidebar, minutes pane
 
 **Role card**:
 One box of the meeting screen with the live lines of one role. A row of the screen holds 3, 2 or 1 role cards, as many as fit at 280 px each.
-_Avoid_: Pane, meeting pane
+_Avoid_: Pane, meeting pane, Meetings page
 
 ### Stories
 
@@ -209,13 +209,9 @@ _Avoid_: Card, issue, item, entry, task (when you mean a ticket)
 A ticket in the state `open` or `waiting`.
 _Avoid_: Active ticket, live ticket
 
-**Tickets screen**:
-The screen of kind `Tickets` that lists the tickets of one product. The palette entry "Open the tickets of the active product" opens it.
-_Avoid_: Ticket list, board
-
-**Tickets pane**:
-The pane of kind `tickets` that lists the open tickets and the stories of the active product. Its key is `Ctrl+Shift+I`.
-_Avoid_: Ticket sidebar, ticket panel
+**Tickets page**:
+The page of kind `Tickets` for one product. It lists the tickets, then the Planning section with the stories that are not implemented. `Ctrl+Shift+I` and the palette entry "Open the tickets of the active product" open it, or focus it when it is open.
+_Avoid_: Tickets pane, ticket list, board
 
 **Ticket screen**:
 The screen of kind `Ticket` that shows one ticket. Its id is the argument of the panel.
@@ -396,7 +392,7 @@ The appearance choice for the size of the text and of the icons of controls: Sma
 _Avoid_: Zoom, font scale
 
 **Item row**:
-A sidebar row under a product for one running or open thing: an open tab of its space, a pane, a meeting, a story session or a reflection. The open tabs come first, in the order of the top bar. Its meta shows the state or the phase. A closed product shows the count of running items in a chip.
+A sidebar row under a product for one running or open thing: an open terminal or page of its space, a terminal pane, a meeting, a story session or a reflection. The pinned terminals come first, then the other open things in the order of the zones. A closed page has no row. Its meta shows the state or the phase. A closed product shows the count of running items in a chip.
 _Avoid_: Child row, sub-item
 
 **Product group**:
@@ -440,11 +436,11 @@ The delete of the "Data" section of the settings screen and of `agentsi clear`. 
 _Avoid_: Purge, wipe, reset (`roles.reset` is the reset of role files)
 
 **Tab group**:
-A named, colored set of tabs in one tab bar. It draws as a chip before its tabs, and its tabs carry the color of the group as a 3 px bar at the left edge. A click on the chip collapses the group to the chip, which shows the count of its tabs, or opens it. A tab is in one group at most, and a tab that leaves the bar of its group leaves the group. `layout.json` keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
+A named, colored set of tabs in one zone. The palette and the context menus make, rename, color, ungroup and close it. No row draws it since zones lost their tab bars. A tab is in one group at most, and a tab that leaves the zone of its group leaves the group. `layout.json` keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
 _Avoid_: Tab folder, tab stack, workspace
 
 **Space**:
-The dock of one product: its tabs, its tab groups, its splits and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. `layout.json` keeps each space (`spaces`, from layout version 3).
+The dock of one product: its open things, its tab groups, its zones and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. `layout.json` keeps each space (`spaces`, from layout version 3).
 _Avoid_: Workspace, tab set, window
 
 **Pinned terminal**:
@@ -460,31 +456,39 @@ A saved target with a label: a screen of a product, a folder, or a terminal comm
 _Avoid_: Bookmark, shortcut
 
 **Pane**:
-One tool outside the dock: Products (the tree of the products and their items), Files (the file tree of the selected product), Alerts (the alert log), Agents (the agent trees), Meetings (the running meeting and the minutes) or Tickets (the open tickets and the stories). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a column. `layout.json` keeps the stacks of each column, their shares, the sizes of the columns and the open state of each pane (`panes`). A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is a tab in the dock.
+One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the Alerts toggle counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. `layout.json` keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
 _Avoid_: Sidebar mode, panel, tool window
 
-**Column**:
-The left side, the right side or the bottom of the window. A column holds pane stacks, and the owner resizes it and each stack in it. A column with no open pane takes no room.
-_Avoid_: Sidebar, dock (the dock is the middle)
+**Sidebar**:
+The left or the right side of the window. A sidebar holds pane stacks, and the owner resizes it and each stack in it. A sidebar with no open pane takes no room.
+_Avoid_: Column, dock (the dock is the middle)
+
+**Page**:
+A screen that fills a zone of the main area, like a route of a website: Agents, Meetings, Tickets and the other screens of a product. Opening a page that is open for the same product focuses it.
+_Avoid_: Pane, module, panel
+
+**Zone**:
+One part of a split main area. The main area splits into four zones at most. A zone shows one open thing under a thin header with its title, and has no tab bar. "Split right" and "Split down" in the menu of an open thing, and a drop on a zone edge, make a zone.
+_Avoid_: Split, tab group (a tab group is a different thing)
+
+**Focused product**:
+The product of the shown space. Home has none. Files, Alerts and the top bar follow it, and the shell emits one event when it changes, from any source.
+_Avoid_: Active product (when you mean the shown space), selected product
 
 **Screen column**:
-A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a column. `layout.json` keeps one width for each screen column (`columns`).
-_Avoid_: Sidebar, side panel, column (when you mean a column of the window)
+A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. `layout.json` keeps one width for each screen column (`columns`).
+_Avoid_: Sidebar, side panel
 
 **Pane bar**:
-The row at the top of the window. It shows the app icon and name, one toggle for each of the six panes and the palette hint. A bright toggle is an open pane, and a muted toggle a hidden pane. The Alerts toggle shows the count of the unseen alerts.
+The row at the top of the window. It shows the app icon and name, one toggle for each of the three panes and the palette hint. A bright toggle is an open pane, and a muted toggle a hidden pane. The Alerts toggle shows the count of the unseen alerts.
 _Avoid_: Top bar, toolbar, icon rail
 
 **File tree**:
-The folders and files of the selected product, as the core reads them one folder at a time (`files.list`). A row shows the name, an icon of its kind and the color of its git state: changed, new or ignored. New file, New folder and Rename show an inline name field. Move to trash moves to the system trash, and nothing deletes for good. The core refuses a path that leaves the folder of the product.
+The folders and files of the focused product, as the core reads them one folder at a time (`files.list`). A row shows the name, an icon of its kind and the color of its git state: changed, new or ignored. New file, New folder and Rename show an inline name field. Move to trash moves to the system trash, and nothing deletes for good. The core refuses a path that leaves the folder of the product.
 _Avoid_: File explorer (in the code), project panel, file browser
 
-**Chip**:
-The pill of a tab group in the tab bar. It shows the arrow, the color, the name of the group and, when the group is collapsed, the count of its tabs. A dropped tab joins the group.
-_Avoid_: Badge, header
-
 **Context menu**:
-The menu that opens with a right click, or with Shift+F10 or the Menu key, on a product row, an item row, a product group header, a tab, a chip, the story screen, the meeting screen, a ticket row or the Ticket screen. It lists the actions of its object (`menus.rs`). Each entry has a palette entry that acts on the active product, the focused pane, the story screen in view or the group of the active tab. A command that stops a program, spends money or hides a product asks one Confirm first. Accept and Reject of a story keep the Confirm of the story screen.
+The menu that opens with a right click, or with Shift+F10 or the Menu key, on a product row, an item row, a product group header, a tab of the top bar, the header of a zone, the story screen, the meeting screen, a ticket row or the Ticket screen. It lists the actions of its object (`menus.rs`). Each entry has a palette entry that acts on the active product, the focused pane, the story screen in view or the group of the active tab. A command that stops a program, spends money or hides a product asks one Confirm first. Accept and Reject of a story keep the Confirm of the story screen.
 _Avoid_: Right-click menu, popup, dropdown
 
 **Menu key**:
@@ -503,12 +507,8 @@ The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of t
 _Avoid_: Logo, icon (alone)
 
 **Pane stack**:
-One place in a column that holds one or more panes as tabs, with one pane in front. A stack of one pane shows no tab row.
+One place in a sidebar that holds one or more panes as tabs, with one pane in front. A stack of one pane shows no tab row.
 _Avoid_: Pane group, tab stack, panel
-
-**Bottom column**:
-The column under the dock, between the left and the right column. It holds its stacks side by side.
-_Avoid_: Panel, bottom bar
 
 **Folder**:
 A named set of items in one pane that collapses to one row. An item is in one folder at most.
@@ -519,7 +519,7 @@ The list of the products and their terminals. The setting "Terminal navigation" 
 _Avoid_: Nav, session list, tab list
 
 **Top bar**:
-The row above the dock that holds the pinned terminals and then the product select in top bar mode. In this mode each split of the dock shows its tab bar. In sidebar mode the top bar is gone, and each split shows only a thin header with the title of its tab.
+The row above the dock in top bar mode. It holds the product select, the pinned terminals, then one tab for each open thing of the focused product. In sidebar mode the top bar is gone. In both modes each zone shows only a thin header with the title of what it shows.
 _Avoid_: Pane bar (a different row), toolbar
 
 **Feature page**:
@@ -538,9 +538,13 @@ _Avoid_: Subagent row, task
 The agent records of one terminal. The root is the program itself.
 _Avoid_: Subagent list, activity
 
+**Agents page**:
+The page of kind `Agents` for one product. It lists the agent trees of the terminals of the product, the focused terminal first, and a row focuses its terminal. The palette entry "Open the agents of the active product" opens it.
+_Avoid_: Agents pane, activity panel
+
 **Role card**:
 One box of the meeting screen with the live lines of one role.
-_Avoid_: Pane (a pane is a tool outside the dock)
+_Avoid_: Pane (a pane is a tool in a sidebar)
 
 **Layer**:
 One fixed level where an overlay draws above the window content: toasts, menus, palette, prompt, from below.

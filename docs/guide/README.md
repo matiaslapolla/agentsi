@@ -101,7 +101,7 @@ The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Cla
 
 ## The window
 
-The window has the pane bar at the top, the panes in a column at each side, and the dock in the middle. The dock holds tabs. A tab is a terminal or a screen.
+The window has the pane bar at the top, a sidebar at each side, and the main area in the middle. The main area shows open things: terminals and pages. A page is a screen of a product, such as Agents, Meetings or Tickets. The main area splits into four zones at most.
 
 ### The sidebar tree
 
@@ -109,12 +109,13 @@ The sidebar lists your products, grouped by host. A host that does not answer sh
 
 Each product opens like a folder. Under it you see what runs or stays open:
 
+- the pinned terminals first, then each open terminal and page of the product,
 - each terminal pane of the product, with its status dot,
 - each running meeting, with its phase,
 - each story session that is not done, with its state,
 - a running reflection.
 
-A click on a row focuses its tab, or opens the tab. A closed product shows a count of its running items. The tree stays open or closed after a restart.
+A closed page has no row. A click on a row shows the open thing, or opens it. A closed product shows a count of its running items. The tree stays open or closed after a restart.
 
 You give a label and a color to a product, a pane or a tab. You put products into named groups. The look file `look.toml` in the config folder keeps them.
 
@@ -122,28 +123,32 @@ You give a label and a color to a product, a pane or a tab. You put products int
 
 *The sidebar tree. A product shows its terminals, its meeting and its story sessions.*
 
-This tree is the Products pane. The app has six panes: Products, Files, Alerts, Agents, Meetings and Tickets. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
+This tree is the Products pane. The app has three panes: Products, Files and Alerts. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts of every product that you did not see.
 
-- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files, `Ctrl+Shift+N` for Alerts, `Ctrl+Shift+G` for Meetings and `Ctrl+Shift+I` for Tickets. Agents has no key. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
-- Files shows the folders and files of the selected product. `Ctrl+Shift+E` opens Files and puts the focus in the tree.
-- The window has three columns for panes: left, right, and bottom. The bottom column sits under the dock, between the side columns.
-- Drag the inner edge of a column to resize it. A side column is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px. The bottom column is 240 px high, and half the window at most.
-- A column holds pane stacks. A stack holds one pane, or more panes as tabs. A click on a tab brings its pane to the front. Two stacks in one column share its length. Drag the edge between them to resize them.
-- Drag the header or the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a column, and at the edge of an empty column. Escape ends the drag and changes nothing.
+The focused product is the product of the space on screen. Files and Alerts follow it, whether you show the space from the main area, the Products pane, the top bar, the palette or a pinned terminal.
+
+- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
+- Files shows the folders and files of the focused product. `Ctrl+Shift+E` opens Files and puts the focus in the tree. On Home, Files keeps the last product.
+- Alerts shows the alerts of the focused product. Turn on "All products" to see the alerts of every product. On Home, Alerts shows every alert.
+- The window has two sidebars for panes: left and right.
+- Drag the inner edge of a sidebar to resize it. A sidebar is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px.
+- A sidebar holds pane stacks. A stack holds one pane, or more panes as tabs. A click on a tab brings its pane to the front. Two stacks in one sidebar share its height. Drag the edge between them to resize them.
+- Drag the header or the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a sidebar, and at the edge of an empty sidebar. Escape ends the drag and changes nothing.
 - The side columns inside a screen resize the same way: the section list of Settings, the list and the commit list of Git, and the desk conversation. A double click on the edge sets the first width again.
-- The app keeps the panes, their stacks, their places and their sizes for the next start. An older `layout.json` goes to `layout.v3.json.bak`, and the app starts with the default panes.
+- The app keeps the panes, their stacks, their places and their sizes for the next start. A pane of the old bottom column opens on the right. An older `layout.json` goes to `layout.v3.json.bak`, and the app starts with the default panes.
 
 The setting "Terminal navigation" in Settings, Appearance, chooses where the terminals show. The change applies at once.
 
-- Products pane (the default): the tree lists the terminals of each product. Each split of the dock shows only a thin header with the title of its tab. Drag the header to move the tab, and use its button to close it.
-- Top bar: a top bar over the dock has a product select, and each split of the dock shows its tab bar. The tree lists no terminal.
+- Products pane (the default): the tree lists the terminals of each product.
+- Top bar: a top bar over the main area has the product select, the pinned terminals, then one tab for each open terminal and page of the focused product. The tree lists no terminal.
+- In both modes each zone shows only a thin header with the title of what it shows. Drag the header to move it, use its button to close it, and right-click it for its menu.
 
 To pin a terminal, use "Pin tab" in the menu of its row or its tab. A pinned terminal shows from every product. Only a terminal pins, not a screen.
 
 - Products pane: the section "Pinned" comes first in the tree, and lists the pinned terminals of every product in pin order.
-- Top bar: the pinned terminals are the first items of the top bar, before the product select. They stay when you select another product.
+- Top bar: the pinned terminals come right after the product select. They stay when you select another product.
 - A click on a pinned terminal of another product shows the space of that product and focuses the terminal. The terminal does not move.
-- In its tab bar, a pinned tab sits first and has no close button. A close asks one Confirm, and the pin goes with the tab.
+- A pinned terminal has no close button. A close from its menu asks one Confirm, and the pin goes with it.
 - `layout.json` keeps the pinned terminals. At start, a pinned terminal that the core does not know goes.
 
 You can put the rows of a product into folders. A folder row shows an arrow, a name and the count of its rows. A click on it opens or closes it.
@@ -153,18 +158,18 @@ You can put the rows of a product into folders. A folder row shows an arrow, a n
 - Drag a row onto a folder row of the same product to move it there.
 - `layout.json` keeps the folders.
 
-### The Tickets pane
+### The Tickets page
 
-The Tickets pane shows the tickets and the stories of the active product, beside the terminals. When you select another product, the pane shows that product. With no active product, it shows "Select a product". `Ctrl+Shift+I` opens or hides it.
+The Tickets page shows the tickets and the stories of one product. `Ctrl+Shift+I` opens it for the active product. When it is open for that product already, the key shows it and opens no second one. The palette entry "Open the tickets of the active product" does the same.
 
-- The header shows the name of the product. "Open page" opens the Tickets screen.
-- Write a title in the field and press `Enter` or "Add". The pane adds a note with you as the author. "New ticket" in the product menu puts the focus in this field when the pane is open.
-- The section "Tickets" lists the open and waiting tickets. Done and dropped tickets stay on the Tickets screen.
+- Write a title in the field and press `Enter` or "Add". The page adds a note with you as the author.
+- The tickets come first: Open, Waiting, and Done of the last 14 days. Dropped tickets show with their filter.
 - The section "Planning" lists the stories and tasks that are not implemented and not archived.
-- A click on a section header opens or closes it. `layout.json` keeps the closed sections.
-- A click or `Enter` on a row opens the Ticket screen or the Story screen in the dock. The arrow keys move the cursor. A right click on a ticket row opens the ticket menu.
-- A ticket that a Claude pane adds shows at once. The pane reads only while it is in sight.
-- In a narrow pane, a row drops its meta line first, then its tags. The title stays on one line.
+- A click or `Enter` on a row opens the Ticket screen or the Story screen. The arrow keys move the cursor over the tickets and the stories. A right click on a ticket row opens the ticket menu.
+- A ticket that a Claude pane adds shows at once.
+- In a narrow zone, a row drops its meta line first, then its tags. The title stays on one line.
+
+The Agents page lists the agent trees of the terminals of one product, the focused terminal first. A click on a row shows its terminal. The palette entry "Open the agents of the active product" opens it.
 
 In the Files pane:
 
@@ -175,11 +180,13 @@ In the Files pane:
 - New file, New folder and Rename show a name field in the tree. `Enter` makes the change. `Escape` cancels. A name such as `docs/tmp` makes each folder on the way.
 - Move to trash asks one Confirm and moves to the system trash. Nothing deletes for good.
 
-### Tabs
+### Zones
 
-- Drag a tab to a new place in its tab bar, to another bar, or to a screen edge to split the dock.
-- Drop a tab on a tab group chip to add it to the group. A group collapses to one chip.
-- When you close a terminal tab, the terminal stops. When you close the window, the core and its terminals keep running.
+- A zone shows one open thing. It has a thin header and no tab bar. Choose what it shows from the Products pane, the top bar or the palette.
+- "Split right" and "Split down" in the menu of a terminal open a new terminal beside it. In the menu of a page they move the page to a new zone beside its zone.
+- Drag the header of a zone to the edge of another zone to make a zone there.
+- The main area holds four zones at most. A fifth split does not happen, and a notice says why.
+- When you close a terminal, it stops. When you close the window, the core and its terminals keep running.
 
 ### Context menus
 
@@ -189,6 +196,7 @@ A right-click on an object opens a menu with its actions. Each action also has a
 |---|---|
 | Product | New terminal, Open desk, Start meeting, New story, Reflect, Label and color, Move to group, Archive |
 | Pane or tab | Rename, Color, Add to tab group, Talk to this pane, Voice mode, Split right, Split down, Close others |
+| Page | Add to favorites, Add to tab group, Split right, Split down, Close |
 | Story session | Open, Review, Accept, Reject, Open a terminal in the worktree |
 | Meeting | Open, Cancel |
 
@@ -205,11 +213,13 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 | Screen | Key | What it shows |
 |---|---|---|
 | Front desk | `Ctrl+Shift+D` | State of the product, pending items, last minutes |
-| Minutes | `Ctrl+Shift+L` | The list of minutes, and one minutes |
+| Meetings | `Ctrl+Shift+G` or `Ctrl+Shift+L` | The running meeting, the start row and the list of minutes |
+| Minutes | Click a row of the Meetings page | One minutes |
 | Meeting | Palette: "Open the meeting of the active product" | A live meeting, one role card for each role |
 | Call | `Ctrl+Shift+P` | The player of a meeting call |
 | Stories | `Ctrl+Shift+S` | The stories of the product and their review |
-| Tickets | Palette: "Open the tickets of the active product" | Each ticket of the product, with filters by kind, state, assignee and author |
+| Tickets | `Ctrl+Shift+I` | Each ticket of the product, with filters by kind, state, assignee and author, and the Planning section |
+| Agents | Palette: "Open the agents of the active product" | The agent trees of the terminals of the product |
 | Memory | `Ctrl+Shift+Y` | What each agent learned, and the reflections |
 | Roles | `Ctrl+Shift+R` | The roster, the overlays and the specialists |
 | Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
@@ -348,7 +358,7 @@ In a meeting, the PM asks each agent of the roster one question. Each agent answ
 
 Use any of these three ways:
 
-- In the app, write the question in the start row of the Meetings pane (`Ctrl+Shift+G`) and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
+- In the app, write the question in the start row of the Meetings page (`Ctrl+Shift+G`) and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
 - In a terminal, run `agentsi meet --question "What should we focus on this week?"` in the product repo.
 - In Claude Code, run `/agentsi` and ask for a meeting.
 
@@ -373,19 +383,19 @@ After step 6, you mark the priorities and decide. With `--audio`, AgentSI also r
 
 *The steps of a meeting. If the check fails, the PM repairs the minutes once.*
 
-### The Meetings pane
+### The Meetings page
 
-The Meetings pane shows the meetings of the active product. Open or hide it with its toggle in the pane bar, with `Ctrl+Shift+G`, or with "Toggle Meetings" in the palette. When you select another product, the pane shows the meetings of that product.
+The Meetings page shows the meetings of one product. `Ctrl+Shift+G` opens it for the active product, or shows it when it is open.
 
-From the top, the pane shows:
+From the top, the page shows:
 
 1. The live row, while a meeting of the product runs. It shows the question and the phase. Click it to open the Meeting screen.
 2. The start row: a question field and the button "Start". "Start" runs a meeting with the roster of the product. It costs money. While a meeting of the product runs, "Start" is disabled.
-3. The minutes of the product, newest first, with the same rows as the Minutes screen. Click a row to open its minutes. Click its play mark to open its call.
+3. The minutes of the product, newest first. Click a row to open its minutes. Click its play mark to open its call.
 
 ### Read the minutes
 
-Open the Minutes screen with `Ctrl+Shift+L`. Each row shows the question, the id, the date, the marks and the status. Press `Enter` or click to open one minutes.
+Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the marks and the status. Press `Enter` or click to open one minutes.
 
 One minutes has five tabs: Priorities, Disagreements, Decisions, Roles and Usage. The header shows the check result and the cost.
 
@@ -399,7 +409,7 @@ A call is the audio of a meeting. Each role speaks its part with its own voice. 
 
 You reach the call in three places:
 
-- On the Minutes screen and in the Meetings pane, a play mark shows on each row that has a call. Click the mark to open the Call screen.
+- On the Meetings page, a play mark shows on each row that has a call. Click the mark to open the Call screen.
 - On one minutes, the button "Listen" opens the Call screen. A minutes with no call shows "Make the call" in its place.
 - On the Meeting screen, "Listen" shows after the minutes of the meeting have a call.
 
