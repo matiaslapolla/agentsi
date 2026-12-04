@@ -9,12 +9,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::channel::mpsc;
 use gpui::{AnyWindowHandle, AppContext as _, Context, Entity, Window};
-use image::RgbaImage;
 
 use super::tests::{folder, product, progress, terminal};
 use super::{Open, Persist, Shell, register_panels};
 use crate::goldens::{
-    Headless, Theme, WindowSize, assert_golden, compare, failed_dir, golden_name, updating,
+    Headless, Shot, Theme, WindowSize, assert_golden, compare, describe, failed_dir, golden_name,
+    updating,
 };
 use crate::link::{Link, LinkEvent};
 use crate::model::{CoreState, Cores, ProductRef, StorySessionItem};
@@ -112,13 +112,13 @@ impl ShellGolden {
         self.act(|s, window, cx| s.show_screen(spec, window, cx));
     }
 
-    pub(super) fn capture(&mut self) -> RgbaImage {
+    pub(super) fn capture(&mut self) -> Shot {
         self.h.capture(self.window, self.size)
     }
 }
 
-/// Renders `screen` at each size and theme after `setup`, and compares each image with its
-/// golden. It reports every failed case at once.
+/// Renders `screen` at each size and theme after `setup`, checks the fit of each render and
+/// compares it with its golden. It reports every failed case at once.
 pub(super) fn golden(screen: &str, setup: impl Fn(&mut ShellGolden)) {
     let mut failed = Vec::new();
     for size in WindowSize::ALL {
@@ -126,11 +126,14 @@ pub(super) fn golden(screen: &str, setup: impl Fn(&mut ShellGolden)) {
             let name = golden_name(screen, size, theme);
             let mut g = ShellGolden::new(size, theme);
             setup(&mut g);
-            let image = g.capture();
+            let shot = g.capture();
             if updating() {
-                assert_golden(&name, &image);
-            } else if let Err(e) = compare(&name, &image, &name) {
+                assert_golden(&name, &shot.image);
+            } else if let Err(e) = compare(&name, &shot.image, &name) {
                 failed.push(e);
+            }
+            if !shot.faults.is_empty() {
+                failed.push(format!("{name}: {}", describe(&shot.faults)));
             }
         }
     }
@@ -150,7 +153,7 @@ fn a_one_pixel_token_change_fails_the_golden_and_writes_a_diff() {
     agentsi_ui::tokens::nudge_space(2, 1.);
     let mut g = ShellGolden::new(WindowSize::Laptop, Theme::Dark);
     g.show(ScreenSpec::settings());
-    let image = g.capture();
+    let image = g.capture().image;
     let golden = golden_name("settings", WindowSize::Laptop, Theme::Dark);
     let failed = "nudged-space-2";
     let _ = std::fs::remove_file(failed_dir().join(format!("{failed}.diff.png")));

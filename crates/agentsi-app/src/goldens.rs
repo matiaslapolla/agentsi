@@ -2,15 +2,19 @@
 //! and one theme, and compares the image with the stored golden in `goldens/`.
 //!
 //! `AGENTSI_GOLDEN_UPDATE=1` writes each render as the new golden. A failed compare writes the
-//! new image and a diff image to `goldens/failed/`.
+//! new image and a diff image to `goldens/failed/`. Each render also runs the fit check of
+//! `agentsi_ui::fit` on the glyphs that the frame drew.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use agentsi_ui::appearance::ColorTheme;
+use agentsi_ui::fit::{self, Cover, Fault, Frame, Glyph, Rect};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Pixels,
-    PlatformHeadlessRenderer, Render, Window,
+    AnyWindowHandle, App, AppContext as _, Bounds, DevicePixels, Entity, HeadlessAppContext,
+    Pixels, PlatformAtlas, PlatformHeadlessRenderer, Render, ScaledPixels, Scene, Window,
 };
 use gpui_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
 use image::RgbaImage;
@@ -82,23 +86,107 @@ pub fn golden_name(screen: &str, size: WindowSize, theme: Theme) -> String {
     format!("{screen}-{}-{}", size.name(), theme.name())
 }
 
+/// The glyphs and the opaque fills of the last rendered frame, in device pixels.
+type Drawn = Rc<RefCell<(Vec<Glyph>, Vec<Cover>)>>;
+
+/// The GPU renderer, which also keeps what the frame drew for the fit check.
+struct Recording {
+    inner: WgpuHeadlessRenderer,
+    drawn: Drawn,
+}
+
+impl PlatformHeadlessRenderer for Recording {
+    fn render_scene_to_image(
+        &mut self,
+        scene: &Scene,
+        size: gpui::Size<DevicePixels>,
+    ) -> gpui::Result<RgbaImage> {
+        *self.drawn.borrow_mut() = read_scene(scene);
+        self.inner.render_scene_to_image(scene, size)
+    }
+
+    fn render_scene(&mut self, scene: &Scene, size: gpui::Size<DevicePixels>) -> gpui::Result<()> {
+        self.inner.render_scene(scene, size)
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        self.inner.sprite_atlas()
+    }
+}
+
+fn rect(b: &Bounds<ScaledPixels>) -> Rect {
+    Rect {
+        x: b.origin.x.0,
+        y: b.origin.y.0,
+        w: b.size.width.0,
+        h: b.size.height.0,
+    }
+}
+
+fn read_scene(scene: &Scene) -> (Vec<Glyph>, Vec<Cover>) {
+    let mono = scene.monochrome_sprites.iter().map(|s| Glyph {
+        order: s.order,
+        bounds: rect(&s.bounds),
+        mask: rect(&s.content_mask.bounds),
+    });
+    let subpixel = scene.subpixel_sprites.iter().map(|s| Glyph {
+        order: s.order,
+        bounds: rect(&s.bounds),
+        mask: rect(&s.content_mask.bounds),
+    });
+    let covers = scene
+        .quads
+        .iter()
+        .filter(|q| q.background.as_solid().is_some_and(|c| c.is_opaque()))
+        .map(|q| Cover {
+            order: q.order,
+            bounds: rect(&q.bounds).intersect(rect(&q.content_mask.bounds)),
+        })
+        .collect();
+    (mono.chain(subpixel).collect(), covers)
+}
+
+fn unscale(r: Rect, scale: f32) -> Rect {
+    Rect {
+        x: r.x / scale,
+        y: r.y / scale,
+        w: r.w / scale,
+        h: r.h / scale,
+    }
+}
+
+/// One render: the image at the logical size of the window, and the faults of the fit check.
+pub struct Shot {
+    pub image: RgbaImage,
+    pub faults: Vec<Fault>,
+}
+
 /// An app with the real text system and an offscreen GPU renderer, on this thread.
 pub struct Headless {
     pub cx: HeadlessAppContext,
+    drawn: Drawn,
 }
 
 impl Headless {
     pub fn new(theme: Theme) -> Self {
         let text = Arc::new(CosmicTextSystem::new_without_system_fonts(FALLBACK_FONT));
-        let mut cx =
-            HeadlessAppContext::with_platform(text, Arc::new(gpui_kit::assets::Assets), || {
-                let renderer = WgpuHeadlessRenderer::new()?;
+        let drawn = Drawn::default();
+        let for_renderer = drawn.clone();
+        let mut cx = HeadlessAppContext::with_platform(
+            text,
+            Arc::new(gpui_kit::assets::Assets),
+            move || {
+                let renderer = Recording {
+                    inner: WgpuHeadlessRenderer::new()?,
+                    drawn: for_renderer.clone(),
+                };
                 Ok(Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>))
-            });
+            },
+        );
         crate::format::fix_clock(CLOCK);
         cx.update(agentsi_ui::init);
         cx.update(|cx| theme.color().apply(cx));
-        Self { cx }
+        Self { cx, drawn }
     }
 
     /// Opens a window of `size` with the view of `build` under a window root, as the app does.
@@ -130,25 +218,70 @@ impl Headless {
     /// Runs the pending work and draws one frame.
     pub fn draw(&mut self, window: AnyWindowHandle) {
         self.cx.run_until_parked();
+        fit::take_controls();
         self.update(window, |window, cx| window.draw(cx).clear(cx));
         self.cx.run_until_parked();
     }
 
-    /// Draws a frame and renders it at the logical size of the window.
-    pub fn capture(&mut self, window: AnyWindowHandle, size: WindowSize) -> RgbaImage {
+    /// Draws a frame, renders it at the logical size of the window and checks its fit.
+    pub fn capture(&mut self, window: AnyWindowHandle, size: WindowSize) -> Shot {
         self.draw(window);
         let image = self
             .cx
             .capture_screenshot(window)
             .expect("the frame renders");
         let (w, h) = size.pixels();
-        // The test window draws at scale 2. The goldens keep the logical size.
-        if image.dimensions() == (w, h) {
+        // The test window draws at scale 2. The goldens and the fit check use the logical size.
+        let scale = image.width() as f32 / w as f32;
+        let (glyphs, covers) = std::mem::take(&mut *self.drawn.borrow_mut());
+        let frame = Frame {
+            window: Some(Rect {
+                x: 0.,
+                y: 0.,
+                w: w as f32,
+                h: h as f32,
+            }),
+            glyphs: glyphs
+                .into_iter()
+                .map(|g| Glyph {
+                    bounds: unscale(g.bounds, scale),
+                    mask: unscale(g.mask, scale),
+                    ..g
+                })
+                .collect(),
+            covers: covers
+                .into_iter()
+                .map(|c| Cover {
+                    bounds: unscale(c.bounds, scale),
+                    ..c
+                })
+                .collect(),
+            controls: fit::take_controls(),
+        };
+        let image = if image.dimensions() == (w, h) {
             image
         } else {
             image::imageops::resize(&image, w, h, FilterType::Triangle)
+        };
+        Shot {
+            image,
+            faults: fit::check(&frame),
         }
     }
+}
+
+/// The first faults of a render, for a failure message.
+pub fn describe(faults: &[Fault]) -> String {
+    const SHOWN: usize = 8;
+    let mut text: Vec<String> = faults
+        .iter()
+        .take(SHOWN)
+        .map(|f| format!("{f:?}"))
+        .collect();
+    if faults.len() > SHOWN {
+        text.push(format!("and {} more", faults.len() - SHOWN));
+    }
+    text.join("; ")
 }
 
 fn golden_dir() -> PathBuf {
@@ -234,7 +367,74 @@ fn diff_image(stored: &RgbaImage, new: &RgbaImage) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
+    use agentsi_ui::tokens::space;
+    use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, div};
+
     use super::*;
+
+    /// Two labels that start 4 px apart on one line.
+    struct Overlapping;
+
+    impl Render for Overlapping {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .top(space(10))
+                        .left(space(10))
+                        .child("Open the ticket"),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(space(10))
+                        .left(space(11))
+                        .child("Close the pane"),
+                )
+        }
+    }
+
+    /// A long label in a narrow box that clips it, with no ellipsis.
+    struct Cut;
+
+    impl Render for Cut {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().p(space(10)).child(
+                div()
+                    .w(space(10))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child("A label that does not fit its box"),
+            )
+        }
+    }
+
+    fn faults<V: Render + 'static>(view: impl FnOnce() -> V + 'static) -> Vec<Fault> {
+        let mut h = Headless::new(Theme::Dark);
+        let window = h.open(WindowSize::Laptop, |_, cx| cx.new(|_| view()));
+        h.capture(window, WindowSize::Laptop).faults
+    }
+
+    #[test]
+    fn overlapping_labels_fail_the_fit_check() {
+        let faults = faults(|| Overlapping);
+        assert!(
+            faults.iter().any(|f| matches!(f, Fault::Overlap { .. })),
+            "{faults:?}"
+        );
+    }
+
+    #[test]
+    fn a_label_cut_with_no_ellipsis_fails_the_fit_check() {
+        let faults = faults(|| Cut);
+        assert!(
+            faults.iter().any(|f| matches!(f, Fault::Cut { .. })),
+            "{faults:?}"
+        );
+    }
 
     #[test]
     fn one_changed_pixel_in_two_thousand_passes_and_three_fail() {
