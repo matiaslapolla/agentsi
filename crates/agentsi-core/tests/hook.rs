@@ -110,6 +110,20 @@ fn with_no_core_the_bridge_logs_one_line_and_stops_with_0() {
 }
 
 #[test]
+fn each_subagent_kind_stops_within_200_ms_with_no_core() {
+    let dir = TempDir::new();
+    let home = dir.0.join("home");
+    let socket = dir.0.join("none.sock");
+    for event in ["SubagentStart", "SubagentStop", "PreToolUse"] {
+        let (out, took) = bridge(event, "{}", Some("t1"), Some(&socket), &home);
+        assert_silent_success(&out);
+        assert!(took <= Duration::from_millis(200), "{event} {took:?}");
+    }
+    assert!(!socket.exists(), "the bridge must not start a core");
+    assert_eq!(log_lines(&home).len(), 3, "{:?}", log_lines(&home));
+}
+
+#[test]
 fn a_core_that_does_not_answer_costs_at_most_the_time_limit() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
@@ -151,7 +165,7 @@ fn a_stdin_that_never_closes_ends_at_the_time_limit() {
 fn an_unknown_event_logs_and_stops_with_0() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
-    let (out, _) = bridge("PreToolUse", "{}", Some("t1"), None, &home);
+    let (out, _) = bridge("PreCompact", "{}", Some("t1"), None, &home);
     assert_silent_success(&out);
     assert_eq!(log_lines(&home).len(), 1);
 }
@@ -657,6 +671,9 @@ fn outside_the_app_the_bridge_serves_only_a_prompt_and_a_stop_of_a_session_with_
         ("SessionStart", r#"{"session_id":"s1"}"#),
         ("Notification", r#"{"session_id":"s1"}"#),
         ("PostToolUse", r#"{"session_id":"s1"}"#),
+        ("SubagentStart", r#"{"session_id":"s1"}"#),
+        ("SubagentStop", r#"{"session_id":"s1"}"#),
+        ("PreToolUse", r#"{"session_id":"s1"}"#),
         ("Stop", r#"{"session_id":"s2"}"#),
         ("Stop", "{}"),
         ("Stop", "{not json"),
@@ -719,10 +736,11 @@ fn plugin_command(event: &str) -> String {
     let file =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/hooks/hooks.json");
     let json: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    json["hooks"][event][0]["hooks"]
+    json["hooks"][event]
         .as_array()
         .unwrap()
         .iter()
+        .flat_map(|group| group["hooks"].as_array().unwrap())
         .filter_map(|h| h["command"].as_str())
         .find(|c| c.contains("agentsi-core hook"))
         .unwrap()
@@ -761,6 +779,9 @@ fn the_plugin_entries_stop_with_0_when_agentsi_core_is_missing_or_too_old() {
         "PermissionRequest",
         "PostToolUse",
         "Stop",
+        "SubagentStart",
+        "SubagentStop",
+        "PreToolUse",
     ] {
         let missing = run_plugin_command(event, "/usr/bin:/bin");
         assert_silent_success(&missing);

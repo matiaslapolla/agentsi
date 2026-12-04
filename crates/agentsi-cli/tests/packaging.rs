@@ -32,7 +32,10 @@ fn the_switch_over_hooks_use_no_node_and_no_plugin_path() {
             "{event}: {command}"
         );
     }
-    let guard: Vec<_> = all.iter().filter(|(e, _)| e == "PreToolUse").collect();
+    let guard: Vec<_> = all
+        .iter()
+        .filter(|(e, c)| e == "PreToolUse" && !c.contains("agentsi-core hook "))
+        .collect();
     assert_eq!(guard.len(), 1);
     assert!(guard[0].1.ends_with("agentsi hook pre-tool-use"));
     assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "Bash");

@@ -9,6 +9,15 @@
             "command": "command -v agentsi >/dev/null 2>&1 || exit 0; agentsi hook pre-tool-use"
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agentsi-core >/dev/null 2>&1 || exit 0; agentsi-core hook PreToolUse 2>/dev/null; exit 0"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -67,6 +76,26 @@
           {
             "type": "command",
             "command": "command -v agentsi-core >/dev/null 2>&1 || exit 0; agentsi-core hook PostToolUse 2>/dev/null; exit 0"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agentsi-core >/dev/null 2>&1 || exit 0; agentsi-core hook SubagentStart 2>/dev/null; exit 0"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agentsi-core >/dev/null 2>&1 || exit 0; agentsi-core hook SubagentStop 2>/dev/null; exit 0"
           }
         ]
       }

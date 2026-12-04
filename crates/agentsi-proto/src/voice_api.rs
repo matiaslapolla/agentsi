@@ -289,16 +289,23 @@ pub enum HookKind {
     /// A tool ran. After a granted permission, the program works again.
     PostToolUse,
     Stop,
+    SubagentStart,
+    SubagentStop,
+    /// Registered only for the tools `Agent` and `Task`: it gives the task of the next subagent.
+    PreToolUse,
 }
 
 impl HookKind {
-    pub const ALL: [HookKind; 6] = [
+    pub const ALL: [HookKind; 9] = [
         HookKind::SessionStart,
         HookKind::UserPromptSubmit,
         HookKind::Notification,
         HookKind::PermissionRequest,
         HookKind::PostToolUse,
         HookKind::Stop,
+        HookKind::SubagentStart,
+        HookKind::SubagentStop,
+        HookKind::PreToolUse,
     ];
 
     /// The event of a command-line word, in any case: `stop` or `Stop`.
@@ -380,7 +387,12 @@ mod tests {
             Some(HookKind::UserPromptSubmit)
         );
         assert_eq!(HookKind::parse("posttooluse"), Some(HookKind::PostToolUse));
-        assert_eq!(HookKind::parse("PreToolUse"), None);
+        assert_eq!(HookKind::parse("pretooluse"), Some(HookKind::PreToolUse));
+        assert_eq!(
+            HookKind::parse("SubagentStop"),
+            Some(HookKind::SubagentStop)
+        );
+        assert_eq!(HookKind::parse("PreCompact"), None);
     }
 
     #[test]

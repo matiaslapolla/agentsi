@@ -136,6 +136,8 @@ fn state_of(
         HookKind::Stop => Some((ProgramState::Done, None, None)),
         // `Term::hook_resume` handles it: only a blocked state moves.
         HookKind::PostToolUse => None,
+        // A subagent works inside the turn of the program. Its state is not the program's.
+        HookKind::SubagentStart | HookKind::SubagentStop | HookKind::PreToolUse => None,
         HookKind::PermissionRequest => Some((
             ProgramState::Blocked,
             Some("permission".into()),
