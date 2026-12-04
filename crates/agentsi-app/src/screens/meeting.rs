@@ -1,4 +1,4 @@
-//! The meeting of a product (U22): one live pane for each role.
+//! The meeting of a product (U22): one live role card for each role.
 //!
 //! Each core has its own `MeetingFeed` entity in `CoreState`, and takes each `meeting.*` event
 //! of that core. So a local product and a product of a host with the same id share nothing. The
@@ -6,7 +6,9 @@
 //! here too, and a screen that opens late shows what the feed already has. A screen
 //! draws only when the feed changes.
 
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use agentsi_proto::agency_api::{DataSnapshot, SnapshotParams};
 use agentsi_proto::call_api::{CallGet, CallGetParams, CallGetResult};
@@ -36,13 +38,31 @@ use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 use crate::nav::{Nav, ScreenRequest};
 
-/// The lines that a pane keeps. A role that writes more loses its oldest lines.
-const PANE_LINES: usize = 400;
-/// Panes in one row of the screen.
-const PANE_COLUMNS: usize = 3;
+/// The lines that a role card keeps. A role that writes more loses its oldest lines.
+const ROLE_CARD_LINES: usize = 400;
+/// The most role cards in one row of the screen.
+const ROLE_CARD_COLUMNS: usize = 3;
+/// The narrowest role card. A narrower screen puts fewer cards in a row.
+const ROLE_CARD_MIN_WIDTH: Pixels = px(280.);
+/// The lowest role card. Rows that do not fit scroll.
+const ROLE_CARD_MIN_HEIGHT: Pixels = px(200.);
+
+/// The role cards in one row of a grid `width` wide, with `gap` between the cards and at
+/// both sides: as many as fit at `ROLE_CARD_MIN_WIDTH`, from 1 to `ROLE_CARD_COLUMNS`.
+fn role_card_columns(width: Pixels, gap: Pixels) -> usize {
+    let (width, gap, card) = (
+        f32::from(width),
+        f32::from(gap),
+        f32::from(ROLE_CARD_MIN_WIDTH),
+    );
+    (1..=ROLE_CARD_COLUMNS)
+        .rev()
+        .find(|&n| card * n as f32 + gap * (n + 1) as f32 <= width)
+        .unwrap_or(1)
+}
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum PaneState {
+pub enum RoleState {
     Running,
     Done,
     Failed(String),
@@ -50,9 +70,9 @@ pub enum PaneState {
 
 /// One Claude run of a meeting: a role, or the synthesis.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Pane {
+pub struct RoleCard {
     pub role: String,
-    pub state: PaneState,
+    pub state: RoleState,
     pub lines: VecDeque<String>,
     pub seconds: Option<f64>,
     pub cost_usd: Option<f64>,
@@ -62,11 +82,11 @@ pub struct Pane {
     pub repair: bool,
 }
 
-impl Pane {
-    fn new(role: &str) -> Pane {
-        Pane {
+impl RoleCard {
+    fn new(role: &str) -> RoleCard {
+        RoleCard {
             role: role.into(),
-            state: PaneState::Running,
+            state: RoleState::Running,
             lines: VecDeque::new(),
             seconds: None,
             cost_usd: None,
@@ -77,7 +97,7 @@ impl Pane {
 
     fn push(&mut self, new: Vec<String>) {
         self.lines.extend(new);
-        while self.lines.len() > PANE_LINES {
+        while self.lines.len() > ROLE_CARD_LINES {
             self.lines.pop_front();
         }
     }
@@ -98,11 +118,11 @@ pub struct LiveMeeting {
     pub question: String,
     pub stage: String,
     pub state: MeetingState,
-    pub panes: Vec<Pane>,
+    pub role_cards: Vec<RoleCard>,
     pub warnings: Vec<String>,
     /// The cost at the end of the meeting.
     pub cost_usd: Option<f64>,
-    /// The core dropped events for this app, so a pane can miss lines.
+    /// The core dropped events for this app, so a role card can miss lines.
     pub lost_events: bool,
     /// The check of the minutes runs: the PM card shows "Checking".
     pub checking: bool,
@@ -115,7 +135,7 @@ impl LiveMeeting {
             question: String::new(),
             stage: "Starting".into(),
             state: MeetingState::Running,
-            panes: Vec::new(),
+            role_cards: Vec::new(),
             warnings: Vec::new(),
             cost_usd: None,
             lost_events: false,
@@ -123,15 +143,15 @@ impl LiveMeeting {
         }
     }
 
-    fn pane(&mut self, role: &str) -> &mut Pane {
-        let at = match self.panes.iter().position(|p| p.role == role) {
+    fn role_card(&mut self, role: &str) -> &mut RoleCard {
+        let at = match self.role_cards.iter().position(|p| p.role == role) {
             Some(at) => at,
             None => {
-                self.panes.push(Pane::new(role));
-                self.panes.len() - 1
+                self.role_cards.push(RoleCard::new(role));
+                self.role_cards.len() - 1
             }
         };
-        &mut self.panes[at]
+        &mut self.role_cards[at]
     }
 
     pub fn running(&self) -> bool {
@@ -141,7 +161,7 @@ impl LiveMeeting {
     /// The cost so far: the total at the end, else the sum of the finished runs.
     pub fn cost(&self) -> f64 {
         self.cost_usd
-            .unwrap_or_else(|| self.panes.iter().filter_map(|p| p.cost_usd).sum())
+            .unwrap_or_else(|| self.role_cards.iter().filter_map(|p| p.cost_usd).sum())
     }
 
     fn progress(&mut self, p: &MeetingProgressParams) {
@@ -163,18 +183,18 @@ impl LiveMeeting {
                     self.stage = "The PM writes the minutes".into();
                 }
                 if let Some(role) = &p.role {
-                    let pane = self.pane(role);
+                    let role_card = self.role_card(role);
                     if ended {
-                        pane.seconds = p.seconds;
-                        pane.cost_usd = p.cost_usd;
-                        pane.state = match &p.error {
-                            Some(e) => PaneState::Failed(e.clone()),
-                            None => PaneState::Done,
+                        role_card.seconds = p.seconds;
+                        role_card.cost_usd = p.cost_usd;
+                        role_card.state = match &p.error {
+                            Some(e) => RoleState::Failed(e.clone()),
+                            None => RoleState::Done,
                         };
                     } else {
-                        pane.state = PaneState::Running;
-                        pane.activity = None;
-                        pane.repair = p.note.as_deref() == Some("repair");
+                        role_card.state = RoleState::Running;
+                        role_card.activity = None;
+                        role_card.repair = p.note.as_deref() == Some("repair");
                     }
                 }
             }
@@ -194,34 +214,40 @@ impl LiveMeeting {
     /// The state and the words of the agent card of `role`, or none when the role has no run in
     /// this meeting. Each word comes from an event that was seen.
     pub fn card(&self, role: &str) -> Option<(WorkState, String)> {
-        let pane = self.panes.iter().find(|p| p.role == role)?;
-        Some(match &pane.state {
-            PaneState::Failed(_) => (WorkState::Failed, "Failed".into()),
-            PaneState::Done if self.checking && role == "pm" => {
+        let role_card = self.role_cards.iter().find(|p| p.role == role)?;
+        Some(match &role_card.state {
+            RoleState::Failed(_) => (WorkState::Failed, "Failed".into()),
+            RoleState::Done if self.checking && role == "pm" => {
                 (WorkState::Working, "Checking".into())
             }
-            PaneState::Done => (WorkState::Done, format!("Done, {}", pane_figures(pane))),
-            PaneState::Running if pane.repair => (WorkState::Repairing, String::new()),
-            PaneState::Running if role == "pm" && self.stage == "The PM writes the minutes" => {
-                let word = pane.activity.clone();
+            RoleState::Done => (
+                WorkState::Done,
+                format!("Done, {}", card_figures(role_card)),
+            ),
+            RoleState::Running if role_card.repair => (WorkState::Repairing, String::new()),
+            RoleState::Running if role == "pm" && self.stage == "The PM writes the minutes" => {
+                let word = role_card.activity.clone();
                 (
                     WorkState::Working,
                     word.unwrap_or_else(|| "Writing the minutes".into()),
                 )
             }
-            PaneState::Running => (
+            RoleState::Running => (
                 WorkState::Working,
-                pane.activity.clone().unwrap_or_else(|| "Starting".into()),
+                role_card
+                    .activity
+                    .clone()
+                    .unwrap_or_else(|| "Starting".into()),
             ),
         })
     }
 
-    /// The meeting stopped, so no pane runs any more.
+    /// The meeting stopped, so no role card runs any more.
     fn end(&mut self) {
         self.stage = "Finished".into();
-        for pane in &mut self.panes {
-            if pane.state == PaneState::Running {
-                pane.state = PaneState::Failed("Stopped with the meeting.".into());
+        for role_card in &mut self.role_cards {
+            if role_card.state == RoleState::Running {
+                role_card.state = RoleState::Failed("Stopped with the meeting.".into());
             }
         }
     }
@@ -291,9 +317,9 @@ pub fn activity(stream_line: &str) -> Option<String> {
         })
 }
 
-/// The lines of a pane for one stream-json line. A line that is not an assistant
+/// The lines of a role card for one stream-json line. A line that is not an assistant
 /// message shows nothing: the progress events tell the start and the end of a run.
-pub fn pane_lines(stream_line: &str) -> Vec<String> {
+pub fn card_lines(stream_line: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(stream_line) else {
         return Vec::new();
     };
@@ -355,15 +381,15 @@ impl Meetings {
             return true;
         }
         if let Some(e) = n.parse::<MeetingEvent>() {
-            let lines = pane_lines(&e.line);
+            let lines = card_lines(&e.line);
             let word = activity(&e.line);
             let run = self.live.values_mut().find(|r| r.meeting == e.meeting);
             return match run {
                 Some(run) if !lines.is_empty() || word.is_some() => {
-                    let pane = run.pane(&e.role);
-                    pane.push(lines);
+                    let role_card = run.role_card(&e.role);
+                    role_card.push(lines);
                     if word.is_some() {
-                        pane.activity = word;
+                        role_card.activity = word;
                     }
                     true
                 }
@@ -469,16 +495,16 @@ fn meeting_name(product: &str) -> String {
     format!("app-{product}-{ms}")
 }
 
-pub fn pane_tag(state: &PaneState) -> Tag {
+pub fn card_tag(state: &RoleState) -> Tag {
     match state {
-        PaneState::Running => status_tag("running", Status::Info),
-        PaneState::Done => status_tag("done", Status::Ok),
-        PaneState::Failed(_) => status_tag("failed", Status::Danger),
+        RoleState::Running => status_tag("running", Status::Info),
+        RoleState::Done => status_tag("done", Status::Ok),
+        RoleState::Failed(_) => status_tag("failed", Status::Danger),
     }
 }
 
 /// The figures of a finished run: `12 s · $0.0312`.
-pub fn pane_figures(p: &Pane) -> String {
+pub fn card_figures(p: &RoleCard) -> String {
     let mut parts = Vec::new();
     if let Some(s) = p.seconds {
         parts.push(format!("{s:.0} s"));
@@ -513,6 +539,9 @@ pub struct MeetingScreen {
     /// A failed `meeting.start` that reached no run.
     message: Option<String>,
     scrolls: HashMap<String, ScrollHandle>,
+    /// The width of the role card grid at the last paint, and the column count drawn with it.
+    grid_width: Rc<Cell<Pixels>>,
+    grid_columns: Rc<Cell<usize>>,
     /// What `call.get` said about the minutes of the last meeting that ended.
     call: Option<(String, CallInfo)>,
     /// The minutes whose call is being read.
@@ -555,6 +584,8 @@ impl MeetingScreen {
             starting: None,
             message: None,
             scrolls: HashMap::new(),
+            grid_width: Rc::default(),
+            grid_columns: Rc::new(Cell::new(1)),
             call: None,
             asking: None,
             roster: Vec::new(),
@@ -743,13 +774,13 @@ impl MeetingScreen {
         self.feed.as_ref()?.read(cx).0.live(&self.product)
     }
 
-    /// A pane that shows its last line keeps showing it as lines come.
+    /// A role card that shows its last line keeps showing it as lines come.
     fn follow(&self, cx: &App) {
         let Some(run) = self.live(cx) else {
             return;
         };
-        for pane in &run.panes {
-            if let Some(scroll) = self.scrolls.get(&pane.role)
+        for role_card in &run.role_cards {
+            if let Some(scroll) = self.scrolls.get(&role_card.role)
                 && scroll.offset().y <= -scroll.max_offset().y
             {
                 scroll.scroll_to_bottom();
@@ -1119,15 +1150,19 @@ impl MeetingScreen {
             .child(body)
     }
 
-    fn pane(&mut self, pane: &Pane, i: usize) -> Stateful<Div> {
-        let scroll = self.scrolls.entry(pane.role.clone()).or_default().clone();
-        let failure = match &pane.state {
-            PaneState::Failed(e) => Some(e.clone()),
+    fn role_card(&mut self, role_card: &RoleCard, i: usize) -> Stateful<Div> {
+        let scroll = self
+            .scrolls
+            .entry(role_card.role.clone())
+            .or_default()
+            .clone();
+        let failure = match &role_card.state {
+            RoleState::Failed(e) => Some(e.clone()),
             _ => None,
         };
-        let empty = pane.lines.is_empty() && failure.is_none();
+        let empty = role_card.lines.is_empty() && failure.is_none();
         div()
-            .id(("meeting-pane", i))
+            .id(("meeting-role-card", i))
             .flex()
             .flex_col()
             .min_h_0()
@@ -1153,19 +1188,19 @@ impl MeetingScreen {
                             .font_family(font::mono())
                             .text_size(size::sm())
                             .text_color(text::primary())
-                            .child(pane.role.clone()),
+                            .child(role_card.role.clone()),
                     )
                     .child(
                         div()
                             .text_size(size::xs())
                             .text_color(text::tertiary())
-                            .child(pane_figures(pane)),
+                            .child(card_figures(role_card)),
                     )
-                    .child(pane_tag(&pane.state)),
+                    .child(card_tag(&role_card.state)),
             )
             .child(
                 div()
-                    .id(("meeting-pane-lines", i))
+                    .id(("meeting-role-card-lines", i))
                     .track_scroll(&scroll)
                     .overflow_y_scroll()
                     .flex_1()
@@ -1176,7 +1211,7 @@ impl MeetingScreen {
                     .p(space(2))
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .children(pane.lines.iter().map(|l| div().child(l.clone())))
+                    .children(role_card.lines.iter().map(|l| div().child(l.clone())))
                     .when(empty, |el| {
                         el.child(
                             div()
@@ -1188,24 +1223,62 @@ impl MeetingScreen {
             )
     }
 
-    fn panes(&mut self, run: &LiveMeeting) -> Div {
-        let columns = run.panes.len().clamp(1, PANE_COLUMNS);
-        let rows = run.panes.len().div_ceil(columns).max(1);
+    /// The role cards in a grid whose column count follows its width. The width is known
+    /// only after a paint, so a paint that changes the count draws the screen again.
+    fn role_cards(&mut self, run: &LiveMeeting, me: EntityId) -> Div {
+        let gap = space(2);
+        let columns = role_card_columns(self.grid_width.get(), gap)
+            .min(run.role_cards.len())
+            .max(1);
+        self.grid_columns.set(columns);
+        let rows = run.role_cards.len().div_ceil(columns).max(1);
         let cells: Vec<_> = run
-            .panes
+            .role_cards
             .iter()
             .enumerate()
-            .map(|(i, p)| self.pane(p, i))
+            .map(|(i, p)| self.role_card(p, i).min_h(ROLE_CARD_MIN_HEIGHT))
             .collect();
+        let (width, drawn) = (self.grid_width.clone(), self.grid_columns.clone());
+        let cards = run.role_cards.len();
         div()
-            .grid()
-            .grid_cols(columns as u16)
-            .grid_rows(rows as u16)
-            .gap(space(2))
+            .relative()
+            .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
-            .p(space(2))
-            .children(cells)
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        width.set(bounds.size.width);
+                        let fit = role_card_columns(bounds.size.width, gap).min(cards).max(1);
+                        if fit != drawn.get() {
+                            drawn.set(fit);
+                            cx.defer(move |cx| cx.notify(me));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .id("meeting-role-cards")
+                    .debug_selector(move || format!("meeting-role-cards:{columns}"))
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .grid()
+                            .grid_cols(columns as u16)
+                            .grid_rows_min_content(rows as u16)
+                            .gap(gap)
+                            .min_h_full()
+                            .p(gap)
+                            .children(cells),
+                    ),
+            )
     }
 }
 
@@ -1258,7 +1331,7 @@ impl Render for MeetingScreen {
         }
         notes.extend(run.warnings.iter().cloned());
         if run.lost_events {
-            notes.push("The core dropped some events, so a pane can miss lines.".into());
+            notes.push("The core dropped some events, so a role card can miss lines.".into());
         }
         root.child(
             div()
@@ -1282,7 +1355,7 @@ impl Render for MeetingScreen {
             .pad_x(space(4))
             .pt(space(2)),
         )
-        .child(self.panes(&run))
+        .child(self.role_cards(&run, cx.entity_id()))
     }
 }
 
@@ -1291,8 +1364,8 @@ mod tests {
     use super::CallError;
     use super::{
         Lagged, MeetingEvent, MeetingFeed, MeetingProgress, MeetingProgressParams, MeetingScreen,
-        MeetingState, Meetings, Notification, PANE_LINES, Pane, PaneState, activity, cancel,
-        pane_figures, pane_lines, status_line,
+        MeetingState, Meetings, Notification, ROLE_CARD_LINES, RoleCard, RoleState, activity,
+        cancel, card_figures, card_lines, role_card_columns, status_line,
     };
     use crate::link::Link;
     use crate::link::tests::FakeCore;
@@ -1604,7 +1677,7 @@ mod tests {
         let lines = |core: &Entity<CoreState>, cx: &mut TestAppContext| {
             core.read_with(cx, |s, cx| {
                 let feed = s.meetings.as_ref().unwrap().read(cx);
-                feed.0.live("alpha").unwrap().panes.len()
+                feed.0.live("alpha").unwrap().role_cards.len()
             })
         };
         assert_eq!(lines(&studio, cx), 1);
@@ -1686,7 +1759,7 @@ mod tests {
             {"type": "tool_use", "name": "Other", "input": {}},
         ]}});
         assert_eq!(
-            pane_lines(&text.to_string()),
+            card_lines(&text.to_string()),
             ["First", "Second", "Read: docs/a.md", "Other"]
         );
         let answer = json!({"type": "assistant", "message": {"content": [
@@ -1694,15 +1767,15 @@ mod tests {
                 "answer": "My view", "priorities": [{"title": "Ship"}, {"title": "Test"}]}},
         ]}});
         assert_eq!(
-            pane_lines(&answer.to_string()),
+            card_lines(&answer.to_string()),
             ["My view", "1. Ship", "2. Test"]
         );
-        assert!(pane_lines("not json").is_empty());
-        assert!(pane_lines(r#"{"type":"result","result":"x"}"#).is_empty());
+        assert!(card_lines("not json").is_empty());
+        assert!(card_lines(r#"{"type":"result","result":"x"}"#).is_empty());
     }
 
     #[test]
-    fn a_meeting_fills_its_panes_and_ends_with_its_minutes() {
+    fn a_meeting_fills_its_role_cards_and_ends_with_its_minutes() {
         let mut m = Meetings::default();
         assert!(m.apply(&progress("start", "start", |p| p.note = Some("Why?".into()))));
         m.apply(&progress("index", "start", |_| {}));
@@ -1720,10 +1793,10 @@ mod tests {
         }));
         let run = m.live("alpha").unwrap();
         assert_eq!(run.question, "Why?");
-        assert_eq!(run.panes[0].lines, ["Hello"]);
-        assert_eq!(run.panes[0].state, PaneState::Done);
-        assert_eq!(pane_figures(&run.panes[0]), "12 s · $0.0300");
-        assert_eq!(run.panes[1].state, PaneState::Failed("boom".into()));
+        assert_eq!(run.role_cards[0].lines, ["Hello"]);
+        assert_eq!(run.role_cards[0].state, RoleState::Done);
+        assert_eq!(card_figures(&run.role_cards[0]), "12 s · $0.0300");
+        assert_eq!(run.role_cards[1].state, RoleState::Failed("boom".into()));
         assert_eq!(status_line(run), "The roles answer · $0.0300 so far");
         m.apply(&progress("done", "end", |p| {
             p.note = Some("2026-a".into());
@@ -1842,7 +1915,7 @@ mod tests {
         let old = progress("role", "end", |p| p.role = Some("qa".into()));
         assert!(!m.apply(&old));
         let run = m.live("alpha").unwrap();
-        assert_eq!((run.meeting.as_str(), run.panes.len()), ("new", 1));
+        assert_eq!((run.meeting.as_str(), run.role_cards.len()), ("new", 1));
     }
 
     #[test]
@@ -1866,7 +1939,7 @@ mod tests {
         assert!(m.finish("alpha", "m1", MeetingState::Done("2026-a".into())));
         let run = m.live("alpha").unwrap();
         assert_eq!(run.state, MeetingState::Done("2026-a".into()));
-        assert!(matches!(run.panes[0].state, PaneState::Failed(_)));
+        assert!(matches!(run.role_cards[0].state, RoleState::Failed(_)));
         assert!(!m.finish("alpha", "m1", MeetingState::Done("again".into())));
     }
 
@@ -1876,7 +1949,7 @@ mod tests {
         m.apply(&progress("role", "start", |p| p.role = Some("dev".into())));
         m.apply(&progress("start", "start", |p| p.meeting = "m2".into()));
         let run = m.live("alpha").unwrap();
-        assert_eq!((run.meeting.as_str(), run.panes.len()), ("m2", 0));
+        assert_eq!((run.meeting.as_str(), run.role_cards.len()), ("m2", 0));
     }
 
     #[test]
@@ -1886,15 +1959,23 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_keeps_only_its_last_lines() {
-        let mut p = Pane::new("dev");
-        p.push((0..PANE_LINES + 5).map(|i| i.to_string()).collect());
-        assert_eq!(p.lines.len(), PANE_LINES);
+    fn a_role_card_keeps_only_its_last_lines() {
+        let mut p = RoleCard::new("dev");
+        p.push((0..ROLE_CARD_LINES + 5).map(|i| i.to_string()).collect());
+        assert_eq!(p.lines.len(), ROLE_CARD_LINES);
         assert_eq!(p.lines[0], "5");
     }
 
     #[test]
-    fn a_canceled_meeting_stops_its_running_panes() {
+    fn the_role_card_grid_takes_3_2_or_1_columns_by_width() {
+        let gap = gpui::px(8.);
+        let columns = [1200., 800., 400.].map(|w| role_card_columns(gpui::px(w), gap));
+        assert_eq!(columns, [3, 2, 1]);
+        assert_eq!(role_card_columns(gpui::px(100.), gap), 1);
+    }
+
+    #[test]
+    fn a_canceled_meeting_stops_its_running_role_cards() {
         let mut m = Meetings::default();
         m.apply(&progress("role", "start", |p| p.role = Some("dev".into())));
         m.apply(&progress("done", "end", |p| {
@@ -1902,7 +1983,7 @@ mod tests {
         }));
         let run = m.live("alpha").unwrap();
         assert_eq!(run.state, MeetingState::Failed("Canceled.".into()));
-        assert!(matches!(run.panes[0].state, PaneState::Failed(_)));
+        assert!(matches!(run.role_cards[0].state, RoleState::Failed(_)));
     }
 
     #[test]
@@ -1921,7 +2002,7 @@ mod tests {
         assert!(!m.link_lost());
         let run = m.live("alpha").unwrap();
         assert!(!run.running());
-        assert!(matches!(run.panes[0].state, PaneState::Failed(_)));
+        assert!(matches!(run.role_cards[0].state, RoleState::Failed(_)));
     }
 
     fn roster_of(ids: &[&str]) -> agentsi_proto::roles_api::RolesListResult {

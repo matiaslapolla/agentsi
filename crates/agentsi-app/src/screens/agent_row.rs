@@ -95,7 +95,7 @@ pub fn meeting_cards(
 ) -> Vec<AgentCard> {
     let center = Alerts::try_get(cx);
     let mut order: Vec<&str> = roster.iter().map(String::as_str).collect();
-    for p in &run.panes {
+    for p in &run.role_cards {
         if !order.contains(&p.role.as_str()) {
             order.push(&p.role);
         }
