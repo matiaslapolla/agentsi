@@ -54,6 +54,7 @@ fn pane(client: &mut Client, dir: &Path, out: &Path) -> String {
             product: None,
             cols: None,
             rows: None,
+            scrollback_bytes: None,
         })
         .unwrap()
         .id;

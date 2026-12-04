@@ -7640,6 +7640,20 @@
               "null"
             ]
           }
+        },
+        {
+          "description": "The most memory that the scrollback of the screen of the core may use, in bytes. The core clamps it to 1 to 100 MB. The default is 2 MB.",
+          "name": "scrollback_bytes",
+          "required": false,
+          "schema": {
+            "description": "The most memory that the scrollback of the screen of the core may use, in bytes. The core clamps it to 1 to 100 MB. The default is 2 MB.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       ],
       "result": {

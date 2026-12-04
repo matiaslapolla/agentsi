@@ -249,6 +249,71 @@ fn a_slow_pane_gets_a_new_first_paint_and_the_end_of_the_output() {
     assert!(pane.resizes.len() >= 2, "no resync: {:?}", pane.resizes);
 }
 
+/// The rows that a screen with `scrollback_bytes` keeps of `bytes`, at 120 x 40.
+fn rows_kept(scrollback_bytes: usize, bytes: &[u8]) -> u64 {
+    let mut screen = agentsi_vt::Terminal::new(agentsi_vt::Options {
+        cols: 120,
+        rows: 40,
+        scrollback_bytes,
+    })
+    .unwrap();
+    screen.write(bytes);
+    screen.take_events();
+    screen.scrollbar().unwrap().total
+}
+
+#[test]
+fn a_terminal_keeps_the_scrollback_of_create_through_a_new_attach() {
+    // 250,000 lines of 100 bytes: 25 MB, more than the 20 MB of the screen.
+    const LINES: usize = 250_000;
+    let dir = TempDir::new();
+    let core = CoreProc::start(&dir);
+    let mut c = Framed::connect(&core.socket.path);
+    subscribe(&mut c);
+    let id = c.ok(
+        "terminal.create",
+        json!({"cwd": std::env::temp_dir(), "cols": 120, "rows": 40,
+               "scrollback_bytes": 20_000_000,
+               "argv": ["sh", "-c", format!("read go; seq -f '%099.0f' 1 {LINES}")]}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    c.ok("terminal.input", json!({"id": id, "text": "go\n"}));
+    assert_eq!(c.next_event("terminal.exit")["code"], 0);
+
+    // A pane of a restarted app attaches with a screen that holds more than the core keeps.
+    let mut pane = attach(&mut c, &id, false);
+    pane.screen = agentsi_vt::Terminal::new(agentsi_vt::Options {
+        cols: 120,
+        rows: 40,
+        scrollback_bytes: 100_000_000,
+    })
+    .unwrap();
+    pane.read_until(&mut c, "the close", |p| p.close.is_some());
+    let replayed = pane.screen.scrollbar().unwrap().total;
+
+    // The same bytes, as the PTY gave them, in a local screen of 20 MB and one of 2 MB.
+    let mut bytes = b"go\r\n".to_vec();
+    for n in 1..=LINES {
+        bytes.extend(format!("{n:099}\r\n").as_bytes());
+    }
+    let full = rows_kept(20_000_000, &bytes);
+    let default = rows_kept(2_000_000, &bytes);
+    assert!(
+        replayed.abs_diff(full) * 100 <= full,
+        "the pane got {replayed} rows, a 20 MB screen keeps {full}"
+    );
+    assert!(
+        replayed > 5 * default,
+        "the pane got {replayed} rows, a 2 MB screen keeps {default}"
+    );
+    assert!(
+        full < LINES as u64,
+        "the 20 MB screen kept all {LINES} lines"
+    );
+}
+
 #[test]
 fn many_panes_on_one_terminal_get_the_same_screen() {
     let dir = TempDir::new();

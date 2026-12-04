@@ -115,6 +115,8 @@ fn each_entry_of_the_product_menu_runs_its_action_and_the_costly_ones_ask_one_co
     let create = call(&s, "terminal.create").expect("a terminal is created");
     assert_eq!(create["params"]["product"], "b");
     assert_eq!(create["params"]["cwd"], dir.display().to_string());
+    // The default `scrollback_mb` of 10, for the screen of the core.
+    assert_eq!(create["params"]["scrollback_bytes"], 10_000_000);
 
     run(&f, cx, b(), Cmd::OpenDesk);
     assert_eq!(active_tab(&f, cx), "screen:desk");

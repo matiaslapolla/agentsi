@@ -1094,6 +1094,7 @@ impl Shell {
             product: product.clone(),
             cols: None,
             rows: None,
+            scrollback_bytes: Some(crate::terminal_settings::scrollback_bytes(cx) as u64),
         });
         // The tab goes to the space of the pane it sits beside, else of its product.
         let space = match beside {

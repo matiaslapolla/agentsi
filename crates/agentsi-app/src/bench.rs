@@ -176,6 +176,7 @@ impl BenchPlan {
             product: product.clone(),
             cols: None,
             rows: None,
+            scrollback_bytes: Some(crate::terminal_settings::scrollback_bytes(cx) as u64),
         };
         // The open bench opens its last terminal itself, again and again.
         let first = match self.kind {

@@ -44,6 +44,9 @@ pub struct CreateParams {
     /// The height in cells. The default is 24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<u16>,
+    /// The most memory that the scrollback of the screen of the core may use, in bytes. The core clamps it to 1 to 100 MB. The default is 2 MB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrollback_bytes: Option<u64>,
 }
 
 /// One terminal of the core.
