@@ -24,7 +24,8 @@ use agentsi_proto::events::Lagged;
 use agentsi_proto::marks_api::Verdict;
 use agentsi_proto::terminal_api::{Create, CreateParams, List};
 use agentsi_ui::bench::{Bench, BenchKind};
-use agentsi_ui::tokens::{font, layer, size, space, surface, text};
+use agentsi_ui::layer::{Layer, layer};
+use agentsi_ui::tokens::{font, size, space, surface, text};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::Placement;
@@ -71,6 +72,8 @@ mod alert_tests;
 mod feature_tests;
 #[cfg(test)]
 mod folder_tests;
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod layer_tests;
 mod menu_actions;
@@ -2213,17 +2216,13 @@ impl Shell {
     }
 
     /// The floating layers over the panes and the dock, from below: the menu, the palette and
-    /// the prompt. Each is deferred with its priority of `tokens::layer`, so the order holds
-    /// wherever a layer sits in the tree. The root of the window draws the toasts under them.
+    /// the prompt. The root of the window draws the toasts under them.
     fn layers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let palette = self
-            .palette_view(cx)
-            .map(|p| deferred(p).with_priority(layer::PALETTE).into_any_element());
-        let prompt = self.asking.as_ref().map(|a| {
-            deferred(a.prompt.clone())
-                .with_priority(layer::PROMPT)
-                .into_any_element()
-        });
+        let palette = self.palette_view(cx).map(|p| layer(Layer::Palette, p));
+        let prompt = self
+            .asking
+            .as_ref()
+            .map(|a| layer(Layer::Prompt, a.prompt.clone()));
         self.menu_layer()
             .into_iter()
             .chain(palette)
@@ -2329,7 +2328,7 @@ mod tests {
     use agentsi_ui::tokens::control;
     use gpui::{Pixels, WeakEntity};
 
-    fn product(id: &str) -> ProductInfo {
+    pub(super) fn product(id: &str) -> ProductInfo {
         ProductInfo {
             id: id.into(),
             name: id.into(),
@@ -2347,7 +2346,7 @@ mod tests {
         .unwrap()
     }
 
-    fn progress(stage: &str, note: Option<&str>) -> Notification {
+    pub(super) fn progress(stage: &str, note: Option<&str>) -> Notification {
         let p = MeetingProgressParams {
             meeting: "m1".into(),
             product: "a".into(),

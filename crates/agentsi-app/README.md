@@ -16,6 +16,13 @@ cargo test -p agentsi-app
 - `AGENTSI_TRACE_ATTACH=1` writes the time of each feed after `terminal.attach` to stderr.
 - `--size WxH` of a bench is the one size that does not come from `agentsi_ui::tokens`: a flag of the bench run gives it.
 
+## Goldens
+
+`cargo test -p agentsi-app golden` renders each screen of `src/shell/golden_tests.rs` with the bundled fonts and the GPU, at 1280×800, 1600×1000 and 2560×1440, dark and light, and compares each image with `goldens/<screen>-<size>-<theme>.png`. More than 0.1 % changed pixels fails, and writes the new image and a diff image to `goldens/failed/`. Each render also fails on overlapping text, text cut with no ellipsis, an undersized button or text outside the window.
+
+- `AGENTSI_GOLDEN_UPDATE=1` writes each render as the new golden. Look at the changed images before you commit them.
+- The goldens run on the machine of the owner, not in CI.
+
 ## Keys
 
 | Key | Action |

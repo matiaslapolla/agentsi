@@ -145,6 +145,8 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
+ "gpui-pre-wgpu",
+ "image",
  "libc",
  "serde",
  "serde_json",

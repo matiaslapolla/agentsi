@@ -668,7 +668,31 @@ pub fn space(steps: u16) -> Pixels {
         Density::Compact => 3.,
         Density::Normal => 4.,
         Density::Comfortable => 5.,
-    } * steps as f32)
+    } * steps as f32
+        + space_nudge(steps))
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SPACE_NUDGE: Cell<(u16, f32)> = const { Cell::new((0, 0.)) };
+}
+
+/// Adds `by` px to `space(steps)` on this thread, for the test that a one-pixel token change
+/// fails a golden.
+#[cfg(feature = "test-support")]
+pub fn nudge_space(steps: u16, by: f32) {
+    SPACE_NUDGE.with(|n| n.set((steps, by)));
+}
+
+#[cfg(feature = "test-support")]
+fn space_nudge(steps: u16) -> f32 {
+    let (nudged, by) = SPACE_NUDGE.with(Cell::get);
+    if nudged == steps { by } else { 0. }
+}
+
+#[cfg(not(feature = "test-support"))]
+const fn space_nudge(_steps: u16) -> f32 {
+    0.
 }
 
 /// One step of the fixed 4 px grid, for what does not follow the density: a dot, a switch,
@@ -896,25 +920,10 @@ pub mod control {
     pub const WINDOW_HEIGHT: Pixels = px(820.);
     /// The opacity of the base surface behind a palette or a dialog.
     pub const SCRIM_ALPHA: f32 = 0.6;
-}
-
-/// The draw priorities of the floating layers of the window, from below. Each layer draws
-/// above the panes and the dock.
-///
-/// The toasts are the lowest layer: the root of the window draws them with the window content,
-/// before each deferred layer.
-pub mod layer {
-    /// The context menus.
-    pub const MENU: usize = 70;
-    /// The command palette.
-    pub const PALETTE: usize = 80;
-    /// The prompt, which can open over the palette.
-    pub const PROMPT: usize = 90;
-
-    // A select or an input popup inside a layer draws at the popup priority of the
-    // components, so that priority must stay above each layer.
-    const _: () = assert!(PROMPT < gpui_kit::base::POPUP_PRIORITY);
-    const _: () = assert!(MENU < PALETTE && PALETTE < PROMPT);
+    /// The narrowest role card of the Meeting screen. A narrower screen puts fewer cards in a row.
+    pub const ROLE_CARD_MIN_WIDTH: Pixels = px(280.);
+    /// The lowest role card. Rows that do not fit scroll.
+    pub const ROLE_CARD_MIN_HEIGHT: Pixels = px(200.);
 }
 
 /// Durations. Each transition uses `EASE_OUT`.

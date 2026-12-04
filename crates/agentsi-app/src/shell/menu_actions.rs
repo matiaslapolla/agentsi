@@ -11,8 +11,9 @@ use agentsi_proto::reflect_api::{ReflectRun, ReflectRunParams};
 use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
+use agentsi_ui::layer::{Layer, layer};
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{control, layer, space};
+use agentsi_ui::tokens::{control, space};
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
@@ -186,17 +187,14 @@ impl Shell {
     /// The open menu, as a layer over the window (`Shell::layers`).
     pub(super) fn menu_layer(&self) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;
-        Some(
-            deferred(
-                anchored()
-                    .position(m.position)
-                    .snap_to_window_with_margin(space(2))
-                    .anchor(Anchor::TopLeft)
-                    .child(m.popup.clone()),
-            )
-            .with_priority(layer::MENU)
-            .into_any_element(),
-        )
+        Some(layer(
+            Layer::Menu,
+            anchored()
+                .position(m.position)
+                .snap_to_window_with_margin(space(2))
+                .anchor(Anchor::TopLeft)
+                .child(m.popup.clone()),
+        ))
     }
 
     /// The menu key: the menu of the row under the cursor of the sidebar, else of the pane in view.

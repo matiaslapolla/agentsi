@@ -197,6 +197,11 @@ impl RenderOnce for Button {
                 el.child(Icon::new(icon).size(icon_size).text_color(fg))
             })
             .when_some(self.label, |el, l| el.child(l));
+        #[cfg(feature = "test-support")]
+        let el = el.child(crate::fit::probe(
+            format!("button:{}", self.id),
+            gpui_kit::size(if icon_only { h } else { pad_x * 2. }, h),
+        ));
         if self.disabled {
             el
         } else {

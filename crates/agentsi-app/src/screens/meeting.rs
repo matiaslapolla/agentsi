@@ -42,18 +42,14 @@ use crate::nav::{Nav, ScreenRequest};
 const ROLE_CARD_LINES: usize = 400;
 /// The most role cards in one row of the screen.
 const ROLE_CARD_COLUMNS: usize = 3;
-/// The narrowest role card. A narrower screen puts fewer cards in a row.
-const ROLE_CARD_MIN_WIDTH: Pixels = px(280.);
-/// The lowest role card. Rows that do not fit scroll.
-const ROLE_CARD_MIN_HEIGHT: Pixels = px(200.);
 
 /// The role cards in one row of a grid `width` wide, with `gap` between the cards and at
-/// both sides: as many as fit at `ROLE_CARD_MIN_WIDTH`, from 1 to `ROLE_CARD_COLUMNS`.
+/// both sides: as many as fit at `control::ROLE_CARD_MIN_WIDTH`, from 1 to `ROLE_CARD_COLUMNS`.
 fn role_card_columns(width: Pixels, gap: Pixels) -> usize {
     let (width, gap, card) = (
         f32::from(width),
         f32::from(gap),
-        f32::from(ROLE_CARD_MIN_WIDTH),
+        f32::from(control::ROLE_CARD_MIN_WIDTH),
     );
     (1..=ROLE_CARD_COLUMNS)
         .rev()
@@ -1250,7 +1246,7 @@ impl MeetingScreen {
             .role_cards
             .iter()
             .enumerate()
-            .map(|(i, p)| self.role_card(p, i).min_h(ROLE_CARD_MIN_HEIGHT))
+            .map(|(i, p)| self.role_card(p, i).min_h(control::ROLE_CARD_MIN_HEIGHT))
             .collect();
         let (width, drawn) = (self.grid_width.clone(), self.grid_columns.clone());
         let cards = run.role_cards.len();
@@ -1982,10 +1978,10 @@ mod tests {
 
     #[test]
     fn the_role_card_grid_takes_3_2_or_1_columns_by_width() {
-        let gap = gpui::px(8.);
-        let columns = [1200., 800., 400.].map(|w| role_card_columns(gpui::px(w), gap));
+        let gap = gpui::Pixels::from(8.);
+        let columns = [1200., 800., 400.].map(|w| role_card_columns(gpui::Pixels::from(w), gap));
         assert_eq!(columns, [3, 2, 1]);
-        assert_eq!(role_card_columns(gpui::px(100.), gap), 1);
+        assert_eq!(role_card_columns(gpui::Pixels::from(100.), gap), 1);
     }
 
     #[test]

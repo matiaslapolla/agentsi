@@ -383,11 +383,11 @@ fn scroll_after(key: &str, now: Pixels, page: Pixels, max: Pixels) -> Option<Pix
     let to = match key {
         "pagedown" => now - page,
         "pageup" => now + page,
-        "home" => px(0.),
+        "home" => Pixels::ZERO,
         "end" => -max,
         _ => return None,
     };
-    Some(to.max(-max).min(px(0.)))
+    Some(to.max(-max).min(Pixels::ZERO))
 }
 
 impl SettingsScreen {
@@ -1518,19 +1518,20 @@ mod tests {
 
     #[test]
     fn page_keys_scroll_the_page_and_stop_at_both_ends() {
-        use gpui::px;
-        let (page, max) = (px(700.), px(1500.));
-        let after = |key: &str, now: f32| scroll_after(key, px(now), page, max);
-        assert_eq!(after("pagedown", 0.), Some(px(-700.)));
+        use gpui::Pixels;
+        let at = |v: f32| Pixels::from(v);
+        let (page, max) = (at(700.), at(1500.));
+        let after = |key: &str, now: f32| scroll_after(key, at(now), page, max);
+        assert_eq!(after("pagedown", 0.), Some(at(-700.)));
         assert_eq!(
             after("pagedown", -1200.),
-            Some(px(-1500.)),
+            Some(at(-1500.)),
             "the end stops it"
         );
-        assert_eq!(after("pageup", -1000.), Some(px(-300.)));
-        assert_eq!(after("pageup", -200.), Some(px(0.)), "the top stops it");
-        assert_eq!(after("home", -900.), Some(px(0.)));
-        assert_eq!(after("end", -100.), Some(px(-1500.)));
+        assert_eq!(after("pageup", -1000.), Some(at(-300.)));
+        assert_eq!(after("pageup", -200.), Some(at(0.)), "the top stops it");
+        assert_eq!(after("home", -900.), Some(at(0.)));
+        assert_eq!(after("end", -100.), Some(at(-1500.)));
         assert_eq!(after("a", -100.), None);
     }
 

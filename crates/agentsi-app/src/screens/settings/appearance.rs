@@ -173,7 +173,11 @@ fn sample() -> Stateful<Div> {
                 .secondary()
                 .label("Button"),
         )
-        .child(status_tag("tag", Status::Ok))
+        .child(
+            div()
+                .debug_selector(|| "appearance-sample-tag".into())
+                .child(status_tag("tag", Status::Ok)),
+        )
 }
 
 #[cfg(test)]
@@ -395,6 +399,143 @@ mod tests {
         );
         click(cx, "button:appearance-theme-1");
         assert_eq!(current_palette(), Palette::DARK);
+    }
+
+    /// The sample in numbers: the height of the row, the height and width of the button, the
+    /// width and height of the tag, and the corner radius of the button.
+    fn sample(cx: &mut VisualTestContext) -> [f32; 6] {
+        let row = bounds(cx, "list-row:appearance-sample-row");
+        let button = bounds(cx, "button:appearance-sample-button");
+        let tag = bounds(cx, "appearance-sample-tag");
+        let radius = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let near = |a: f32, b: Pixels| (a - f32::from(b) * scale).abs() <= 1.;
+            window
+                .painted_quads()
+                .iter()
+                .filter(|q| {
+                    near(q.bounds.origin.x.0, button.origin.x)
+                        && near(q.bounds.origin.y.0, button.origin.y)
+                        && near(q.bounds.size.width.0, button.size.width)
+                        && near(q.bounds.size.height.0, button.size.height)
+                })
+                .map(|q| q.corner_radii.top_left.0 / scale)
+                .fold(0., f32::max)
+        });
+        [
+            f32::from(row.size.height),
+            f32::from(button.size.height),
+            f32::from(button.size.width),
+            f32::from(tag.size.width),
+            f32::from(tag.size.height),
+            radius,
+        ]
+    }
+
+    /// Clicks each button of `group` in turn, and gives the sample after each click.
+    fn pick_each(cx: &mut VisualTestContext, group: &str, count: usize) -> Vec<[f32; 6]> {
+        (0..count)
+            .map(|i| {
+                click(cx, &format!("button:appearance-{group}-{i}"));
+                sample(cx)
+            })
+            .collect()
+    }
+
+    fn all_differ(samples: &[[f32; 6]], what: &str) {
+        for (i, a) in samples.iter().enumerate() {
+            for (j, b) in samples.iter().enumerate().skip(i + 1) {
+                assert_ne!(a, b, "{what} {i} and {j} draw the same sample");
+            }
+        }
+    }
+
+    /// A restart: the defaults, then the file. Returns the sample that the file gives.
+    fn restart(cx: &mut VisualTestContext, t: &Setup) -> [f32; 6] {
+        let file = appearance_file(t);
+        let saved = cx.update(|_, cx| crate::appearance::current(cx));
+        assert_eq!(crate::appearance::read(&file), (saved.clone(), None));
+        cx.update(|_, cx| {
+            crate::appearance::install(cx, None);
+            crate::appearance::install(cx, Some(file));
+            assert_eq!(crate::appearance::current(cx), saved);
+        });
+        t.screen.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        sample(cx)
+    }
+
+    #[gpui::test]
+    fn each_density_changes_the_row_and_the_button_at_once_and_survives_a_restart(
+        cx: &mut TestAppContext,
+    ) {
+        let (t, cx) = setup(cx, None);
+        t.open(cx, crate::screens::settings::Section::Appearance);
+        app_size(cx);
+        let samples = pick_each(cx, "density", 3);
+        all_differ(&samples, "density");
+        assert_eq!(restart(cx, &t), samples[2]);
+    }
+
+    #[gpui::test]
+    fn each_corner_choice_changes_the_button_radius_at_once_and_survives_a_restart(
+        cx: &mut TestAppContext,
+    ) {
+        let (t, cx) = setup(cx, None);
+        t.open(cx, crate::screens::settings::Section::Appearance);
+        app_size(cx);
+        let samples = pick_each(cx, "corners", 3);
+        all_differ(&samples, "corners");
+        assert_eq!(restart(cx, &t), samples[2]);
+    }
+
+    #[gpui::test]
+    fn each_text_offset_changes_the_sample_at_once_and_survives_a_restart(cx: &mut TestAppContext) {
+        let (t, cx) = setup(cx, None);
+        t.open(cx, crate::screens::settings::Section::Appearance);
+        app_size(cx);
+        let samples = pick_each(cx, "text", 7);
+        all_differ(&samples, "text offset");
+        assert_eq!(restart(cx, &t), samples[6]);
+    }
+
+    #[gpui::test]
+    fn each_theme_changes_the_palette_at_once_and_survives_a_restart(cx: &mut TestAppContext) {
+        use agentsi_ui::tokens::{Palette, current_palette};
+        let (t, cx) = setup(cx, None);
+        t.open(cx, crate::screens::settings::Section::Appearance);
+        app_size(cx);
+        let system = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| match cx.window_appearance() {
+                gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight => {
+                    Palette::LIGHT
+                }
+                _ => Palette::DARK,
+            })
+        };
+        // System, Dark, Light.
+        click(cx, "button:appearance-theme-0");
+        assert_eq!(current_palette(), system(cx), "System follows the window");
+        click(cx, "button:appearance-theme-1");
+        assert_eq!(current_palette(), Palette::DARK);
+        click(cx, "button:appearance-theme-2");
+        assert_eq!(current_palette(), Palette::LIGHT);
+        restart(cx, &t);
+        assert_eq!(current_palette(), Palette::LIGHT);
+    }
+
+    #[gpui::test]
+    fn each_motion_choice_applies_at_once_and_survives_a_restart(cx: &mut TestAppContext) {
+        let (t, cx) = setup(cx, None);
+        t.open(cx, crate::screens::settings::Section::Appearance);
+        app_size(cx);
+        // System, Reduced, Full.
+        click(cx, "button:appearance-motion-2");
+        assert!(!cx.update(|_, cx| cx.reduce_motion()));
+        click(cx, "button:appearance-motion-1");
+        assert!(cx.update(|_, cx| cx.reduce_motion()));
+        restart(cx, &t);
+        assert!(cx.update(|_, cx| cx.reduce_motion()), "Reduced reads back");
     }
 
     #[gpui::test]

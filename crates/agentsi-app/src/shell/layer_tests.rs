@@ -99,3 +99,36 @@ fn the_layers_draw_the_menu_then_the_palette_then_the_prompt_over_a_pane(cx: &mu
     let (_, palette, prompt) = open(&f, cx);
     assert!(palette && !prompt, "the prompt is above the palette");
 }
+
+/// Each overlay of the app goes through `agentsi_ui::layer`, so no file of the app picks its
+/// own draw order.
+#[test]
+fn no_file_of_the_app_defers_an_element_by_hand() {
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("the source folder reads") {
+            let path = entry.expect("the entry reads").path();
+            if path.is_dir() {
+                files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    // Built from parts, so this file does not match itself.
+    let needles = [["deferred", "("].concat(), ["with_priority", "("].concat()];
+    let mut found = Vec::new();
+    let mut sources = Vec::new();
+    files(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut sources,
+    );
+    for path in sources {
+        let text = std::fs::read_to_string(&path).expect("the source reads");
+        for (n, line) in text.lines().enumerate() {
+            if needles.iter().any(|needle| line.contains(needle.as_str())) {
+                found.push(format!("{}:{}", path.display(), n + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "draw order set by hand: {found:?}");
+}

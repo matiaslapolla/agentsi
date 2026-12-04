@@ -391,7 +391,7 @@ mod tests {
         let now = cx.update(|_, cx| TerminalSettings::get(cx));
         assert_eq!((now.font_size, now.cursor_style), (15, CursorStyle::Bar));
         assert_eq!(now.link_modifier, LinkModifier::None);
-        assert_eq!(agentsi_ui::tokens::size::mono(), gpui::px(15.));
+        assert_eq!(agentsi_ui::tokens::size::mono(), gpui::Pixels::from(15.));
         let file = t.file.with_file_name(crate::terminal_settings::FILE_NAME);
         assert_eq!(crate::terminal_settings::read(&file), (now, None));
     }
@@ -426,7 +426,7 @@ mod tests {
         t.open(cx, Section::Terminal);
         assert_eq!(cx.update(|_, cx| TerminalSettings::get(cx).font_size), 13);
         let note = cx.debug_bounds("terminal-note").expect("the note shows");
-        assert!(note.size.height > gpui::px(0.));
+        assert!(note.size.height > gpui::Pixels::ZERO);
         let text = cx
             .update(|_, cx| crate::terminal_settings::note(cx))
             .unwrap();
