@@ -203,6 +203,8 @@ pub struct Shell {
     escape: Option<Subscription>,
     /// The content of the Alerts pane.
     alert_log: Entity<alert_actions::AlertLog>,
+    /// The content of the Meetings pane.
+    meetings: Entity<crate::meetings_pane::MeetingsPane>,
     /// The context menu that is open.
     menu: Option<menu_actions::OpenMenu>,
     /// The link under the pointer when the menu of a pane opened, for Open link and Copy link.
@@ -339,6 +341,8 @@ impl Shell {
             b.start(window, cx);
         }
         let alert_log = cx.new(|cx| alert_actions::AlertLog::new(cores.clone(), cx));
+        let meetings =
+            cx.new(|cx| crate::meetings_pane::MeetingsPane::new(cores.clone(), window, cx));
         subscriptions.push(cx.subscribe_in(
             &alert_log,
             window,
@@ -369,6 +373,7 @@ impl Shell {
             gesture: None,
             escape: None,
             alert_log,
+            meetings,
             menu: None,
             menu_link: None,
             persist,

@@ -488,11 +488,41 @@ pub fn minutes_of(product: &str, core: &Entity<CoreState>, cx: &App) -> Option<S
     feed.0.minutes_of(product).map(String::from)
 }
 
-fn meeting_name(product: &str) -> String {
+/// A new meeting name for `meeting.start` on `product`.
+pub fn meeting_name(product: &str) -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     format!("app-{product}-{ms}")
+}
+
+/// Takes the reply of `meeting.start` of the meeting `name`, which also ends the meeting when
+/// its `done` event was lost. Returns the error of a failed start.
+pub fn take_start_reply(
+    core: &Entity<CoreState>,
+    product: &str,
+    name: &str,
+    result: Result<MeetingStartResult, CallError>,
+    cx: &mut App,
+) -> Option<String> {
+    let (ended, error) = match result {
+        Ok(r) => (
+            r.minutes["id"].as_str().map_or(
+                MeetingState::Failed("The meeting gave no minutes.".into()),
+                |id| MeetingState::Done(id.to_string()),
+            ),
+            None,
+        ),
+        Err(e) => (MeetingState::Failed(e.to_string()), Some(e.to_string())),
+    };
+    if let Some(feed) = core.read(cx).meetings.clone() {
+        feed.update(cx, |f, cx| {
+            if f.0.finish(product, name, ended) {
+                cx.notify();
+            }
+        });
+    }
+    error
 }
 
 pub fn card_tag(state: &RoleState) -> Tag {
@@ -890,25 +920,9 @@ impl MeetingScreen {
     ) {
         self.starting = None;
         let shown = self.live(cx).is_some_and(|r| r.meeting == name);
-        let ended = match result {
-            Ok(r) => r.minutes["id"].as_str().map_or(
-                MeetingState::Failed("The meeting gave no minutes.".into()),
-                |id| MeetingState::Done(id.to_string()),
-            ),
-            Err(e) => {
-                if !shown {
-                    self.message = Some(e.to_string());
-                }
-                MeetingState::Failed(e.to_string())
-            }
-        };
-        if let Some(feed) = self.feed.clone() {
-            let product = self.product.clone();
-            feed.update(cx, |f, cx| {
-                if f.0.finish(&product, name, ended) {
-                    cx.notify();
-                }
-            });
+        let error = take_start_reply(&self.core, &self.product, name, result, cx);
+        if !shown && let Some(e) = error {
+            self.message = Some(e);
         }
         cx.notify();
     }

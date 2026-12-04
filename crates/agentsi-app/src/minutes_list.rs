@@ -376,6 +376,11 @@ pub(crate) mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// The ids of the rows read.
+    pub(crate) fn ids(list: &MinutesList) -> Vec<String> {
+        list.rows().iter().map(|m| m.id.clone()).collect()
+    }
+
     #[gpui::test]
     fn the_list_takes_focus_as_one_element_and_the_arrow_keys_move_its_cursor(
         cx: &mut TestAppContext,
