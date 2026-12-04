@@ -3027,7 +3027,8 @@ mod tests {
         click(cx, "prompt-choice:teal");
         assert!(at(cx, "prompt").is_none());
         assert!(at(cx, "tree-row:product-a:bar").is_some());
-        // The tabs of the product show its color.
+        // The tabs of the product show its color, in the top bar.
+        top_bar_mode(cx);
         assert!(at(cx, "tab-color:t1-a").is_some());
         // Rename and color the pane in view (t2-a).
         use_pane(&f, "t2-a", cx);
@@ -3056,8 +3057,11 @@ mod tests {
             (other.title.as_str(), other.hue),
             ("claude", Some(Hue::Teal))
         );
-        assert!(at(cx, "tree-row:product-a-pane-t2-a:bar").is_some());
         assert!(at(cx, "tab-color:t2-a").is_some());
+        // The item row of the pane shows its color, in the sidebar.
+        cx.update(|_, cx| crate::appearance::Navigation::Sidebar.apply(cx));
+        redraw(cx);
+        assert!(at(cx, "tree-row:product-a-pane-t2-a:bar").is_some());
         let (data, note) = look::read(&file);
         assert_eq!(note, None);
         assert_eq!(data.product(None, "a").label.as_deref(), Some("api"));
