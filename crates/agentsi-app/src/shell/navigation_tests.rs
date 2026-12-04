@@ -45,3 +45,47 @@ fn the_navigation_shows_the_terminals_in_the_sidebar_or_in_the_top_bar_never_in_
     assert!(at(cx, "tree-row:product-a-pane-t1-a").is_some());
     assert!(at(cx, "tab-bar-end").is_none());
 }
+
+#[gpui::test]
+fn the_products_list_shows_an_open_terminal_and_an_open_page_and_a_closed_page_goes(
+    cx: &mut TestAppContext,
+) {
+    use crate::screens::{ScreenKind, ScreenSpec};
+    use gpui_kit::component::dock::PanelId;
+    let dir = folder("sidebar-open-things");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    with_tabs(&f, cx);
+    for spec in [
+        ScreenSpec::tickets("a"),
+        ScreenSpec::minutes("a"),
+        ScreenSpec::agents("a"),
+    ] {
+        f.shell
+            .update_in(cx, |s, window, cx| s.show_screen(spec, window, cx));
+    }
+    redraw(cx);
+    for row in [
+        "tree-row:product-a-pane-t1-a",
+        "tree-row:product-a-screen-tickets",
+        "tree-row:product-a-screen-minutes",
+        "tree-row:product-a-screen-agents",
+    ] {
+        assert!(at(cx, row).is_some(), "{row} shows");
+    }
+    let tickets = f.shell.read_with(cx, |s, cx| {
+        s.open_screens(cx)
+            .into_iter()
+            .find(|p| p.read(cx).kind == ScreenKind::Tickets)
+            .map(|p| PanelId::from(p.entity_id()))
+            .expect("the Tickets page is open")
+    });
+    f.shell
+        .update_in(cx, |s, window, cx| s.close_tabs(vec![tickets], window, cx));
+    redraw(cx);
+    assert!(
+        at(cx, "tree-row:product-a-screen-tickets").is_none(),
+        "a closed page has no row"
+    );
+    assert!(at(cx, "tree-row:product-a-screen-minutes").is_some());
+    assert!(at(cx, "tree-row:product-a-pane-t1-a").is_some());
+}
