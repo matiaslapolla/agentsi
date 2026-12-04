@@ -1753,6 +1753,11 @@ impl Render for Shell {
                 this.toggle_pane(PaneKind::Files, window, cx)
             }))
             .on_action(
+                cx.listener(|this, _: &actions::ToggleMeetings, window, cx| {
+                    this.toggle_pane(PaneKind::Meetings, window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &actions::ToggleAllPanes, window, cx| {
                     this.toggle_all_panes(window, cx)
                 }),

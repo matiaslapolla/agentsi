@@ -769,17 +769,17 @@ mod tests {
     fn each_bad_entry_is_skipped_with_one_line_and_the_good_ones_stay() {
         let keys = keys_of(
             "[app]\nno-such-action = \"ctrl-alt-y\"\nroles = \"not a key\"\nstories = \"ctrl-alt-s\"\n\
-             desk = 7\nmeeting = \"ctrl-shift-c\"\nmemory = \"y\"\nsettings = \"ctrl-shift-d\"\n",
+             desk = 7\ncall = \"ctrl-shift-c\"\nmemory = \"y\"\nsettings = \"ctrl-shift-d\"\n",
         );
         assert_eq!(keys.keystroke("stories"), ks("ctrl-alt-s"));
-        for id in ["roles", "desk", "meeting", "memory", "settings"] {
+        for id in ["roles", "desk", "call", "memory", "settings"] {
             let default = Keys::load(None, OS).keystroke(id);
             assert_eq!(keys.keystroke(id), default, "{id}");
         }
         let lines = keys.problems();
         assert_eq!(lines.len(), 6, "{lines:#?}");
         assert!(lines[0].starts_with("[app] no-such-action"), "{lines:?}");
-        for (i, id) in ["roles", "desk", "meeting", "memory", "settings"]
+        for (i, id) in ["roles", "desk", "call", "memory", "settings"]
             .iter()
             .enumerate()
         {

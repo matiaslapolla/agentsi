@@ -203,6 +203,13 @@ fn the_meetings_pane_is_hidden_at_first_and_its_toggle_shows_its_content(cx: &mu
     click_toggle(cx, PaneKind::Meetings);
     assert_eq!(toggle_state(cx, PaneKind::Meetings), "open");
     assert!(at(cx, "meetings-pane").is_some());
+    // "Toggle Meetings" hides it and shows it again.
+    for want in ["hidden", "open"] {
+        cx.dispatch_action(crate::actions::ToggleMeetings);
+        redraw(cx);
+        assert_eq!(toggle_state(cx, PaneKind::Meetings), want);
+        assert_eq!(at(cx, "meetings-pane").is_some(), want == "open");
+    }
 }
 
 #[gpui::test]

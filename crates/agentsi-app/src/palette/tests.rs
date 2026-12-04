@@ -639,3 +639,17 @@ fn each_old_entry_is_still_there_with_its_old_keywords() {
         }
     }
 }
+
+#[test]
+fn meetings_pane_finds_the_toggle_of_the_meetings_pane_and_the_meeting_screen_stays() {
+    let toggle = ENTRIES
+        .iter()
+        .find(|e| e.label == "Toggle Meetings")
+        .expect("a Toggle Meetings entry");
+    assert!(matches(toggle.label, toggle.keywords, "Meetings pane"));
+    assert!(
+        ENTRIES
+            .iter()
+            .any(|e| e.label == "Open the meeting of the active product")
+    );
+}

@@ -55,7 +55,8 @@ impl PaneKind {
             PaneKind::Products => Some("toggle-products"),
             PaneKind::Files => Some("toggle-files"),
             PaneKind::Alerts => Some("toggle-alerts"),
-            PaneKind::Agents | PaneKind::Meetings | PaneKind::Tickets => None,
+            PaneKind::Meetings => Some("toggle-meetings"),
+            PaneKind::Agents | PaneKind::Tickets => None,
         }
     }
 
