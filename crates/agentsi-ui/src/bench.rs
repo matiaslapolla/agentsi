@@ -1,4 +1,4 @@
-//! Bench mode: `--bench <idle|scroll|terminal|start|attention|alert> --seconds <n> --json`.
+//! Bench mode: `--bench <idle|scroll|terminal|start|attention|alert|open|keys> --seconds <n> --json`.
 //!
 //! A view puts `Bench::marker` in its root and calls `Bench::start` in its context.
 //! The marker records the time of each paint and each input event. After a warm-up,
@@ -34,6 +34,10 @@ pub enum BenchKind {
     /// Ask for a `blocked` state in a pane that is not in view, wait for the glow to end, and
     /// count the frames of an idle window.
     Alert,
+    /// Take the time from the open action of a terminal to the first paint of its prompt.
+    Open,
+    /// Take the time from a key event that the bench sends to the paint of its echo.
+    Keys,
 }
 
 impl BenchKind {
@@ -45,6 +49,8 @@ impl BenchKind {
             "start" => BenchKind::Start,
             "attention" => BenchKind::Attention,
             "alert" => BenchKind::Alert,
+            "open" => BenchKind::Open,
+            "keys" => BenchKind::Keys,
             _ => return None,
         })
     }
@@ -56,7 +62,17 @@ impl BenchKind {
             BenchKind::Start => "start",
             BenchKind::Attention => "attention",
             BenchKind::Alert => "alert",
+            BenchKind::Open => "open",
+            BenchKind::Keys => "keys",
         }
+    }
+
+    /// The terminal pane records the samples of this kind.
+    pub fn pane_records(self) -> bool {
+        matches!(
+            self,
+            BenchKind::Terminal | BenchKind::Open | BenchKind::Keys
+        )
     }
 }
 
@@ -74,7 +90,7 @@ pub struct BenchArgs {
     pub unfocused: bool,
 }
 
-pub const USAGE: &str = "usage: --bench <idle|scroll|terminal|start|attention|alert> [--seconds <0.1..3600>] \
+pub const USAGE: &str = "usage: --bench <idle|scroll|terminal|start|attention|alert|open|keys> [--seconds <0.1..3600>] \
 [--warmup-ms <0..600000>] [--speed <px/s>] [--runs <1..100>] [--unfocused] [--json]";
 
 const SECONDS_MAX: f64 = 3600.;
@@ -90,6 +106,11 @@ const SCROLL_P95_FACTOR: f64 = 1.2;
 const TERMINAL_P95_MS: f64 = 16.;
 const START_P95_MS: f64 = 400.;
 const ATTENTION_P95_MS: f64 = 100.;
+/// The pass lines of `docs/specs/agentsi-terminal-speed.md`.
+const OPEN_P99_MS: f64 = 100.;
+const KEYS_P99_MS: f64 = 16.;
+/// The open bench opens and closes one terminal this many times: one sample each.
+pub const OPEN_RUNS: usize = 50;
 /// The alert bench waits this long after the `blocked` state before it counts frames.
 /// The glow ends after 0.18 s + 3 pulses of 1.2 s.
 const ALERT_WAIT: Duration = Duration::from_secs(10);
@@ -184,6 +205,10 @@ struct State {
     /// Each pointer, wheel or key event that reached the window.
     inputs: Vec<Instant>,
     refresh: Option<Duration>,
+    /// The open bench: the time of the open action that waits for its first prompt paint.
+    armed: Option<Instant>,
+    /// True while the bench sends a key event. The marker does not count it as input.
+    driving: bool,
     _activation: Option<Subscription>,
 }
 
@@ -286,6 +311,8 @@ impl Bench {
             activations: Vec::new(),
             inputs: Vec::new(),
             refresh: None,
+            armed: None,
+            driving: false,
             _activation: None,
         })))
     }
@@ -326,8 +353,12 @@ impl Bench {
                 window.on_mouse_event(move |_: &MouseDownEvent, p, _, _| f(p));
                 let f = input(b.clone());
                 window.on_mouse_event(move |_: &ScrollEvent, p, _, _| f(p));
-                let f = input(b.clone());
-                window.on_key_event(move |_: &KeyDownEvent, p, _, _| f(p));
+                let k = b.clone();
+                window.on_key_event(move |_: &KeyDownEvent, p, _, _| {
+                    if p == DispatchPhase::Bubble && !k.0.borrow().driving {
+                        k.0.borrow_mut().inputs.push(Instant::now());
+                    }
+                });
             },
         )
         .size_0()
@@ -337,6 +368,29 @@ impl Bench {
     /// Only the samples of the measurement count.
     pub fn record_latency(&self, ms: f64) {
         self.0.borrow_mut().latencies.push((Instant::now(), ms));
+    }
+
+    /// The open bench: the open action of a terminal happened at `at`. The first paint of a
+    /// prompt takes it with [`Bench::take_armed`].
+    pub fn arm(&self, at: Instant) {
+        self.0.borrow_mut().armed = Some(at);
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.0.borrow().armed.is_some()
+    }
+
+    pub fn take_armed(&self) -> Option<Instant> {
+        self.0.borrow_mut().armed.take()
+    }
+
+    /// Runs `send`, which sends a key event of the bench into the window. The marker does
+    /// not count the key event as input of the owner.
+    pub fn drive<R>(&self, send: impl FnOnce() -> R) -> R {
+        self.0.borrow_mut().driving = true;
+        let r = send();
+        self.0.borrow_mut().driving = false;
+        r
     }
 
     /// The scroll offset for this frame, in the scroll bench. It goes down and up `range` px.
@@ -438,6 +492,9 @@ impl Bench {
             BenchKind::Attention => {
                 (latency_ms.n >= ATTENTION_SAMPLES).then_some(latency_ms.p95 <= ATTENTION_P95_MS)
             }
+            BenchKind::Open => (latency_ms.n > 0)
+                .then_some(latency_ms.n >= OPEN_RUNS && latency_ms.p99 < OPEN_P99_MS),
+            BenchKind::Keys => (latency_ms.n > 0).then_some(latency_ms.p99 < KEYS_P99_MS),
             BenchKind::Start => {
                 first_paint_ms.map(|f| f + process_age_at_main_ms.unwrap_or(0.) <= START_P95_MS)
             }
@@ -818,6 +875,57 @@ mod tests {
         b.record_latency(150.);
         b.record_latency(150.);
         assert_eq!(b.report().pass, Some(false));
+    }
+
+    fn measured(kind: &str, samples: &[f64]) -> Report {
+        let b = measuring(kind);
+        b.0.borrow_mut().window_from = Some(Instant::now());
+        for ms in samples {
+            b.record_latency(*ms);
+        }
+        b.report()
+    }
+
+    #[test]
+    fn an_open_run_needs_50_samples_and_a_p99_below_100_ms() {
+        assert_eq!(measured("open", &[]).pass, None);
+        assert_eq!(measured("open", &[20.; OPEN_RUNS - 1]).pass, Some(false));
+        assert_eq!(measured("open", &[20.; OPEN_RUNS]).pass, Some(true));
+        let mut slow = vec![20.; OPEN_RUNS];
+        slow[0] = 100.;
+        assert_eq!(measured("open", &slow).pass, Some(false));
+    }
+
+    #[test]
+    fn a_keys_run_needs_a_p99_below_16_ms() {
+        assert_eq!(measured("keys", &[]).pass, None);
+        assert_eq!(measured("keys", &[5.; 1000]).pass, Some(true));
+        let mut slow = vec![5.; 1000];
+        slow[..20].fill(16.);
+        let r = measured("keys", &slow);
+        assert_eq!((r.latency_ms.p99, r.pass), (16., Some(false)));
+        let v: Value = serde_json::from_str(&r.to_json()).unwrap();
+        assert_eq!(v["latency_ms"]["n"], 1000);
+        assert_eq!(v["latency_ms"]["p99"], 16.);
+        assert_eq!(v["pass"], false);
+    }
+
+    #[test]
+    fn a_driven_key_is_not_input_of_the_owner() {
+        let b = measuring("keys");
+        b.0.borrow_mut().window_from = Some(Instant::now());
+        b.drive(|| assert!(b.0.borrow().driving));
+        assert!(!b.0.borrow().driving);
+        assert_eq!(b.report().input_events, 0);
+    }
+
+    #[test]
+    fn an_armed_open_is_taken_once() {
+        let b = measuring("open");
+        let at = Instant::now();
+        b.arm(at);
+        assert_eq!(b.take_armed(), Some(at));
+        assert_eq!(b.take_armed(), None);
     }
 
     #[test]

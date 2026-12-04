@@ -16,6 +16,10 @@
 //! - `--bench alert`: two panes in one tab group. The second pane is not in view. Its program
 //!   turns `blocked` after the start, the glow runs, and the bench waits 10 s before it counts frames.
 //! - `--bench start --runs 10`: the normal start, with the layout file read only.
+//! - `--bench open --panes 20`: 19 idle `sh` panes. The bench then opens and closes one more
+//!   terminal 50 times, and takes the time from each open to the paint of its prompt.
+//! - `--bench keys --panes 20 --seconds 36`: 20 `cat` panes, the first one in view. The bench
+//!   sends 1000 keys at 30 per second into it, and takes the time from each key to its echo.
 //! - `--size WxH` fixes the area of the panes, so that runs on different monitors compare.
 
 use std::cell::RefCell;
@@ -23,8 +27,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use agentsi_proto::terminal_api::{Create, CreateParams, Input, InputParams, Kill, TerminalId};
-use agentsi_ui::bench::{Bench, BenchKind};
-use gpui_kit::component::dock::{DockLayout, panel_handle};
+use agentsi_ui::bench::{Bench, BenchKind, OPEN_RUNS};
+use gpui_kit::component::dock::{DockLayout, DockPlacement, panel_handle};
 use gpui_kit::*;
 
 use crate::pane::{AttentionProbe, TerminalPanel};
@@ -39,6 +43,18 @@ const CYCLE: Duration = Duration::from_millis(400);
 /// The time before the first cycle: the pane attaches and the first paint ends.
 const SETTLE: Duration = Duration::from_millis(800);
 
+/// The open bench waits this long for the prompt of a new terminal.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+/// The pause after the close of each terminal of the open bench.
+const OPEN_GAP: Duration = Duration::from_millis(200);
+/// The keys bench sends this many keys, one each `KEY_GAP`: 30 per second.
+const KEY_EVENTS: usize = 1000;
+const KEY_GAP: Duration = Duration::from_micros(33_333);
+const KEY_CHARS: [&str; 26] = [
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
+    "t", "u", "v", "w", "x", "y", "z",
+];
+
 /// The most panes of one bench run.
 const PANES_MAX: usize = 32;
 
@@ -52,8 +68,7 @@ pub struct BenchPlan {
     /// A bench that shows a screen of the first product in place of panes.
     screen: Option<ScreenKind>,
     pub panes: usize,
-    /// The alert bench.
-    alert: bool,
+    kind: BenchKind,
     /// `--size WxH`: the size in pixels of the area of the panes. Without it, the
     /// panes fill the window, whose size the window manager decides.
     pub size: Option<(f32, f32)>,
@@ -89,6 +104,7 @@ impl BenchPlan {
             (Some(p), _) => p,
             (None, BenchKind::Terminal) => WRITER.to_string(),
             (None, BenchKind::Attention | BenchKind::Alert) => ATTENTION.to_string(),
+            (None, BenchKind::Keys) => "exec cat".to_string(),
             (None, _) => "exec sh".to_string(),
         };
         let size = flag("--size").and_then(|s| {
@@ -102,7 +118,7 @@ impl BenchPlan {
                 .filter(|k| *k != ScreenKind::Minute)
                 .or((kind == BenchKind::Scroll).then_some(ScreenKind::Minutes)),
             panes,
-            alert: kind == BenchKind::Alert,
+            kind,
             size,
             argv: vec!["sh".into(), "-c".into(), script],
             probe: (kind == BenchKind::Attention).then(AttentionProbe::default),
@@ -137,20 +153,22 @@ impl BenchPlan {
         let cwd = std::env::temp_dir().display().to_string();
         // A pane of the first product, so the attention bench also times the product marker.
         let product = shell.core().read(cx).products.first().map(|p| p.id.clone());
-        let created: Vec<_> = (0..self.panes)
-            .map(|_| {
-                link.call::<Create>(&CreateParams {
-                    cwd: cwd.clone(),
-                    argv: self.argv.clone(),
-                    env: Default::default(),
-                    product: product.clone(),
-                    cols: None,
-                    rows: None,
-                })
-            })
-            .collect();
+        let params = CreateParams {
+            cwd,
+            argv: self.argv.clone(),
+            env: Default::default(),
+            product: product.clone(),
+            cols: None,
+            rows: None,
+        };
+        // The open bench opens its last terminal itself, again and again.
+        let first = match self.kind {
+            BenchKind::Open => self.panes.saturating_sub(1).max(1),
+            _ => self.panes,
+        };
+        let created: Vec<_> = (0..first).map(|_| link.call::<Create>(&params)).collect();
         let plan = self.clone();
-        let alert = self.alert;
+        let alert = self.kind == BenchKind::Alert;
         cx.spawn_in(window, async move |this, cx| {
             let mut ids = Vec::new();
             for c in created {
@@ -166,11 +184,8 @@ impl BenchPlan {
             let hidden = ids.get(1).map(|t| t.id.clone());
             let _ = this.update_in(cx, |shell, window, cx| {
                 let core = shell.core().clone();
-                // Only the terminal bench takes the read-to-paint samples of the pane.
-                let bench = shell
-                    .bench()
-                    .cloned()
-                    .filter(|b| b.kind() == BenchKind::Terminal);
+                // Only the benches that the pane records give the bench to the pane.
+                let bench = shell.bench().cloned().filter(|b| b.kind().pane_records());
                 let mut panels = Vec::new();
                 for info in ids {
                     let id = info.id.clone();
@@ -202,6 +217,14 @@ impl BenchPlan {
                     })
                     .await,
                 );
+            }
+            let bench = this.update(cx, |s, _| s.bench().cloned()).ok().flatten();
+            match (plan.kind, bench) {
+                (BenchKind::Open, Some(b)) => {
+                    drive_open(this.clone(), b, params, link.clone(), cx).await
+                }
+                (BenchKind::Keys, Some(b)) => drive_keys(b, cx).await,
+                _ => {}
             }
             if let (Some(id), Some(probe), Some(bench)) = (
                 first,
@@ -245,6 +268,84 @@ fn grid(panels: &[Entity<TerminalPanel>], cx: &App) -> DockLayout {
         rows = rows.child(line, None);
     }
     rows
+}
+
+/// Opens and closes one terminal `OPEN_RUNS` times, as the "New terminal" action does. The
+/// new pane records the time from the open to its first paint of text, the prompt.
+async fn drive_open(
+    this: WeakEntity<Shell>,
+    bench: Bench,
+    params: CreateParams,
+    link: std::sync::Arc<crate::link::Link>,
+    cx: &mut AsyncWindowContext,
+) {
+    cx.background_executor().timer(SETTLE).await;
+    for _ in 0..OPEN_RUNS {
+        bench.arm(Instant::now());
+        let info = match link.call::<Create>(&params).await {
+            Ok(info) => info,
+            Err(e) => {
+                eprintln!("agentsi-app bench: terminal.create: {e}");
+                return;
+            }
+        };
+        let b = bench.clone();
+        let panel = this.update_in(cx, |shell, window, cx| {
+            let id = info.id.clone();
+            let core = shell.core().clone();
+            core.update(cx, |s, _| s.put(info));
+            let panel = cx.new(|cx| TerminalPanel::new(id, core, Some(b), None, window, cx));
+            shell.open().borrow_mut().terminals.push(panel.downgrade());
+            shell.dock().update(cx, |d, cx| {
+                d.add_panel_view(
+                    panel_handle(panel.clone()),
+                    DockPlacement::Center,
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            window.focus(&panel.focus_handle(cx), cx);
+            panel
+        });
+        let Ok(panel) = panel else {
+            return;
+        };
+        let deadline = Instant::now() + OPEN_TIMEOUT;
+        while bench.is_armed() && Instant::now() < deadline {
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
+        }
+        // A terminal with no prompt gives no sample, and the report fails.
+        bench.take_armed();
+        // The removal kills the terminal, as a close of the tab does.
+        let _ = this.update_in(cx, |shell, window, cx| {
+            shell
+                .dock()
+                .update(cx, |d, cx| d.remove_panel(panel, window, cx))
+        });
+        cx.background_executor().timer(OPEN_GAP).await;
+    }
+}
+
+/// Sends `KEY_EVENTS` keys through the key path of the window into the focused pane. The
+/// marker of the bench does not count them as input.
+async fn drive_keys(bench: Bench, cx: &mut AsyncWindowContext) {
+    cx.background_executor()
+        .timer(bench.args().warmup.max(SETTLE))
+        .await;
+    for i in 0..KEY_EVENTS {
+        let Ok(key) = Keystroke::parse(KEY_CHARS[i % KEY_CHARS.len()]) else {
+            return;
+        };
+        let b = bench.clone();
+        let sent = cx.update(|window, cx| b.drive(|| window.dispatch_keystroke(key, cx)));
+        if sent.is_err() {
+            return;
+        }
+        cx.background_executor().timer(KEY_GAP).await;
+    }
 }
 
 /// Each cycle sends `b` (the program turns `blocked`), then a blank line (`idle`).

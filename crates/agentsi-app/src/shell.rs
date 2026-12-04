@@ -1174,10 +1174,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
         self.show_space(space, window, cx);
-        let bench = self
-            .bench
-            .clone()
-            .filter(|b| b.kind() == BenchKind::Terminal);
+        let bench = self.bench.clone().filter(|b| b.kind().pane_records());
         let probe = self.plan.as_ref().and_then(|p| p.probe.clone());
         let panel = cx.new(|cx| TerminalPanel::new(id, core, bench, probe, window, cx));
         self.open.borrow_mut().terminals.push(panel.downgrade());
