@@ -373,6 +373,8 @@ impl Shell {
         }
         // The tooltips of the toggles and the palette hint name the keys in effect.
         subscriptions.push(cx.observe_global::<keys::Keys>(|_, cx| cx.notify()));
+        subscriptions
+            .push(cx.subscribe_self(|this, e: &FocusedProduct, cx| this.follow_focus(&e.0, cx)));
         let shell = Shell {
             core,
             cores,
