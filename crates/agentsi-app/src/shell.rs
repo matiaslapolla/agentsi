@@ -70,6 +70,8 @@ mod alert_tests;
 #[cfg(test)]
 mod feature_tests;
 #[cfg(test)]
+mod focus_tests;
+#[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
 mod golden_tests;
@@ -181,6 +183,14 @@ pub(crate) struct Asking {
     step: Option<PaletteStep>,
     _answer: Subscription,
 }
+
+/// The shown space changed: the focused product is its product, or `None` for Home. Files, Alerts
+/// and the top bar follow it. Each source of a change (the main area, the Products pane, the top
+/// bar, the palette, a pinned terminal) shows a space through `show_space`, which emits it once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusedProduct(pub Option<ProductRef>);
+
+impl EventEmitter<FocusedProduct> for Shell {}
 
 pub struct Shell {
     /// The core of this device.
@@ -2158,7 +2168,7 @@ impl Shell {
             let _ = shell.update(cx, |s, cx| s.select_product(product, window, cx));
         });
         let pinned = self.pinned_tabs(cx);
-        let open = self.open_tabs(window, cx);
+        let open = self.top_bar_tabs(window, cx);
         Some(crate::tab_bar::top_bar(
             pinned,
             open,
@@ -2170,7 +2180,7 @@ impl Shell {
 
     /// The open things of the shown space, in the order of its zones, for the top bar. A pinned
     /// tab is in the pinned terminals already.
-    fn open_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn top_bar_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shell = cx.entity().downgrade();
         let on_click: crate::tab_bar::OnTab = Rc::new(move |panel, window, cx| {
             let _ = shell.update(cx, |s, cx| s.select_tab(panel, window, cx));
