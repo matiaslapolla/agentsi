@@ -1,6 +1,6 @@
 # AgentSI: pages, two sidebars and the focused product
 
-**Status:** draft · **Source:** owner test of the terminal-first build (2026-12-04) and the UI sketch https://claude.ai/artifact/8DeEDv6HdE3rNz2wUUaDMt. Corrects `agentsi-layout-v4.md`, `agentsi-tickets-pane.md`, `agentsi-meetings-pane.md` and the Agents pane of `agentsi-subagent-tree.md`.
+**Status:** approved 2026-12-04 · **Source:** owner test of the terminal-first build (2026-12-04) and the UI sketch https://claude.ai/artifact/8DeEDv6HdE3rNz2wUUaDMt. Corrects `agentsi-layout-v4.md`, `agentsi-tickets-pane.md`, `agentsi-meetings-pane.md` and the Agents pane of `agentsi-subagent-tree.md`.
 
 ## Problem
 
