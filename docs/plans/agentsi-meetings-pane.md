@@ -33,7 +33,7 @@ Spec: `docs/specs/agentsi-meetings-pane.md`. Starts after `docs/plans/agentsi-la
 ## U4 — Key, palette and the data clear
 - **Files:** `crates/agentsi-app/src/actions.rs`, `crates/agentsi-app/src/keys.rs`, `crates/agentsi-app/src/palette/sources.rs`, `crates/agentsi-app/src/screens/settings/data.rs`
 - **Steps:**
-  1. Add the action "Toggle Meetings" on `Ctrl+Shift+C`; the palette keeps "Open meeting" for the screen.
+  1. Add the action "Toggle Meetings" on `Ctrl+Shift+G`; the palette keeps "Open meeting" for the screen.
   2. Add the palette target "Meetings pane".
   3. Refresh the pane after a Data clear of meetings.
   4. Add an integration test with seeded minutes and a clear before a date.

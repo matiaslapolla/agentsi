@@ -50,7 +50,7 @@ The tree item stays (`tree.rs:130`), because the owner can hide either pane.
 
 ### Keys and palette
 
-- One new action, "Toggle Meetings", with a default key that `keys.rs` checks for conflicts. Its default key is `Ctrl+Shift+C`, which opens the Meeting screen today; the palette keeps "Open meeting" for the screen, as the Tickets pane does with `Ctrl+Shift+I`.
+- One new action, "Toggle Meetings", with a default key that `keys.rs` checks for conflicts. Its default key is `Ctrl+Shift+G`, which opened the Meeting screen; `Ctrl+Shift+C` is the terminal copy key, which `keys.rs` keeps for the pane. The palette keeps "Open meeting" for the screen, as the Tickets pane does with `Ctrl+Shift+I`.
 - The palette gets "Meetings pane".
 
 ### Repairs in this area
@@ -77,4 +77,4 @@ The tree item stays (`tree.rs:130`), because the owner can hide either pane.
 
 1. The pane shows the active product only, like Files.
 2. The Minutes screen stays as a dock tab. The scroll bench keeps using it (`bench.rs:100`).
-3. "Toggle Meetings" takes `Ctrl+Shift+C` (`keys.rs:772`).
+3. "Toggle Meetings" takes `Ctrl+Shift+G`, the old key of the Meeting screen. `Ctrl+Shift+C` is the terminal copy key (correction of 2026-12-04).
