@@ -1,5 +1,5 @@
 //! `<config>/agentsi/appearance.toml`: the density, the corners, the text offset, the color
-//! theme and the motion.
+//! theme, the motion, the fonts and the terminal navigation.
 //!
 //! ```toml
 //! density = "compact"   # compact, normal or comfortable
@@ -9,6 +9,7 @@
 //! motion = "reduced"    # system, reduced or full
 //! ui_font = "Inter"     # a family that the text system knows
 //! mono_font = "JetBrains Mono"
+//! navigation = "top"    # sidebar or top
 //! ```
 //!
 //! - A family that the text system does not know gives the default family and a note, as a
@@ -36,6 +37,56 @@ pub struct Look {
     pub theme: ColorTheme,
     pub motion: Motion,
     pub fonts: Fonts,
+    pub navigation: Navigation,
+}
+
+/// Where the terminal navigation shows: in the Products pane, or in the top bar. Never in both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Navigation {
+    /// The Products pane lists the terminals of each product, and the dock draws no tab bar.
+    #[default]
+    Sidebar,
+    /// The top bar shows a product select and the tabs, and the Products pane lists no
+    /// terminal.
+    Top,
+}
+
+impl Global for Navigation {}
+
+impl Navigation {
+    pub const ALL: [Navigation; 2] = [Navigation::Sidebar, Navigation::Top];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Navigation::Sidebar => "sidebar",
+            Navigation::Top => "top",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Navigation> {
+        Navigation::ALL.into_iter().find(|n| n.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Navigation::Sidebar => "Products pane",
+            Navigation::Top => "Top bar",
+        }
+    }
+
+    pub fn get(cx: &App) -> Navigation {
+        cx.try_global::<Navigation>().copied().unwrap_or_default()
+    }
+
+    /// Makes `self` the navigation of the app. Each window draws again, the cached views too,
+    /// so the change needs no restart.
+    pub(crate) fn apply(self, cx: &mut App) {
+        if cx.try_global::<Navigation>() == Some(&self) {
+            return;
+        }
+        cx.set_global(self);
+        cx.refresh_windows();
+    }
 }
 
 pub const FILE_NAME: &str = "appearance.toml";
@@ -135,6 +186,14 @@ fn parse(text: &str, path: &Path) -> (Look, Option<String>) {
                 Motion::from_key,
                 &mut look.motion,
                 &Motion::ALL.map(Motion::key),
+            ),
+            "navigation" => pick(
+                key,
+                item,
+                &mut problems,
+                Navigation::from_key,
+                &mut look.navigation,
+                &Navigation::ALL.map(Navigation::key),
             ),
             "ui_font" | "mono_font" => match item.as_str().map(str::trim) {
                 Some(name) if !name.is_empty() => {
@@ -278,6 +337,7 @@ pub fn current(cx: &App) -> Look {
         theme: ColorTheme::get(cx),
         motion: Motion::get(cx),
         fonts: Fonts::get(cx),
+        navigation: Navigation::get(cx),
     }
 }
 
@@ -286,6 +346,7 @@ fn apply(cx: &mut App, look: Look) {
     look.theme.apply(cx);
     look.motion.apply(cx);
     look.fonts.apply(cx);
+    look.navigation.apply(cx);
 }
 
 fn write(path: &Path, look: &Look) -> Result<(), String> {
@@ -298,6 +359,7 @@ fn write(path: &Path, look: &Look) -> Result<(), String> {
         doc["motion"] = value(look.motion.key());
         doc["ui_font"] = value(look.fonts.ui.as_ref());
         doc["mono_font"] = value(look.fonts.mono.as_ref());
+        doc["navigation"] = value(look.navigation.key());
         Ok(())
     })
 }
@@ -393,6 +455,7 @@ mod tests {
                 ui: "Noto Sans".into(),
                 mono: "Fira Mono".into(),
             },
+            navigation: Navigation::Top,
         };
         write(&path, &a).unwrap();
         assert_eq!(read(&path), (a, None));
@@ -454,6 +517,19 @@ mod tests {
         assert_eq!(fonts.mono.as_ref(), "Fira Mono");
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("ui_font \"Comic Mono\" is not a font of this system"));
+    }
+
+    #[test]
+    fn the_navigation_reads_sidebar_or_top_and_a_bad_word_keeps_the_sidebar() {
+        assert_eq!(of("").0.navigation, Navigation::Sidebar);
+        let (a, note) = of("navigation = \"top\"");
+        assert_eq!((a.navigation, note), (Navigation::Top, None));
+        let (a, note) = of("navigation = \"left\"");
+        assert_eq!(a.navigation, Navigation::Sidebar);
+        assert!(
+            note.unwrap()
+                .contains("navigation \"left\" is not a choice (sidebar, top)")
+        );
     }
 
     #[test]

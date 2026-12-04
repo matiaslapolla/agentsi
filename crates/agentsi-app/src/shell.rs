@@ -1,5 +1,5 @@
-//! The window: the pane bar, the panes in their columns, the dock of panels, and the command
-//! palette.
+//! The window: the pane bar, the panes in their columns, the dock of panels, and the floating
+//! layers over them: the menu, the command palette and the prompt.
 //!
 //! At start the shell reads the products and the terminals of the core, then
 //! restores the saved layout. It drops each terminal panel whose terminal the core
@@ -24,7 +24,7 @@ use agentsi_proto::events::Lagged;
 use agentsi_proto::marks_api::Verdict;
 use agentsi_proto::terminal_api::{Create, CreateParams, List};
 use agentsi_ui::bench::{Bench, BenchKind};
-use agentsi_ui::tokens::{font, size, space, surface, text};
+use agentsi_ui::tokens::{font, layer, size, space, surface, text};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::Placement;
@@ -34,6 +34,7 @@ use gpui_kit::*;
 
 use crate::actions;
 use crate::alerts::{AlertTarget, Alerts, Raised};
+use crate::appearance::Navigation;
 use crate::bench::{BenchHandle, BenchPlan};
 use crate::columns::ScreenColumns;
 use crate::files::RunFile;
@@ -65,9 +66,15 @@ use agentsi_ui::tokens::label::Hue;
 mod alert_actions;
 #[cfg(test)]
 mod alert_tests;
+#[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
+mod layer_tests;
 mod menu_actions;
 #[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod navigation_tests;
 mod palette_actions;
 #[cfg(test)]
 mod palette_tests;
@@ -150,6 +157,10 @@ pub enum Ask {
     SwitchBranch(ProductRef),
     /// The one Confirm before the core of this device restarts.
     RestartCore,
+    /// The name of a new folder of this product that takes this item row.
+    NewFolder(ProductRef, ItemKey),
+    /// The folder of this product that takes this item row.
+    MoveToFolder(ProductRef, ItemKey),
     /// The model of the desk conversation on screen.
     DeskModel,
     /// The effort of the desk conversation on screen.
@@ -614,19 +625,20 @@ impl Shell {
                     s.set_open_state(tree, cx);
                     s.files.update(cx, |f, _| f.show_ignored = !hide);
                 });
-                let panes = Panes::load(saved.panes.as_ref(), saved.sidebar_mode.as_deref());
+                let panes = Panes::load(saved.panes.as_ref());
+                let folders = saved
+                    .panes
+                    .as_ref()
+                    .map(|p| p.folders.clone())
+                    .unwrap_or_default();
+                self.sidebar.update(cx, |s, cx| s.set_folders(folders, cx));
                 self.set_panes(panes, window, cx);
                 cx.set_global(ScreenColumns::load(&saved.columns));
                 // Before the dock loads, so a saved settings screen opens at the section.
                 if let Some(s) = saved.settings_section.as_deref().and_then(Section::from_id) {
                     cx.set_global(OpenedSection(s));
                 }
-                let mut spaces = std::mem::take(&mut saved.spaces);
-                if let Some(dock) = saved.dock.take() {
-                    spaces = layout::split_spaces(dock, &saved.tab_groups, |leaf| {
-                        self.space_of_saved(leaf, cx).key()
-                    });
-                }
+                let spaces = std::mem::take(&mut saved.spaces);
                 let active = saved.active_product.map(|id| ProductRef {
                     host: saved.active_host,
                     id,
@@ -723,16 +735,16 @@ impl Shell {
             settings_section: cx
                 .try_global::<OpenedSection>()
                 .map(|s| s.0.id().to_string()),
-            sidebar_mode: None,
-            panes: Some(self.panes.save()),
+            panes: Some(crate::panes::PanesSave {
+                folders: sidebar.folders(),
+                ..self.panes.save()
+            }),
             columns: cx
                 .try_global::<ScreenColumns>()
                 .map(ScreenColumns::save)
                 .unwrap_or_default(),
             hide_ignored: !sidebar.files.read(cx).show_ignored,
             recent: self.recent.save(),
-            dock: None,
-            tab_groups: Vec::new(),
         };
         if let Err(e) = layout::write(path, &layout) {
             eprintln!(
@@ -1463,6 +1475,34 @@ impl Shell {
                 let at = current(data.pane(p.host.as_deref(), &p.id).hue);
                 cx.new(|cx| Prompt::pick("Color for this pane", colors.clone(), at, window, cx))
             }
+            Ask::NewFolder(..) => cx.new(|cx| {
+                Prompt::text(
+                    "Name for the new folder",
+                    "The row goes into the folder.",
+                    "",
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            }),
+            Ask::MoveToFolder(p, item) => {
+                let (names, now) = {
+                    let s = self.sidebar.read(cx);
+                    (s.folder_names(p), s.folder_of(p, item).unwrap_or_default())
+                };
+                let mut options = vec![Choice::new("No folder", "")];
+                options.extend(names.into_iter().map(|n| Choice::new(n.clone(), n)));
+                cx.new(|cx| {
+                    Prompt::text(
+                        "Folder for this row",
+                        "Type a name to make a folder. Down picks a folder that exists.",
+                        &now,
+                        options,
+                        window,
+                        cx,
+                    )
+                })
+            }
             other => match self
                 .tab_prompt(other, &colors, window, cx)
                 .or_else(|| self.menu_prompt(other, &colors, window, cx))
@@ -1511,6 +1551,41 @@ impl Shell {
         }
     }
 
+    /// The product and the item of the row of `target`, for a folder: a terminal, a story, the
+    /// meeting or the reflection of a product.
+    pub(crate) fn folder_item(&self, target: &Target, cx: &App) -> Option<(ProductRef, ItemKey)> {
+        match target {
+            Target::Pane(p) => {
+                let core = self.cores.of(p.host.as_deref())?.read(cx);
+                let product = core.terminals.get(&p.id)?.product.clone()?;
+                let owner = ProductRef {
+                    host: p.host.clone(),
+                    id: product,
+                };
+                Some((owner, ItemKey::Pane(p.id.clone())))
+            }
+            Target::Story(p, id) => Some((p.clone(), ItemKey::Story(id.clone()))),
+            Target::Meeting(p) => Some((p.clone(), ItemKey::Meeting)),
+            Target::Reflection(p) => Some((p.clone(), ItemKey::Reflection)),
+            _ => None,
+        }
+    }
+
+    /// Asks for the folder of the row of `target`. `new` asks for the name of a new folder.
+    pub(crate) fn ask_folder(
+        &mut self,
+        target: &Target,
+        new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.folder_item(target, cx) {
+            Some((p, item)) if new => self.ask(Ask::NewFolder(p, item), window, cx),
+            Some((p, item)) => self.ask(Ask::MoveToFolder(p, item), window, cx),
+            None => self.notice("This row cannot go in a folder.", cx),
+        }
+    }
+
     fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
         self.core.update(cx, |s, cx| {
             s.notices.push(text.to_string());
@@ -1532,6 +1607,16 @@ impl Shell {
                 || self.menu_answer(&asking.what, text, window, cx)
                 || self.step_answer(&asking.what, text, window, cx))
         {
+            self.refocus(window, cx);
+            return;
+        }
+        if let (PromptEvent::Answer(text), Ask::NewFolder(p, item) | Ask::MoveToFolder(p, item)) =
+            (&event, &asking.what)
+        {
+            if !text.trim().is_empty() || matches!(asking.what, Ask::MoveToFolder(..)) {
+                self.sidebar
+                    .update(cx, |s, cx| s.move_to_folder(p, item, text, cx));
+            }
             self.refocus(window, cx);
             return;
         }
@@ -1616,12 +1701,12 @@ impl Render for Shell {
         let pane_bar = self.pane_bar(cx);
         let left = self.pane_column(Side::Left, window, cx);
         let right = self.pane_column(Side::Right, window, cx);
+        let bottom = self.pane_column(Side::Bottom, window, cx);
         let drops = self.empty_column_drops();
         let (terminal_key, palette_key) = (
             keys::text(cx, "new-terminal"),
             keys::text(cx, keys::PALETTE),
         );
-        let palette = self.palette_view(cx);
         div()
             .id("shell")
             .track_focus(&self.focus)
@@ -1994,19 +2079,62 @@ impl Render for Shell {
                     .min_h_0()
                     .w_full()
                     .children(left)
-                    .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .children(self.top_bar(cx))
+                            .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
+                            .children(bottom),
+                    )
                     .children(right),
             )
-            .children(palette)
-            .children(self.asking.as_ref().map(|a| a.prompt.clone()))
-            .children(self.menu_layer())
+            .children(self.layers(cx))
     }
 }
 
 impl Shell {
+    /// The product select over the dock, in top bar mode only.
+    fn top_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if Navigation::get(cx) != Navigation::Top {
+            return None;
+        }
+        let active = match &self.shown {
+            SpaceId::Product(p) => Some(p.clone()),
+            SpaceId::Home => None,
+        };
+        let shell = cx.entity().downgrade();
+        let on_pick: crate::tab_bar::OnPick = Rc::new(move |product, window, cx| {
+            let _ = shell.update(cx, |s, cx| s.select_product(product, window, cx));
+        });
+        Some(crate::tab_bar::top_bar(self.products(cx), active, on_pick))
+    }
+
+    /// The floating layers over the panes and the dock, from below: the menu, the palette and
+    /// the prompt. Each is deferred with its priority of `tokens::layer`, so the order holds
+    /// wherever a layer sits in the tree. The root of the window draws the toasts under them.
+    fn layers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let palette = self
+            .palette_view(cx)
+            .map(|p| deferred(p).with_priority(layer::PALETTE).into_any_element());
+        let prompt = self.asking.as_ref().map(|a| {
+            deferred(a.prompt.clone())
+                .with_priority(layer::PROMPT)
+                .into_any_element()
+        });
+        self.menu_layer()
+            .into_iter()
+            .chain(palette)
+            .chain(prompt)
+            .collect()
+    }
+
     /// The dock of the shown space, with the hint of an empty dock and the drop lines of an
-    /// empty column. With the Products pane hidden, the notices of the sidebar show under the
-    /// dock.
+    /// empty column. With the Products pane out of sight, the notices of the sidebar show under
+    /// the dock.
     fn dock_area(
         &self,
         empty: bool,
@@ -2016,12 +2144,12 @@ impl Shell {
     ) -> impl IntoElement {
         // Not cached: a cached view takes the size of its style, and the notices have none.
         // Hidden, the sidebar draws only its notices, so the draw costs little.
-        let notices = (!self.panes.is_open(PaneKind::Products)).then(|| self.sidebar.clone());
+        let notices = (!self.panes.is_shown(PaneKind::Products)).then(|| self.sidebar.clone());
         div()
             .debug_selector(|| "dock-area".into())
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .relative()
             .flex()
             .flex_col()
@@ -2261,6 +2389,13 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// Top bar mode: each split draws its tab bar, for the tests of tabs, chips and drops on a
+    /// bar. The default, sidebar mode, draws only a thin header.
+    pub(super) fn top_bar_mode(cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::appearance::Navigation::Top.apply(cx));
+        redraw(cx);
+    }
+
     pub(super) fn at(cx: &mut VisualTestContext, name: &str) -> Option<gpui::Bounds<Pixels>> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         cx.debug_bounds(name)
@@ -2423,6 +2558,7 @@ mod tests {
         let dir = folder("drag");
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         assert_eq!(order(&f, cx), ["t1-a", "t2-a", "t3-b", "screen:minutes"]);
         // Forward in one bar: the tab lands before the tab it was dropped on.
@@ -2508,6 +2644,7 @@ mod tests {
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         {
             let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            top_bar_mode(cx);
             four_tabs(&f, cx);
             f.shell.update(cx, |s, _| s.restored = true);
             make_group(&f, "t2-a", "Build", cx);
@@ -2544,6 +2681,7 @@ mod tests {
         assert_eq!(groups_of_a[0].color.as_deref(), Some("sky"));
         // A new window over the same files.
         let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        top_bar_mode(cx);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
         let groups = groups(&f, cx);
@@ -2576,6 +2714,7 @@ mod tests {
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         {
             let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            top_bar_mode(cx);
             with_tabs(&f, cx);
             f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
         }
@@ -2587,6 +2726,7 @@ mod tests {
         )
         .unwrap();
         let (f, cx) = fixture(cx, Persist::File(layout_file), &look_file);
+        top_bar_mode(cx);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
         assert_eq!(order(&f, cx), ["t1-a", "t2-a"]);
@@ -2599,6 +2739,7 @@ mod tests {
     ) {
         let file = folder("actions").join("look.toml");
         let (mut f, cx) = fixture(cx, Persist::None, &file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         // The programs of the terminals ended, so no Confirm comes.
         f.core.update(cx, |s, _| {
@@ -2653,6 +2794,7 @@ mod tests {
     fn closing_tabs_that_run_a_program_asks_one_confirm(cx: &mut TestAppContext) {
         let file = folder("confirm").join("look.toml");
         let (mut f, cx) = fixture(cx, Persist::None, &file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         let tab = tab_of(&f, "t2-a", cx);
         click(cx, &tab);
@@ -2680,6 +2822,7 @@ mod tests {
     fn a_tab_that_closes_or_moves_to_another_bar_leaves_its_group(cx: &mut TestAppContext) {
         let file = folder("eject").join("look.toml");
         let (f, cx) = fixture(cx, Persist::None, &file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         make_group(&f, "t2-a", "Build", cx);
         drag_tab(&f, cx, "t3-b", "chip");

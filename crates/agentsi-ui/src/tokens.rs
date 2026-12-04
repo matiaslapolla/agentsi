@@ -862,8 +862,12 @@ pub mod control {
     pub const PANE_COLUMN_MAX: f32 = 0.5;
     /// The narrowest dock beside two pane columns. The columns get narrower to keep it.
     pub const DOCK_MIN_WIDTH: Pixels = px(240.);
-    /// The lowest pane in a column.
+    /// The lowest pane in a column, and the lowest bottom column.
     pub const PANE_MIN_HEIGHT: Pixels = px(120.);
+    /// The first height of the bottom column, and the height that a double click on its edge
+    /// gives. The highest is `PANE_BOTTOM_MAX` of the window height.
+    pub const PANE_BOTTOM_HEIGHT: Pixels = px(240.);
+    pub const PANE_BOTTOM_MAX: f32 = 0.5;
     /// The accent line under the toggle of an open pane.
     pub const TOGGLE_LINE: Pixels = px(2.);
     /// A drop line of a pane drag.
@@ -892,6 +896,25 @@ pub mod control {
     pub const WINDOW_HEIGHT: Pixels = px(820.);
     /// The opacity of the base surface behind a palette or a dialog.
     pub const SCRIM_ALPHA: f32 = 0.6;
+}
+
+/// The draw priorities of the floating layers of the window, from below. Each layer draws
+/// above the panes and the dock.
+///
+/// The toasts are the lowest layer: the root of the window draws them with the window content,
+/// before each deferred layer.
+pub mod layer {
+    /// The context menus.
+    pub const MENU: usize = 70;
+    /// The command palette.
+    pub const PALETTE: usize = 80;
+    /// The prompt, which can open over the palette.
+    pub const PROMPT: usize = 90;
+
+    // A select or an input popup inside a layer draws at the popup priority of the
+    // components, so that priority must stay above each layer.
+    const _: () = assert!(PROMPT < gpui_kit::base::POPUP_PRIORITY);
+    const _: () = assert!(MENU < PALETTE && PALETTE < PROMPT);
 }
 
 /// Durations. Each transition uses `EASE_OUT`.

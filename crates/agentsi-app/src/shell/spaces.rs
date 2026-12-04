@@ -10,13 +10,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId, PanelState};
+use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId};
 use gpui_kit::*;
 
 use super::{DOCK_VERSION, Shell};
 use crate::layout::{self, SpaceSave, TabGroupSave};
-use crate::model::ProductRef;
-use crate::screens::screen_of;
 use crate::tab_bar;
 use crate::tabs::{self, HiddenTabs, SpaceId, TabGroups, TabsChanged};
 use crate::tree::{ItemKey, TabRow};
@@ -261,24 +259,6 @@ impl Shell {
                 (id.key(), save)
             })
             .collect()
-    }
-
-    /// The space of a panel of a file of version 1 or 2: a screen goes to its product, a terminal
-    /// to the product that the core of its host knows for it, and the rest to Home.
-    pub(super) fn space_of_saved(&self, state: &PanelState, cx: &App) -> SpaceId {
-        if let Some(spec) = screen_of(state) {
-            return SpaceId::of_screen(&spec);
-        }
-        let host = layout::host_of(state);
-        let product = layout::terminal_of(state).and_then(|id| {
-            let core = self.cores.of(host)?.read(cx);
-            let product = core.terminals.get(id)?.product.clone()?;
-            Some(ProductRef {
-                host: host.map(String::from),
-                id: product,
-            })
-        });
-        SpaceId::of(product)
     }
 
     /// Loads the saved spaces. Returns the terminals and the hosts of the panels that `known` did

@@ -13,6 +13,7 @@ use gpui_kit::component::dock::PanelId;
 use crate::look::LookData;
 use crate::model::{CoreState, StorySessionItem, Term};
 use crate::pane::{glow_of, status_of};
+use crate::panes::FolderSave;
 use crate::screens::ScreenKind;
 use crate::screens::meeting::{LiveMeeting, Meetings};
 
@@ -279,6 +280,54 @@ pub fn with_tabs(
     out
 }
 
+/// `items` with no terminal row, for top bar mode: the top bar lists the terminals there.
+pub fn without_terminals(items: Vec<Item>) -> Vec<Item> {
+    items
+        .into_iter()
+        .filter(|i| !matches!(i.key, ItemKey::Pane(_)))
+        .collect()
+}
+
+/// `items` in the order of the tree: the ones in no folder, then the ones of each of
+/// `folders`, in the order of the folders. A folder keeps a key of an item that is gone, so
+/// the item comes back to its folder; it does not count.
+pub fn split_folders<'a>(
+    items: &'a [Item],
+    folders: &[FolderSave],
+) -> (Vec<&'a Item>, Vec<Vec<&'a Item>>) {
+    let held = |item: &Item, f: &FolderSave| f.items.contains(&item.key.slug());
+    let loose = items
+        .iter()
+        .filter(|i| !folders.iter().any(|f| held(i, f)))
+        .collect();
+    let inside = folders
+        .iter()
+        .map(|f| items.iter().filter(|i| held(i, f)).collect())
+        .collect();
+    (loose, inside)
+}
+
+/// Puts the item with key `slug` in the folder `name` of `folders`, and takes it out of any
+/// other. A new name makes an open folder. An empty name only takes the item out. A folder with
+/// no item left goes away.
+pub fn move_to_folder(folders: &mut Vec<FolderSave>, slug: &str, name: &str) {
+    for f in folders.iter_mut() {
+        f.items.retain(|i| i != slug);
+    }
+    let name = name.trim();
+    if !name.is_empty() {
+        match folders.iter_mut().find(|f| f.name == name) {
+            Some(f) => f.items.push(slug.to_string()),
+            None => folders.push(FolderSave {
+                name: name.to_string(),
+                open: true,
+                items: vec![slug.to_string()],
+            }),
+        }
+    }
+    folders.retain(|f| !f.items.is_empty());
+}
+
 /// How many of `items` run, for the chip of a closed product.
 pub fn running(items: &[Item]) -> usize {
     items.iter().filter(|i| i.running).count()
@@ -289,6 +338,68 @@ mod tests {
     use super::*;
     use crate::look::Style;
     use serde_json::json;
+
+    fn folder(name: &str, items: &[&str]) -> FolderSave {
+        FolderSave {
+            name: name.into(),
+            open: true,
+            items: items.iter().map(|i| i.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_move_to_a_folder_makes_it_moves_between_folders_and_an_empty_folder_goes_away() {
+        let mut folders = Vec::new();
+        move_to_folder(&mut folders, "pane-t1", "Build");
+        assert_eq!(folders, [folder("Build", &["pane-t1"])]);
+        move_to_folder(&mut folders, "story-S1", " Build ");
+        move_to_folder(&mut folders, "meeting", "Talk");
+        assert_eq!(
+            folders,
+            [
+                folder("Build", &["pane-t1", "story-S1"]),
+                folder("Talk", &["meeting"])
+            ]
+        );
+        move_to_folder(&mut folders, "meeting", "Build");
+        assert_eq!(
+            folders,
+            [folder("Build", &["pane-t1", "story-S1", "meeting"])],
+            "an item is in one folder at most, and the empty folder goes away"
+        );
+        move_to_folder(&mut folders, "pane-t1", "");
+        assert_eq!(folders, [folder("Build", &["story-S1", "meeting"])]);
+    }
+
+    #[test]
+    fn the_items_of_a_folder_leave_the_loose_rows_and_a_gone_item_does_not_count() {
+        let item = |key: ItemKey| Item {
+            key,
+            ..screen(ScreenKind::Desk, None)
+        };
+        let items = vec![
+            item(ItemKey::Meeting),
+            item(ItemKey::Story("S1".into())),
+            item(ItemKey::Reflection),
+        ];
+        let folders = [
+            folder("Build", &["story-S1", "pane-gone"]),
+            folder("Talk", &["meeting"]),
+        ];
+        let (loose, inside) = split_folders(&items, &folders);
+        assert_eq!(
+            loose.iter().map(|i| i.key.slug()).collect::<Vec<_>>(),
+            ["reflection"]
+        );
+        let slugs: Vec<Vec<String>> = inside
+            .iter()
+            .map(|f| f.iter().map(|i| i.key.slug()).collect())
+            .collect();
+        assert_eq!(
+            slugs,
+            [vec!["story-S1".to_string()], vec!["meeting".to_string()]]
+        );
+    }
 
     fn term(id: &str, product: &str, title: &str) -> Term {
         Term::from_info(

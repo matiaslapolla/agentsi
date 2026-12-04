@@ -1,5 +1,5 @@
-//! The pane bar, the columns, the resize and the move of the panes, over the real shell with a
-//! fake core.
+//! The pane bar, the stacks in the three columns, the resize and the move of the panes, over
+//! the real shell with a fake core.
 
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
@@ -11,15 +11,39 @@ use super::pane_actions::drop_selector;
 use super::tests::{Fixture, at, click, fixture, folder, redraw};
 use crate::alerts::{Alerts, Name};
 use crate::layout;
-use crate::panes::{PaneKind, Panes, Place, Side};
+use crate::panes::{Drop, PaneKind, Panes, Side};
 use agentsi_ui::tokens::control;
 
 const P: PaneKind = PaneKind::Products;
 const F: PaneKind = PaneKind::Files;
 const A: PaneKind = PaneKind::Alerts;
+const T: PaneKind = PaneKind::Tickets;
 
 fn panes(f: &Fixture, cx: &mut VisualTestContext) -> Panes {
     f.shell.read_with(cx, |s, _| s.panes.clone())
+}
+
+/// Changes the panes as a gesture would.
+fn change(f: &Fixture, cx: &mut VisualTestContext, edit: impl FnOnce(&mut Panes)) {
+    f.shell.update_in(cx, |s, window, cx| {
+        let mut p = s.panes.clone();
+        edit(&mut p);
+        s.set_panes(p, window, cx);
+    });
+    redraw(cx);
+}
+
+/// The panes in front of the shown stacks of a column.
+fn fronts(f: &Fixture, cx: &mut VisualTestContext, side: Side) -> Vec<PaneKind> {
+    panes(f, cx)
+        .column(side)
+        .into_iter()
+        .map(|s| s.front)
+        .collect()
+}
+
+fn split(side: Side, before: Option<PaneKind>) -> Drop {
+    Drop::Split { side, before }
 }
 
 fn bounds(cx: &mut VisualTestContext, name: &str) -> gpui::Bounds<Pixels> {
@@ -89,9 +113,10 @@ fn the_toggles_are_bright_for_open_panes_and_muted_for_hidden_ones(cx: &mut Test
     assert_eq!(bar.size.height, control::TOOLBAR_HEIGHT);
     assert_eq!(bar.size.width, control::WINDOW_WIDTH);
     assert_eq!(toggle_state(cx, P), "open");
-    assert_eq!(toggle_state(cx, F), "hidden");
-    assert_eq!(toggle_state(cx, A), "hidden");
-    let order: Vec<_> = [P, F, A]
+    for k in &PaneKind::ALL[1..] {
+        assert_eq!(toggle_state(cx, *k), "hidden", "{k:?}");
+    }
+    let order: Vec<_> = PaneKind::ALL
         .iter()
         .map(|k| {
             let name = format!("pane-toggle:{}:{}", k.word(), toggle_state(cx, *k));
@@ -100,13 +125,14 @@ fn the_toggles_are_bright_for_open_panes_and_muted_for_hidden_ones(cx: &mut Test
         .collect();
     assert!(
         order.windows(2).all(|w| w[0] < w[1]),
-        "Products, Files, Alerts"
+        "Products, Files, Alerts, Agents, Meetings, Tickets"
     );
 
     click_toggle(cx, F);
     assert_eq!(toggle_state(cx, F), "open");
     assert!(panes(&f, cx).is_open(F));
     assert!(at(cx, "pane:files").is_some());
+    assert_eq!(toggle_state(cx, P), "open", "Products is open behind Files");
     click_toggle(cx, P);
     assert_eq!(toggle_state(cx, P), "hidden");
     assert!(at(cx, "pane:products").is_none());
@@ -132,7 +158,7 @@ fn the_toggles_are_bright_for_open_panes_and_muted_for_hidden_ones(cx: &mut Test
 }
 
 #[gpui::test]
-fn products_and_files_open_one_above_the_other_and_files_shows_the_active_product(
+fn files_opens_as_a_tab_of_the_stack_of_products_and_a_click_on_a_tab_brings_it_to_the_front(
     cx: &mut TestAppContext,
 ) {
     let dir = folder("panes-both");
@@ -143,11 +169,15 @@ fn products_and_files_open_one_above_the_other_and_files_shows_the_active_produc
         let b = s.product("b").cloned().unwrap();
         s.set_products(vec![a, b], cx);
     });
+    assert!(
+        at(cx, "pane-tab:products:front").is_none(),
+        "one pane shows no tab row"
+    );
     click_toggle(cx, F);
-    let (products, files) = (bounds(cx, "pane:products"), bounds(cx, "pane:files"));
-    assert_eq!(products.left(), files.left());
-    assert!(products.bottom() <= files.top(), "Products is above Files");
-    assert!(at(cx, "tree-row:product-a").is_some());
+    assert!(at(cx, "pane:files").is_some());
+    assert!(at(cx, "pane:products").is_none());
+    assert!(at(cx, "pane-tab:files:front").is_some());
+    assert!(at(cx, "pane-tab:products:back").is_some());
     let tree = f
         .shell
         .read_with(cx, |s, cx| s.sidebar.read(cx).files.clone());
@@ -155,10 +185,27 @@ fn products_and_files_open_one_above_the_other_and_files_shows_the_active_produc
     assert_eq!(
         names,
         ["Reading…"],
-        "the open tree reads the active product"
+        "the tree in sight reads the active product"
     );
-    // Each pane has the same share at first.
-    assert_eq!(products.size.height, files.size.height);
+    click(cx, "pane-header:products");
+    assert!(at(cx, "pane:products").is_some());
+    assert!(at(cx, "tree-row:product-a").is_some());
+    assert!(at(cx, "pane-tab:products:front").is_some());
+    assert_eq!(panes(&f, cx).open(), [P, F]);
+}
+
+#[gpui::test]
+fn the_new_panes_open_with_an_empty_state(cx: &mut TestAppContext) {
+    let dir = folder("panes-empty");
+    let (_f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    for kind in [PaneKind::Agents, PaneKind::Meetings, PaneKind::Tickets] {
+        click_toggle(cx, kind);
+        assert_eq!(toggle_state(cx, kind), "open", "{kind:?}");
+        assert!(
+            at(cx, &format!("pane-empty:{}", kind.word())).is_some(),
+            "{kind:?}"
+        );
+    }
 }
 
 #[gpui::test]
@@ -234,7 +281,10 @@ fn a_column_edge_resizes_within_its_limits_saves_at_the_end_and_a_double_click_r
 fn the_edge_between_two_panes_resizes_them_and_keeps_each_at_its_minimum(cx: &mut TestAppContext) {
     let dir = folder("panes-split");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
-    click_toggle(cx, F);
+    change(&f, cx, |p| {
+        p.set_open(F, true);
+        p.move_to(F, split(Side::Left, None));
+    });
     let column = bounds(cx, "pane-column:left");
     let split = bounds(cx, "pane-split:products").center();
     let x = split.x;
@@ -260,49 +310,59 @@ fn the_edge_between_two_panes_resizes_them_and_keeps_each_at_its_minimum(cx: &mu
             "{p:?} {fl:?}"
         );
     }
-    let shares = panes(&f, cx);
-    assert!(shares.share(P) > shares.share(F));
+    let stacks = panes(&f, cx).column(Side::Left);
+    assert!(stacks[0].share > stacks[1].share);
 }
 
 #[gpui::test]
-fn a_header_drag_moves_a_pane_to_the_other_column_and_inside_its_column_and_escape_cancels(
+fn a_header_drag_splits_and_joins_a_stack_moves_a_pane_to_another_column_and_escape_cancels(
     cx: &mut TestAppContext,
 ) {
     let dir = folder("panes-move");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     click_toggle(cx, F);
-    assert_eq!(panes(&f, cx).column(Side::Left), [P, F]);
-    // Files onto the top of Products.
+    assert_eq!(fronts(&f, cx, Side::Left), [F]);
+    // The tab of Files to the lower half of its stack: a new stack under it.
+    let column = bounds(cx, "pane-column:left");
     let from = bounds(cx, "pane-header:files").center();
-    let top = bounds(cx, "pane:products");
-    let to = Point::new(top.center().x, top.top() + Pixels::from(10.));
-    drag_to(cx, from, to, false);
-    let above_products = Place {
-        side: Side::Left,
-        before: Some(P),
-    };
-    assert!(at(cx, &drop_selector(above_products)).is_some());
-    let right_end = Place {
-        side: Side::Right,
-        before: None,
-    };
+    let low = Point::new(column.center().x, column.bottom() - Pixels::from(40.));
+    drag_to(cx, from, low, false);
+    let end = split(Side::Left, None);
+    assert!(at(cx, &drop_selector(end)).is_some());
+    let right_end = split(Side::Right, None);
     assert!(
         at(cx, &drop_selector(right_end)).is_some(),
         "the empty right column has its line at the window edge"
     );
-    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    assert!(at(cx, &drop_selector(split(Side::Bottom, None))).is_some());
+    cx.simulate_mouse_up(low, MouseButton::Left, Modifiers::none());
     redraw(cx);
-    assert_eq!(panes(&f, cx).column(Side::Left), [F, P]);
+    assert_eq!(fronts(&f, cx, Side::Left), [P, F]);
     assert!(at(cx, &drop_selector(right_end)).is_none(), "the lines go");
-    let (files, products) = (bounds(cx, "pane:files"), bounds(cx, "pane:products"));
-    assert!(files.bottom() <= products.top());
+    let (products, files) = (bounds(cx, "pane:products"), bounds(cx, "pane:files"));
+    assert!(products.bottom() <= files.top());
+
+    // Files onto the header of Products: the two join one stack again.
+    let from = bounds(cx, "pane-header:files").center();
+    let header = bounds(cx, "pane-header:products").center();
+    drag_to(cx, from, header, false);
+    assert!(
+        at(cx, &drop_selector(Drop::Join(P))).is_some(),
+        "the outline of the stack"
+    );
+    cx.simulate_mouse_up(header, MouseButton::Left, Modifiers::none());
+    redraw(cx);
+    let left = panes(&f, cx).column(Side::Left);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].tabs, [P, F]);
+    assert_eq!(left[0].front, F);
 
     // Products to the right edge of the window.
     let from = bounds(cx, "pane-header:products").center();
     let edge = Point::new(control::WINDOW_WIDTH - Pixels::from(4.), Pixels::from(300.));
     drag_to(cx, from, edge, true);
-    assert_eq!(panes(&f, cx).column(Side::Left), [F]);
-    assert_eq!(panes(&f, cx).column(Side::Right), [P]);
+    assert_eq!(fronts(&f, cx, Side::Left), [F]);
+    assert_eq!(fronts(&f, cx, Side::Right), [P]);
     assert_eq!(
         bounds(cx, "pane-column:right").right(),
         control::WINDOW_WIDTH
@@ -312,6 +372,7 @@ fn a_header_drag_moves_a_pane_to_the_other_column_and_inside_its_column_and_esca
     let before = panes(&f, cx);
     let from = bounds(cx, "pane-header:files").center();
     drag_to(cx, from, edge, false);
+    let right_end = split(Side::Right, None);
     assert!(at(cx, &drop_selector(right_end)).is_some());
     cx.simulate_mouse_down(edge, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(edge, MouseButton::Right, Modifiers::none());
@@ -330,32 +391,35 @@ fn a_header_drag_moves_a_pane_to_the_other_column_and_inside_its_column_and_esca
 }
 
 #[gpui::test]
-fn the_panes_survive_a_restart_and_an_old_layout_opens_its_sidebar_mode(cx: &mut TestAppContext) {
+fn the_panes_survive_a_restart_and_an_old_layout_gives_the_default_panes(cx: &mut TestAppContext) {
     let dir = folder("panes-restart");
     let (file, look) = (dir.join("layout.json"), dir.join("look.toml"));
     let _ = std::fs::remove_file(&file);
     let saved = {
         let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
         f.shell.update(cx, |s, _| s.restored = true);
+        // Files stacks with Products.
         click_toggle(cx, F);
+        // Alerts to the bottom column.
         click_toggle(cx, A);
         let from = bounds(cx, "pane-header:alerts").center();
-        let top = bounds(cx, "pane:products");
-        drag_to(
-            cx,
-            from,
-            Point::new(top.center().x, top.top() + Pixels::from(5.)),
-            true,
+        let low = Point::new(
+            Pixels::from(640.),
+            control::WINDOW_HEIGHT - Pixels::from(6.),
         );
-        let split = bounds(cx, "pane-split:alerts").center();
-        drag_to(cx, split, Point::new(split.x, Pixels::from(300.)), true);
+        drag_to(cx, from, low, true);
+        assert_eq!(fronts(&f, cx, Side::Bottom), [A]);
+        // Both resize.
+        let edge = bounds(cx, "pane-edge:bottom").center();
+        drag_to(cx, edge, Point::new(edge.x, Pixels::from(500.)), true);
         let edge = bounds(cx, "pane-edge:left").center();
         drag_to(cx, edge, Point::new(Pixels::from(320.), edge.y), true);
         f.shell.read_with(cx, |s, cx| s.save_now(&file, cx));
         panes(&f, cx)
     };
-    assert_eq!(saved.column(Side::Left), [A, P, F]);
-    assert_eq!(saved.width(Side::Left), 320.);
+    assert_eq!(saved.column(Side::Left)[0].tabs, [P, F]);
+    assert_eq!(saved.size(Side::Left), 320.);
+    assert_eq!(saved.size(Side::Bottom), 320.);
     let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
@@ -364,20 +428,70 @@ fn the_panes_survive_a_restart_and_an_old_layout_opens_its_sidebar_mode(cx: &mut
         bounds(cx, "pane-column:left").size.width,
         Pixels::from(320.)
     );
+    assert_eq!(
+        bounds(cx, "pane-column:bottom").size.height,
+        Pixels::from(320.)
+    );
 
-    // A file of before the panes.
-    let old = layout::Layout {
-        version: layout::VERSION,
-        sidebar_mode: Some("files".into()),
-        ..layout::Layout::default()
-    };
-    layout::write(&file, &old).unwrap();
+    // A file of version 3 goes to the backup, and the panes are the default.
+    let old = r#"{"version": 3, "sidebar_mode": "files"}"#;
+    std::fs::write(&file, old).unwrap();
     let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
-    assert_eq!(panes(&f, cx).open(), [F]);
-    assert_eq!(toggle_state(cx, F), "open");
-    assert_eq!(toggle_state(cx, P), "hidden");
+    assert_eq!(panes(&f, cx), Panes::default());
+    assert_eq!(
+        std::fs::read_to_string(dir.join(layout::BACKUP)).unwrap(),
+        old
+    );
+    assert_eq!(toggle_state(cx, P), "open");
+    assert_eq!(toggle_state(cx, F), "hidden");
+}
+
+#[gpui::test]
+fn the_panes_and_the_dock_do_not_overlap_at_three_widths_with_the_bottom_column_open(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("panes-widths");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    change(&f, cx, |p| {
+        p.set_open(F, true);
+        p.move_to(F, split(Side::Left, None));
+        p.set_open(A, true);
+        p.set_open(T, true);
+        p.move_to(T, split(Side::Bottom, None));
+    });
+    let names = [
+        "pane:products",
+        "pane:files",
+        "pane:alerts",
+        "pane:tickets",
+        "dock-area",
+    ];
+    for width in [800., 1280., 2560.] {
+        let window = Pixels::from(width);
+        cx.simulate_resize(gpui::size(window, control::WINDOW_HEIGHT));
+        redraw(cx);
+        let drawn: Vec<_> = names.iter().map(|n| (*n, bounds(cx, n))).collect();
+        for (i, (a, ab)) in drawn.iter().enumerate() {
+            assert!(ab.right() <= window, "{a} fits at {width}");
+            for (b, bb) in &drawn[i + 1..] {
+                // A shared edge is not an overlap: half a pixel of rounding is not either.
+                let ab = ab.dilate(Pixels::from(-0.5));
+                assert!(!ab.intersects(bb), "{a} {ab:?} and {b} {bb:?} at {width}");
+            }
+        }
+        let dock = bounds(cx, "dock-area");
+        assert!(
+            dock.size.width >= control::DOCK_MIN_WIDTH,
+            "{dock:?} at {width}"
+        );
+        let bottom = bounds(cx, "pane-column:bottom");
+        assert!(
+            dock.bottom() <= bottom.top(),
+            "the dock is above the bottom column"
+        );
+    }
 }
 
 #[gpui::test]

@@ -1,4 +1,9 @@
-//! The tab bar with tab groups.
+//! The tab bar with tab groups, the thin header of a split, and the top bar.
+//!
+//! The setting "Terminal navigation" (`appearance::Navigation`) chooses the bar of each split.
+//! In sidebar mode the Products pane lists the tabs, so a split draws only a thin header with
+//! the title of its tab, to drag and close it. In top bar mode the top bar above the dock holds
+//! the product select, and each split draws the tab bar below.
 //!
 //! `DockSkin` of `gpui-component` draws the tab bar, and its tab bar knows no chip. The public
 //! `DockAreaRenderer` and `TabGroupRenderer` traits let the app wrap the skin and replace
@@ -33,14 +38,16 @@ use gpui_kit::component::dock::{
     DropIndicator, NodeId, PanelControl, PanelHandle, PanelId, PanelState, TabGroupContext,
     TabGroupRenderer, ToggleZoom,
 };
-use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::appearance::Navigation;
 use crate::layout;
 use crate::menus::{self, Target};
+use crate::model::ProductRef;
 use crate::pane::TerminalPanel;
 use crate::screens::ScreenPanel;
 use crate::shell::PaneRef;
@@ -200,6 +207,9 @@ impl TabGroupRenderer for GroupedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        if Navigation::get(cx) == Navigation::Sidebar {
+            return self.split_header(group, window, cx);
+        }
         let groups = self.tabs.read(cx).groups().to_vec();
         let visible: Vec<usize> = group
             .panels()
@@ -329,7 +339,130 @@ fn title_of(panel: &Arc<dyn BasePanelView>, window: &mut Window, cx: &mut App) -
     }
 }
 
+/// What a pick in the product select of the top bar does.
+pub type OnPick = Rc<dyn Fn(&ProductRef, &mut Window, &mut App)>;
+
+/// The top bar of top bar mode: the product select, over the tab bars of the dock. `products`
+/// are in the order of the Products pane, with their names.
+pub fn top_bar(
+    products: Vec<(ProductRef, String)>,
+    active: Option<ProductRef>,
+    on_pick: OnPick,
+) -> Div {
+    let label = active
+        .as_ref()
+        .and_then(|a| products.iter().find(|(p, _)| p == a))
+        .map_or_else(|| "No product".to_string(), |(_, name)| name.clone());
+    let products = Rc::new(products);
+    div()
+        .debug_selector(|| "top-bar".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .w_full()
+        .h(control::height_md())
+        .pad_x(space(2))
+        .bg(surface::base())
+        .border_b_1()
+        .border_color(line::border())
+        .child(
+            Button::new("product-select")
+                .label(label)
+                .icon(IconName::ChevronsUpDown)
+                .xsmall()
+                .ghost()
+                .tab_stop(false)
+                .debug_selector(|| "product-select".into())
+                .dropdown_menu(move |menu, _, _| {
+                    products.iter().fold(menu, |menu, (product, name)| {
+                        let (product, on_pick) = (product.clone(), on_pick.clone());
+                        let checked = active.as_ref() == Some(&product);
+                        menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(checked)
+                                .on_click(move |_, window, cx| on_pick(&product, window, cx)),
+                        )
+                    })
+                }),
+        )
+}
+
 impl GroupedTabs {
+    /// The thin header of a split in sidebar mode: the title of the tab on screen, a drag that
+    /// moves the tab, its menu on a right click, and its close button.
+    fn split_header(
+        &self,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let ix = group.active_ix();
+        let header = div()
+            .id("split-header")
+            .debug_selector(|| "split-header".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(control::height_sm())
+            .pad_x(space(2))
+            .gap(space(1))
+            .border_b_1()
+            .border_color(line::border())
+            .bg(surface::base())
+            .text_size(agentsi_ui::tokens::size::xs())
+            .text_color(text::secondary());
+        let Some(panel) = group.panels().get(ix).cloned() else {
+            return header.into_any_element();
+        };
+        let id = panel.panel_id(cx);
+        let closable = !self.tabs.read(cx).is_pinned(id) && group.is_panel_closable(id, cx);
+        let drag = group
+            .is_draggable()
+            .then(|| group.drag_panel(ix, cx))
+            .flatten();
+        let preview = PanelHandle::of(&panel).map(PanelHandle::panel);
+        header
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(title_of(&panel, window, cx)),
+            )
+            .when(closable, |el| {
+                el.child(
+                    Button::new("close-split")
+                        .icon(IconName::Close)
+                        .xsmall()
+                        .ghost()
+                        .tab_stop(false)
+                        .debug_selector(move || format!("split-close:{}", id.as_u64()))
+                        .on_click({
+                            let group = group.clone();
+                            move |_, window, cx| {
+                                cx.stop_propagation();
+                                group.close(id, window, cx);
+                            }
+                        }),
+                )
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let panel = panel.clone();
+                move |e, _, cx| menus::request(cx, target_of(&panel, cx), e.position)
+            })
+            .when_some(drag, |el, drag| {
+                el.on_drag(drag, move |drag, offset, _, cx| {
+                    cx.stop_propagation();
+                    drag.set_drag_offset(offset);
+                    drag.set_preview_size(preview_size());
+                    let panel = preview.clone().expect("a panel with a handle");
+                    cx.new(|_| TabPreview { panel })
+                })
+            })
+            .into_any_element()
+    }
+
     fn bar(
         &self,
         group: &TabGroupContext,

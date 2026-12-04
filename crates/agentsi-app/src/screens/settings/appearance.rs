@@ -1,5 +1,5 @@
-//! The Appearance section: density, corners, the text offset, the color theme and the motion,
-//! with a sample row.
+//! The Appearance section: density, corners, the text offset, the color theme, the motion and
+//! the terminal navigation, with a sample row.
 //!
 //! A click applies the choice to the whole app at once and saves it in `appearance.toml`
 //! (see `crate::appearance`).
@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{SettingsScreen, pair};
-use crate::appearance::Look;
+use crate::appearance::{Look, Navigation};
 use crate::screens::parts::section;
 
 /// The id of the element that holds the sample row, for the tests.
@@ -114,6 +114,17 @@ impl SettingsScreen {
                     now.motion,
                     |v| Motion::label(v).into(),
                     |a, v| a.motion = v,
+                    cx,
+                ),
+            ))
+            .child(pair(
+                "Terminal navigation",
+                self.choices(
+                    "appearance-navigation",
+                    Navigation::ALL,
+                    now.navigation,
+                    |v| Navigation::label(v).into(),
+                    |a, v| a.navigation = v,
                     cx,
                 ),
             ))

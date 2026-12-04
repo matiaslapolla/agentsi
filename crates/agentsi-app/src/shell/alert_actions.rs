@@ -84,8 +84,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The open log shows the alert at once.
-        if self.panes.is_open(PaneKind::Alerts)
+        // The log in sight shows the alert at once.
+        if self.panes.is_shown(PaneKind::Alerts)
             && let Some(center) = Alerts::try_get(cx)
         {
             center.update(cx, |c, cx| c.mark_seen(cx));

@@ -12,7 +12,7 @@ use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{control, space};
+use agentsi_ui::tokens::{control, layer, space};
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
@@ -180,7 +180,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The open menu, as a layer over the window.
+    /// The open menu, as a layer over the window (`Shell::layers`).
     pub(super) fn menu_layer(&self) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;
         Some(
@@ -191,7 +191,7 @@ impl Shell {
                     .anchor(Anchor::TopLeft)
                     .child(m.popup.clone()),
             )
-            .with_priority(gpui_kit::base::POPUP_PRIORITY)
+            .with_priority(layer::MENU)
             .into_any_element(),
         )
     }
@@ -376,6 +376,9 @@ impl Shell {
     }
 
     fn perform(&mut self, target: Target, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(cmd, Cmd::NewItemFolder | Cmd::MoveToFolder) {
+            return self.ask_folder(&target, cmd == Cmd::NewItemFolder, window, cx);
+        }
         match target {
             Target::Product(p) => self.product_cmd(p, cmd, window, cx),
             Target::Pane(p) => self.pane_cmd(p, cmd, window, cx),
@@ -1391,6 +1394,8 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
         SplitPaneRight => (Pane, SplitRight),
         SplitPaneDown => (Pane, SplitDown),
         CopyPaneFolder => (Pane, CopyFolder),
+        NewPaneFolder => (Pane, NewItemFolder),
+        MovePaneToFolder => (Pane, MoveToFolder),
         OpenPaneLink => (Pane, OpenLink),
         CopyPaneLink => (Pane, CopyLink),
         ClosePane => (Pane, ClosePane),

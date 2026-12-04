@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::tests::{
     Fixture, active_tab, at, click, fixture, folder, four_tabs, make_group, order, redraw, tab_of,
-    with_tabs,
+    top_bar_mode, with_tabs,
 };
 use super::{Ask, PaneRef, Persist};
 use crate::menus::{self, Cmd, Item, Target};
@@ -208,6 +208,7 @@ fn each_entry_of_the_pane_menu_runs_its_action_and_a_running_pane_asks_one_confi
 ) {
     let dir = folder("menu-pane");
     let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    top_bar_mode(cx);
     four_tabs(&f, cx);
     let t2 = || pane("t2-a");
     let _ = sent(&mut f);
@@ -226,12 +227,19 @@ fn each_entry_of_the_pane_menu_runs_its_action_and_a_running_pane_asks_one_confi
             Cmd::SplitRight,
             Cmd::SplitDown,
             Cmd::CopyFolder,
+            Cmd::NewItemFolder,
+            Cmd::MoveToFolder,
             Cmd::ClosePane,
             Cmd::CloseOthers,
             Cmd::CloseToRight,
         ]
     );
-    for cmd in [Cmd::Rename, Cmd::ColorPane] {
+    for cmd in [
+        Cmd::Rename,
+        Cmd::ColorPane,
+        Cmd::NewItemFolder,
+        Cmd::MoveToFolder,
+    ] {
         run(&f, cx, t2(), cmd);
         assert!(prompt_open(cx), "{cmd:?} asks");
         leave_prompt(cx);
@@ -385,7 +393,9 @@ fn the_story_meeting_reflection_and_group_menus_run_their_entries(cx: &mut TestA
             Cmd::StoryTerminal,
             Cmd::ArchiveStory,
             Cmd::RestoreStory,
-            Cmd::RecordMerge
+            Cmd::RecordMerge,
+            Cmd::NewItemFolder,
+            Cmd::MoveToFolder,
         ]
     );
     run(&f, cx, story(), Cmd::Open);
@@ -441,6 +451,7 @@ fn the_story_meeting_reflection_and_group_menus_run_their_entries(cx: &mut TestA
 fn the_tab_group_menu_runs_each_entry(cx: &mut TestAppContext) {
     let dir = folder("menu-tabgroup");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    top_bar_mode(cx);
     four_tabs(&f, cx);
     f.core.update(cx, |s, _| {
         for t in s.terminals.values_mut() {
@@ -501,6 +512,7 @@ fn a_right_click_opens_the_menu_of_a_row_a_tab_and_a_chip_and_a_pick_runs_the_en
         assert!(!open(&f, cx), "escape closes the menu of {name}");
     }
     // A tab of a terminal opens the pane menu.
+    top_bar_mode(cx);
     let tab = tab_of(&f, "t1-a", cx);
     right_click(cx, &tab);
     assert!(open(&f, cx), "the tab of a pane has a menu");
@@ -708,6 +720,7 @@ fn the_pane_menu_on_a_link_opens_and_copies_it_and_a_path_opens_in_the_editor(
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
     let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    top_bar_mode(cx);
     four_tabs(&f, cx);
     let cwd = dir.display().to_string();
     f.core.update(cx, |s, _| {
