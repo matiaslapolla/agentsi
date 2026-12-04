@@ -6,7 +6,7 @@ use agentsi_proto::ticket_api::{
     Author, AuthorBy, Ticket, TicketAdd, TicketAddParams, TicketKind, TicketList, TicketListParams,
     TicketState,
 };
-use agentsi_ui::components::{Button, ListRow};
+use agentsi_ui::components::Button;
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{control, line, size, space, surface, text, weight};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,53 +15,15 @@ use gpui_kit::*;
 
 use super::minutes::cursor_after;
 use super::parts::{Flash, Load, first_screen_ready, flash_line, notice};
-use super::ticket::{kind_tag, owner, state_tag};
+use super::ticket::owner;
+use super::ticket_rows::{Filters, RowWidth, StateFilter, ticket_row, visible};
 use crate::format;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 use crate::nav::{Nav, ScreenRequest};
 
-/// A done ticket stays on the list this long.
-const DONE_DAYS: i64 = 14;
-const DAY: i64 = 86_400;
 /// The most tickets that one read returns.
 const LIMIT: u32 = 200;
-
-/// Which states the list shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StateFilter {
-    /// Open, Waiting, and Done of the last 14 days.
-    #[default]
-    Active,
-    Only(TicketState),
-}
-
-impl StateFilter {
-    fn next(self) -> StateFilter {
-        match self {
-            StateFilter::Active => StateFilter::Only(TicketState::Open),
-            StateFilter::Only(TicketState::Open) => StateFilter::Only(TicketState::Waiting),
-            StateFilter::Only(TicketState::Waiting) => StateFilter::Only(TicketState::Done),
-            StateFilter::Only(TicketState::Done) => StateFilter::Only(TicketState::Dropped),
-            StateFilter::Only(TicketState::Dropped) => StateFilter::Active,
-        }
-    }
-
-    fn label(self) -> String {
-        match self {
-            StateFilter::Active => "State: active".into(),
-            StateFilter::Only(s) => format!("State: {}", s.as_str()),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Filters {
-    pub kind: Option<TicketKind>,
-    pub state: StateFilter,
-    pub assignee: Option<String>,
-    pub author: Option<AuthorBy>,
-}
 
 fn next_kind(k: Option<TicketKind>) -> Option<TicketKind> {
     match k {
@@ -89,63 +51,6 @@ fn next_author(a: Option<AuthorBy>) -> Option<AuthorBy> {
     }
 }
 
-/// The groups of the list, each with the indexes of its tickets, in the order of the list.
-/// A group with no ticket is left out.
-pub fn visible(tickets: &[Ticket], f: &Filters, now: i64) -> Vec<(TicketState, Vec<usize>)> {
-    TicketState::ALL
-        .into_iter()
-        .filter_map(|state| {
-            let rows: Vec<usize> = tickets
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.state == state)
-                .filter(|(_, t)| match f.state {
-                    StateFilter::Active => match state {
-                        TicketState::Dropped => false,
-                        TicketState::Done => t
-                            .closed_at
-                            .as_deref()
-                            .or(Some(&t.updated_at))
-                            .and_then(format::unix_secs)
-                            .is_none_or(|c| c >= now - DONE_DAYS * DAY),
-                        _ => true,
-                    },
-                    StateFilter::Only(only) => only == state,
-                })
-                .filter(|(_, t)| f.kind.is_none_or(|k| t.kind == k))
-                .filter(|(_, t)| {
-                    f.assignee
-                        .as_ref()
-                        .is_none_or(|a| t.assignee.as_ref() == Some(a))
-                })
-                .filter(|(_, t)| f.author.is_none_or(|a| t.author.by == a))
-                .map(|(i, _)| i)
-                .collect();
-            (!rows.is_empty()).then_some((state, rows))
-        })
-        .collect()
-}
-
-/// The line under the title of a row: id, author, assignee, link count and age.
-pub fn meta(t: &Ticket, now: i64) -> String {
-    let mut parts = vec![
-        t.id.clone(),
-        format!("by {}", super::ticket::who(&t.author)),
-    ];
-    if let Some(a) = &t.assignee {
-        parts.push(format!("for {a}"));
-    }
-    if !t.links.is_empty() {
-        parts.push(format!(
-            "{} link{}",
-            t.links.len(),
-            if t.links.len() == 1 { "" } else { "s" }
-        ));
-    }
-    parts.push(format::ago(&t.updated_at, now));
-    parts.join(" · ")
-}
-
 fn group_name(s: TicketState) -> &'static str {
     match s {
         TicketState::Open => "Open",
@@ -166,6 +71,7 @@ pub struct TicketsScreen {
     busy: bool,
     flash: Option<Flash>,
     scroll: ScrollHandle,
+    rows: RowWidth,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -183,6 +89,7 @@ impl TicketsScreen {
             busy: false,
             flash: None,
             scroll: ScrollHandle::new(),
+            rows: RowWidth::default(),
             focus: cx.focus_handle().tab_stop(true),
             _subscriptions: Vec::new(),
         };
@@ -364,8 +271,15 @@ impl Render for TicketsScreen {
         let focused = self.focus.is_focused(window);
         let f = self.filters.clone();
         let total = self.tickets().iter().filter(|t| t.state.is_open()).count();
+        let fit = self.rows.fit();
         let mut at = 0usize;
-        let mut list = div().flex().flex_col().gap(space(1)).p(space(1));
+        let mut list = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(space(1))
+            .p(space(1))
+            .child(self.rows.probe(cx.entity_id()));
         for (state, rows) in groups {
             list = list.child(
                 div()
@@ -384,17 +298,9 @@ impl Render for TicketsScreen {
                 at += 1;
                 let id = t.id.clone();
                 let target = self.target_of(&t, cx);
-                let row = ListRow::new(("tickets-row", row_at), t.title.clone())
-                    .meta(meta(&t, now))
+                let row = ticket_row(("tickets-row", row_at), &t, now, fit)
                     .selected(self.cursor == row_at)
                     .focused(self.cursor == row_at && focused)
-                    .trailing(
-                        div()
-                            .flex()
-                            .gap(space(2))
-                            .child(kind_tag(t.kind))
-                            .child(state_tag(&t)),
-                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.cursor = row_at;
                         window.focus(&this.focus, cx);
@@ -565,133 +471,10 @@ impl Render for TicketsScreen {
 
 #[cfg(test)]
 mod tests {
-    // No glob import: `super` brings `gpui::test` in as `test`, and `#[test]` then loops.
-    use super::{
-        AuthorBy, Filters, StateFilter, Ticket, TicketKind, TicketState, format, meta, visible,
-    };
-    use serde_json::json;
-
-    fn ticket(id: &str, state: &str, kind: &str, closed: Option<&str>, by: &str) -> Ticket {
-        serde_json::from_value(json!({
-            "product": "demo", "id": id, "scope": null, "kind": kind, "state": state,
-            "title": format!("Title {id}"), "body": "", "waiting_on": null, "assignee": null,
-            "author": {"by": by, "id": ""}, "updated_by": {"by": by, "id": ""},
-            "links": [], "objective": null,
-            "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-09T10:00:00.000Z",
-            "closed_at": closed
-        }))
-        .unwrap()
-    }
-
-    fn now() -> i64 {
-        format::unix_secs("2026-11-09T12:00:00.000Z").unwrap()
-    }
-
-    fn all() -> Vec<Ticket> {
-        vec![
-            ticket("C001", "open", "todo", None, "owner"),
-            ticket("C002", "waiting", "question", None, "session"),
-            ticket(
-                "C003",
-                "done",
-                "note",
-                Some("2026-11-05T10:00:00.000Z"),
-                "owner",
-            ),
-            ticket(
-                "C004",
-                "done",
-                "note",
-                Some("2026-10-01T10:00:00.000Z"),
-                "owner",
-            ),
-            ticket(
-                "C005",
-                "dropped",
-                "note",
-                Some("2026-11-08T10:00:00.000Z"),
-                "owner",
-            ),
-        ]
-    }
-
-    #[test]
-    fn the_default_list_hides_old_done_and_dropped_tickets() {
-        let groups = visible(&all(), &Filters::default(), now());
-        assert_eq!(
-            groups,
-            vec![
-                (TicketState::Open, vec![0]),
-                (TicketState::Waiting, vec![1]),
-                (TicketState::Done, vec![2]),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_state_filter_shows_that_state_only_and_dropped_has_its_filter() {
-        let f = |state| Filters {
-            state: StateFilter::Only(state),
-            ..Filters::default()
-        };
-        assert_eq!(
-            visible(&all(), &f(TicketState::Dropped), now()),
-            vec![(TicketState::Dropped, vec![4])]
-        );
-        assert_eq!(
-            visible(&all(), &f(TicketState::Done), now()),
-            vec![(TicketState::Done, vec![2, 3])]
-        );
-    }
-
-    #[test]
-    fn the_filters_by_kind_assignee_and_author_narrow_the_list() {
-        let by_kind = Filters {
-            kind: Some(TicketKind::Question),
-            ..Filters::default()
-        };
-        assert_eq!(
-            visible(&all(), &by_kind, now()),
-            vec![(TicketState::Waiting, vec![1])]
-        );
-        let by_author = Filters {
-            author: Some(AuthorBy::Session),
-            ..Filters::default()
-        };
-        assert_eq!(
-            visible(&all(), &by_author, now()),
-            vec![(TicketState::Waiting, vec![1])]
-        );
-        let mut tickets = all();
-        tickets[0].assignee = Some("claude".into());
-        let by_assignee = Filters {
-            assignee: Some("claude".into()),
-            ..Filters::default()
-        };
-        assert_eq!(
-            visible(&tickets, &by_assignee, now()),
-            vec![(TicketState::Open, vec![0])]
-        );
-    }
-
-    #[test]
-    fn a_row_shows_the_id_the_author_the_assignee_the_links_and_the_age() {
-        let mut t = ticket("C001", "open", "todo", None, "session");
-        t.author.id = "3f2a".into();
-        t.assignee = Some("claude".into());
-        t.links.push(agentsi_proto::ticket_api::Link {
-            kind: agentsi_proto::ticket_api::LinkType::Commit,
-            reference: "1a2b".into(),
-        });
-        let line = meta(&t, now());
-        assert!(
-            line.starts_with("C001 · by session 3f2a · for claude · 1 link · "),
-            "{line}"
-        );
-    }
-
+    use super::TicketKind;
     use crate::link::Link;
     use crate::screens::parts::Load;
+    use crate::screens::ticket_rows::tests::all;
     use gpui::TestAppContext;
     use gpui_kit::AppContext as _;
     use std::sync::Arc;

@@ -6,8 +6,8 @@ use agentsi_proto::ticket_api::{
     TicketMove, TicketMoveParams, TicketPromote, TicketPromoteParams, TicketState, TicketUpdate,
     TicketUpdateParams,
 };
-use agentsi_ui::components::{Button, Tag, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::components::Button;
+use agentsi_ui::tokens::{line, radius, size, space, surface, text, weight};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::parts::{Flash, Load, column, first_screen_ready, flash_line, mono, notice, section};
+use super::ticket_rows::{kind_tag, state_tag};
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 use crate::nav::{Nav, ScreenRequest};
@@ -103,26 +104,6 @@ pub fn run(
             }
             .boxed_local()
         }
-    }
-}
-
-pub fn kind_tag(kind: TicketKind) -> Tag {
-    neutral_tag(kind.as_str())
-}
-
-/// The tag of the state of a ticket, with the wait target while it waits.
-pub fn state_tag(t: &Ticket) -> Tag {
-    match t.state {
-        TicketState::Open => status_tag("open", Status::Info),
-        TicketState::Waiting => status_tag(
-            match &t.waiting_on {
-                Some(w) => format!("waiting on {w}"),
-                None => "waiting".into(),
-            },
-            Status::Warn,
-        ),
-        TicketState::Done => status_tag("done", Status::Ok),
-        TicketState::Dropped => neutral_tag("dropped"),
     }
 }
 

@@ -5,7 +5,7 @@
 use agentsi_proto::story_api::{
     ProductParams, Story, StoryList, StoryListParams, StoryNew, StoryNewParams, StorySuggest,
 };
-use agentsi_ui::components::{Button, ListRow, Tag, neutral_tag, status_tag};
+use agentsi_ui::components::Button;
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, control, line, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,6 +14,7 @@ use gpui_kit::*;
 use super::form::{Form, FormEvent};
 use super::minutes::cursor_after;
 use super::parts::{Flash, Load, first_screen_ready, flash_line, notice};
+use super::ticket_rows::{RowWidth, story_row};
 use crate::model::CoreState;
 use crate::nav::{Nav, ScreenRequest};
 
@@ -22,6 +23,7 @@ pub struct StoriesScreen {
     core: Entity<CoreState>,
     data: Load<Vec<Story>>,
     scroll: UniformListScrollHandle,
+    rows: RowWidth,
     cursor: usize,
     focus: FocusHandle,
     /// Set by the menu and the palette: the next draw opens the form "New story".
@@ -34,38 +36,6 @@ pub struct StoriesScreen {
     flash: Option<Flash>,
 }
 
-/// The tag of a story: its session state while it has a session, else its status or approval.
-pub fn story_tag(s: &Story) -> Tag {
-    if let Some(session) = &s.session {
-        let status = match session.state.as_str() {
-            "ready" => Status::Ok,
-            "failed" => Status::Danger,
-            _ => Status::Info,
-        };
-        return status_tag(format!("session {}", session.state), status);
-    }
-    match (s.status.as_str(), s.approval.as_str()) {
-        ("implemented", _) => status_tag("implemented", Status::Ok),
-        ("discarded", _) => neutral_tag("discarded"),
-        (_, "approved") => status_tag("approved", Status::Info),
-        (_, "changes_requested") => status_tag("changes requested", Status::Warn),
-        (_, approval) => neutral_tag(approval.to_string()),
-    }
-}
-
-/// The line under the title of a row: id, type, owner and the archive mark.
-pub fn story_meta(s: &Story) -> String {
-    let mut parts = vec![
-        s.id.clone(),
-        s.kind.clone(),
-        format!("owner {}", s.owner_role),
-    ];
-    if s.archived == Some(true) {
-        parts.push("archived".into());
-    }
-    parts.join(" · ")
-}
-
 impl StoriesScreen {
     pub fn new(product: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
         let mut screen = StoriesScreen {
@@ -73,6 +43,7 @@ impl StoriesScreen {
             core,
             data: Load::Loading,
             scroll: UniformListScrollHandle::new(),
+            rows: RowWidth::default(),
             cursor: 0,
             focus: cx.focus_handle().tab_stop(true),
             want_form: false,
@@ -278,6 +249,7 @@ impl Render for StoriesScreen {
             .into_any_element(),
             Load::Ready(_) => {
                 let focused = self.focus.is_focused(window);
+                let fit = self.rows.fit();
                 uniform_list(
                     "stories-list",
                     count,
@@ -286,11 +258,9 @@ impl Render for StoriesScreen {
                             .filter_map(|i| {
                                 let s = this.rows().get(i)?;
                                 let (id, product) = (s.id.clone(), this.product.clone());
-                                let row = ListRow::new(("stories-row", i), s.title.clone())
-                                    .meta(story_meta(s))
+                                let row = story_row(("stories-row", i), s, fit)
                                     .selected(this.cursor == i)
                                     .focused(this.cursor == i && focused)
-                                    .trailing(story_tag(s))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.cursor = i;
                                         window.focus(&this.focus, cx);
@@ -370,10 +340,12 @@ impl Render for StoriesScreen {
                 .track_focus(&self.focus)
                 .key_context("StoriesList")
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
+                .relative()
                 .flex_1()
                 .flex()
                 .flex_col()
                 .min_h_0()
+                .child(self.rows.probe(cx.entity_id()))
                 .child(body),
         )
     }
@@ -381,27 +353,6 @@ impl Render for StoriesScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{story_meta, story_tag};
-    use agentsi_proto::story_api::Story;
-
-    fn story() -> Story {
-        serde_json::from_value(serde_json::json!({
-            "id": "S001", "type": "story", "slug": "a", "title": "A", "owner_role": "dev",
-            "status": "not_implemented", "approval": "approved", "proposed_by": "pm",
-            "created_at": "2026-10-01T10:00:00.000Z", "updated_at": "2026-10-01T10:00:00.000Z"
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn a_row_shows_the_id_the_owner_and_the_archive_mark() {
-        let mut s = story();
-        assert_eq!(story_meta(&s), "S001 · story · owner dev");
-        s.archived = Some(true);
-        assert_eq!(story_meta(&s), "S001 · story · owner dev · archived");
-        let _ = story_tag(&s);
-    }
-
     fn request(other: &mut std::os::unix::net::UnixStream) -> Option<serde_json::Value> {
         other.set_nonblocking(true).unwrap();
         let f = agentsi_proto::frame::read_frame(other).ok().flatten()?;

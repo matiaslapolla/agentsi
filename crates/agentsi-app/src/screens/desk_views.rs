@@ -27,7 +27,7 @@ use agentsi_proto::story_api::{
     StoryGet, StoryGetResult, StoryIdParams, StoryReview, StoryReviewResult,
 };
 use agentsi_proto::ticket_api::{Ticket, TicketGet, TicketGetParams, TicketGetResult};
-use agentsi_ui::components::{Button, Card, ListRow, neutral_tag};
+use agentsi_ui::components::{Button, Card, neutral_tag};
 use agentsi_ui::tokens::{WorkState, control, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -41,8 +41,8 @@ use super::{Confirm, DeskConversation, Row};
 use crate::link::CallError;
 use crate::nav::{Nav, ScreenRequest};
 use crate::screens::parts::{Flash, Live, Load, mark_tag, mono, role_label};
-use crate::screens::stories::story_tag;
 use crate::screens::story::DIFF_LINES;
+use crate::screens::ticket_rows::{Fit, story_tag, ticket_row};
 
 /// What a view row knows of its stored item, apart from the view.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -547,17 +547,11 @@ impl DeskConversation {
                     other => return pending_line(other, &format!("the ticket {id}")),
                 };
                 let (weak, id) = (weak.clone(), id.clone());
-                ListRow::new(
+                ticket_row(
                     SharedString::from(format!("deskv-{row}-ticket-{n}")),
-                    t.title.clone(),
-                )
-                .meta(crate::screens::tickets::meta(t, now))
-                .trailing(
-                    div()
-                        .flex()
-                        .gap(space(2))
-                        .child(crate::screens::ticket::kind_tag(t.kind))
-                        .child(crate::screens::ticket::state_tag(t)),
+                    t,
+                    now,
+                    Fit::ALL,
                 )
                 .on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.open_ticket(&id, cx));

@@ -40,6 +40,7 @@ pub mod setup_stage;
 pub mod stories;
 pub mod story;
 pub mod ticket;
+pub mod ticket_rows;
 pub mod tickets;
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
