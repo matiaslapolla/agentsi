@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_of_version_4_with_stacks_a_bottom_column_and_two_folders_round_trips() {
+    fn a_layout_of_version_4_with_stacks_in_both_columns_and_two_folders_round_trips() {
         use crate::panes::{Drop, FolderSave, PaneKind, Panes, Side};
         let dir = std::env::temp_dir().join(format!("agentsi-panes-{}", std::process::id()));
         let file = dir.join("layout.json");
@@ -568,20 +568,11 @@ mod tests {
         panes.move_to(
             PaneKind::Files,
             Drop::Split {
-                side: Side::Bottom,
+                side: Side::Right,
                 before: None,
             },
         );
-        panes.toggle(PaneKind::Tickets);
-        panes.move_to(
-            PaneKind::Tickets,
-            Drop::Split {
-                side: Side::Bottom,
-                before: Some(PaneKind::Files),
-            },
-        );
-        panes.drag_split(Side::Bottom, 0, 300., 800.);
-        panes.set_size(Side::Bottom, 300., 820.);
+        panes.set_size(Side::Right, 300., 1280.);
         panes.set_size(Side::Left, 400., 1280.);
         let mut saved = panes.save();
         saved.folders.insert(
@@ -611,16 +602,42 @@ mod tests {
         assert_eq!(back_panes.folders, saved.folders);
         let again = Panes::load(Some(&back_panes));
         assert_eq!(again, panes);
-        let fronts =
-            |side| -> Vec<PaneKind> { again.column(side).into_iter().map(|s| s.front).collect() };
         assert_eq!(
             again.column(Side::Left)[0].tabs,
             [PaneKind::Products, PaneKind::Alerts]
         );
-        assert_eq!(fronts(Side::Bottom), [PaneKind::Tickets, PaneKind::Files]);
+        assert_eq!(again.column(Side::Right)[0].front, PaneKind::Files);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"bottom_height\": 300.0"), "{text}");
+        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"right_width\": 300.0"), "{text}");
         assert!(text.contains("\"left_width\": 400.0"), "{text}");
+        assert!(!text.contains("bottom"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_4_file_with_alerts_on_the_bottom_opens_alerts_on_the_right() {
+        use crate::panes::{PaneKind, Panes, Side};
+        let dir = std::env::temp_dir().join(format!("agentsi-bottom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("layout.json");
+        let old = r#"{"version": 4, "spaces": {}, "panes": {
+            "stacks": [
+                {"column": "left", "share": 1, "panes": ["products", "files"], "front": "products"},
+                {"column": "right", "share": 1, "panes": ["agents"], "front": "agents"},
+                {"column": "bottom", "share": 1, "panes": ["alerts", "tickets"], "front": "alerts"}
+            ],
+            "open": ["products", "alerts", "agents", "tickets"],
+            "left_width": 248, "right_width": 248, "bottom_height": 320,
+            "tickets_closed": ["planning"]
+        }}"#;
+        std::fs::write(&file, old).unwrap();
+        let back = read(&file).unwrap().expect("a version 4 file reads");
+        assert_eq!(back.version, VERSION);
+        let panes = Panes::load(back.panes.as_ref());
+        assert_eq!(panes.side(PaneKind::Alerts), Side::Right);
+        assert!(panes.is_shown(PaneKind::Alerts));
+        assert_eq!(panes.open(), [PaneKind::Products, PaneKind::Alerts]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

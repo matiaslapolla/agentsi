@@ -1,5 +1,5 @@
-//! The rows of tickets and stories that the Tickets screen, the Stories screen, the front desk
-//! and the Tickets pane share, with the rules of their width.
+//! The rows of tickets and stories that the Tickets page, the Stories screen and the front desk
+//! share, with the rules of their width.
 //!
 //! At each width a row keeps its title on one line with an ellipsis. When the row has no room,
 //! the meta goes first, then the tags, so that the title keeps at least `TITLE_MIN` characters.

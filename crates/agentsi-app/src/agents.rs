@@ -20,7 +20,7 @@ use gpui_kit::*;
 use crate::alerts_file::{format_time, local_minute};
 use crate::format::compact;
 use crate::look::LookGlobal;
-use crate::model::{CoreState, Cores};
+use crate::model::CoreState;
 use crate::shell::PaneRef;
 
 /// The deepest indent of a row. A deeper agent draws at this depth.
@@ -172,64 +172,6 @@ fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
         .collect();
     out.sort_by_key(|t| Some(t.pane.id.as_str()) != focused);
     out
-}
-
-/// The trees of the active product, for the Agents pane.
-fn active_trees(cores: &Cores, cx: &App) -> Vec<Tree> {
-    let Some(active) = cores.local.read(cx).active.clone() else {
-        return Vec::new();
-    };
-    let Some(core) = cores.of(active.host.as_deref()) else {
-        return Vec::new();
-    };
-    trees(core.read(cx), &active.id, cx)
-}
-
-/// The owner clicked a row of the Agents pane: the shell focuses the terminal of the row.
-pub struct FocusTerminal(pub PaneRef);
-
-/// The Agents pane. It draws again only when the trees it shows change.
-pub struct AgentsPane {
-    cores: Cores,
-    shown: Vec<Tree>,
-    _observe: Vec<Subscription>,
-}
-
-impl EventEmitter<FocusTerminal> for AgentsPane {}
-
-impl AgentsPane {
-    pub fn new(cores: Cores, cx: &mut Context<Self>) -> Self {
-        let mut observe: Vec<Subscription> = cores
-            .all()
-            .map(|c| cx.observe(c, |this, _, cx| this.refresh(cx)))
-            .collect();
-        if let Some(l) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
-            observe.push(cx.observe(&l, |this, _, cx| this.refresh(cx)));
-        }
-        let shown = active_trees(&cores, cx);
-        AgentsPane {
-            cores,
-            shown,
-            _observe: observe,
-        }
-    }
-
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let shown = active_trees(&self.cores, cx);
-        if shown != self.shown {
-            self.shown = shown;
-            cx.notify();
-        }
-    }
-}
-
-impl Render for AgentsPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.weak_entity();
-        tree_list(&self.shown, move |pane, cx| {
-            let _ = entity.update(cx, |_, cx| cx.emit(FocusTerminal(pane)));
-        })
-    }
 }
 
 /// The rows of `shown`, each tree under the title of its terminal. A click on a row calls

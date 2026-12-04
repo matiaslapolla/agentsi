@@ -61,7 +61,6 @@ use crate::sidebar::{
     CloseTab, NewProduct, OpenFavorite, OpenItem, SelectProduct, Sidebar, TreeChanged,
 };
 use crate::tabs::{GroupId, SpaceId, TabGroups};
-use crate::tickets_pane::{SectionsChanged, TicketsPane};
 use crate::tree::ItemKey;
 use agentsi_ui::tokens::label::Hue;
 
@@ -213,12 +212,6 @@ pub struct Shell {
     escape: Option<Subscription>,
     /// The content of the Alerts pane.
     alert_log: Entity<alert_actions::AlertLog>,
-    /// The content of the Agents pane.
-    agents_pane: Entity<crate::agents::AgentsPane>,
-    /// The content of the Meetings pane.
-    meetings: Entity<crate::meetings_pane::MeetingsPane>,
-    /// The content of the Tickets pane.
-    tickets_pane: Entity<TicketsPane>,
     /// The context menu that is open.
     menu: Option<menu_actions::OpenMenu>,
     /// The link under the pointer when the menu of a pane opened, for Open link and Copy link.
@@ -357,8 +350,6 @@ impl Shell {
             b.start(window, cx);
         }
         let alert_log = cx.new(|cx| alert_actions::AlertLog::new(cores.clone(), cx));
-        let meetings =
-            cx.new(|cx| crate::meetings_pane::MeetingsPane::new(cores.clone(), window, cx));
         subscriptions.push(cx.subscribe_in(
             &alert_log,
             window,
@@ -366,20 +357,6 @@ impl Shell {
                 this.open_alert_target(&e.0, window, cx)
             },
         ));
-        let agents_pane = cx.new(|cx| crate::agents::AgentsPane::new(cores.clone(), cx));
-        subscriptions.push(cx.subscribe_in(
-            &agents_pane,
-            window,
-            |this, _, e: &crate::agents::FocusTerminal, window, cx| {
-                this.focus_terminal(e.0.host.clone(), &e.0.id, window, cx)
-            },
-        ));
-        let tickets_pane = cx.new(|cx| TicketsPane::new(cores.clone(), cx));
-        subscriptions.push(
-            cx.subscribe(&tickets_pane, |this, _, _: &SectionsChanged, cx| {
-                this.schedule_save(cx)
-            }),
-        );
         if let Some(center) = Alerts::try_get(cx) {
             // The count of the Alerts toggle.
             subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
@@ -404,9 +381,6 @@ impl Shell {
             gesture: None,
             escape: None,
             alert_log,
-            agents_pane,
-            meetings,
-            tickets_pane,
             menu: None,
             menu_link: None,
             persist,
@@ -693,10 +667,6 @@ impl Shell {
                     .map(|p| p.folders.clone())
                     .unwrap_or_default();
                 self.sidebar.update(cx, |s, cx| s.set_folders(folders, cx));
-                if let Some(p) = &saved.panes {
-                    self.tickets_pane
-                        .update(cx, |t, cx| t.set_closed(&p.tickets_closed, cx));
-                }
                 self.set_panes(panes, window, cx);
                 cx.set_global(ScreenColumns::load(&saved.columns));
                 // Before the dock loads, so a saved settings screen opens at the section.
@@ -807,7 +777,6 @@ impl Shell {
                 .map(|s| s.0.id().to_string()),
             panes: Some(crate::panes::PanesSave {
                 folders: sidebar.folders(),
-                tickets_closed: self.tickets_pane.read(cx).closed(),
                 ..self.panes.save()
             }),
             columns: cx
@@ -1773,7 +1742,6 @@ impl Render for Shell {
         let pane_bar = self.pane_bar(cx);
         let left = self.pane_column(Side::Left, window, cx);
         let right = self.pane_column(Side::Right, window, cx);
-        let bottom = self.pane_column(Side::Bottom, window, cx);
         let drops = self.empty_column_drops();
         let (terminal_key, palette_key) = (
             keys::text(cx, "new-terminal"),
@@ -2162,8 +2130,7 @@ impl Render for Shell {
                             .min_w_0()
                             .h_full()
                             .children(self.top_bar(cx))
-                            .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
-                            .children(bottom),
+                            .child(self.dock_area(empty, &terminal_key, &palette_key, drops)),
                     )
                     .children(right),
             )
