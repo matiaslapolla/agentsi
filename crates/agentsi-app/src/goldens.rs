@@ -368,7 +368,7 @@ fn diff_image(stored: &RgbaImage, new: &RgbaImage) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use agentsi_ui::tokens::space;
-    use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, div};
+    use gpui::{Context, IntoElement, ParentElement as _, Styled as _, div};
 
     use super::*;
 

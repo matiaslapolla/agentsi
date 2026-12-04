@@ -432,6 +432,7 @@ impl Panes {
         self.open.contains(&kind)
     }
 
+    #[cfg(test)]
     pub fn side(&self, kind: PaneKind) -> Side {
         self.stacks[self.stack_of(kind)].side
     }

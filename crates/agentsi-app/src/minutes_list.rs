@@ -79,6 +79,7 @@ impl MinutesList {
         &self.core
     }
 
+    #[cfg(test)]
     pub fn product(&self) -> &str {
         &self.product
     }

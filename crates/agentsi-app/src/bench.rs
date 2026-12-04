@@ -433,7 +433,9 @@ async fn drive_attention(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` exports gpui's `test` macro, which would shadow the built-in one here.
     use agentsi_ui::bench::BenchArgs;
+    use core::prelude::v1::test;
 
     fn plan(line: &str) -> BenchPlan {
         let args: Vec<String> = line.split_whitespace().map(String::from).collect();

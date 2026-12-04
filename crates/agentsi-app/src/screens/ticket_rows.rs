@@ -272,9 +272,7 @@ pub(crate) mod tests {
     use agentsi_proto::story_api::Story;
     use agentsi_ui::tokens::control;
     use gpui::{Pixels, TestAppContext, VisualTestContext};
-    use gpui_kit::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    };
+    use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
     use serde_json::json;
 
     fn ticket(id: &str, state: &str, kind: &str, closed: Option<&str>, by: &str) -> Ticket {

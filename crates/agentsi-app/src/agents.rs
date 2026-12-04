@@ -312,6 +312,8 @@ impl Render for AgentsPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` exports gpui's `test` macro, which would shadow the built-in one here.
+    use core::prelude::v1::test;
     use serde_json::json;
 
     fn record(id: &str, parent: &str, state: &str) -> AgentRecord {
@@ -375,7 +377,7 @@ mod tests {
         );
     }
 
-    #[gpui::test]
+    #[::gpui::test]
     fn the_agents_pane_shows_the_active_product_focused_first_and_draws_only_on_a_change(
         cx: &mut gpui::TestAppContext,
     ) {
