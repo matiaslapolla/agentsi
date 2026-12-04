@@ -4,7 +4,7 @@
 //! The palette has an entry for each of the three. A write goes through the core, and
 //! then each screen reads its data again.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agentsi_proto::desk_api::{DeskResult, MinutesRow, ProductDesk, ProductDeskParams};
@@ -16,7 +16,7 @@ use agentsi_proto::marks_api::{
     PendingDecisionItem, PendingItem, PendingPriority, Verdict,
 };
 use agentsi_ui::components::{Button, Card, Force, ListRow, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, line, radius, size, space, surface, text, weight};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -61,6 +61,9 @@ pub struct DeskScreen {
     form: Option<(Entity<Form>, Subscription)>,
     /// The archived decisions, while the owner shows them.
     archived: Option<Vec<ArchivedDecision>>,
+    /// The width of the desk at the last draw, to stack the columns when both minimums do not
+    /// fit.
+    width: Rc<Cell<Option<Pixels>>>,
     /// Repaints the agent cards when a meeting, a session or the speech changes.
     _agent_subs: Vec<Subscription>,
     _columns: Subscription,
@@ -105,6 +108,7 @@ impl DeskScreen {
             want_form: false,
             form: None,
             archived: None,
+            width: Rc::default(),
         };
         screen.stamp = Live::tick(cx);
         let me = cx.weak_entity();
@@ -693,10 +697,46 @@ fn minutes_row(i: usize, m: &MinutesRow, product: &str, cx: &mut Context<DeskScr
         }))
 }
 
+/// The desk is too narrow for both columns at their minimum width.
+fn stacks(width: Pixels) -> bool {
+    width < control::DESK_MAIN_MIN + control::DESK_CONVERSATION_MIN
+}
+
 impl Render for DeskScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_form(window, cx);
         let main = self.main(cx);
+        let stacked = self.width.get().is_some_and(stacks);
+        let conversation = div()
+            .size_full()
+            .border_color(line::border())
+            .map(|el| {
+                if stacked {
+                    el.border_b_1()
+                } else {
+                    el.border_l_1()
+                }
+            })
+            .child(self.conversation.clone());
+        // Notes the width of the desk. A change of the layout draws again after this frame: a
+        // view cannot be marked dirty while it draws.
+        let probe = {
+            let (width, view) = (self.width.clone(), cx.entity_id());
+            canvas(
+                move |bounds, _, cx| {
+                    let before = width.get().is_some_and(stacks);
+                    width.set(Some(bounds.size.width));
+                    if stacks(bounds.size.width) != before {
+                        cx.defer(move |cx| cx.notify(view));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
         columns::on_column_drag(div().id("desk"), ScreenColumn::DeskConversation, cx)
             .track_focus(&self.focus)
             .key_context("Desk")
@@ -710,20 +750,39 @@ impl Render for DeskScreen {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch(cx)),
             )
+            .relative()
             .size_full()
             .bg(surface::panel())
             .flex()
-            .flex_row()
-            .child(main)
-            .child(columns::screen_column(
-                ScreenColumn::DeskConversation,
-                div()
-                    .size_full()
-                    .border_l_1()
-                    .border_color(line::border())
-                    .child(self.conversation.clone()),
-                cx,
-            ))
+            .child(probe)
+            .map(|el| {
+                if stacked {
+                    // The state column goes under the conversation, and each takes half the
+                    // height.
+                    el.flex_col()
+                        .debug_selector(|| "desk-stacked".into())
+                        .child(div().flex_1().min_h_0().w_full().child(conversation))
+                        .child(div().flex().flex_1().min_h_0().w_full().child(main))
+                } else {
+                    el.flex_row()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w(control::DESK_MAIN_MIN)
+                                .h_full()
+                                .child(main),
+                        )
+                        .child(
+                            columns::screen_column(
+                                ScreenColumn::DeskConversation,
+                                conversation,
+                                cx,
+                            )
+                            .min_w(control::DESK_CONVERSATION_MIN),
+                        )
+                }
+            })
     }
 }
 
@@ -1544,5 +1603,60 @@ mod tests {
         cx.simulate_click(b.center(), Modifiers::none());
         let run = rx.try_recv().expect("a request");
         assert_eq!((run.product.as_str(), run.text.as_str()), ("demo", "do it"));
+    }
+
+    #[gpui::test]
+    fn the_desk_columns_keep_their_minimum_widths_and_stack_when_both_do_not_fit(
+        cx: &mut TestAppContext,
+    ) {
+        use agentsi_ui::tokens::control;
+        cx.update(agentsi_ui::init);
+        let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
+        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        screen.update(cx, |s, cx| {
+            load(s, serde_json::from_str(DESK).unwrap());
+            cx.notify();
+        });
+        let draw = |cx: &mut VisualTestContext, width: f32| {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+            // The first draw notes the width, the second draws its layout.
+            for _ in 0..2 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+        };
+        for width in [1600., 900.] {
+            draw(cx, width);
+            assert!(
+                cx.debug_bounds("desk-stacked").is_none(),
+                "side by side at {width}"
+            );
+            let talk = cx
+                .debug_bounds("screen-column:desk-conversation")
+                .expect("the conversation column");
+            assert!(
+                talk.size.width >= control::DESK_CONVERSATION_MIN,
+                "at {width}"
+            );
+            assert!(
+                talk.left() >= control::DESK_MAIN_MIN,
+                "the state column keeps its minimum at {width}"
+            );
+        }
+        for width in [600., 400.] {
+            draw(cx, width);
+            let stacked = cx.debug_bounds("desk-stacked").expect("stacked");
+            assert!(stacked.size.width <= gpui::px(width), "at {width}");
+            assert!(
+                cx.debug_bounds("screen-column:desk-conversation").is_none(),
+                "no resizable side column while stacked at {width}"
+            );
+        }
+        draw(cx, 1280.);
+        assert!(
+            cx.debug_bounds("desk-stacked").is_none(),
+            "back side by side"
+        );
     }
 }

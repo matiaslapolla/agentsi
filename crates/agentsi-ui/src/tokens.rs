@@ -903,6 +903,11 @@ pub mod control {
     pub const SETTINGS_NAV_WIDTH: Pixels = px(200.);
     /// The desk conversation: the right column of the front desk.
     pub const DESK_CONVERSATION_WIDTH: Pixels = px(380.);
+    /// The narrowest desk conversation beside the state column.
+    pub const DESK_CONVERSATION_MIN: Pixels = px(300.);
+    /// The narrowest state column of the front desk. A desk narrower than this and
+    /// `DESK_CONVERSATION_MIN` puts the state column under the conversation.
+    pub const DESK_MAIN_MIN: Pixels = px(360.);
     /// The height of a diff view in the desk conversation. The diff scrolls inside it.
     pub const DESK_VIEW_HEIGHT: Pixels = px(320.);
     /// The height of a chart view in the desk conversation.
