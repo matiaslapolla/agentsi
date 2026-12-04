@@ -93,3 +93,49 @@ pub trait StyleExt: Styled + Sized {
 }
 
 impl<T: Styled> StyleExt for T {}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{
+        Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div,
+        px, size,
+    };
+
+    use super::{edge, glow, tint_fade};
+    use crate::tokens::WorkState;
+
+    struct Animated;
+
+    impl Render for Animated {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .children(glow("glow", WorkState::Blocked))
+                .child(tint_fade("tint", WorkState::Blocked))
+                .child(edge("edge", WorkState::Blocked))
+        }
+    }
+
+    /// The frames that the animations ask for after the first one.
+    fn frames_after_the_first(cx: &mut TestAppContext, reduced: bool) -> usize {
+        cx.update(|cx| cx.set_reduce_motion(reduced));
+        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Animated);
+        cx.run_until_parked();
+        let frames = window
+            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+            .expect("the window is open");
+        cx.run_until_parked();
+        frames
+    }
+
+    #[gpui::test]
+    fn reduced_motion_draws_the_last_frame_at_once(cx: &mut TestAppContext) {
+        assert_eq!(frames_after_the_first(cx, true), 0);
+    }
+
+    #[gpui::test]
+    fn full_motion_draws_the_frames_between(cx: &mut TestAppContext) {
+        assert!(frames_after_the_first(cx, false) > 0);
+    }
+}
