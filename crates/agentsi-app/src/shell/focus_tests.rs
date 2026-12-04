@@ -58,7 +58,10 @@ fn alert_rows(cx: &mut VisualTestContext) -> usize {
 
 /// The space of a with t1-a and t2-a, one alert of a and two of b in the open Alerts pane, and
 /// the events of the focused product from here on.
-fn setup(cx: &mut TestAppContext, name: &str) -> (Fixture, &mut VisualTestContext, Events) {
+fn setup<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+) -> (Fixture, &'a mut VisualTestContext, Events) {
     let dir = folder(name);
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     f.core.update(cx, |s, cx| {

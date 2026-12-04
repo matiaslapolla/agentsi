@@ -2823,22 +2823,6 @@ mod tests {
         assert!(groups[0].members.contains(&panel_of(&f, "t2-a", cx)));
     }
 
-    /// The selector of the tab of the screen `kind` of product a.
-    fn screen_tab(f: &Fixture, kind: &str, cx: &mut VisualTestContext) -> String {
-        let found = f
-            .open
-            .borrow()
-            .screens
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .find(|p| p.read_with(cx, |p, _| p.kind.name() == kind))
-            .unwrap_or_else(|| panic!("{kind} has a panel"));
-        format!(
-            "tab:{}",
-            gpui_kit::component::dock::PanelId::from(found.entity_id()).as_u64()
-        )
-    }
-
     #[gpui::test]
     fn a_click_on_each_item_row_focuses_its_tab_and_a_closed_tab_attaches(cx: &mut TestAppContext) {
         let look = folder("click").join("look.toml");
