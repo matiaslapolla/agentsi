@@ -671,7 +671,7 @@ fn the_ticket_menu_runs_its_entries_and_the_state_decides_which_are_on(cx: &mut 
     redraw(cx);
     assert!(prompt_open(cx));
     leave_prompt(cx);
-    cx.simulate_keystrokes("ctrl-shift-i");
+    cx.dispatch_action(crate::actions::OpenTickets);
     redraw(cx);
     assert_eq!(active_tab(&f, cx), "screen:tickets");
     // The new Tickets screen has no ticket yet, so a ticket entry says so and sends nothing.

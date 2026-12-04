@@ -31,6 +31,8 @@ gpui_kit::actions!(
         ToggleProducts,
         /// Shows or hides the Files pane.
         ToggleFiles,
+        /// Shows or hides the Tickets pane.
+        ToggleTickets,
         /// Hides each open pane, and the next time shows the same panes again.
         ToggleAllPanes,
         /// Opens the front desk of the active product.
@@ -390,7 +392,6 @@ key_table! {
     ("minutes", "Minutes", "secondary-shift-l", || Box::new(OpenMinutes)),
     ("roles", "Roles", "secondary-shift-r", || Box::new(OpenRoles)),
     ("stories", "Stories", "secondary-shift-s", || Box::new(OpenStories)),
-    ("tickets", "Tickets", "secondary-shift-i", || Box::new(OpenTickets)),
     ("git", "Git", "secondary-shift-b", || Box::new(OpenGit)),
     ("files", "Files pane with the focus", "secondary-shift-e", || Box::new(ShowFiles)),
     ("meeting", "Meeting", "secondary-shift-g", || Box::new(OpenMeeting)),
@@ -404,6 +405,7 @@ key_table! {
     ("previous-space", "Previous space", "ctrl-shift-tab", || Box::new(PreviousSpace)),
     ("toggle-products", "Toggle Products", "secondary-shift-o", || Box::new(ToggleProducts)),
     ("toggle-files", "Toggle Files", "secondary-shift-j", || Box::new(ToggleFiles)),
+    ("toggle-tickets", "Toggle Tickets", "secondary-shift-i", || Box::new(ToggleTickets)),
     ("toggle-alerts", "Show alerts", "secondary-shift-n", || Box::new(ShowAlerts)),
     ("toggle-panes", "Toggle all panes", "secondary-shift-h", || Box::new(ToggleAllPanes)),
     ("product-1", "Go to product 1", "secondary-1", || Box::new(SelectProduct1)),
@@ -1379,6 +1381,14 @@ pub const ENTRIES: &[Entry] = &[
         icon: IconName::Folder,
         keywords: &["pane", "sidebar", "files", "explorer", "show", "hide"],
         action: || Box::new(ToggleFiles),
+    },
+    Entry {
+        label: "Toggle Tickets",
+        icon: IconName::Inbox,
+        keywords: &[
+            "pane", "tickets", "ticket", "stories", "planning", "show", "hide",
+        ],
+        action: || Box::new(ToggleTickets),
     },
     Entry {
         label: "Toggle all panes",

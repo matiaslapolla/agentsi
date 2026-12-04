@@ -122,9 +122,9 @@ You give a label and a color to a product, a pane or a tab. You put products int
 
 *The sidebar tree. A product shows its terminals, its meeting and its story sessions.*
 
-This tree is the Products pane. The app has six panes: Products, Files, Alerts, Agents, Meetings and Tickets. Agents, Meetings and Tickets are empty for now. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
+This tree is the Products pane. The app has six panes: Products, Files, Alerts, Agents, Meetings and Tickets. Agents and Meetings are empty for now. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
 
-- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. Agents, Meetings and Tickets have no key. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
+- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files, `Ctrl+Shift+N` for Alerts and `Ctrl+Shift+I` for Tickets. Agents and Meetings have no key. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
 - Files shows the folders and files of the selected product. `Ctrl+Shift+E` opens Files and puts the focus in the tree.
 - The window has three columns for panes: left, right, and bottom. The bottom column sits under the dock, between the side columns.
 - Drag the inner edge of a column to resize it. A side column is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px. The bottom column is 240 px high, and half the window at most.
@@ -144,6 +144,19 @@ You can put the rows of a product into folders. A folder row shows an arrow, a n
 - "Move to folder…" moves the row to a folder that exists, or makes a new one. "No folder" takes it out. A folder with no rows goes away.
 - Drag a row onto a folder row of the same product to move it there.
 - `layout.json` keeps the folders.
+
+### The Tickets pane
+
+The Tickets pane shows the tickets and the stories of the active product, beside the terminals. When you select another product, the pane shows that product. With no active product, it shows "Select a product". `Ctrl+Shift+I` opens or hides it.
+
+- The header shows the name of the product. "Open page" opens the Tickets screen.
+- Write a title in the field and press `Enter` or "Add". The pane adds a note with you as the author. "New ticket" in the product menu puts the focus in this field when the pane is open.
+- The section "Tickets" lists the open and waiting tickets. Done and dropped tickets stay on the Tickets screen.
+- The section "Planning" lists the stories and tasks that are not implemented and not archived.
+- A click on a section header opens or closes it. `layout.json` keeps the closed sections.
+- A click or `Enter` on a row opens the Ticket screen or the Story screen in the dock. The arrow keys move the cursor. A right click on a ticket row opens the ticket menu.
+- A ticket that a Claude pane adds shows at once. The pane reads only while it is in sight.
+- In a narrow pane, a row drops its meta line first, then its tags. The title stays on one line.
 
 In the Files pane:
 
@@ -188,6 +201,7 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 | Meeting | `Ctrl+Shift+G` | A live meeting, one pane for each role |
 | Call | `Ctrl+Shift+P` | The player of a meeting call |
 | Stories | `Ctrl+Shift+S` | The stories of the product and their review |
+| Tickets | Palette: "Open the tickets of the active product" | Each ticket of the product, with filters by kind, state, assignee and author |
 | Memory | `Ctrl+Shift+Y` | What each agent learned, and the reflections |
 | Roles | `Ctrl+Shift+R` | The roster, the overlays and the specialists |
 | Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |

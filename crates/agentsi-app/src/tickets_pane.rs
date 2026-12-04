@@ -121,6 +121,17 @@ impl TicketsPane {
         }
     }
 
+    /// The product that the pane shows: the active product.
+    pub fn product(&self) -> Option<&ProductRef> {
+        self.product.as_ref()
+    }
+
+    /// Puts the focus in the add field.
+    pub fn focus_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input(window, cx);
+        input.update(cx, |i, cx| i.focus(window, cx));
+    }
+
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
             || self

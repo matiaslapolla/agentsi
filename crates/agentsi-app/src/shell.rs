@@ -1765,6 +1765,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &actions::ToggleFiles, window, cx| {
                 this.toggle_pane(PaneKind::Files, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &actions::ToggleTickets, window, cx| {
+                this.toggle_pane(PaneKind::Tickets, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &actions::ToggleAllPanes, window, cx| {
                     this.toggle_all_panes(window, cx)
