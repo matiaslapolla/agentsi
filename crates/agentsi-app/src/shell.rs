@@ -1612,6 +1612,7 @@ impl Render for Shell {
         let pane_bar = self.pane_bar(cx);
         let left = self.pane_column(Side::Left, window, cx);
         let right = self.pane_column(Side::Right, window, cx);
+        let bottom = self.pane_column(Side::Bottom, window, cx);
         let drops = self.empty_column_drops();
         let (terminal_key, palette_key) = (
             keys::text(cx, "new-terminal"),
@@ -1989,7 +1990,16 @@ impl Render for Shell {
                     .min_h_0()
                     .w_full()
                     .children(left)
-                    .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
+                            .children(bottom),
+                    )
                     .children(right),
             )
             .children(self.layers(cx))
@@ -2017,8 +2027,8 @@ impl Shell {
     }
 
     /// The dock of the shown space, with the hint of an empty dock and the drop lines of an
-    /// empty column. With the Products pane hidden, the notices of the sidebar show under the
-    /// dock.
+    /// empty column. With the Products pane out of sight, the notices of the sidebar show under
+    /// the dock.
     fn dock_area(
         &self,
         empty: bool,
@@ -2028,12 +2038,12 @@ impl Shell {
     ) -> impl IntoElement {
         // Not cached: a cached view takes the size of its style, and the notices have none.
         // Hidden, the sidebar draws only its notices, so the draw costs little.
-        let notices = (!self.panes.is_open(PaneKind::Products)).then(|| self.sidebar.clone());
+        let notices = (!self.panes.is_shown(PaneKind::Products)).then(|| self.sidebar.clone());
         div()
             .debug_selector(|| "dock-area".into())
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .relative()
             .flex()
             .flex_col()

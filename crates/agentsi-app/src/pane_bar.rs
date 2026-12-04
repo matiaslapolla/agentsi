@@ -28,6 +28,9 @@ fn icon(kind: PaneKind) -> IconName {
         PaneKind::Products => IconName::LayoutDashboard,
         PaneKind::Files => IconName::Folder,
         PaneKind::Alerts => IconName::Bell,
+        PaneKind::Agents => IconName::Bot,
+        PaneKind::Meetings => IconName::Mic,
+        PaneKind::Tickets => IconName::Inbox,
     }
 }
 
@@ -38,12 +41,11 @@ pub type OnToggle = Rc<dyn Fn(PaneKind, &mut Window, &mut App)>;
 pub fn pane_bar(panes: &Panes, unseen: usize, on_toggle: OnToggle, cx: &App) -> Div {
     let toggles = PaneKind::ALL.into_iter().map(|kind| {
         let open = panes.is_open(kind);
-        let tooltip = format!(
-            "{} {}: {}",
-            if open { "Hide" } else { "Show" },
-            kind.name(),
-            keys::text(cx, kind.key_id())
-        );
+        let verb = if open { "Hide" } else { "Show" };
+        let tooltip = match kind.key_id() {
+            Some(id) => format!("{verb} {}: {}", kind.name(), keys::text(cx, id)),
+            None => format!("{verb} {}", kind.name()),
+        };
         let f = on_toggle.clone();
         PaneToggle::new(kind.word(), icon(kind), open)
             .label(kind.name())
