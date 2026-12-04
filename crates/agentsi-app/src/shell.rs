@@ -205,6 +205,8 @@ pub struct Shell {
     alert_log: Entity<alert_actions::AlertLog>,
     /// The content of the Agents pane.
     agents_pane: Entity<crate::agents::AgentsPane>,
+    /// The content of the Meetings pane.
+    meetings: Entity<crate::meetings_pane::MeetingsPane>,
     /// The context menu that is open.
     menu: Option<menu_actions::OpenMenu>,
     /// The link under the pointer when the menu of a pane opened, for Open link and Copy link.
@@ -341,6 +343,8 @@ impl Shell {
             b.start(window, cx);
         }
         let alert_log = cx.new(|cx| alert_actions::AlertLog::new(cores.clone(), cx));
+        let meetings =
+            cx.new(|cx| crate::meetings_pane::MeetingsPane::new(cores.clone(), window, cx));
         subscriptions.push(cx.subscribe_in(
             &alert_log,
             window,
@@ -380,6 +384,7 @@ impl Shell {
             escape: None,
             alert_log,
             agents_pane,
+            meetings,
             menu: None,
             menu_link: None,
             persist,
@@ -1763,6 +1768,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &actions::ToggleFiles, window, cx| {
                 this.toggle_pane(PaneKind::Files, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &actions::ToggleMeetings, window, cx| {
+                    this.toggle_pane(PaneKind::Meetings, window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &actions::ToggleAllPanes, window, cx| {
                     this.toggle_all_panes(window, cx)

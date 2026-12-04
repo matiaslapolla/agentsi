@@ -122,9 +122,9 @@ You give a label and a color to a product, a pane or a tab. You put products int
 
 *The sidebar tree. A product shows its terminals, its meeting and its story sessions.*
 
-This tree is the Products pane. The app has six panes: Products, Files, Alerts, Agents, Meetings and Tickets. Agents, Meetings and Tickets are empty for now. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
+This tree is the Products pane. The app has six panes: Products, Files, Alerts, Agents, Meetings and Tickets. Agents and Tickets are empty for now. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
 
-- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. Agents, Meetings and Tickets have no key. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
+- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files, `Ctrl+Shift+N` for Alerts and `Ctrl+Shift+G` for Meetings. Agents and Tickets have no key. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
 - Files shows the folders and files of the selected product. `Ctrl+Shift+E` opens Files and puts the focus in the tree.
 - The window has three columns for panes: left, right, and bottom. The bottom column sits under the dock, between the side columns.
 - Drag the inner edge of a column to resize it. A side column is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px. The bottom column is 240 px high, and half the window at most.
@@ -185,7 +185,7 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 |---|---|---|
 | Front desk | `Ctrl+Shift+D` | State of the product, pending items, last minutes |
 | Minutes | `Ctrl+Shift+L` | The list of minutes, and one minutes |
-| Meeting | `Ctrl+Shift+G` | A live meeting, one pane for each role |
+| Meeting | Palette: "Open the meeting of the active product" | A live meeting, one role card for each role |
 | Call | `Ctrl+Shift+P` | The player of a meeting call |
 | Stories | `Ctrl+Shift+S` | The stories of the product and their review |
 | Memory | `Ctrl+Shift+Y` | What each agent learned, and the reflections |
@@ -320,17 +320,17 @@ In a meeting, the PM asks each agent of the roster one question. Each agent answ
 
 Use any of these three ways:
 
-- In the app, open the Meeting screen with `Ctrl+Shift+G`. Write the question and press "Start the meeting".
+- In the app, write the question in the start row of the Meetings pane (`Ctrl+Shift+G`) and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
 - In a terminal, run `agentsi meet --question "What should we focus on this week?"` in the product repo.
 - In Claude Code, run `/agentsi` and ask for a meeting.
 
 Before you start, the Meeting screen has one check box for each agent of the roster. The PM stays on, because it writes the synthesis. "Ask one role" sends one question to one role. It asks one Confirm, because it costs money, and shows the answer in a panel. "Show the context" shows the Markdown that the next meeting reads.
 
-The Meeting screen shows one pane for each role and one for the synthesis. A pane shows the state, the seconds, the cost and the text of the run. You can cancel a meeting while it runs.
+The Meeting screen shows one role card for each role and one for the synthesis. A role card shows the state, the seconds, the cost and the text of the run. A row holds 3 role cards, or 2 or 1 on a narrow screen, and the rows that do not fit scroll. You can cancel a meeting while it runs.
 
-![The Meeting screen with a meeting in progress. The panes of the roles pm, dev and qa show their tool lines and answers, and each pane is marked running.](img/meeting.png)
+![The Meeting screen with a meeting in progress. The role cards of the roles pm, dev and qa show their tool lines and answers, and each role card is marked running.](img/meeting.png)
 
-*A meeting in progress. Each role answers in its own pane.*
+*A meeting in progress. Each role answers in its own role card.*
 
 The steps of a meeting:
 
@@ -344,6 +344,16 @@ The steps of a meeting:
 After step 6, you mark the priorities and decide. With `--audio`, AgentSI also renders the call.
 
 *The steps of a meeting. If the check fails, the PM repairs the minutes once.*
+
+### The Meetings pane
+
+The Meetings pane shows the meetings of the active product. Open or hide it with its toggle in the pane bar, with `Ctrl+Shift+G`, or with "Toggle Meetings" in the palette. When you select another product, the pane shows the meetings of that product.
+
+From the top, the pane shows:
+
+1. The live row, while a meeting of the product runs. It shows the question and the phase. Click it to open the Meeting screen.
+2. The start row: a question field and the button "Start". "Start" runs a meeting with the roster of the product. It costs money. While a meeting of the product runs, "Start" is disabled.
+3. The minutes of the product, newest first, with the same rows as the Minutes screen. Click a row to open its minutes. Click its play mark to open its call.
 
 ### Read the minutes
 
@@ -361,7 +371,7 @@ A call is the audio of a meeting. Each role speaks its part with its own voice. 
 
 You reach the call in three places:
 
-- On the Minutes screen, a play mark shows on each row that has a call. Click the mark to open the Call screen.
+- On the Minutes screen and in the Meetings pane, a play mark shows on each row that has a call. Click the mark to open the Call screen.
 - On one minutes, the button "Listen" opens the Call screen. A minutes with no call shows "Make the call" in its place.
 - On the Meeting screen, "Listen" shows after the minutes of the meeting have a call.
 

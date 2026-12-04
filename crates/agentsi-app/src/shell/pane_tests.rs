@@ -195,10 +195,28 @@ fn files_opens_as_a_tab_of_the_stack_of_products_and_a_click_on_a_tab_brings_it_
 }
 
 #[gpui::test]
+fn the_meetings_pane_is_hidden_at_first_and_its_toggle_shows_its_content(cx: &mut TestAppContext) {
+    let dir = folder("panes-meetings");
+    let (_f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    assert_eq!(toggle_state(cx, PaneKind::Meetings), "hidden");
+    assert!(at(cx, "meetings-pane").is_none());
+    click_toggle(cx, PaneKind::Meetings);
+    assert_eq!(toggle_state(cx, PaneKind::Meetings), "open");
+    assert!(at(cx, "meetings-pane").is_some());
+    // "Toggle Meetings" hides it and shows it again.
+    for want in ["hidden", "open"] {
+        cx.dispatch_action(crate::actions::ToggleMeetings);
+        redraw(cx);
+        assert_eq!(toggle_state(cx, PaneKind::Meetings), want);
+        assert_eq!(at(cx, "meetings-pane").is_some(), want == "open");
+    }
+}
+
+#[gpui::test]
 fn the_new_panes_open_with_an_empty_state(cx: &mut TestAppContext) {
     let dir = folder("panes-empty");
     let (_f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
-    for kind in [PaneKind::Agents, PaneKind::Meetings, PaneKind::Tickets] {
+    for kind in [PaneKind::Agents, PaneKind::Tickets] {
         click_toggle(cx, kind);
         assert_eq!(toggle_state(cx, kind), "open", "{kind:?}");
         assert!(

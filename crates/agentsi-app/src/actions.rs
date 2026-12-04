@@ -31,6 +31,8 @@ gpui_kit::actions!(
         ToggleProducts,
         /// Shows or hides the Files pane.
         ToggleFiles,
+        /// Shows or hides the Meetings pane.
+        ToggleMeetings,
         /// Hides each open pane, and the next time shows the same panes again.
         ToggleAllPanes,
         /// Opens the front desk of the active product.
@@ -393,7 +395,6 @@ key_table! {
     ("tickets", "Tickets", "secondary-shift-i", || Box::new(OpenTickets)),
     ("git", "Git", "secondary-shift-b", || Box::new(OpenGit)),
     ("files", "Files pane with the focus", "secondary-shift-e", || Box::new(ShowFiles)),
-    ("meeting", "Meeting", "secondary-shift-g", || Box::new(OpenMeeting)),
     ("memory", "Memory", "secondary-shift-y", || Box::new(OpenMemory)),
     ("call", "Call", "secondary-shift-p", || Box::new(OpenCall)),
     ("settings", "Settings", "secondary-,", || Box::new(OpenSettings)),
@@ -404,6 +405,7 @@ key_table! {
     ("previous-space", "Previous space", "ctrl-shift-tab", || Box::new(PreviousSpace)),
     ("toggle-products", "Toggle Products", "secondary-shift-o", || Box::new(ToggleProducts)),
     ("toggle-files", "Toggle Files", "secondary-shift-j", || Box::new(ToggleFiles)),
+    ("toggle-meetings", "Toggle Meetings", "secondary-shift-g", || Box::new(ToggleMeetings)),
     ("toggle-alerts", "Show alerts", "secondary-shift-n", || Box::new(ShowAlerts)),
     ("toggle-panes", "Toggle all panes", "secondary-shift-h", || Box::new(ToggleAllPanes)),
     ("product-1", "Go to product 1", "secondary-1", || Box::new(SelectProduct1)),
@@ -1381,6 +1383,19 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(ToggleFiles),
     },
     Entry {
+        label: "Toggle Meetings",
+        icon: IconName::Mic,
+        keywords: &[
+            "meetings pane",
+            "pane",
+            "meeting",
+            "minutes",
+            "show",
+            "hide",
+        ],
+        action: || Box::new(ToggleMeetings),
+    },
+    Entry {
         label: "Toggle all panes",
         icon: IconName::Maximize,
         keywords: &["panes", "sidebar", "hide", "show", "focus", "zen"],
@@ -1682,6 +1697,7 @@ mod tests {
             "previous-space",
             "toggle-products",
             "toggle-files",
+            "toggle-meetings",
             "toggle-alerts",
             "toggle-panes",
         ] {

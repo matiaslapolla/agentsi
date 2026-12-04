@@ -179,6 +179,14 @@ _Avoid_: Transcript, podcast script
 The audio of a call script, played with the speaking role shown.
 _Avoid_: Recording, podcast, meeting
 
+**Meetings pane**:
+The pane that lists the running meeting and the minutes of the active product, with a start row for a new meeting. A row opens its Meeting, Minute or Call screen in the dock.
+_Avoid_: Meetings sidebar, minutes pane
+
+**Role card**:
+One box of the meeting screen with the live lines of one role. A row of the screen holds 3, 2 or 1 role cards, as many as fit at 280 px each.
+_Avoid_: Pane, meeting pane
+
 ### Stories
 
 **Stories mode**:

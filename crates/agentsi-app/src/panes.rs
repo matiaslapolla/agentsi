@@ -14,7 +14,7 @@ use agentsi_ui::tokens::control;
 use gpui_kit::Pixels;
 use serde::{Deserialize, Serialize};
 
-/// One tool outside the dock. Agents, Meetings and Tickets show an empty state until their
+/// One tool outside the dock. Agents and Tickets show an empty state until their
 /// specs fill them: each new pane adds its content view in `shell/pane_actions.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -55,7 +55,8 @@ impl PaneKind {
             PaneKind::Products => Some("toggle-products"),
             PaneKind::Files => Some("toggle-files"),
             PaneKind::Alerts => Some("toggle-alerts"),
-            PaneKind::Agents | PaneKind::Meetings | PaneKind::Tickets => None,
+            PaneKind::Meetings => Some("toggle-meetings"),
+            PaneKind::Agents | PaneKind::Tickets => None,
         }
     }
 

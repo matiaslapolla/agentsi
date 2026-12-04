@@ -12,11 +12,11 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::minutes_list::MinutesList;
 use crate::model::CoreState;
 
 use super::desk::DeskScreen;
 use super::minute::MinuteScreen;
-use super::minutes::MinutesScreen;
 
 /// Set when the first screen of the app has its data (or its error). The start bench
 /// counts the first paint of the front desk from this moment.
@@ -336,7 +336,7 @@ pub fn write_through_with<T: Writes, R: 'static>(
 pub struct Live {
     desks: Vec<WeakEntity<DeskScreen>>,
     minutes: Vec<WeakEntity<MinuteScreen>>,
-    lists: Vec<WeakEntity<MinutesScreen>>,
+    lists: Vec<WeakEntity<MinutesList>>,
     clock: u64,
 }
 
@@ -362,10 +362,10 @@ impl Live {
         live.minutes.push(screen);
     }
 
-    pub fn add_list(cx: &mut App, screen: WeakEntity<MinutesScreen>) {
+    pub fn add_list(cx: &mut App, list: WeakEntity<MinutesList>) {
         let live = cx.default_global::<Live>();
         live.lists.retain(|w| w.upgrade().is_some());
-        live.lists.push(screen);
+        live.lists.push(list);
     }
 
     /// The front desk on screen that the owner used last.
