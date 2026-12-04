@@ -6,6 +6,7 @@ use gpui_kit::*;
 use super::{Kind, Opened, PaletteItem, PaletteSource, Run};
 use crate::actions::{self, ENTRIES, OpenSettingsSection};
 use crate::favorites::{FavoritesGlobal, Saved};
+use crate::features::Feature;
 use crate::model::ProductRef;
 use crate::screens::settings::Section;
 use crate::shell::Shell;
@@ -18,6 +19,7 @@ pub fn source(kind: Kind) -> &'static dyn PaletteSource {
         Kind::Actions => &Actions,
         Kind::Tabs => &Tabs,
         Kind::Settings => &Settings,
+        Kind::Pages => &Pages,
         Kind::Files => &Files,
         Kind::Favorites => &Favorites,
     }
@@ -128,6 +130,54 @@ impl PaletteSource for Settings {
                     Run::Action(Box::new(OpenSettingsSection { section })),
                 )
                 .keywords(["settings", "section", "preferences"])
+            })
+            .filter(|i| i.matches(query))
+            .collect()
+    }
+
+    fn run(&self, _: Run, _: &mut Shell, _: &mut Window, _: &mut Context<Shell>) {}
+}
+
+/// Each feature page, whatever its toggle: the palette is the way to a page that is off.
+struct Pages;
+
+/// The icon of a feature page and the action that opens it.
+fn page(f: Feature) -> (IconName, Box<dyn Action>) {
+    match f {
+        Feature::Desk => (IconName::LayoutDashboard, Box::new(actions::OpenDesk)),
+        Feature::Git => (IconName::Github, Box::new(actions::OpenGit)),
+        Feature::Voice => (
+            IconName::Mic,
+            Box::new(OpenSettingsSection {
+                section: Section::VoiceModels,
+            }),
+        ),
+        Feature::Setup => (IconName::Plus, Box::new(actions::NewProduct)),
+        Feature::Roles => (IconName::User, Box::new(actions::OpenRoles)),
+        Feature::Memory => (IconName::Bot, Box::new(actions::OpenMemory)),
+        Feature::Hosts => (
+            IconName::Settings,
+            Box::new(OpenSettingsSection {
+                section: Section::Hosts,
+            }),
+        ),
+        Feature::Guide => (IconName::BookOpen, Box::new(actions::OpenGuide)),
+    }
+}
+
+impl PaletteSource for Pages {
+    fn items(&self, query: &str, _: &Shell, _: &App) -> Vec<PaletteItem> {
+        Feature::ALL
+            .into_iter()
+            .map(|f| {
+                let (icon, action) = page(f);
+                PaletteItem::new(
+                    Kind::Pages,
+                    format!("Page: {}", f.title()),
+                    icon,
+                    Run::Action(action),
+                )
+                .keywords(["page", "feature", f.key()])
             })
             .filter(|i| i.matches(query))
             .collect()

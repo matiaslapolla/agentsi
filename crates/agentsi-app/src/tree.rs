@@ -10,6 +10,7 @@ use agentsi_ui::tokens::{Status, WorkState};
 
 use gpui_kit::component::dock::PanelId;
 
+use crate::features::{Feature, Features};
 use crate::look::LookData;
 use crate::model::{CoreState, StorySessionItem, Term};
 use crate::pane::{glow_of, status_of};
@@ -278,6 +279,34 @@ pub fn with_tabs(
             .filter(|i| !matches!(&i.key, ItemKey::Pane(id) if elsewhere(id))),
     );
     out
+}
+
+/// `items` with no row of a feature page whose toggle is off.
+pub fn without_hidden_pages(items: Vec<Item>, features: Features) -> Vec<Item> {
+    items
+        .into_iter()
+        .filter(|i| match &i.key {
+            ItemKey::Screen(kind, _) => Feature::of_screen(*kind).is_none_or(|f| features.on(f)),
+            _ => true,
+        })
+        .collect()
+}
+
+/// The rows of the Pinned section: each pinned terminal that `core` knows, in pin order, with the
+/// id of its product (empty for no product) and the color of that product.
+pub fn pinned(core: &CoreState, look: &LookData, pinned: &[String]) -> Vec<(String, Item)> {
+    let host = core.remote.as_deref();
+    pinned
+        .iter()
+        .filter_map(|id| core.terminals.get(id))
+        .map(|t| {
+            let product = t.product.clone().unwrap_or_default();
+            let mut item = pane(t, look, host);
+            item.hue = look.product(host, &product).hue.or(item.hue);
+            item.pinned = true;
+            (product, item)
+        })
+        .collect()
 }
 
 /// `items` with no terminal row, for top bar mode: the top bar lists the terminals there.

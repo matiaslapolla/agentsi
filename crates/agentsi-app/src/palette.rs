@@ -43,6 +43,8 @@ pub enum Kind {
     Actions,
     Tabs,
     Settings,
+    /// The feature pages, whatever their toggles.
+    Pages,
     Files,
     Favorites,
 }
@@ -78,6 +80,7 @@ pub fn kinds(query: &str) -> Vec<Kind> {
             Kind::Actions,
             Kind::Tabs,
             Kind::Settings,
+            Kind::Pages,
             Kind::Favorites,
         ],
     }

@@ -16,6 +16,7 @@ mod chime;
 mod columns;
 mod dictation_bind;
 mod favorites;
+mod features;
 mod files;
 mod format;
 mod git_marks;
@@ -110,6 +111,7 @@ fn main() -> ExitCode {
             if persist_look {
                 look::install(cx, look::path());
                 favorites::install(cx, favorites::path());
+                features::install(cx, features::path());
                 // Only the normal run plays tones: a bench or a test never opens the device.
                 alerts_file::install(cx, alerts_file::path());
                 cx.set_global(chime::ChimeGlobal(Rc::new(RefCell::new(

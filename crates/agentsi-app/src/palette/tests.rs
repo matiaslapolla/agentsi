@@ -609,6 +609,7 @@ fn a_prefix_names_one_source_and_the_rest_is_the_query() {
             Kind::Actions,
             Kind::Tabs,
             Kind::Settings,
+            Kind::Pages,
             Kind::Favorites
         ]
     );

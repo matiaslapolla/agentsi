@@ -138,6 +138,14 @@ The setting "Terminal navigation" in Settings, Appearance, chooses where the ter
 - Products pane (the default): the tree lists the terminals of each product. Each split of the dock shows only a thin header with the title of its tab. Drag the header to move the tab, and use its button to close it.
 - Top bar: a top bar over the dock has a product select, and each split of the dock shows its tab bar. The tree lists no terminal.
 
+To pin a terminal, use "Pin tab" in the menu of its row or its tab. A pinned terminal shows from every product. Only a terminal pins, not a screen.
+
+- Products pane: the section "Pinned" comes first in the tree, and lists the pinned terminals of every product in pin order.
+- Top bar: the pinned terminals are the first items of the top bar, before the product select. They stay when you select another product.
+- A click on a pinned terminal of another product shows the space of that product and focuses the terminal. The terminal does not move.
+- In its tab bar, a pinned tab sits first and has no close button. A close asks one Confirm, and the pin goes with the tab.
+- `layout.json` keeps the pinned terminals. At start, a pinned terminal that the core does not know goes.
+
 You can put the rows of a product into folders. A folder row shows an arrow, a name and the count of its rows. A click on it opens or closes it.
 
 - "New folder…" in the menu of a row makes a folder with that row.
@@ -215,6 +223,12 @@ The app binds no key that a terminal program needs, such as `Ctrl+C` or `Ctrl+W`
 ### Settings and the look
 
 The Settings screen lists its sections at the left. A click shows one section at the right. When the list has the focus, `Up` and `Down` move in it. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
+
+The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory, Hosts and Guide. Each switch is off at the first start, and `features.toml` keeps it. The change applies at once.
+
+- When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice models, Vocabulary, Voices and Dictation key.
+- A tab of the page that is open stays open until you close it.
+- The palette opens each page always. Type "Page:" and the name, for example "Page: Git".
 
 The section "Appearance" has these choices, and each applies at once:
 

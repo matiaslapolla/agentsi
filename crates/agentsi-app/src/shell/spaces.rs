@@ -41,6 +41,7 @@ impl Space {
                 window,
                 move |this, dock, e: &DockEvent, window, cx| {
                     if matches!(e, DockEvent::LayoutChanged) {
+                        this.mirror_pins(dock, &groups, cx);
                         tabs::reconcile(dock, &groups, window, cx);
                         this.spaces_changed(cx);
                     }
@@ -243,17 +244,8 @@ impl Shell {
             .filter(|(_, s)| !s.dock.read(cx).is_empty(DockPlacement::Center, cx))
             .map(|(id, s)| {
                 let dock = s.dock.read(cx);
-                let pinned: BTreeSet<String> = s
-                    .tabs
-                    .read(cx)
-                    .pinned()
-                    .iter()
-                    .filter_map(|p| layout::panel_key(&dock.panel(*p)?.dump(cx)))
-                    .collect();
-                let mut state = dock.dump(cx);
-                layout::mark_pinned(&mut state, &pinned);
                 let save = SpaceSave {
-                    dock: state,
+                    dock: dock.dump(cx),
                     tab_groups: s.tabs.read(cx).save(dock, cx),
                 };
                 (id.key(), save)
@@ -273,26 +265,24 @@ impl Shell {
         let mut dropped = Vec::new();
         for (key, mut s) in saved {
             dropped.extend(layout::prune(&mut s.dock, known));
-            let pinned = layout::take_pinned(&mut s.dock);
             let (dock, tabs) = self.space(&SpaceId::from_key(&key), window, cx);
             dock.update(cx, |d, cx| {
                 if let Err(e) = d.load(s.dock, window, cx) {
                     eprintln!("agentsi-app: the layout of space {key} does not load: {e}");
                 }
             });
-            self.restore_tabs(&dock, &tabs, &s.tab_groups, &pinned, window, cx);
+            self.restore_tabs(&dock, &tabs, &s.tab_groups, window, cx);
         }
         self.mark_hidden(cx);
         dropped
     }
 
-    /// Reads the groups and the pins of the layout file onto the panels that a dock loaded.
+    /// Reads the groups of the layout file onto the panels that a dock loaded.
     fn restore_tabs(
         &mut self,
         dock: &Entity<DockArea>,
         tabs: &Entity<TabGroups>,
         groups: &[TabGroupSave],
-        pinned: &BTreeSet<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -304,19 +294,64 @@ impl Shell {
                 .filter_map(|p| Some((layout::panel_key(&d.panel(p)?.dump(cx))?, p)))
                 .collect()
         };
-        let pins: BTreeSet<PanelId> = keys
-            .iter()
-            .filter(|(k, _)| pinned.contains(k))
-            .map(|(_, p)| *p)
-            .collect();
         tabs.update(cx, |t, cx| {
             t.restore(
                 groups,
                 |k| keys.iter().find(|(key, _)| key == k).map(|(_, p)| *p),
                 cx,
             );
-            t.restore_pinned(pins, cx);
         });
         tabs::reconcile(dock, tabs, window, cx);
+    }
+
+    /// The tabs of `dock` whose terminal is pinned.
+    fn pinned_panels(&self, dock: &DockArea, cx: &App) -> BTreeSet<PanelId> {
+        self.open
+            .borrow()
+            .terminals
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .filter(|t| self.pinned.contains(&t.read(cx).id))
+            .map(|t| PanelId::from(t.entity_id()))
+            .filter(|p| dock.panel(*p).is_some())
+            .collect()
+    }
+
+    /// Gives the tab groups of `dock` the tabs of the pinned terminals that it holds.
+    pub(super) fn mirror_pins(
+        &self,
+        dock: &Entity<DockArea>,
+        tabs: &Entity<TabGroups>,
+        cx: &mut App,
+    ) {
+        let pins = self.pinned_panels(dock.read(cx), cx);
+        tabs.update(cx, |t, cx| t.set_pins(pins, cx));
+    }
+
+    /// The pinned terminals changed: each bar puts its pinned tabs first, and the Products pane
+    /// and the top bar list them again.
+    pub(super) fn sync_pins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all: Vec<(Entity<DockArea>, Entity<TabGroups>)> = self
+            .spaces
+            .values()
+            .map(|s| (s.dock.clone(), s.tabs.clone()))
+            .collect();
+        for (dock, tabs) in all {
+            self.mirror_pins(&dock, &tabs, cx);
+            tabs::reconcile(&dock, &tabs, window, cx);
+        }
+        let pinned = self.pinned.clone();
+        self.sidebar.update(cx, |s, cx| s.set_pinned(pinned, cx));
+        self.spaces_changed(cx);
+        cx.notify();
+    }
+
+    /// Pins or unpins terminal `id`. A new pin goes last.
+    pub fn set_pin(&mut self, id: &str, pinned: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pinned.retain(|p| p != id);
+        if pinned {
+            self.pinned.push(id.to_string());
+        }
+        self.sync_pins(window, cx);
     }
 }

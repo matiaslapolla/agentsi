@@ -151,7 +151,10 @@ impl Shell {
                 .and_then(|panel| panel.read(cx).link_at_pointer(cx)),
             _ => None,
         };
-        let items = menus::items(&request.target, &self.menu_facts(&request.target, cx));
+        let items = menus::with_features(
+            menus::items(&request.target, &self.menu_facts(&request.target, cx)),
+            crate::features::Features::get(cx),
+        );
         let shell = cx.weak_entity();
         let target = request.target;
         // The focus goes back where it was, unless the entry moves it.
@@ -934,13 +937,11 @@ impl Shell {
             let p = panel.read(cx);
             (p.id.clone(), p.core().clone())
         };
-        let pinned = self.is_pinned(tab, cx);
         panel.update(cx, |p, _| p.keep_terminal());
         dock.update(cx, |d, cx| d.remove_panel(panel, window, cx));
-        let moved = self.add_terminal_panel_in(to, id, core, window, cx);
-        if pinned {
-            self.pin_tab(PanelId::from(moved.entity_id()), true, window, cx);
-        }
+        self.add_terminal_panel_in(to, id, core, window, cx);
+        // The pin belongs to the terminal, so the new tab takes it.
+        self.sync_pins(window, cx);
     }
 
     fn tab_group_cmd(

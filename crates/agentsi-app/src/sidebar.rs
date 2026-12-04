@@ -1,7 +1,9 @@
 //! The sidebar: the products of each host as a tree. This device comes first, then each SSH
 //! host of `hosts.toml`. A product of a host that does not answer shows "device off".
 //!
-//! - "Favorites" comes first: the targets that the owner saved (`favorites.rs`). It is folded
+//! - In sidebar mode the Pinned section comes first: the pinned terminals of every product, in
+//!   pin order. A click shows the space of the product of the terminal and focuses it.
+//! - "Favorites" comes next: the targets that the owner saved (`favorites.rs`). It is folded
 //!   while it is empty. A favorite row drags onto another to take its place.
 //! - A product row has an arrow. An open product shows its item rows: its open tabs in the order
 //!   of its top bar, then its panes with no tab, its running meeting, its story sessions and its
@@ -32,6 +34,7 @@ use crate::actions::product_id;
 use crate::alerts::{AlertTarget, Alerts};
 use crate::appearance::Navigation;
 use crate::favorites::{Favorites, FavoritesGlobal, Saved};
+use crate::features::Features;
 use crate::files::{FileTree, FilesSettingChanged, RunFile};
 use crate::git_marks::{MarkChanged, Source};
 use crate::hosts::{Hosts, HostsGlobal, RemoteHost};
@@ -80,6 +83,8 @@ enum RowKey {
     Group(Option<String>, String),
     Product(ProductRef),
     Item(ProductRef, ItemKey),
+    /// A row of the Pinned section, by terminal id.
+    Pinned(String),
     /// The header of the favorites.
     Favorites,
     Favorite(usize),
@@ -148,6 +153,8 @@ pub struct Sidebar {
     favorites_folded: bool,
     /// The open tabs of each space, from the shell.
     tabs: BTreeMap<SpaceId, Vec<TabRow>>,
+    /// The pinned terminals, by terminal id in pin order, from the shell.
+    pinned: Vec<String>,
     /// The attention bench times the product marker too.
     probe: Option<AttentionProbe>,
     focus: FocusHandle,
@@ -232,6 +239,7 @@ impl Sidebar {
             favorites,
             favorites_folded: false,
             tabs: BTreeMap::new(),
+            pinned: Vec::new(),
             focus: cx.focus_handle().tab_stop(true),
             cursor: None,
             stops: Vec::new(),
@@ -354,6 +362,23 @@ impl Sidebar {
         }
     }
 
+    /// Takes the pinned terminals from the shell.
+    pub fn set_pinned(&mut self, pinned: Vec<String>, cx: &mut Context<Self>) {
+        if self.pinned != pinned {
+            self.pinned = pinned;
+            cx.notify();
+        }
+    }
+
+    /// The tab of terminal `id` in any space.
+    fn tab_of_terminal(&self, id: &str) -> Option<PanelId> {
+        self.tabs
+            .values()
+            .flatten()
+            .find(|t| matches!(&t.key, ItemKey::Pane(p) if p == id))
+            .map(|t| t.panel)
+    }
+
     fn space_tabs(&self, product: &ProductRef) -> &[TabRow] {
         let space = if product.id.is_empty() {
             SpaceId::Home
@@ -382,6 +407,10 @@ impl Sidebar {
                     None => Target::Product(p.clone()),
                 }
             }
+            RowKey::Pinned(id) => Target::Pane(PaneRef {
+                host: None,
+                id: id.clone(),
+            }),
             RowKey::Item(p, item) => match item {
                 ItemKey::Pane(id) => Target::Pane(PaneRef {
                     host: p.host.clone(),
@@ -550,6 +579,7 @@ impl Sidebar {
                     .map(|t| t.panel);
                 cx.emit(OpenItem { product, item, tab })
             }
+            RowKey::Pinned(id) => self.open_pinned(&id, cx),
             RowKey::Group(host, name) => self.toggle_group(host.as_deref(), &name, cx),
             RowKey::Favorites => self.toggle_favorites(cx),
             RowKey::Favorite(at) => cx.emit(OpenFavorite(at)),
@@ -658,6 +688,7 @@ impl Sidebar {
         };
         let feed = core.read(cx).meetings.clone();
         let terminals = Navigation::get(cx) == Navigation::Sidebar;
+        let features = Features::get(cx);
         let mut lists: Vec<Vec<Item>> = products
             .iter()
             .map(|p| {
@@ -674,6 +705,7 @@ impl Sidebar {
                     })
                 };
                 let list = tree::with_tabs(core.read(cx), &data, items, tabs, &elsewhere);
+                let list = tree::without_hidden_pages(list, features);
                 if terminals {
                     list
                 } else {
@@ -912,6 +944,21 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = RowKey::Item(product.clone(), item.key.clone());
+        self.keyed_row(key, scope, product, item, voice_focus, focused, cx)
+    }
+
+    /// One item row of `product` that the cursor knows as `key`.
+    #[allow(clippy::too_many_arguments)]
+    fn keyed_row(
+        &mut self,
+        key: RowKey,
+        scope: &str,
+        product: &ProductRef,
+        item: &Item,
+        voice_focus: Option<&str>,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let click_key = key.clone();
         let (owner, which, tab) = (product.clone(), item.key.clone(), item.tab);
         let is_focused = matches!(&item.key, ItemKey::Pane(t) if voice_focus == Some(t));
@@ -968,16 +1015,20 @@ impl Sidebar {
         self.placed(key, row)
     }
 
-    /// The tabs of no product, under "Home". Nothing shows while Home has no tab.
+    /// The tabs of no product, under "Home". Nothing shows while Home has no row.
     fn home_rows(&mut self, focused: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let tabs = self.tabs.get(&SpaceId::Home).cloned().unwrap_or_default();
         if tabs.is_empty() {
             return Vec::new();
         }
         let data = self.data(cx);
-        let mut items = tree::with_tabs(self.core.read(cx), &data, Vec::new(), &tabs, &|_| false);
+        let items = tree::with_tabs(self.core.read(cx), &data, Vec::new(), &tabs, &|_| false);
+        let mut items = tree::without_hidden_pages(items, Features::get(cx));
         if Navigation::get(cx) == Navigation::Top {
             items = tree::without_terminals(items);
+        }
+        if items.is_empty() {
+            return Vec::new();
         }
         let mut out = vec![
             div()
@@ -989,6 +1040,59 @@ impl Sidebar {
         ];
         for item in &items {
             out.push(self.item_row("home", &home(), item, None, focused, cx));
+        }
+        out
+    }
+
+    /// Shows the tab of pinned terminal `id` in the space of its product, or opens one.
+    fn open_pinned(&mut self, id: &str, cx: &mut Context<Self>) {
+        let product = self
+            .core
+            .read(cx)
+            .terminals
+            .get(id)
+            .and_then(|t| t.product.clone())
+            .unwrap_or_default();
+        cx.emit(OpenItem {
+            product: ProductRef {
+                host: None,
+                id: product,
+            },
+            item: ItemKey::Pane(id.to_string()),
+            tab: self.tab_of_terminal(id),
+        });
+    }
+
+    /// The Pinned section, in sidebar mode only: a header, then a row for each pinned terminal
+    /// that the core knows. Nothing shows while none is pinned.
+    fn pinned_rows(&mut self, focused: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if Navigation::get(cx) != Navigation::Sidebar {
+            return Vec::new();
+        }
+        let data = self.data(cx);
+        let rows = tree::pinned(self.core.read(cx), &data, &self.pinned);
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let mut out = vec![
+            div()
+                .debug_selector(|| "pinned-header".into())
+                .pad_x(space(2))
+                .py(space(1))
+                .child(caption("Pinned"))
+                .into_any_element(),
+        ];
+        for (product, mut item) in rows {
+            let ItemKey::Pane(id) = item.key.clone() else {
+                continue;
+            };
+            item.tab = self.tab_of_terminal(&id);
+            let product = ProductRef {
+                host: None,
+                id: product,
+            };
+            let key = RowKey::Pinned(id);
+            out.push(self.keyed_row(key, "pinned", &product, &item, None, focused, cx));
         }
         out
     }
@@ -1295,6 +1399,7 @@ impl Render for Sidebar {
                 .children(notice_block)
                 .into_any_element();
         }
+        let pinned_rows = self.pinned_rows(focused, cx);
         let favorite_rows = self.favorite_rows(focused, cx);
         let home_rows = self.home_rows(focused, cx);
         let rows = self.product_rows(None, None, &products, false, 0, focused, cx);
@@ -1325,6 +1430,7 @@ impl Render for Sidebar {
                     .overflow_y_scroll()
                     .gap(space(1))
                     .p(space(2))
+                    .children(pinned_rows)
                     .children(favorite_rows)
                     .children(home_rows)
                     .child(local_header)

@@ -2,8 +2,8 @@
 //!
 //! The file holds one dock of `gpui-component` for each space, and the active product. A
 //! space is the dock of one product, or "Home" (`HOME`) for the tabs of no product. A terminal
-//! panel names its terminal id. A pinned tab has `"pinned": true` in its panel entry. At start, the app drops each panel whose terminal the
-//! core does not know: a terminal id names one terminal of one core run, so a panel
+//! panel names its terminal id. `pinned` lists the pinned terminals of every space, in pin order.
+//! At start, the app drops each panel and each pin whose terminal the core does not know: a terminal id names one terminal of one core run, so a panel
 //! of an earlier core never attaches to another program.
 //!
 //! A panel of an SSH host also names the host. The host may be off at start, so such a
@@ -75,6 +75,10 @@ pub struct Layout {
     /// sources has none, so no version bump.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent: Vec<RecentSave>,
+    /// The pinned terminals of every space, by terminal id, in pin order. A file from before
+    /// the global pin has none, so no version bump.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<String>,
 }
 
 /// One space in the file.
@@ -295,46 +299,12 @@ fn retain(node: &mut PanelState, keep: &mut dyn FnMut(&PanelState) -> bool) -> b
     !node.children.is_empty()
 }
 
-/// Calls `f` on each panel of the dock, in the order of the file.
-fn each_panel(node: &mut PanelState, f: &mut dyn FnMut(&mut PanelState)) {
-    if matches!(node.info, PanelInfo::Panel(_)) {
-        f(node);
-        return;
-    }
-    for c in &mut node.children {
-        each_panel(c, f);
-    }
-}
-
-/// Takes the `pinned` flag out of each panel entry, so a panel builder never sees it. Returns
-/// the `panel_key` of each pinned panel.
-pub fn take_pinned(dock: &mut DockAreaState) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    each_panel(&mut dock.center, &mut |leaf| {
-        let PanelInfo::Panel(v) = &mut leaf.info else {
-            return;
-        };
-        let pinned = v
-            .as_object_mut()
-            .and_then(|o| o.remove("pinned"))
-            .is_some_and(|p| p.as_bool() == Some(true));
-        if pinned && let Some(k) = panel_key(leaf) {
-            out.insert(k);
-        }
-    });
-    out
-}
-
-/// Writes `"pinned": true` into the entry of each panel whose `panel_key` is in `pinned`.
-pub fn mark_pinned(dock: &mut DockAreaState, pinned: &BTreeSet<String>) {
-    each_panel(&mut dock.center, &mut |leaf| {
-        if panel_key(leaf).is_some_and(|k| pinned.contains(&k))
-            && let PanelInfo::Panel(v) = &mut leaf.info
-            && let Some(o) = v.as_object_mut()
-        {
-            o.insert("pinned".into(), serde_json::Value::Bool(true));
-        }
-    });
+/// The pinned terminals of `pinned` that `known` lists, in their order.
+pub fn known_pins(pinned: Vec<String>, known: &Known) -> Vec<String> {
+    pinned
+        .into_iter()
+        .filter(|id| known.terminals.contains(id))
+        .collect()
 }
 
 /// Each terminal id in the layout, in the order of the file.
@@ -538,6 +508,7 @@ mod tests {
                 target: "src/main.rs".into(),
                 folder: None,
             }],
+            pinned: vec!["t1-a".into()],
         };
         write(&file, &layout).unwrap();
         assert_eq!(read(&file), Ok(Some(layout.clone())));
@@ -654,22 +625,27 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_flag_leaves_the_entry_before_the_load_and_comes_back_at_the_save() {
-        let mut dock = DockAreaState {
-            version: None,
-            center: tabs(0, vec![term("t1-a"), term("t2-a")]),
-            ..Default::default()
+    fn the_pinned_terminals_of_two_products_round_trip_in_pin_order_without_an_unknown_one() {
+        let dir = std::env::temp_dir().join(format!("agentsi-pinned-{}", std::process::id()));
+        let file = dir.join("layout.json");
+        let layout = Layout {
+            version: VERSION,
+            spaces: BTreeMap::from([
+                (
+                    "a".to_string(),
+                    space(tabs(0, vec![term("t1-a"), term("t2-a")]), vec![]),
+                ),
+                ("b".to_string(), space(tabs(0, vec![term("t3-b")]), vec![])),
+            ]),
+            pinned: vec!["t3-b".into(), "t1-a".into(), "t2-a".into()],
+            ..Layout::default()
         };
-        let key = panel_key(&term("t1-a")).unwrap();
-        mark_pinned(&mut dock, &BTreeSet::from([key.clone()]));
-        let text = serde_json::to_string(&dock).unwrap();
-        assert_eq!(text.matches("\"pinned\":true").count(), 1, "{text}");
-        assert_eq!(take_pinned(&mut dock), BTreeSet::from([key]));
-        assert!(!serde_json::to_string(&dock).unwrap().contains("pinned"));
-        // The key of a tab group still finds the tab.
-        assert_eq!(
-            panel_key(&dock.center.children[0]),
-            panel_key(&term("t1-a"))
-        );
+        write(&file, &layout).unwrap();
+        let back = read(&file).unwrap().unwrap();
+        assert_eq!(back.pinned, ["t3-b", "t1-a", "t2-a"]);
+        // The core of this run does not know t1-a.
+        let pins = known_pins(back.pinned, &known(&["t2-a", "t3-b"]));
+        assert_eq!(pins, ["t3-b", "t2-a"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

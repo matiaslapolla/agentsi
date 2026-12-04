@@ -420,7 +420,7 @@ The small question over the window that takes one line of text or one choice. Th
 _Avoid_: Dialog, modal
 
 **Palette source**:
-One kind of result in the command palette: actions, tabs, settings, files, favorites or recent targets (`palette.rs`). A recent target is one of the last 20 screens, files, folders or commands that the owner opened, saved in `layout.json`.
+One kind of result in the command palette: actions, tabs, settings, pages, files, favorites or recent targets (`palette.rs`). The pages source lists each feature page, whatever its feature toggle. A recent target is one of the last 20 screens, files, folders or commands that the owner opened, saved in `layout.json`.
 _Avoid_: Provider, category
 
 **Prefix**:
@@ -519,7 +519,7 @@ The list of the products and their terminals. The setting "Terminal navigation" 
 _Avoid_: Nav, session list, tab list
 
 **Top bar**:
-The row above the dock that holds the product select in top bar mode. In this mode each split of the dock shows its tab bar. In sidebar mode the top bar is gone, and each split shows only a thin header with the title of its tab.
+The row above the dock that holds the pinned terminals and then the product select in top bar mode. In this mode each split of the dock shows its tab bar. In sidebar mode the top bar is gone, and each split shows only a thin header with the title of its tab.
 _Avoid_: Pane bar (a different row), toolbar
 
 **Feature page**:
@@ -527,7 +527,7 @@ A screen of one feature that is not a priority of the product: Desk, Git, Voice,
 _Avoid_: Module, extra, plugin
 
 **Feature toggle**:
-The setting in `features.toml` that shows or hides the entry points of one feature page. Each toggle is off by default.
+The setting in `features.toml` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Features" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
 _Avoid_: Feature flag
 
 **Agent record**:

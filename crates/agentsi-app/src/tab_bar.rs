@@ -3,7 +3,8 @@
 //! The setting "Terminal navigation" (`appearance::Navigation`) chooses the bar of each split.
 //! In sidebar mode the Products pane lists the tabs, so a split draws only a thin header with
 //! the title of its tab, to drag and close it. In top bar mode the top bar above the dock holds
-//! the product select, and each split draws the tab bar below.
+//! the pinned terminals of every product and the product select, and each split draws the tab
+//! bar below.
 //!
 //! `DockSkin` of `gpui-component` draws the tab bar, and its tab bar knows no chip. The public
 //! `DockAreaRenderer` and `TabGroupRenderer` traits let the app wrap the skin and replace
@@ -30,6 +31,7 @@ use std::sync::Arc;
 
 use agentsi_ui::components::TabChip;
 use agentsi_ui::style::StyleExt as _;
+use agentsi_ui::tokens::label::Hue;
 use agentsi_ui::tokens::{accent, control, line, radius, space, surface, text};
 use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -342,9 +344,44 @@ fn title_of(panel: &Arc<dyn BasePanelView>, window: &mut Window, cx: &mut App) -
 /// What a pick in the product select of the top bar does.
 pub type OnPick = Rc<dyn Fn(&ProductRef, &mut Window, &mut App)>;
 
-/// The top bar of top bar mode: the product select, over the tab bars of the dock. `products`
-/// are in the order of the Products pane, with their names.
+/// What a click on a pinned terminal of the top bar does, with its terminal id.
+pub type OnPinned = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// One pinned terminal of the top bar: the color of its product, then `mark`, the mark of its tab.
+pub fn pinned_tab(id: &str, hue: Option<Hue>, mark: AnyElement, on_click: OnPinned) -> AnyElement {
+    let selector = format!("pinned-tab:{id}");
+    let id = id.to_string();
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .pad_x(space(2))
+        .cursor_pointer()
+        .hover(|style| style.bg(surface::overlay()))
+        .when_some(hue, |el, hue| {
+            el.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(control::COLOR_BAR)
+                    .bg(hue.color()),
+            )
+        })
+        .child(mark)
+        .on_click(move |_, window, cx| on_click(&id, window, cx))
+        .into_any_element()
+}
+
+/// The top bar of top bar mode: the pinned terminals, then the product select, over the tab
+/// bars of the dock. `products` are in the order of the Products pane, with their names.
 pub fn top_bar(
+    pinned: Vec<AnyElement>,
     products: Vec<(ProductRef, String)>,
     active: Option<ProductRef>,
     on_pick: OnPick,
@@ -365,6 +402,7 @@ pub fn top_bar(
         .bg(surface::base())
         .border_b_1()
         .border_color(line::border())
+        .children(pinned)
         .child(
             Button::new("product-select")
                 .label(label)
