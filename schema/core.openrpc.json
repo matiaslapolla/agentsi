@@ -2974,13 +2974,20 @@
               "UserPromptSubmit",
               "Notification",
               "PermissionRequest",
-              "Stop"
+              "Stop",
+              "SubagentStart",
+              "SubagentStop"
             ],
             "type": "string"
           },
           {
             "const": "PostToolUse",
             "description": "A tool ran. After a granted permission, the program works again.",
+            "type": "string"
+          },
+          {
+            "const": "PreToolUse",
+            "description": "Registered only for the tools `Agent` and `Task`: it gives the task of the next subagent.",
             "type": "string"
           }
         ]
