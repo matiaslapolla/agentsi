@@ -487,7 +487,7 @@ fn the_tab_group_menu_runs_each_entry(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_right_click_opens_the_menu_of_a_row_a_tab_and_a_chip_and_a_pick_runs_the_entry(
+fn a_right_click_opens_the_menu_of_a_row_a_tab_and_a_zone_header_and_a_pick_runs_the_entry(
     cx: &mut TestAppContext,
 ) {
     let dir = folder("menu-click");
@@ -518,10 +518,9 @@ fn a_right_click_opens_the_menu_of_a_row_a_tab_and_a_chip_and_a_pick_runs_the_en
     assert!(open(&f, cx), "the tab of a pane has a menu");
     cx.simulate_keystrokes("escape");
     redraw(cx);
-    // The chip of a tab group opens the group menu.
-    make_group(&f, "t2-a", "Build", cx);
-    right_click(cx, "tab-chip:group-0");
-    assert!(open(&f, cx), "the chip has a menu");
+    // The thin header of a zone opens the menu of what the zone shows.
+    right_click(cx, "split-header");
+    assert!(open(&f, cx), "the header of a zone has a menu");
     cx.simulate_keystrokes("escape");
     redraw(cx);
     // The story screen and the meeting screen open the menu of their object.

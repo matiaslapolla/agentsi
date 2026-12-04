@@ -8,6 +8,7 @@ use gpui_kit::{App, Entity, Global};
 use crate::model::{CoreState, ProductRef};
 use crate::screens::settings::Section;
 use crate::screens::{ScreenKind, ScreenSpec};
+use crate::shell::PaneRef;
 
 /// Which screen to open, or select when it is open already.
 pub type ScreenRequest = ScreenSpec;
@@ -68,6 +69,15 @@ impl ScreenSpec {
     pub fn setup(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Setup,
+            host: None,
+            product: product.into(),
+            arg: None,
+        }
+    }
+
+    pub fn agents(product: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Agents,
             host: None,
             product: product.into(),
             arg: None,
@@ -250,6 +260,26 @@ impl Runs {
     }
 }
 
+/// The sender side of a request to show the tab of a terminal, which the Agents page sends.
+/// A terminal with no tab gets one.
+pub struct Terminals(mpsc::UnboundedSender<PaneRef>);
+
+impl Global for Terminals {}
+
+impl Terminals {
+    pub fn channel() -> (Terminals, mpsc::UnboundedReceiver<PaneRef>) {
+        let (tx, rx) = mpsc::unbounded();
+        (Terminals(tx), rx)
+    }
+
+    /// Asks the shell to show the tab of `pane`. Without a shell nothing happens.
+    pub fn focus(cx: &App, pane: PaneRef) {
+        if let Some(t) = cx.try_global::<Terminals>() {
+            let _ = t.0.unbounded_send(pane);
+        }
+    }
+}
+
 /// A path link that the owner opened in a pane: the shell opens `$EDITOR +line path` in a new
 /// terminal, in the folder of the pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -301,6 +331,17 @@ mod tests {
         assert_eq!((r.kind, r.arg.as_deref()), (ScreenKind::Minute, Some("m1")));
         let r = ScreenRequest::minutes("demo");
         assert_eq!((r.kind, r.arg), (ScreenKind::Minutes, None));
+    }
+
+    #[test]
+    fn a_request_for_the_agents_page_names_its_kind_and_product() {
+        let r = ScreenRequest::agents("demo");
+        assert_eq!(
+            (r.kind, r.product.as_str(), r.arg),
+            (ScreenKind::Agents, "demo", None)
+        );
+        assert_eq!(ScreenKind::parse("agents"), Some(ScreenKind::Agents));
+        assert_eq!(ScreenKind::Agents.title(None), "Agents");
     }
 
     #[test]

@@ -28,7 +28,6 @@ mod keys;
 mod layout;
 mod link;
 mod look;
-mod meetings_pane;
 mod menus;
 mod minutes_list;
 mod model;
@@ -44,7 +43,6 @@ mod sidebar;
 mod tab_bar;
 mod tabs;
 mod terminal_settings;
-mod tickets_pane;
 mod tree;
 
 use std::cell::RefCell;

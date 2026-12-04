@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId};
 use gpui_kit::*;
 
-use super::{DOCK_VERSION, Shell};
+use super::{DOCK_VERSION, FocusedProduct, Shell};
 use crate::layout::{self, SpaceSave, TabGroupSave};
+use crate::model::ProductRef;
 use crate::tab_bar;
 use crate::tabs::{self, HiddenTabs, SpaceId, TabGroups, TabsChanged};
 use crate::tree::{ItemKey, TabRow};
@@ -41,6 +42,7 @@ impl Space {
                 window,
                 move |this, dock, e: &DockEvent, window, cx| {
                     if matches!(e, DockEvent::LayoutChanged) {
+                        tabs::cap_zones(dock, window, cx);
                         this.mirror_pins(dock, &groups, cx);
                         tabs::reconcile(dock, &groups, window, cx);
                         this.spaces_changed(cx);
@@ -107,7 +109,21 @@ impl Shell {
         Self::tell_shown(&old, false, window, cx);
         Self::tell_shown(&self.dock.clone(), true, window, cx);
         self.spaces_changed(cx);
+        self.focus_changed(cx);
         cx.notify();
+    }
+
+    /// Tells the subscribers the focused product: the product of the shown space.
+    fn focus_changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(FocusedProduct(self.shown.product().cloned()));
+    }
+
+    /// Files and Alerts follow the focused product.
+    pub(super) fn follow_focus(&mut self, focused: &Option<ProductRef>, cx: &mut Context<Self>) {
+        let files = self.sidebar.read(cx).files.clone();
+        files.update(cx, |f, cx| f.set_focused(focused.clone(), cx));
+        self.alert_log
+            .update(cx, |l, cx| l.set_focused(focused.clone(), cx));
     }
 
     /// Records the tabs of the spaces that do not show, for `tabs::hidden`.

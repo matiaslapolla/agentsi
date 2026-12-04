@@ -24,7 +24,7 @@ use crate::goldens::{
 use crate::link::{Link, LinkEvent};
 use crate::menus::{MenuRequest, Target};
 use crate::model::{CoreState, Cores, ProductRef, StorySessionItem};
-use crate::panes::{Drop, PaneKind, Panes, Side};
+use crate::panes::{PaneKind, Panes};
 use crate::screens::ScreenSpec;
 use crate::screens::meeting::{MeetingFeed, Meetings};
 use crate::screens::settings::{PillMemory, Section};
@@ -280,19 +280,10 @@ goldens! {
     pane_products => |g| g.pane_alone(PaneKind::Products);
     pane_files => |g| g.pane_alone(PaneKind::Files);
     pane_alerts => |g| g.pane_alone(PaneKind::Alerts);
-    pane_agents => |g| g.pane_alone(PaneKind::Agents);
-    pane_meetings => |g| g.pane_alone(PaneKind::Meetings);
-    pane_tickets => |g| g.pane_alone(PaneKind::Tickets);
     panes_stacked => |g| g.panes(|p| {
         for k in PaneKind::ALL {
             p.set_open(k, true);
         }
-    });
-    panes_bottom => |g| g.panes(|p| {
-        for k in [PaneKind::Meetings, PaneKind::Tickets] {
-            p.move_to(k, Drop::Split { side: Side::Bottom, before: None });
-        }
-        p.set_open(PaneKind::Products, true);
     });
 
     navigation_sidebar => |g| g.tabs(&["t1-a", "t2-a"]);
@@ -318,6 +309,7 @@ goldens! {
     stories => |g| g.show(ScreenSpec::stories("a"));
     story => |g| g.show(ScreenSpec::story("a", "S1"));
 
+    page_agents => |g| g.show(ScreenSpec::agents("a"));
     page_desk => |g| g.show(ScreenSpec::desk(&product_a()));
     page_git => |g| g.show(ScreenSpec::git("a"));
     page_setup => |g| g.show(ScreenSpec::setup("a"));
@@ -351,14 +343,7 @@ fn appearance_combinations() {
         ("columns", |g| {
             g.tabs(&["t1-a", "t2-a"]);
             g.panes(|p| {
-                p.move_to(
-                    PaneKind::Tickets,
-                    Drop::Split {
-                        side: Side::Bottom,
-                        before: None,
-                    },
-                );
-                for k in [PaneKind::Products, PaneKind::Agents, PaneKind::Tickets] {
+                for k in [PaneKind::Products, PaneKind::Alerts] {
                     p.set_open(k, true);
                 }
             });

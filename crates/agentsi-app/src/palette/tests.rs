@@ -642,15 +642,23 @@ fn each_old_entry_is_still_there_with_its_old_keywords() {
 }
 
 #[test]
-fn meetings_pane_finds_the_toggle_of_the_meetings_pane_and_the_meeting_screen_stays() {
-    let toggle = ENTRIES
+fn the_meetings_and_tickets_pages_and_the_agents_page_have_entries_and_no_pane_toggle() {
+    let minutes = ENTRIES
         .iter()
-        .find(|e| e.label == "Toggle Meetings")
-        .expect("a Toggle Meetings entry");
-    assert!(matches(toggle.label, toggle.keywords, "Meetings pane"));
+        .find(|e| e.label == "Open the minutes of the active product")
+        .expect("the entry of the Meetings page");
+    assert!(matches(minutes.label, minutes.keywords, "Meetings page"));
+    let tickets = ENTRIES
+        .iter()
+        .find(|e| e.label == "Open the tickets of the active product")
+        .expect("the entry of the Tickets page");
+    assert!(matches(tickets.label, tickets.keywords, "planning"));
     assert!(
         ENTRIES
             .iter()
-            .any(|e| e.label == "Open the meeting of the active product")
+            .any(|e| e.label == "Open the agents of the active product")
     );
+    for gone in ["Toggle Meetings", "Toggle Tickets"] {
+        assert!(ENTRIES.iter().all(|e| e.label != gone), "{gone}");
+    }
 }

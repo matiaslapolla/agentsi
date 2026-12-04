@@ -89,6 +89,8 @@ pub enum ScreenKind {
     Ticket,
     /// The setup of a new product, or of the brief of the product of the panel.
     Setup,
+    /// The agent trees of the terminals of a product.
+    Agents,
 }
 
 impl ScreenKind {
@@ -109,6 +111,7 @@ impl ScreenKind {
             ScreenKind::Tickets => "tickets",
             ScreenKind::Ticket => "ticket",
             ScreenKind::Setup => "setup",
+            ScreenKind::Agents => "agents",
         }
     }
 
@@ -129,6 +132,7 @@ impl ScreenKind {
             "tickets" => Some(ScreenKind::Tickets),
             "ticket" => Some(ScreenKind::Ticket),
             "setup" => Some(ScreenKind::Setup),
+            "agents" => Some(ScreenKind::Agents),
             _ => None,
         }
     }
@@ -141,7 +145,7 @@ impl ScreenKind {
             ScreenKind::Roles => IconName::User,
             ScreenKind::Settings => IconName::Settings,
             ScreenKind::Stories | ScreenKind::Story | ScreenKind::Guide => IconName::BookOpen,
-            ScreenKind::Meeting | ScreenKind::Memory => IconName::Bot,
+            ScreenKind::Meeting | ScreenKind::Memory | ScreenKind::Agents => IconName::Bot,
             ScreenKind::Call => IconName::Mic,
             ScreenKind::Git => IconName::Github,
             ScreenKind::Tickets | ScreenKind::Ticket => IconName::FileText,
@@ -157,7 +161,7 @@ impl ScreenKind {
     pub fn title(self, arg: Option<&str>) -> String {
         match self {
             ScreenKind::Desk => "Front desk".into(),
-            ScreenKind::Minutes => "Minutes".into(),
+            ScreenKind::Minutes => "Meetings".into(),
             ScreenKind::Minute => short(arg.unwrap_or("Minutes")),
             ScreenKind::Roles => "Roles".into(),
             ScreenKind::Settings => "Settings".into(),
@@ -171,6 +175,7 @@ impl ScreenKind {
             ScreenKind::Tickets => "Tickets".into(),
             ScreenKind::Ticket => arg.unwrap_or("Ticket").into(),
             ScreenKind::Setup => "Setup".into(),
+            ScreenKind::Agents => "Agents".into(),
         }
     }
 }
@@ -237,6 +242,7 @@ enum ScreenView {
     Tickets(Entity<tickets::TicketsScreen>),
     Ticket(Entity<ticket::TicketScreen>),
     Setup(Entity<setup::SetupScreen>),
+    Agents(Entity<crate::agents::AgentsScreen>),
 }
 
 impl ScreenView {
@@ -292,6 +298,9 @@ impl ScreenView {
             ScreenKind::Setup => {
                 ScreenView::Setup(cx.new(|cx| setup::SetupScreen::new(product, core, cx)))
             }
+            ScreenKind::Agents => {
+                ScreenView::Agents(cx.new(|cx| crate::agents::AgentsScreen::new(product, core, cx)))
+            }
         }
     }
 
@@ -312,6 +321,7 @@ impl ScreenView {
             ScreenView::Tickets(v) => v.clone().into(),
             ScreenView::Ticket(v) => v.clone().into(),
             ScreenView::Setup(v) => v.clone().into(),
+            ScreenView::Agents(v) => v.clone().into(),
         }
     }
 
@@ -344,8 +354,8 @@ impl ScreenView {
             ScreenView::Tickets(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Ticket(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Setup(v) => v.update(cx, |s, cx| s.reload(cx)),
-            // The events keep this screen current.
-            ScreenView::Meeting(_) => {}
+            // The events keep these screens current.
+            ScreenView::Meeting(_) | ScreenView::Agents(_) => {}
             // The page is in the program.
             ScreenView::Guide(_) => {}
         }
@@ -870,6 +880,7 @@ mod tests {
             ScreenKind::Tickets,
             ScreenKind::Ticket,
             ScreenKind::Setup,
+            ScreenKind::Agents,
         ] {
             assert_eq!(ScreenKind::parse(k.name()), Some(k));
         }

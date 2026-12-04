@@ -92,6 +92,10 @@ struct Row {
 
 pub struct FileTree {
     core: Entity<CoreState>,
+    /// The focused product that the shell gave, or the active product at the start. Home keeps
+    /// the last one: it has no folder of its own.
+    focused: Option<ProductRef>,
+    /// The product of the tree on screen. Its folder can come after the focus.
     product: Option<ProductRef>,
     /// The absolute folder of the product.
     root: Option<PathBuf>,
@@ -158,10 +162,12 @@ impl FileTree {
                 }
             }),
             cx.subscribe(&core, |this, _, e: &FilesNotice, cx| this.take(&e.0, cx)),
-            cx.observe(&core, |this, _, cx| this.follow_active(cx)),
+            cx.observe(&core, |this, _, cx| this.follow(cx)),
         ];
+        let focused = core.read(cx).active.clone();
         let mut t = FileTree {
             core,
+            focused,
             product: None,
             root: None,
             folders: BTreeMap::new(),
@@ -181,8 +187,16 @@ impl FileTree {
             drawn: Rc::default(),
             _subs: subs,
         };
-        t.follow_active(cx);
+        t.follow(cx);
         t
+    }
+
+    /// The shown space changed: the tree reads the folder of its product. Home keeps the tree.
+    pub fn set_focused(&mut self, product: Option<ProductRef>, cx: &mut Context<Self>) {
+        if product.is_some() && product != self.focused {
+            self.focused = product;
+            self.follow(cx);
+        }
     }
 
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -249,10 +263,10 @@ impl FileTree {
         }
     }
 
-    /// Takes the product of the sidebar selection. A product of a host has no tree yet.
-    fn follow_active(&mut self, cx: &mut Context<Self>) {
+    /// Takes the focused product. A product of a host has no tree yet.
+    fn follow(&mut self, cx: &mut Context<Self>) {
         let core = self.core.read(cx);
-        let active = core.active.clone();
+        let active = self.focused.clone();
         // The product list can come after the selection.
         let root = active.as_ref().filter(|p| p.host.is_none()).and_then(|p| {
             let path = core.product(&p.id)?.path.as_deref()?;
@@ -779,6 +793,11 @@ impl FileTree {
             path: id.to_string(),
             folder: row.kind == FileKind::Folder,
         }))
+    }
+
+    #[cfg(test)]
+    pub fn product(&self) -> Option<&ProductRef> {
+        self.product.as_ref()
     }
 
     /// The names on screen, top to bottom, with the open state of a folder. For the tests.

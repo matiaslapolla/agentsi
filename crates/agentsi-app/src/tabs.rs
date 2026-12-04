@@ -366,18 +366,29 @@ pub fn bars(dock: &DockArea) -> Vec<Bar> {
     out
 }
 
-pub fn bar_of(dock: &DockArea, panel: PanelId) -> Option<Bar> {
-    bars(dock).into_iter().find(|b| b.panels.contains(&panel))
+/// The most zones that the main area of a space splits into.
+pub const MAX_ZONES: usize = 4;
+
+/// Joins each zone past `MAX_ZONES`, the last one first, into the zone before it. The dock makes
+/// a zone on a drop at a zone edge before the app can refuse it.
+pub fn cap_zones(dock: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
+    // Each move takes one tab out of the last zone, so the count of tabs bounds the loop.
+    let tabs: usize = bars(dock.read(cx)).iter().map(|b| b.panels.len()).sum();
+    for _ in 0..tabs {
+        let all = bars(dock.read(cx));
+        if all.len() <= MAX_ZONES {
+            return;
+        }
+        let (last, into) = (&all[all.len() - 1], &all[all.len() - 2]);
+        let Some(&panel) = last.panels.first() else {
+            return;
+        };
+        move_to(dock, panel, into.node, into.panels.len(), true, window, cx);
+    }
 }
 
-/// The slot that puts `moving` right before `target`, as the dock counts it: after `moving`
-/// left its place.
-pub fn slot_before(panels: &[PanelId], target: PanelId, moving: PanelId) -> usize {
-    panels
-        .iter()
-        .filter(|p| **p != moving)
-        .position(|p| *p == target)
-        .unwrap_or(panels.len())
+pub fn bar_of(dock: &DockArea, panel: PanelId) -> Option<Bar> {
+    bars(dock).into_iter().find(|b| b.panels.contains(&panel))
 }
 
 /// The slot right after the last of `members`, as the dock counts it: after `moving` left its
@@ -600,10 +611,6 @@ mod tests {
     #[test]
     fn a_slot_counts_after_the_moving_tab_left() {
         let bar = [p(1), p(2), p(3), p(4)];
-        // Before tab 3, for tab 1: [2, 1, 3, 4] puts 1 at slot 1.
-        assert_eq!(slot_before(&bar, p(3), p(1)), 1);
-        // Before tab 1, for tab 4: slot 0.
-        assert_eq!(slot_before(&bar, p(1), p(4)), 0);
         // After the group {2, 3}, for tab 1: [2, 3, 1, 4] puts 1 at slot 2.
         assert_eq!(slot_after(&bar, &[p(2), p(3)], p(1)), 2);
         // After the group {1, 2}, for tab 4: slot 2.

@@ -1,5 +1,5 @@
-//! The panes in the window: their toggles, their stacks in the three columns, and the resize
-//! and the move of a pane with the pointer.
+//! The panes in the window: their toggles, their stacks in the two columns, and the resize and
+//! the move of a pane with the pointer.
 //!
 //! A drag moves a value only while it moves, and the layout file is written once, at the end of
 //! the drag. The content of each pane is a cached view, so a change in one pane does not draw
@@ -68,26 +68,16 @@ impl Render for DraggedPane {
     }
 }
 
-/// The line of a split drop: across a side column at the start or the end of a stack, and down
-/// the bottom column at the left or the right of a stack.
-fn drop_line(id: String, side: Side, end: bool, active: bool) -> Div {
+/// The line of a split drop, across a column at the top or the bottom of a stack.
+fn drop_line(id: String, end: bool, active: bool) -> Div {
     div()
         .debug_selector(move || id)
         .absolute()
-        .map(|el| match side {
-            Side::Bottom => el
-                .top_0()
-                .bottom_0()
-                .w(control::DROP_LINE)
-                .when(end, |el| el.right_0())
-                .when(!end, |el| el.left_0()),
-            Side::Left | Side::Right => el
-                .left_0()
-                .right_0()
-                .h(control::DROP_LINE)
-                .when(end, |el| el.bottom_0())
-                .when(!end, |el| el.top_0()),
-        })
+        .left_0()
+        .right_0()
+        .h(control::DROP_LINE)
+        .when(end, |el| el.bottom_0())
+        .when(!end, |el| el.top_0())
         .bg(if active {
             accent::base()
         } else {
@@ -121,11 +111,6 @@ impl Shell {
             let tree = self.sidebar.read(cx).files.clone();
             tree.update(cx, |t, cx| t.set_shown(files, cx));
         }
-        let tickets = self.panes.is_shown(PaneKind::Tickets);
-        if before.is_shown(PaneKind::Tickets) != tickets {
-            self.tickets_pane
-                .update(cx, |t, cx| t.set_shown(tickets, cx));
-        }
         if self.panes.is_shown(PaneKind::Alerts)
             && !before.is_shown(PaneKind::Alerts)
             && let Some(center) = Alerts::try_get(cx)
@@ -135,8 +120,7 @@ impl Shell {
         let hid = |k| before.is_shown(k) && !self.panes.is_shown(k);
         let sidebar = self.sidebar.read(cx);
         let lost_focus = (hid(PaneKind::Products) && sidebar.products_focused(window, cx))
-            || (hid(PaneKind::Files) && sidebar.files.read(cx).has_focus(window, cx))
-            || (hid(PaneKind::Tickets) && self.tickets_pane.read(cx).has_focus(window, cx));
+            || (hid(PaneKind::Files) && sidebar.files.read(cx).has_focus(window, cx));
         self.sidebar.update(cx, |s, cx| {
             s.set_products_shown(self.panes.is_shown(PaneKind::Products), cx)
         });
@@ -191,7 +175,6 @@ impl Shell {
         let (size, window_size) = match side {
             Side::Left => (at.x - window.left(), window.size.width),
             Side::Right => (window.right() - at.x, window.size.width),
-            Side::Bottom => (window.bottom() - at.y, window.size.height),
         };
         if self
             .panes
@@ -209,10 +192,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.gesture = Some(Gesture::Resize);
-        let (at, length) = match edge.side {
-            Side::Bottom => (at.x - column.left(), column.size.width),
-            Side::Left | Side::Right => (at.y - column.top(), column.size.height),
-        };
+        let (at, length) = (at.y - column.top(), column.size.height);
         if self
             .panes
             .drag_split(edge.side, edge.n, f32::from(at), f32::from(length))
@@ -252,42 +232,20 @@ impl Shell {
         };
         let left = self.panes.shown_width(Side::Left, window.size.width);
         let right = self.panes.shown_width(Side::Right, window.size.width);
-        let bottom = self.panes.shown_height(window.size.height);
         let side = if left > Pixels::ZERO && at.x < window.left() + left {
             Side::Left
         } else if right > Pixels::ZERO && at.x > window.right() - right {
             Side::Right
-        } else if bottom > Pixels::ZERO && at.y > window.bottom() - bottom {
-            Side::Bottom
+        } else if at.x - window.left() <= window.right() - at.x {
+            Side::Left
         } else {
-            [
-                (Side::Left, at.x - window.left()),
-                (Side::Right, window.right() - at.x),
-                (Side::Bottom, window.bottom() - at.y),
-            ]
-            .into_iter()
-            .min_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)))
-            .map_or(Side::Left, |(side, _)| side)
+            Side::Right
         };
-        let (pointer, length) = match side {
-            Side::Bottom => {
-                let top = window.bottom() - bottom;
-                let start = window.left() + left;
-                let pointer = Pointer {
-                    along: f32::from(at.x - start),
-                    across: f32::from(at.y - top),
-                };
-                (pointer, window.size.width - left - right)
-            }
-            Side::Left | Side::Right => {
-                let top = window.top() + control::TOOLBAR_HEIGHT;
-                let pointer = Pointer {
-                    along: f32::from(at.y - top),
-                    across: 0.,
-                };
-                (pointer, window.size.height - control::TOOLBAR_HEIGHT)
-            }
+        let top = window.top() + control::TOOLBAR_HEIGHT;
+        let pointer = Pointer {
+            along: f32::from(at.y - top),
         };
+        let length = window.size.height - control::TOOLBAR_HEIGHT;
         let drop = self.panes.place_at(
             pane,
             side,
@@ -373,8 +331,7 @@ impl Shell {
         }
     }
 
-    /// The drop lines of the empty columns during a move, at the edges of the dock: at the top
-    /// of an empty side column, and across the bottom of the dock for an empty bottom column.
+    /// The drop lines of the empty columns during a move, at the top edges of the dock.
     pub(super) fn empty_column_drops(&self) -> Vec<Div> {
         let Some((_, to)) = self.moving() else {
             return Vec::new();
@@ -385,29 +342,20 @@ impl Shell {
             .map(|side| {
                 let drop = Drop::Split { side, before: None };
                 let active = to == Some(drop);
-                match side {
-                    Side::Bottom => div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(control::DROP_LINE)
-                        .child(drop_line(drop_selector(drop), Side::Left, false, active)),
-                    Side::Left | Side::Right => div()
-                        .absolute()
-                        .top_0()
-                        .w(control::PANE_COLUMN_MIN)
-                        .h(control::DROP_LINE)
-                        .when(side == Side::Left, |el| el.left_0())
-                        .when(side == Side::Right, |el| el.right_0())
-                        .child(drop_line(drop_selector(drop), side, false, active)),
-                }
+                div()
+                    .absolute()
+                    .top_0()
+                    .w(control::PANE_COLUMN_MIN)
+                    .h(control::DROP_LINE)
+                    .when(side == Side::Left, |el| el.left_0())
+                    .when(side == Side::Right, |el| el.right_0())
+                    .child(drop_line(drop_selector(drop), false, active))
             })
             .collect()
     }
 
-    /// A column with its shown stacks, or `None` when it has none: it then takes no room. A side
-    /// column stacks them top to bottom, and the bottom column left to right.
+    /// A column with its shown stacks top to bottom, or `None` when it has none: it then takes
+    /// no room.
     pub(super) fn pane_column(
         &self,
         side: Side,
@@ -424,14 +372,13 @@ impl Shell {
             .enumerate()
             .map(|(i, s)| self.stack_frame(side, i, s, i == last, cx))
             .collect();
-        let (axis, inside) = match side {
-            Side::Left => (Axis::Horizontal, HandleEdge::Trailing),
-            Side::Right => (Axis::Horizontal, HandleEdge::Leading),
-            Side::Bottom => (Axis::Vertical, HandleEdge::Leading),
+        let inside = match side {
+            Side::Left => HandleEdge::Trailing,
+            Side::Right => HandleEdge::Leading,
         };
         let edge = resize_handle::<ColumnEdge, ColumnEdge>(
             ElementId::Name(format!("pane-edge-{}", side.word()).into()),
-            axis,
+            Axis::Horizontal,
         )
         .inside(inside)
         .debug_selector(move || format!("pane-edge:{}", side.word()))
@@ -451,25 +398,15 @@ impl Shell {
                 .debug_selector(move || format!("pane-column:{}", side.word()))
                 .relative()
                 .flex()
+                .flex_col()
                 .flex_none()
+                .h_full()
+                .w(self.panes.shown_width(side, viewport.width))
                 .bg(surface::base())
                 .border_color(line::border())
                 .map(|el| match side {
-                    Side::Left => el
-                        .flex_col()
-                        .h_full()
-                        .w(self.panes.shown_width(side, viewport.width))
-                        .border_r_1(),
-                    Side::Right => el
-                        .flex_col()
-                        .h_full()
-                        .w(self.panes.shown_width(side, viewport.width))
-                        .border_l_1(),
-                    Side::Bottom => el
-                        .flex_row()
-                        .w_full()
-                        .h(self.panes.shown_height(viewport.height))
-                        .border_t_1(),
+                    Side::Left => el.border_r_1(),
+                    Side::Right => el.border_l_1(),
                 })
                 .on_drag_move::<SplitEdge>(cx.listener(
                     move |this, e: &DragMoveEvent<SplitEdge>, _, cx| {
@@ -557,9 +494,6 @@ impl Shell {
             PaneKind::Products => self.sidebar.clone().into(),
             PaneKind::Files => self.sidebar.read(cx).files.clone().into(),
             PaneKind::Alerts => self.alert_log.clone().into(),
-            PaneKind::Agents => self.agents_pane.clone().into(),
-            PaneKind::Meetings => self.meetings.clone().into(),
-            PaneKind::Tickets => self.tickets_pane.clone().into(),
         };
         view.cached(StyleRefinement::default().flex_1().min_h_0().w_full())
             .into_any_element()
@@ -582,10 +516,8 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_basis(Pixels::ZERO)
-            .map(|el| match side {
-                Side::Bottom => el.h_full().min_w(control::PANE_COLUMN_MIN),
-                Side::Left | Side::Right => el.w_full().min_h(control::PANE_MIN_HEIGHT),
-            })
+            .w_full()
+            .min_h(control::PANE_MIN_HEIGHT)
             .child(self.stack_header(stack, cx))
             .child(self.pane_content(front, cx));
         frame.style().flex_grow = Some(stack.share);
@@ -596,11 +528,9 @@ impl Shell {
                     .absolute()
                     .top_0()
                     .left_0()
-                    .border_color(line::border())
-                    .map(|el| match side {
-                        Side::Bottom => el.bottom_0().border_l_1(),
-                        Side::Left | Side::Right => el.right_0().border_t_1(),
-                    }),
+                    .right_0()
+                    .border_t_1()
+                    .border_color(line::border()),
             );
         }
         if let Some((moved, to)) = self.moving() {
@@ -609,16 +539,11 @@ impl Shell {
                 before: Some(front),
             };
             if !self.panes.is_same_place(moved, before) {
-                frame = frame.child(drop_line(
-                    drop_selector(before),
-                    side,
-                    false,
-                    to == Some(before),
-                ));
+                frame = frame.child(drop_line(drop_selector(before), false, to == Some(before)));
             }
             let end = Drop::Split { side, before: None };
             if last && !self.panes.is_same_place(moved, end) {
-                frame = frame.child(drop_line(drop_selector(end), side, true, to == Some(end)));
+                frame = frame.child(drop_line(drop_selector(end), true, to == Some(end)));
             }
             let join = Drop::Join(front);
             if to == Some(join) {
@@ -635,14 +560,10 @@ impl Shell {
             }
         }
         if !last {
-            let axis = match side {
-                Side::Bottom => Axis::Horizontal,
-                Side::Left | Side::Right => Axis::Vertical,
-            };
             frame = frame.child(
                 resize_handle::<SplitEdge, SplitEdge>(
                     ElementId::Name(format!("pane-split-{}", front.word()).into()),
-                    axis,
+                    Axis::Vertical,
                 )
                 .inside(HandleEdge::Trailing)
                 .debug_selector(move || format!("pane-split:{}", front.word()))

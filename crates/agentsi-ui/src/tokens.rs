@@ -889,12 +889,8 @@ pub mod control {
     pub const PANE_COLUMN_MAX: f32 = 0.5;
     /// The narrowest dock beside two pane columns. The columns get narrower to keep it.
     pub const DOCK_MIN_WIDTH: Pixels = px(240.);
-    /// The lowest pane in a column, and the lowest bottom column.
+    /// The lowest pane in a column.
     pub const PANE_MIN_HEIGHT: Pixels = px(120.);
-    /// The first height of the bottom column, and the height that a double click on its edge
-    /// gives. The highest is `PANE_BOTTOM_MAX` of the window height.
-    pub const PANE_BOTTOM_HEIGHT: Pixels = px(240.);
-    pub const PANE_BOTTOM_MAX: f32 = 0.5;
     /// The accent line under the toggle of an open pane.
     pub const TOGGLE_LINE: Pixels = px(2.);
     /// A drop line of a pane drag.
@@ -907,6 +903,11 @@ pub mod control {
     pub const SETTINGS_NAV_WIDTH: Pixels = px(200.);
     /// The desk conversation: the right column of the front desk.
     pub const DESK_CONVERSATION_WIDTH: Pixels = px(380.);
+    /// The narrowest desk conversation beside the state column.
+    pub const DESK_CONVERSATION_MIN: Pixels = px(300.);
+    /// The narrowest state column of the front desk. A desk narrower than this and
+    /// `DESK_CONVERSATION_MIN` puts the state column under the conversation.
+    pub const DESK_MAIN_MIN: Pixels = px(360.);
     /// The height of a diff view in the desk conversation. The diff scrolls inside it.
     pub const DESK_VIEW_HEIGHT: Pixels = px(320.);
     /// The height of a chart view in the desk conversation.

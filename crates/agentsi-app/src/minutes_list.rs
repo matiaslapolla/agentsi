@@ -1,5 +1,4 @@
-//! The minutes of a product as a virtual list, read only: the body of the Minutes screen and of
-//! the Meetings pane. The list takes focus as one element. The arrow keys move a cursor, `Enter`
+//! The minutes of a product as a virtual list, read only: the body of the Meetings page. The list takes focus as one element. The arrow keys move a cursor, `Enter`
 //! opens the minutes of the cursor, and a row has no focus handle of its own.
 //!
 //! A row whose minutes have a call shows a play mark, and a click on it opens the Call screen.
@@ -79,11 +78,6 @@ impl MinutesList {
         &self.core
     }
 
-    #[cfg(test)]
-    pub fn product(&self) -> &str {
-        &self.product
-    }
-
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
@@ -91,21 +85,6 @@ impl MinutesList {
     /// The count of the rows read.
     pub fn count(&self) -> usize {
         self.rows().len()
-    }
-
-    /// Shows the minutes of `product` of `core`. The same product of the same core keeps its
-    /// rows and its cursor.
-    pub fn show(&mut self, product: &str, core: &Entity<CoreState>, cx: &mut Context<Self>) {
-        if self.product == product && self.core.entity_id() == core.entity_id() {
-            return;
-        }
-        self.product = product.to_string();
-        self.core = core.clone();
-        self.data = Load::Loading;
-        self.cursor = 0;
-        self.calls.clear();
-        self.reload(cx);
-        cx.notify();
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {

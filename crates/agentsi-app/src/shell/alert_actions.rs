@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use agentsi_ui::components::{Button, StateMark, state_icon};
+use agentsi_ui::components::{Button, StateMark, Switch, state_icon};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{line, size, space, text};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
@@ -179,6 +179,10 @@ pub struct OpenAlert(pub AlertTarget);
 /// The Alerts pane: the alerts of this run, newest first.
 pub struct AlertLog {
     cores: Cores,
+    /// The focused product: the log shows its alerts. `None` shows every alert.
+    focused: Option<ProductRef>,
+    /// The switch "All products": the log shows every alert.
+    all: bool,
     _observe: Vec<Subscription>,
 }
 
@@ -198,7 +202,33 @@ impl AlertLog {
         }
         AlertLog {
             cores,
+            focused: None,
+            all: false,
             _observe: observe,
+        }
+    }
+
+    pub fn set_focused(&mut self, focused: Option<ProductRef>, cx: &mut Context<Self>) {
+        if self.focused != focused {
+            self.focused = focused;
+            cx.notify();
+        }
+    }
+
+    fn set_all(&mut self, all: bool, cx: &mut Context<Self>) {
+        self.all = all;
+        cx.notify();
+    }
+
+    /// The log shows `alert`: "All products" is on, no product is focused, or the alert is of
+    /// the focused product.
+    fn shows(&self, alert: &Alert) -> bool {
+        match (&self.focused, self.all) {
+            (Some(p), false) => {
+                alert.product.as_deref() == Some(p.id.as_str())
+                    && alert.target.host() == p.host.as_deref()
+            }
+            _ => true,
         }
     }
 }
@@ -206,8 +236,41 @@ impl AlertLog {
 impl Render for AlertLog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<Alert> = Alerts::try_get(cx)
-            .map(|c| c.read(cx).log().cloned().collect())
+            .map(|c| {
+                c.read(cx)
+                    .log()
+                    .filter(|a| self.shows(a))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
+        let all = self.all;
+        let switch = div()
+            .debug_selector(|| "alerts-all-products".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap(space(2))
+            .py(space(2))
+            .border_b_1()
+            .border_color(line::border())
+            .text_size(size::sm())
+            .text_color(text::secondary())
+            .child("All products")
+            .child(
+                div().debug_selector(|| "alerts-all-switch".into()).child(
+                    Switch::new("alerts-all")
+                        .checked(all)
+                        .accessibility_label("All products")
+                        .on_click(cx.listener(|this, on: &bool, _, cx| this.set_all(*on, cx))),
+                ),
+            );
+        let empty = if all || self.focused.is_none() {
+            "No alerts in this run."
+        } else {
+            "No alerts of this product in this run."
+        };
         let products = product_names(&self.cores, cx);
         let name = move |alert: &Alert| -> Option<String> {
             let id = alert.product.as_deref()?;
@@ -225,13 +288,14 @@ impl Render for AlertLog {
             .size_full()
             .overflow_y_scroll()
             .pad_x(space(3))
+            .child(switch)
             .when(rows.is_empty(), |el| {
                 el.child(
                     div()
                         .py(space(2))
                         .text_size(size::sm())
                         .text_color(text::tertiary())
-                        .child("No alerts in this run."),
+                        .child(empty),
                 )
             })
             .children(rows.iter().enumerate().map(|(i, alert)| {
