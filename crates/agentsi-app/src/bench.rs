@@ -39,6 +39,9 @@ const CYCLE: Duration = Duration::from_millis(400);
 /// The time before the first cycle: the pane attaches and the first paint ends.
 const SETTLE: Duration = Duration::from_millis(800);
 
+/// The most panes of one bench run.
+const PANES_MAX: usize = 32;
+
 /// The bench of this run, for a screen that the bench drives: the minutes list in the scroll bench.
 pub struct BenchHandle(pub Bench);
 
@@ -76,7 +79,7 @@ impl BenchPlan {
         let panes = flag("--panes")
             .and_then(|n| n.parse().ok())
             .unwrap_or(1usize)
-            .clamp(1, 16);
+            .clamp(1, PANES_MAX);
         let panes = if kind == BenchKind::Alert {
             panes.max(2)
         } else {
@@ -275,5 +278,28 @@ async fn drive_attention(
             return;
         }
         cx.background_executor().timer(CYCLE / 2).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentsi_ui::bench::BenchArgs;
+
+    fn plan(line: &str) -> BenchPlan {
+        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+        let bench = Bench::new(
+            BenchArgs::parse(args.clone()).unwrap().unwrap(),
+            Instant::now(),
+        );
+        BenchPlan::new(&bench, &args).unwrap()
+    }
+
+    #[test]
+    fn a_bench_has_1_to_32_panes() {
+        assert_eq!(plan("--bench idle --panes 20").panes, 20);
+        assert_eq!(plan("--bench idle --panes 32").panes, 32);
+        assert_eq!(plan("--bench idle --panes 99").panes, 32);
+        assert_eq!(plan("--bench idle --panes 0").panes, 1);
     }
 }

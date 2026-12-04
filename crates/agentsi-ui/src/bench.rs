@@ -510,7 +510,7 @@ impl Report {
 
     pub fn to_text(&self) -> String {
         format!(
-            "bench {}: {} frames in {:.1} s ({:.2} fps), {} before the window; interval p50 {:.2} ms, p95 {:.2} ms; refresh {} ms; first paint {} ms; focus changes {}; input events {}; valid {}; pass {:?}",
+            "bench {}: {} frames in {:.1} s ({:.2} fps), {} before the window; interval p50 {:.2} ms, p95 {:.2} ms; latency n {}, p95 {:.2} ms, p99 {:.2} ms; refresh {} ms; first paint {} ms; focus changes {}; input events {}; valid {}; pass {:?}",
             self.kind.name(),
             self.frames,
             self.seconds,
@@ -518,6 +518,9 @@ impl Report {
             self.frames_before_window,
             self.interval_ms.p50,
             self.interval_ms.p95,
+            self.latency_ms.n,
+            self.latency_ms.p95,
+            self.latency_ms.p99,
             self.refresh_ms.map_or("?".into(), |r| format!("{r:.2}")),
             self.first_paint_ms
                 .map_or("?".into(), |r| format!("{r:.1}")),
@@ -799,6 +802,7 @@ mod tests {
         assert_eq!(r.latency_ms.n, 2);
         assert_eq!(r.latency_ms.max, 7.);
         assert_eq!(r.pass, Some(true));
+        assert!(r.to_text().contains("p99 7.00 ms"), "{}", r.to_text());
     }
 
     #[test]
