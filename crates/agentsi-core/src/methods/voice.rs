@@ -169,6 +169,7 @@ async fn hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError>
         return session_hook(ctx, p).await;
     }
     let term = ctx.core.terminals.get(&p.terminal)?;
+    term.agent_hook(p.event, &p.payload);
     let tool = p.payload.get("tool_name").and_then(Value::as_str);
     if p.event == HookKind::PostToolUse {
         term.hook_resume(tool);

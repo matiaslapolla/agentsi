@@ -1,4 +1,4 @@
-//! `terminal.*`: create, list, attach, input, resize and kill.
+//! `terminal.*`: create, list, attach, input, resize, kill and the agent trees.
 
 use super::{Ctx, Router};
 use crate::terminal::stream::Attach;
@@ -6,8 +6,8 @@ use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::terminal_api::{
-    Attach as AttachMethod, AttachParams, AttachResult, Create, CreateParams, Input, InputParams,
-    Kill, List, ListResult, Resize, ResizeParams, TerminalId, TerminalInfo,
+    Agents, AgentsResult, Attach as AttachMethod, AttachParams, AttachResult, Create, CreateParams,
+    Input, InputParams, Kill, List, ListResult, Resize, ResizeParams, TerminalId, TerminalInfo,
 };
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ pub fn register(r: Router) -> Router {
         .add(Input, input)
         .add(Resize, resize)
         .add(Kill, kill)
+        .add(Agents, agents)
 }
 
 async fn create(ctx: Ctx, params: CreateParams) -> Result<TerminalInfo, RpcError> {
@@ -27,6 +28,12 @@ async fn create(ctx: Ctx, params: CreateParams) -> Result<TerminalInfo, RpcError
 async fn list(ctx: Ctx, _: Empty) -> Result<ListResult, RpcError> {
     Ok(ListResult {
         terminals: ctx.core.terminals.list(),
+    })
+}
+
+async fn agents(ctx: Ctx, _: Empty) -> Result<AgentsResult, RpcError> {
+    Ok(AgentsResult {
+        trees: ctx.core.terminals.agents(),
     })
 }
 

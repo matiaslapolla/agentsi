@@ -11,6 +11,7 @@
 //!
 //! Lock order: the screen of a terminal, then the queue of an attach.
 
+mod agents;
 mod filter;
 pub mod stream;
 
@@ -18,12 +19,15 @@ use crate::state::{Core, lock};
 use agentsi_agency::git_env;
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{
-    ProgramState, TerminalExit, TerminalExitParams, TerminalState, TerminalStateParams,
-    TerminalTitle, TerminalTitleParams,
+    ProgramState, TerminalAgents, TerminalExit, TerminalExitParams, TerminalState,
+    TerminalStateParams, TerminalTitle, TerminalTitleParams,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::socket::SOCKET_ENV;
-use agentsi_proto::terminal_api::{CloseReason, CreateParams, TERMINAL_ENV, TerminalInfo};
+use agentsi_proto::terminal_api::{
+    AgentTree, CloseReason, CreateParams, TERMINAL_ENV, TerminalInfo,
+};
+use agentsi_proto::voice_api::HookKind;
 use agentsi_pty::{Pty, PtySize, SpawnOptions};
 use agentsi_vt::{AgentState, BlockedKind, Key, KeyAction, KeyEvent, Mods};
 use filter::Filter;
@@ -33,7 +37,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use stream::Attach;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -58,6 +62,8 @@ const SUBMIT_DELAY: Duration = Duration::from_millis(100);
 const RUN_MARK_LEN: usize = 6;
 /// DEC private mode: focus reports.
 const FOCUS_MODE: u16 = 1004;
+/// The least time between two `terminal.agents` events of one terminal.
+const AGENTS_EVERY: Duration = Duration::from_millis(100);
 /// The prefixes of the names that a core inside a Claude Code session removes
 /// from the child environment, so the child does not act as a tool call.
 const CLAUDE_ENV: [&str; 4] = ["CLAUDECODE", "CLAUDE_CODE", "CLAUDE_JOB", "CLAUDE_BG"];
@@ -145,6 +151,15 @@ impl Terminals {
     pub fn list(&self) -> Vec<TerminalInfo> {
         let terms: Vec<Arc<Term>> = lock(&self.map).values().cloned().collect();
         terms.iter().map(|t| t.info()).collect()
+    }
+
+    /// The agent tree of each terminal, in the order of creation.
+    pub fn agents(&self) -> Vec<AgentTree> {
+        let terms: Vec<Arc<Term>> = lock(&self.map).values().cloned().collect();
+        terms
+            .iter()
+            .map(|t| t.agent_tree(&lock(&t.agents).tree))
+            .collect()
     }
 
     fn remove(&self, term: &Term) {
@@ -256,6 +271,7 @@ impl Terminals {
                 wait_tool: None,
             }),
             voice: Mutex::new(Voice::default()),
+            agents: Mutex::new(Agents::default()),
             writer: Mutex::new(tx),
             input_budget: Arc::new(Semaphore::new(INPUT_BUDGET)),
             replies: Arc::new(AtomicUsize::new(0)),
@@ -395,6 +411,16 @@ struct Voice {
     prompt: String,
 }
 
+/// The agent tree of a terminal, and the pace of its event.
+#[derive(Default)]
+struct Agents {
+    tree: agents::Tree,
+    /// The time of the last `terminal.agents` event.
+    sent: Option<Instant>,
+    /// true while a change waits for the end of `AGENTS_EVERY`.
+    pending: bool,
+}
+
 /// One terminal.
 pub struct Term {
     n: u64,
@@ -407,6 +433,8 @@ pub struct Term {
     core: Weak<Core>,
     screen: Mutex<Screen>,
     voice: Mutex<Voice>,
+    /// Lock order: the screen, then the agents.
+    agents: Mutex<Agents>,
     writer: Mutex<mpsc::Sender<Chunk>>,
     input_budget: Arc<Semaphore>,
     replies: Arc<AtomicUsize>,
@@ -663,7 +691,7 @@ impl Term {
     }
 
     /// Feeds output to the screen and queues it for the panes. `end`: the output ended.
-    fn output(&self, bytes: &[u8], end: bool) {
+    fn output(self: &Arc<Self>, bytes: &[u8], end: bool) {
         let mut guard = lock(&self.screen);
         let Screen {
             vt,
@@ -689,11 +717,24 @@ impl Term {
                         let next = program_state(&r);
                         self.set_state(state, next);
                     }
-                    agentsi_vt::Event::StatusCleared(id) if id.is_empty() => {
-                        *osc = true;
-                        if state.is_some() {
-                            self.set_state(state, idle());
+                    agentsi_vt::Event::Status(r) => {
+                        let app = vt.status().app_of(&r.id).to_string();
+                        let next = program_state(&r).state;
+                        self.change_agents(|t| {
+                            t.osc_put(&r.id, &app, &r.title, &r.message, next, agents::now_ms())
+                        });
+                    }
+                    agentsi_vt::Event::StatusCleared(id) => {
+                        if id.is_empty() {
+                            *osc = true;
+                            if state.is_some() {
+                                self.set_state(state, idle());
+                            }
                         }
+                        self.change_agents(|t| t.osc_clear(&id));
+                    }
+                    agentsi_vt::Event::StatusEvicted(id) => {
+                        self.change_agents(|t| t.osc_evicted(&id));
                     }
                     agentsi_vt::Event::Title(t) if *title != t => {
                         title.clone_from(&t);
@@ -767,6 +808,48 @@ impl Term {
         );
     }
 
+    /// A Claude Code hook for the agent tree.
+    pub fn agent_hook(self: &Arc<Self>, event: HookKind, payload: &serde_json::Value) {
+        if lock(&self.screen).exit.is_some() {
+            return;
+        }
+        self.change_agents(|t| t.hook(event, payload, agents::now_ms()));
+    }
+
+    /// Changes the agent tree with `change`, which tells whether the tree changed. A change
+    /// sends `terminal.agents`, at most once each `AGENTS_EVERY`.
+    fn change_agents(self: &Arc<Self>, change: impl FnOnce(&mut agents::Tree) -> bool) {
+        let mut a = lock(&self.agents);
+        if !change(&mut a.tree) || a.pending {
+            return;
+        }
+        let wait = a.sent.map_or(Duration::ZERO, |at| {
+            AGENTS_EVERY.saturating_sub(at.elapsed())
+        });
+        if wait.is_zero() {
+            a.sent = Some(Instant::now());
+            self.publish::<TerminalAgents>(&self.agent_tree(&a.tree));
+            return;
+        }
+        a.pending = true;
+        drop(a);
+        let term = self.clone();
+        spawn_thread("agents-event", move || {
+            std::thread::sleep(wait);
+            let mut a = lock(&term.agents);
+            a.pending = false;
+            a.sent = Some(Instant::now());
+            term.publish::<TerminalAgents>(&term.agent_tree(&a.tree));
+        });
+    }
+
+    fn agent_tree(&self, tree: &agents::Tree) -> AgentTree {
+        AgentTree {
+            id: self.id.clone(),
+            agents: tree.records(),
+        }
+    }
+
     /// Turns voice mode on or off. `None` only reads it. Gives the state after the call.
     pub fn voice_mode(&self, on: Option<bool>) -> bool {
         let mut v = lock(&self.voice);
@@ -837,6 +920,7 @@ impl Term {
         }
         let killed = s.killed;
         drop(s);
+        self.change_agents(agents::Tree::clear);
         // A pane whose program ended is no one to talk to.
         if let Some(core) = self.core.upgrade() {
             crate::converse::end(&core, Some(&self.id));
