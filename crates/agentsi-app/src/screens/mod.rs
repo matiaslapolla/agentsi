@@ -595,7 +595,7 @@ impl Focusable for ScreenPanel {
     /// A list takes the focus as one element, so the panel hands out its handle.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.view {
-            ScreenView::Minutes(v) => v.read(cx).focus_handle(),
+            ScreenView::Minutes(v) => v.read(cx).focus_handle(cx),
             ScreenView::Desk(v) => v.read(cx).focus_handle(),
             ScreenView::Minute(v) => v.read(cx).focus_handle(),
             ScreenView::Stories(v) => v.read(cx).focus_handle(),

@@ -25,6 +25,7 @@ mod layout;
 mod link;
 mod look;
 mod menus;
+mod minutes_list;
 mod model;
 mod nav;
 mod palette;
