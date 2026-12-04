@@ -122,15 +122,28 @@ You give a label and a color to a product, a pane or a tab. You put products int
 
 *The sidebar tree. A product shows its terminals, its meeting and its story sessions.*
 
-This tree is the Products pane. The app has three panes: Products, Files and Alerts. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
+This tree is the Products pane. The app has six panes: Products, Files, Alerts, Agents, Meetings and Tickets. Agents, Meetings and Tickets are empty for now. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts that you did not see.
 
-- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
+- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. Agents, Meetings and Tickets have no key. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
 - Files shows the folders and files of the selected product. `Ctrl+Shift+E` opens Files and puts the focus in the tree.
-- Drag the inner edge of a column to resize it. A column is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px.
-- Two panes in one column share its height. Drag the edge between them to resize them.
-- Drag the header of a pane to move it. A line shows each place where it can go: between the panes of a column, and at the top edge of an empty column. Escape ends the drag and changes nothing.
+- The window has three columns for panes: left, right, and bottom. The bottom column sits under the dock, between the side columns.
+- Drag the inner edge of a column to resize it. A side column is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px. The bottom column is 240 px high, and half the window at most.
+- A column holds pane stacks. A stack holds one pane, or more panes as tabs. A click on a tab brings its pane to the front. Two stacks in one column share its length. Drag the edge between them to resize them.
+- Drag the header or the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a column, and at the edge of an empty column. Escape ends the drag and changes nothing.
 - The side columns inside a screen resize the same way: the section list of Settings, the list and the commit list of Git, and the desk conversation. A double click on the edge sets the first width again.
-- The app keeps the panes, their places and their sizes for the next start.
+- The app keeps the panes, their stacks, their places and their sizes for the next start. An older `layout.json` goes to `layout.v3.json.bak`, and the app starts with the default panes.
+
+The setting "Terminal navigation" in Settings, Appearance, chooses where the terminals show. The change applies at once.
+
+- Products pane (the default): the tree lists the terminals of each product. Each split of the dock shows only a thin header with the title of its tab. Drag the header to move the tab, and use its button to close it.
+- Top bar: a top bar over the dock has a product select, and each split of the dock shows its tab bar. The tree lists no terminal.
+
+You can put the rows of a product into folders. A folder row shows an arrow, a name and the count of its rows. A click on it opens or closes it.
+
+- "New folder…" in the menu of a row makes a folder with that row.
+- "Move to folder…" moves the row to a folder that exists, or makes a new one. "No folder" takes it out. A folder with no rows goes away.
+- Drag a row onto a folder row of the same product to move it there.
+- `layout.json` keeps the folders.
 
 In the Files pane:
 

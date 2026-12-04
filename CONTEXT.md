@@ -448,7 +448,7 @@ A saved target with a label: a screen of a product, a folder, or a terminal comm
 _Avoid_: Bookmark, shortcut
 
 **Pane**:
-One tool outside the dock: Products (the tree of the products and their items), Files (the file tree of the selected product), Alerts (the alert log), Agents (the agent trees), Meetings (the running meeting and the minutes) or Tickets (the open tickets and the stories). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. `layout.json` keeps each pane, its column, its order, its height share and its open state (`panes`). A file of before the panes opens with its old `sidebar_mode`. Not a terminal pane, which is a tab in the dock.
+One tool outside the dock: Products (the tree of the products and their items), Files (the file tree of the selected product), Alerts (the alert log), Agents (the agent trees), Meetings (the running meeting and the minutes) or Tickets (the open tickets and the stories). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a column. `layout.json` keeps the stacks of each column, their shares, the sizes of the columns and the open state of each pane (`panes`). A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is a tab in the dock.
 _Avoid_: Sidebar mode, panel, tool window
 
 **Column**:
@@ -460,7 +460,7 @@ A side column inside a screen whose width the owner drags: the section list of S
 _Avoid_: Sidebar, side panel, column (when you mean a column of the window)
 
 **Pane bar**:
-The row at the top of the window. It shows the app icon and name, one toggle for each pane and the palette hint. A bright toggle is an open pane, and a muted toggle a hidden pane. The Alerts toggle shows the count of the unseen alerts.
+The row at the top of the window. It shows the app icon and name, one toggle for each of the six panes and the palette hint. A bright toggle is an open pane, and a muted toggle a hidden pane. The Alerts toggle shows the count of the unseen alerts.
 _Avoid_: Top bar, toolbar, icon rail
 
 **File tree**:
@@ -507,7 +507,7 @@ The list of the products and their terminals. The setting "Terminal navigation" 
 _Avoid_: Nav, session list, tab list
 
 **Top bar**:
-The row above the dock that holds the terminal navigation in top bar mode. It replaces the dock tab bar.
+The row above the dock that holds the product select in top bar mode. In this mode each split of the dock shows its tab bar. In sidebar mode the top bar is gone, and each split shows only a thin header with the title of its tab.
 _Avoid_: Pane bar (a different row), toolbar
 
 **Feature page**:
