@@ -117,6 +117,138 @@
         ],
         "type": "object"
       },
+      "AgentRecord": {
+        "description": "One node of the agent tree of a terminal. The root of the tree is the program itself, and\nit has no record.",
+        "properties": {
+          "agent_type": {
+            "description": "The agent type, for example `Explore`. For an OSC 7501 record, its title.",
+            "type": "string"
+          },
+          "app": {
+            "description": "The program of the record, for example `claude-code`.",
+            "type": "string"
+          },
+          "ended_ms": {
+            "description": "The time of the `done` or `error` state, in milliseconds since the Unix epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id path of an OSC 7501 record, or the `agent_id` of a Claude Code subagent.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "The id of the parent record, or an empty string for the program itself.",
+            "type": "string"
+          },
+          "started_ms": {
+            "description": "The start, in milliseconds since the Unix epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProgramState"
+          },
+          "task": {
+            "description": "The task text. For an OSC 7501 record, its message.",
+            "type": "string"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentTokens"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tokens of the agent. The core knows them only after the agent stopped."
+          }
+        },
+        "required": [
+          "id",
+          "parent",
+          "app",
+          "agent_type",
+          "task",
+          "state",
+          "started_ms"
+        ],
+        "type": "object"
+      },
+      "AgentTokens": {
+        "description": "The sum of the `usage` of each model reply of an agent.",
+        "properties": {
+          "cache_read": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_write": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "input_tokens": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output_tokens": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "cache_read",
+          "cache_write"
+        ],
+        "type": "object"
+      },
+      "AgentTree": {
+        "description": "The agent records of one terminal.",
+        "properties": {
+          "agents": {
+            "description": "The records, oldest start first. At most 256.",
+            "items": {
+              "$ref": "#/components/schemas/AgentRecord"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The terminal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agents"
+        ],
+        "type": "object"
+      },
+      "AgentsResult": {
+        "properties": {
+          "trees": {
+            "description": "One tree for each terminal, in the order of creation.",
+            "items": {
+              "$ref": "#/components/schemas/AgentTree"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "trees"
+        ],
+        "type": "object"
+      },
       "ApplyPlan": {
         "properties": {
           "changes": {
@@ -7939,6 +8071,34 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Gives the agent tree of each terminal, so a client that attaches late has them. The event terminal.agents gives each change.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "terminal.agents",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsResult"
         }
       }
     },
@@ -16105,6 +16265,33 @@
           "name": "title",
           "required": true,
           "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The agent tree of a terminal changed. It holds the whole tree. The core sends at most one for a terminal each 100 ms, and an empty tree when the program stopped.",
+      "name": "terminal.agents",
+      "params": [
+        {
+          "description": "The records, oldest start first. At most 256.",
+          "name": "agents",
+          "required": true,
+          "schema": {
+            "description": "The records, oldest start first. At most 256.",
+            "items": {
+              "$ref": "#/components/schemas/AgentRecord"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "The terminal.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "description": "The terminal.",
             "type": "string"
           }
         }

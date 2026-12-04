@@ -18,7 +18,8 @@ pub fn register(c: &mut Catalog) {
         .method::<Attach>()
         .method::<Input>()
         .method::<Resize>()
-        .method::<Kill>();
+        .method::<Kill>()
+        .method::<Agents>();
 }
 
 /// The name in the child environment that holds the id of its terminal.
@@ -185,6 +186,66 @@ impl Method for Kill {
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound];
     type Params = TerminalId;
     type Result = Empty;
+}
+
+/// One node of the agent tree of a terminal. The root of the tree is the program itself, and
+/// it has no record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentRecord {
+    /// The id path of an OSC 7501 record, or the `agent_id` of a Claude Code subagent.
+    pub id: String,
+    /// The id of the parent record, or an empty string for the program itself.
+    pub parent: String,
+    /// The program of the record, for example `claude-code`.
+    pub app: String,
+    /// The agent type, for example `Explore`. For an OSC 7501 record, its title.
+    pub agent_type: String,
+    /// The task text. For an OSC 7501 record, its message.
+    pub task: String,
+    pub state: ProgramState,
+    /// The start, in milliseconds since the Unix epoch.
+    pub started_ms: u64,
+    /// The time of the `done` or `error` state, in milliseconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<u64>,
+    /// The tokens of the agent. The core knows them only after the agent stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<AgentTokens>,
+}
+
+/// The sum of the `usage` of each model reply of an agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentTokens {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// The agent records of one terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentTree {
+    /// The terminal.
+    pub id: String,
+    /// The records, oldest start first. At most 256.
+    pub agents: Vec<AgentRecord>,
+}
+
+pub struct Agents;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentsResult {
+    /// One tree for each terminal, in the order of creation.
+    pub trees: Vec<AgentTree>,
+}
+
+impl Method for Agents {
+    const NAME: &'static str = "terminal.agents";
+    const DESCRIPTION: &'static str = "Gives the agent tree of each terminal, so a client that \
+        attaches late has them. The event terminal.agents gives each change.";
+    const ERRORS: &'static [ErrorKind] = &[];
+    type Params = Empty;
+    type Result = AgentsResult;
 }
 
 /// The JSON payload of a CLOSE frame from the core.

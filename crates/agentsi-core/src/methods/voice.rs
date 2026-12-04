@@ -136,6 +136,8 @@ fn state_of(
         HookKind::Stop => Some((ProgramState::Done, None, None)),
         // `Term::hook_resume` handles it: only a blocked state moves.
         HookKind::PostToolUse => None,
+        // A subagent works inside the turn of the program. Its state is not the program's.
+        HookKind::SubagentStart | HookKind::SubagentStop | HookKind::PreToolUse => None,
         HookKind::PermissionRequest => Some((
             ProgramState::Blocked,
             Some("permission".into()),
@@ -167,6 +169,7 @@ async fn hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError>
         return session_hook(ctx, p).await;
     }
     let term = ctx.core.terminals.get(&p.terminal)?;
+    term.agent_hook(p.event, &p.payload);
     let tool = p.payload.get("tool_name").and_then(Value::as_str);
     if p.event == HookKind::PostToolUse {
         term.hook_resume(tool);

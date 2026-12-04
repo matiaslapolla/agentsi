@@ -194,6 +194,62 @@ fn a_subscriber_sees_the_program_state_and_the_exit() {
 }
 
 #[test]
+fn osc_7501_records_with_ids_make_a_tree_of_two_levels_that_the_hooks_do_not_change() {
+    let dir = TempDir::new();
+    let core = CoreProc::start(&dir);
+    let mut c = Framed::connect(&core.socket.path);
+    let msg = "U2Nhbg=="; // "Scan" in base64
+    let id = create(
+        &mut c,
+        &format!(
+            "printf '\\033]7501;state=working:app=test:id=a\\007'; \
+             printf '\\033]7501;state=working:id=a/b:msg={msg}\\007'; sleep 30"
+        ),
+    );
+    let tree = |c: &mut Framed| {
+        c.ok("terminal.agents", json!({}))["trees"][0]["agents"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_until("two records", || tree(&mut c).len() == 2);
+    let agents = tree(&mut c);
+    let parents: Vec<(&str, &str, &str)> = agents
+        .iter()
+        .map(|a| {
+            (
+                a["id"].as_str().unwrap(),
+                a["parent"].as_str().unwrap(),
+                a["app"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(parents, [("a", "", "test"), ("a/b", "a", "test")]);
+    assert_eq!(agents[1]["state"], "working");
+    for (event, payload) in [
+        (
+            "PreToolUse",
+            json!({"tool_name": "Agent", "tool_input": {"description": "x", "subagent_type": "Explore"}}),
+        ),
+        (
+            "SubagentStart",
+            json!({"agent_id": "h1", "agent_type": "Explore"}),
+        ),
+        (
+            "SubagentStop",
+            json!({"agent_id": "a", "agent_transcript_path": ""}),
+        ),
+        ("UserPromptSubmit", json!({"prompt": "next"})),
+    ] {
+        c.ok(
+            "hook.event",
+            json!({"terminal": id, "session": "", "event": event, "payload": payload}),
+        );
+    }
+    assert_eq!(tree(&mut c), agents);
+}
+
+#[test]
 fn a_test_pane_prints_100_mb_with_no_reader_and_the_core_grows_less_than_4_mb() {
     let dir = TempDir::new();
     let core = CoreProc::start(&dir);
