@@ -11,12 +11,14 @@ use agentsi_proto::Event as _;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::desk_api::{ProductDesk, ProductDeskParams, ProductInfo, ProductList};
 use agentsi_proto::events::{
-    DataChanged, Lagged, ProgramState, TerminalExit, TerminalState, TerminalStateParams,
-    TerminalTitle,
+    DataChanged, Lagged, ProgramState, TerminalAgents, TerminalExit, TerminalState,
+    TerminalStateParams, TerminalTitle,
 };
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
-use agentsi_proto::terminal_api::{Kill, List, TerminalId, TerminalInfo};
+use agentsi_proto::terminal_api::{
+    AgentRecord, AgentTree, Agents, Kill, List, TerminalId, TerminalInfo,
+};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter};
@@ -214,6 +216,8 @@ pub struct CoreState {
     /// Why the product list is missing, for the sidebar.
     pub products_error: Option<String>,
     pub terminals: BTreeMap<String, Term>,
+    /// The agent tree of each terminal that has agent records, by terminal id.
+    pub agents: BTreeMap<String, Vec<AgentRecord>>,
     /// Notices for the owner, newest last. For example: panes that the app dropped at start.
     pub notices: Vec<String>,
     /// The product of the sidebar selection: `Ctrl+T` opens a terminal in its folder.
@@ -247,6 +251,7 @@ impl CoreState {
             archived_products: Vec::new(),
             products_error: None,
             terminals: BTreeMap::new(),
+            agents: BTreeMap::new(),
             notices: Vec::new(),
             active: None,
             focused: None,
@@ -332,6 +337,7 @@ impl CoreState {
             list.into_iter().partition(|t| self.gone.contains(&t.id));
         let listed: BTreeSet<String> = list.iter().map(|t| t.id.clone()).collect();
         self.terminals.retain(|id, _| listed.contains(id));
+        self.agents.retain(|id, _| listed.contains(id));
         for info in list {
             self.put(info);
         }
@@ -355,6 +361,9 @@ impl CoreState {
     pub fn apply(&mut self, n: &Notification) -> Applied {
         if let Some(p) = n.parse::<TerminalState>() {
             return self.set_state(p);
+        }
+        if let Some(p) = n.parse::<TerminalAgents>() {
+            return self.set_agents(p);
         }
         if let Some(p) = n.parse::<TerminalTitle>() {
             return match self.terminals.get_mut(&p.id) {
@@ -389,9 +398,35 @@ impl CoreState {
         Applied::Changed
     }
 
+    /// Takes the tree of one terminal. An empty tree drops the entry. A tree can come before
+    /// its terminal is listed, so an unknown id reads no list.
+    pub fn set_agents(&mut self, tree: AgentTree) -> Applied {
+        let changed = if tree.agents.is_empty() {
+            self.agents.remove(&tree.id).is_some()
+        } else if self.gone.contains(&tree.id) {
+            false
+        } else {
+            self.agents.insert(tree.id, tree.agents.clone()).as_ref() != Some(&tree.agents)
+        };
+        if changed {
+            Applied::Changed
+        } else {
+            Applied::Same
+        }
+    }
+
+    /// Takes the trees of `terminal.agents`, in place of each tree the app knows.
+    pub fn set_all_agents(&mut self, trees: Vec<AgentTree>) {
+        self.agents.clear();
+        for tree in trees {
+            self.set_agents(tree);
+        }
+    }
+
     /// The owner closed the tab of `id`: the app forgets the terminal for good.
     pub fn close(&mut self, id: &str) {
         self.terminals.remove(id);
+        self.agents.remove(id);
         self.gone.insert(id.to_string());
     }
 
@@ -520,6 +555,9 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
         }
     });
     take_sessions(core, sessions, cx);
+    if n.method == Lagged::NAME {
+        read_agents(core, cx);
+    }
     let decisions = n.method == DataChanged::NAME
         && matches!(
             n.params.get("kind").and_then(|k| k.as_str()),
@@ -672,6 +710,21 @@ pub fn take_sessions(core: &Entity<CoreState>, reads: Vec<SessionRead>, cx: &mut
     .detach();
 }
 
+/// Reads the agent trees of each terminal of `core` again, after a lost event or a new link.
+fn read_agents(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    let call = core.read_with(cx, |s, _| s.link.call::<Agents>(&Empty {}));
+    let core = core.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(r) = call.await {
+            core.update(cx, |s, cx| {
+                s.set_all_agents(r.trees);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
 /// The host answers again: the views read its core, and its terminal list is read again.
 pub fn take_up(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     let (call, sessions) = core.update(cx, |s, cx| {
@@ -680,6 +733,7 @@ pub fn take_up(core: &Entity<CoreState>, cx: &mut AsyncApp) {
         (s.link.call::<List>(&Empty {}), s.read_sessions(all))
     });
     take_sessions(core, sessions, cx);
+    read_agents(core, cx);
     let core = core.clone();
     cx.spawn(async move |cx| {
         if let Ok(list) = call.await {
@@ -864,6 +918,33 @@ mod tests {
         assert_eq!(s.apply(&other), Applied::Unknown);
         let voice = note("voice.stop", json!({"terminal": "t1-a"}));
         assert_eq!(s.apply(&voice), Applied::Same);
+    }
+
+    #[test]
+    fn agents_events_keep_the_tree_of_each_terminal_and_an_empty_tree_drops_it() {
+        let mut s = state();
+        s.put(info("t1-a", None));
+        let tree = |id: &str, n: usize| {
+            let agents: Vec<_> = (0..n)
+                .map(|i| {
+                    json!({"id": format!("a{i}"), "parent": "", "app": "claude-code",
+                        "agent_type": "Explore", "task": "Read", "state": "working",
+                        "started_ms": 1})
+                })
+                .collect();
+            note("terminal.agents", json!({"id": id, "agents": agents}))
+        };
+        assert_eq!(s.apply(&tree("t1-a", 2)), Applied::Changed);
+        assert_eq!(s.apply(&tree("t1-a", 2)), Applied::Same);
+        assert_eq!(s.agents["t1-a"].len(), 2);
+        // A tree can come before the terminal list names its terminal.
+        assert_eq!(s.apply(&tree("t9-a", 1)), Applied::Changed);
+        assert_eq!(s.apply(&tree("t1-a", 0)), Applied::Changed);
+        assert_eq!(s.apply(&tree("t1-a", 0)), Applied::Same);
+        assert_eq!(s.agents.keys().collect::<Vec<_>>(), ["t9-a"]);
+        s.close("t9-a");
+        assert_eq!(s.apply(&tree("t9-a", 1)), Applied::Same);
+        assert!(s.agents.is_empty());
     }
 
     #[test]

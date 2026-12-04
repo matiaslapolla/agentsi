@@ -303,6 +303,7 @@ pub struct ItemRow {
     leading: Option<AnyElement>,
     title: SharedString,
     meta: Option<SharedString>,
+    trailing: Option<AnyElement>,
     hue: Option<Hue>,
     tooltip: Option<SharedString>,
     selected: bool,
@@ -321,6 +322,7 @@ impl ItemRow {
             leading: None,
             title: title.into(),
             meta: None,
+            trailing: None,
             hue: None,
             tooltip: None,
             selected: false,
@@ -347,6 +349,11 @@ impl ItemRow {
     }
     pub fn meta(mut self, meta: impl Into<SharedString>) -> Self {
         self.meta = Some(meta.into());
+        self
+    }
+    /// A small mark after the meta, for example the agent badge of a terminal.
+    pub fn trailing(mut self, el: Option<AnyElement>) -> Self {
+        self.trailing = el;
         self
     }
     pub fn hue(mut self, hue: Option<Hue>) -> Self {
@@ -436,6 +443,7 @@ impl RenderOnce for ItemRow {
                         .child(m),
                 )
             })
+            .when_some(self.trailing, |el, t| el.child(div().flex_none().child(t)))
             .when_some(tooltip, |el, t| {
                 el.tooltip(move |window, cx| Tooltip::new(t.clone()).build(window, cx))
             });

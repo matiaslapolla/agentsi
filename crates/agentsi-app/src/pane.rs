@@ -932,6 +932,10 @@ impl TerminalPanel {
             )
             .child(StatusDot(status_of(term)))
             .when(dirty, |el| el.child(changes_dot(&self.id)))
+            .children(
+                crate::agents::badge_of(core, &self.id)
+                    .map(|b| crate::agents::badge_mark(b, &self.id)),
+            )
             .when_some(title, |el, title| {
                 el.tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
@@ -1006,6 +1010,10 @@ impl Panel for TerminalPanel {
                     .child(title),
             )
             .when(dirty, |el| el.child(changes_dot(&self.id)))
+            .children(
+                crate::agents::badge_of(core, &self.id)
+                    .map(|b| crate::agents::badge_mark(b, &self.id)),
+            )
     }
 
     fn inner_padding(&self, _: &App) -> bool {

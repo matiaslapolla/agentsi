@@ -568,7 +568,7 @@ impl Shell {
             PaneKind::Products => self.sidebar.clone().into(),
             PaneKind::Files => self.sidebar.read(cx).files.clone().into(),
             PaneKind::Alerts => self.alert_log.clone().into(),
-            PaneKind::Agents => return empty_pane(kind, "The agent trees show here."),
+            PaneKind::Agents => self.agents_pane.clone().into(),
             PaneKind::Meetings => {
                 return empty_pane(kind, "The running meeting and the minutes show here.");
             }

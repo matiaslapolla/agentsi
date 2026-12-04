@@ -203,6 +203,8 @@ pub struct Shell {
     escape: Option<Subscription>,
     /// The content of the Alerts pane.
     alert_log: Entity<alert_actions::AlertLog>,
+    /// The content of the Agents pane.
+    agents_pane: Entity<crate::agents::AgentsPane>,
     /// The context menu that is open.
     menu: Option<menu_actions::OpenMenu>,
     /// The link under the pointer when the menu of a pane opened, for Open link and Copy link.
@@ -346,6 +348,14 @@ impl Shell {
                 this.open_alert_target(&e.0, window, cx)
             },
         ));
+        let agents_pane = cx.new(|cx| crate::agents::AgentsPane::new(cores.clone(), cx));
+        subscriptions.push(cx.subscribe_in(
+            &agents_pane,
+            window,
+            |this, _, e: &crate::agents::FocusTerminal, window, cx| {
+                this.focus_terminal(e.0.host.clone(), &e.0.id, window, cx)
+            },
+        ));
         if let Some(center) = Alerts::try_get(cx) {
             // The count of the Alerts toggle.
             subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
@@ -369,6 +379,7 @@ impl Shell {
             gesture: None,
             escape: None,
             alert_log,
+            agents_pane,
             menu: None,
             menu_link: None,
             persist,
@@ -553,11 +564,13 @@ impl Shell {
         });
         let products = link.call::<ProductList>(&Empty {});
         let terminals = link.call::<List>(&Empty {});
+        let agents = link.call::<agentsi_proto::terminal_api::Agents>(&Empty {});
         let core = self.core.clone();
         cx.spawn_in(window, async move |this, cx| {
             let up = subscribed.await.is_ok();
             let products = products.await;
             let terminals = terminals.await;
+            let agents = agents.await;
             let listed = core.update(cx, |s, cx| {
                 if up && !matches!(s.host, HostState::Off(_)) {
                     s.host = HostState::Up;
@@ -570,6 +583,9 @@ impl Shell {
                     Ok(t) => {
                         for info in t.terminals {
                             s.put(info);
+                        }
+                        if let Ok(a) = agents {
+                            s.set_all_agents(a.trees);
                         }
                         true
                     }
