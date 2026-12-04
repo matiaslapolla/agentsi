@@ -616,19 +616,14 @@ impl Shell {
                     s.set_open_state(tree, cx);
                     s.files.update(cx, |f, _| f.show_ignored = !hide);
                 });
-                let panes = Panes::load(saved.panes.as_ref(), saved.sidebar_mode.as_deref());
+                let panes = Panes::load(saved.panes.as_ref());
                 self.set_panes(panes, window, cx);
                 cx.set_global(ScreenColumns::load(&saved.columns));
                 // Before the dock loads, so a saved settings screen opens at the section.
                 if let Some(s) = saved.settings_section.as_deref().and_then(Section::from_id) {
                     cx.set_global(OpenedSection(s));
                 }
-                let mut spaces = std::mem::take(&mut saved.spaces);
-                if let Some(dock) = saved.dock.take() {
-                    spaces = layout::split_spaces(dock, &saved.tab_groups, |leaf| {
-                        self.space_of_saved(leaf, cx).key()
-                    });
-                }
+                let spaces = std::mem::take(&mut saved.spaces);
                 let active = saved.active_product.map(|id| ProductRef {
                     host: saved.active_host,
                     id,
@@ -725,7 +720,6 @@ impl Shell {
             settings_section: cx
                 .try_global::<OpenedSection>()
                 .map(|s| s.0.id().to_string()),
-            sidebar_mode: None,
             panes: Some(self.panes.save()),
             columns: cx
                 .try_global::<ScreenColumns>()
@@ -733,8 +727,6 @@ impl Shell {
                 .unwrap_or_default(),
             hide_ignored: !sidebar.files.read(cx).show_ignored,
             recent: self.recent.save(),
-            dock: None,
-            tab_groups: Vec::new(),
         };
         if let Err(e) = layout::write(path, &layout) {
             eprintln!(

@@ -19,12 +19,14 @@ use serde::{Deserialize, Serialize};
 pub const TERMINAL_PANEL: &str = "terminal";
 /// The panel name of a screen of a product, for example the front desk.
 pub const SCREEN_PANEL: &str = "screen";
-/// The version of the file. Version 2 added `tab_groups`, version 3 `spaces`. A file of version
-/// 1 or 2 reads: [`split_spaces`] moves its one dock into the spaces. A file of another version
-/// is not read.
-pub const VERSION: u32 = 3;
+/// The version of the file. Version 2 added `tab_groups`, version 3 `spaces`, version 4 the pane
+/// stacks, the bottom column and the folders. A file of an older version goes to [`BACKUP`],
+/// and the app starts from the default layout. A file of a newer version is not read.
+pub const VERSION: u32 = 4;
 /// The oldest version that still reads.
-const OLDEST: u32 = 1;
+const OLDEST: u32 = 4;
+/// The name of the backup of a file of an older version, next to the file.
+pub const BACKUP: &str = "layout.v3.json.bak";
 /// The key of the space "Home" in `Layout::spaces`. A product key (`look::key`) never starts
 /// with `@` unless a `/` follows the host, so it cannot be this.
 pub const HOME: &str = "@home";
@@ -51,12 +53,7 @@ pub struct Layout {
     /// sections has none, so no version bump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_section: Option<String>,
-    /// The mode of the sidebar of a file from before the panes: `files` for the file tree.
-    /// Read only, when the file has no `panes`. The app writes none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sidebar_mode: Option<String>,
-    /// The places, sizes and open state of the panes. A file from before the panes has none,
-    /// so no version bump.
+    /// The stacks, the column sizes and the open state of the panes, and the folders.
     #[serde(
         default,
         deserialize_with = "crate::panes::read_saved",
@@ -78,12 +75,6 @@ pub struct Layout {
     /// sources has none, so no version bump.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent: Vec<RecentSave>,
-    /// The one dock of a file of version 1 or 2. Version 3 writes none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dock: Option<DockAreaState>,
-    /// The tab groups of `dock`, in a file of version 2.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tab_groups: Vec<TabGroupSave>,
 }
 
 /// One space in the file.
@@ -141,24 +132,41 @@ pub fn path() -> Option<PathBuf> {
     dir().map(|d| d.join("layout.json"))
 }
 
-/// The layout in `path`. A missing file gives `Ok(None)`. A file that does not parse,
-/// or has another version, is an error with the reason.
+/// The version of a file, read before the rest: an older file has fields of another shape.
+#[derive(Deserialize)]
+struct Versioned {
+    version: u32,
+}
+
+/// The layout in `path`. A missing file gives `Ok(None)`. A file of an older version moves to
+/// [`BACKUP`] with its bytes unchanged, and gives `Ok(None)`. A file that does not parse, or has
+/// a newer version, is an error with the reason.
 pub fn read(path: &Path) -> Result<Option<Layout>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    let layout: Layout = serde_json::from_str(&text)
-        .map_err(|e| format!("{} does not parse: {e}", path.display()))?;
-    if !(OLDEST..=VERSION).contains(&layout.version) {
+    let parse_error = |e: serde_json::Error| format!("{} does not parse: {e}", path.display());
+    let Versioned { version } = serde_json::from_str(&text).map_err(parse_error)?;
+    if (1..OLDEST).contains(&version) {
+        let backup = path.with_file_name(BACKUP);
+        std::fs::rename(path, &backup).map_err(|e| {
+            format!(
+                "cannot move {} of version {version} to {}: {e}",
+                path.display(),
+                backup.display()
+            )
+        })?;
+        return Ok(None);
+    }
+    if version != VERSION {
         return Err(format!(
-            "{} has version {}, not {VERSION}",
-            path.display(),
-            layout.version
+            "{} has version {version}, not {VERSION}",
+            path.display()
         ));
     }
-    Ok(Some(layout))
+    serde_json::from_str(&text).map(Some).map_err(parse_error)
 }
 
 /// Writes the layout through a temporary file, so a crash leaves the old file whole.
@@ -184,7 +192,7 @@ pub fn host_of(state: &PanelState) -> Option<&str> {
     }
 }
 
-/// The key that names a panel in `Layout::tab_groups`: the panel name and its info. A terminal
+/// The key that names a panel in `SpaceSave::tab_groups`: the panel name and its info. A terminal
 /// id or a screen names one panel, so the key does too. A container has no key.
 pub fn panel_key(state: &PanelState) -> Option<String> {
     match &state.info {
@@ -296,54 +304,6 @@ fn each_panel(node: &mut PanelState, f: &mut dyn FnMut(&mut PanelState)) {
     for c in &mut node.children {
         each_panel(c, f);
     }
-}
-
-/// Splits the one dock of a file of version 1 or 2 into spaces: each panel goes to the space
-/// that `space_of` names, and the splits and bars around it come with it. A tab group goes to
-/// each space that holds one of its tabs, with those tabs.
-pub fn split_spaces(
-    dock: DockAreaState,
-    groups: &[TabGroupSave],
-    space_of: impl Fn(&PanelState) -> String,
-) -> BTreeMap<String, SpaceSave> {
-    let mut of_key: BTreeMap<String, String> = BTreeMap::new();
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    let mut center = dock.center.clone();
-    each_panel(&mut center, &mut |leaf| {
-        let space = space_of(leaf);
-        if let Some(k) = panel_key(leaf) {
-            of_key.insert(k, space.clone());
-        }
-        names.insert(space);
-    });
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let mut part = dock.clone();
-            if !retain(&mut part.center, &mut |leaf| space_of(leaf) == name) {
-                return None;
-            }
-            let tab_groups = groups
-                .iter()
-                .filter_map(|g| {
-                    let tabs: Vec<String> = g
-                        .tabs
-                        .iter()
-                        .filter(|t| of_key.get(*t) == Some(&name))
-                        .cloned()
-                        .collect();
-                    (!tabs.is_empty()).then(|| TabGroupSave { tabs, ..g.clone() })
-                })
-                .collect();
-            Some((
-                name,
-                SpaceSave {
-                    dock: part,
-                    tab_groups,
-                },
-            ))
-        })
-        .collect()
 }
 
 /// Takes the `pinned` flag out of each panel entry, so a panel builder never sees it. Returns
@@ -536,14 +496,6 @@ mod tests {
         }
     }
 
-    fn desk(product: &str) -> PanelState {
-        PanelState {
-            panel_name: SCREEN_PANEL.into(),
-            children: vec![],
-            info: PanelInfo::panel(serde_json::json!({"kind": "desk", "product": product})),
-        }
-    }
-
     #[test]
     fn the_file_round_trips_and_a_bad_file_is_an_error() {
         let dir = std::env::temp_dir().join(format!("agentsi-layout-{}", std::process::id()));
@@ -571,11 +523,10 @@ mod tests {
                 (HOME.to_string(), space(tabs(0, vec![term("t9-a")]), vec![])),
             ]),
             settings_section: Some("terminal".into()),
-            sidebar_mode: None,
             panes: Some({
                 let mut p = crate::panes::Panes::default();
                 p.toggle(crate::panes::PaneKind::Alerts);
-                p.set_width(crate::panes::Side::Right, 300., 1280.);
+                p.set_size(crate::panes::Side::Right, 300., 1280.);
                 p.save()
             }),
             columns: BTreeMap::from([("git-list".to_string(), 320.)]),
@@ -587,28 +538,11 @@ mod tests {
                 target: "src/main.rs".into(),
                 folder: None,
             }],
-            dock: None,
-            tab_groups: vec![],
         };
         write(&file, &layout).unwrap();
         assert_eq!(read(&file), Ok(Some(layout.clone())));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\"spaces\"") && text.contains("\"tab_groups\""));
-        // Version 3 writes no dock of its own.
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert!(value.get("dock").is_none(), "{text}");
-        // A file of version 1, from before the tree and the tab groups, reads with every product
-        // open and no tab group.
-        std::fs::write(&file, r#"{"version": 1, "dock": {"center": {"panel_name": "", "children": [], "info": {"panel": null}}}}"#).unwrap();
-        let old = read(&file).unwrap().unwrap();
-        assert!(old.tree.is_empty());
-        assert!(old.tab_groups.is_empty());
-        assert!(old.spaces.is_empty());
-        assert!(old.dock.is_some());
-        assert_eq!(old.settings_section, None);
-        assert_eq!(old.version, 1);
-        assert_eq!(old.panes, None);
-        assert!(old.columns.is_empty());
         assert!(text.contains("\"git-list\": 320.0"), "{text}");
         // A space with no group writes no `tab_groups` key.
         let mut bare = layout.clone();
@@ -623,119 +557,100 @@ mod tests {
         );
         std::fs::write(&file, "{").unwrap();
         assert!(read(&file).unwrap_err().contains("does not parse"));
-        std::fs::write(&file, r#"{"version": 9, "dock": {"center": {"panel_name": "", "children": [], "info": {"panel": null}}}}"#).unwrap();
+        std::fs::write(&file, r#"{"version": 9}"#).unwrap();
         assert!(read(&file).unwrap_err().contains("version 9"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn the_panes_round_trip_and_a_file_of_before_them_opens_its_sidebar_mode() {
-        use crate::panes::{PaneKind, Panes, Side};
-        let dir = std::env::temp_dir().join(format!("agentsi-panes-{}", std::process::id()));
-        let file = dir.join("layout.json");
-        let mut panes = Panes::default();
-        panes.toggle(PaneKind::Files);
-        panes.toggle(PaneKind::Alerts);
-        panes.move_to(
-            PaneKind::Alerts,
-            crate::panes::Place {
-                side: Side::Left,
-                before: Some(PaneKind::Products),
-            },
-        );
-        panes.drag_split(Side::Left, 0, 200., 600.);
-        panes.set_width(Side::Left, 400., 1280.);
-        let layout = Layout {
-            version: VERSION,
-            panes: Some(panes.save()),
-            ..Layout::default()
-        };
-        write(&file, &layout).unwrap();
-        let back = read(&file).unwrap().unwrap();
-        let again = Panes::load(back.panes.as_ref(), back.sidebar_mode.as_deref());
-        assert_eq!(again, panes);
-        assert_eq!(
-            again.column(Side::Left),
-            [PaneKind::Alerts, PaneKind::Products, PaneKind::Files]
-        );
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"left_width\": 400.0"), "{text}");
-        assert!(!text.contains("sidebar_mode"), "{text}");
-        for (mode, open) in [
-            (r#", "sidebar_mode": "files""#, PaneKind::Files),
-            ("", PaneKind::Products),
+    fn a_layout_of_version_3_moves_to_the_backup_and_the_app_takes_the_default_layout() {
+        let dir = std::env::temp_dir().join(format!("agentsi-layout-v3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, backup) = (dir.join("layout.json"), dir.join(BACKUP));
+        for old in [
+            r#"{"version": 3, "spaces": {}, "sidebar_mode": "files",
+                "panes": {"panes": [{"pane": "files", "column": "left", "order": 0, "share": 1, "open": true}]}}"#,
+            r#"{"version": 1, "dock": {"center": {"panel_name": "", "children": [], "info": {"panel": null}}}}"#,
         ] {
-            std::fs::write(&file, format!(r#"{{"version": 3{mode}}}"#)).unwrap();
-            let old = read(&file).unwrap().unwrap();
-            assert_eq!(old.panes, None);
-            let p = Panes::load(old.panes.as_ref(), old.sidebar_mode.as_deref());
-            assert_eq!(p.open(), [open], "{mode}");
-            assert_eq!(p.side(open), Side::Left);
+            let _ = std::fs::remove_file(&backup);
+            std::fs::write(&file, old).unwrap();
+            let read_back = read(&file).unwrap();
+            assert_eq!(read_back, None, "the app starts from the default layout");
+            assert!(!file.exists(), "the old file moved");
+            assert_eq!(std::fs::read(&backup).unwrap(), old.as_bytes());
+            let panes = crate::panes::Panes::load(read_back.and_then(|l| l.panes).as_ref());
+            assert_eq!(panes, crate::panes::Panes::default());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_version_2_file_splits_into_one_space_for_each_product_with_its_groups() {
-        let dir = std::env::temp_dir().join(format!("agentsi-layout-v2-{}", std::process::id()));
+    fn a_layout_of_version_4_with_stacks_a_bottom_column_and_two_folders_round_trips() {
+        use crate::panes::{Drop, FolderSave, PaneKind, Panes, Side};
+        let dir = std::env::temp_dir().join(format!("agentsi-panes-{}", std::process::id()));
         let file = dir.join("layout.json");
-        let center = PanelState {
-            panel_name: "StackPanel".into(),
-            children: vec![
-                tabs(2, vec![desk("a"), term("t1-a"), term("t2-b"), desk("b")]),
-                tabs(0, vec![term("t3-a"), term("t4-none")]),
-            ],
-            info: PanelInfo::stack(
-                vec![Pixels::from(100.), Pixels::from(200.)],
-                Axis::Horizontal,
-            ),
-        };
-        let v2 = serde_json::json!({
-            "version": 2,
-            "active_product": "a",
-            "tab_groups": [{
-                "name": "Mixed",
-                "tabs": [panel_key(&term("t1-a")).unwrap(), panel_key(&term("t2-b")).unwrap()],
-            }],
-            "dock": DockAreaState { version: None, center, ..Default::default() },
-        });
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&file, v2.to_string()).unwrap();
-        let mut old = read(&file).unwrap().unwrap();
-        assert_eq!(old.version, 2);
-        let product = |leaf: &PanelState| match terminal_of(leaf) {
-            Some(id) => match id.rsplit('-').next() {
-                Some("none") | None => HOME.to_string(),
-                Some(p) => p.to_string(),
+        let mut panes = Panes::default();
+        panes.toggle(PaneKind::Files);
+        panes.toggle(PaneKind::Alerts);
+        panes.move_to(PaneKind::Alerts, Drop::Join(PaneKind::Products));
+        panes.move_to(
+            PaneKind::Files,
+            Drop::Split {
+                side: Side::Bottom,
+                before: None,
             },
-            None => crate::screens::screen_of(leaf).unwrap().product,
+        );
+        panes.toggle(PaneKind::Tickets);
+        panes.move_to(
+            PaneKind::Tickets,
+            Drop::Split {
+                side: Side::Bottom,
+                before: Some(PaneKind::Files),
+            },
+        );
+        panes.drag_split(Side::Bottom, 0, 300., 800.);
+        panes.set_size(Side::Bottom, 300., 820.);
+        panes.set_size(Side::Left, 400., 1280.);
+        let mut saved = panes.save();
+        saved.folders.insert(
+            "demo".into(),
+            vec![
+                FolderSave {
+                    name: "Agents".into(),
+                    open: true,
+                    items: vec!["tab:t1-a".into(), "tab:t2-a".into()],
+                },
+                FolderSave {
+                    name: "Old".into(),
+                    open: false,
+                    items: vec!["meeting:m1".into()],
+                },
+            ],
+        );
+        let layout = Layout {
+            version: VERSION,
+            panes: Some(saved.clone()),
+            ..Layout::default()
         };
-        let spaces = split_spaces(old.dock.take().unwrap(), &old.tab_groups, product);
-        let names: Vec<&str> = spaces.keys().map(String::as_str).collect();
-        assert_eq!(names, [HOME, "a", "b"]);
-        assert_eq!(terminals(&spaces["a"].dock), ["t1-a", "t3-a"]);
-        assert_eq!(terminals(&spaces["b"].dock), ["t2-b"]);
-        assert_eq!(terminals(&spaces[HOME].dock), ["t4-none"]);
-        // Each space keeps its split: `a` has two bars, `b` one.
-        assert_eq!(spaces["a"].dock.center.children.len(), 2);
-        assert_eq!(spaces["b"].dock.center.children.len(), 1);
-        // The old bar showed t2-b: the bar of `b` still does.
-        let bar = &spaces["b"].dock.center.children[0];
-        assert_eq!(bar.children.len(), 2);
-        assert_eq!(bar.info.active_index(), Some(0));
-        // The group with tabs of a and b becomes one group in each space.
-        assert_eq!(spaces["a"].tab_groups.len(), 1);
-        assert_eq!(spaces["a"].tab_groups[0].name, "Mixed");
+        write(&file, &layout).unwrap();
+        let back = read(&file).unwrap().unwrap();
+        assert_eq!(back, layout);
+        let back_panes = back.panes.expect("the panes read");
+        assert_eq!(back_panes.folders, saved.folders);
+        let again = Panes::load(Some(&back_panes));
+        assert_eq!(again, panes);
+        let fronts =
+            |side| -> Vec<PaneKind> { again.column(side).into_iter().map(|s| s.front).collect() };
         assert_eq!(
-            spaces["a"].tab_groups[0].tabs,
-            [panel_key(&term("t1-a")).unwrap()]
+            again.column(Side::Left)[0].tabs,
+            [PaneKind::Products, PaneKind::Alerts]
         );
-        assert_eq!(
-            spaces["b"].tab_groups[0].tabs,
-            [panel_key(&term("t2-b")).unwrap()]
-        );
-        assert!(spaces[HOME].tab_groups.is_empty());
-        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(fronts(Side::Bottom), [PaneKind::Tickets, PaneKind::Files]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"bottom_height\": 300.0"), "{text}");
+        assert!(text.contains("\"left_width\": 400.0"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -243,55 +243,6 @@ fn a_pinned_tab_sits_first_with_icon_width_survives_close_others_and_asks_before
 }
 
 #[gpui::test]
-fn a_version_2_layout_puts_each_tab_in_the_space_of_its_product(cx: &mut TestAppContext) {
-    let dir = folder("spaces-v2");
-    let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
-    let screen = |kind: &str, product: &str| {
-        serde_json::json!({"panel_name": "screen", "children": [],
-            "info": {"panel": {"kind": kind, "product": product}}})
-    };
-    let term = |id: &str| {
-        serde_json::json!({"panel_name": "terminal", "children": [],
-            "info": {"panel": {"terminal": id}}})
-    };
-    let t1 = serde_json::to_string(&layout::terminal_info("t1-a", None)).unwrap();
-    let key = format!(
-        "terminal:{}",
-        serde_json::from_str::<Value>(&t1).unwrap()["panel"]
-    );
-    let v2 = serde_json::json!({
-        "version": 2,
-        "active_product": "b",
-        "tab_groups": [{"name": "Build", "tabs": [key]}],
-        "dock": {"center": {"panel_name": "TabPanel", "info": {"tabs": {"active_index": 0}},
-            "children": [screen("desk", "a"), term("t1-a"), term("t3-b"),
-                         screen("minutes", "b"), screen("settings", "")]}},
-    });
-    std::fs::write(&layout_file, v2.to_string()).unwrap();
-    let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
-    f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
-    redraw(cx);
-    assert_eq!(tabs_of(&f, cx, &space("a")), ["screen:desk", "t1-a"]);
-    assert_eq!(tabs_of(&f, cx, &space("b")), ["t3-b", "screen:minutes"]);
-    assert_eq!(tabs_of(&f, cx, &SpaceId::Home), ["screen:settings"]);
-    // The active product's space shows, and the group came with its tab.
-    assert_eq!(shown(&f, cx), space("b"));
-    select(&f, cx, "a");
-    let groups = f
-        .shell
-        .read_with(cx, |s, cx| s.tabs.read(cx).groups().to_vec());
-    assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].members, [panel_of(&f, "t1-a", cx)]);
-    // The next save writes version 3.
-    f.shell.update(cx, |s, cx| s.save_now(&layout_file, cx));
-    let saved = layout::read(&layout_file).unwrap().unwrap();
-    assert_eq!(saved.version, 3);
-    assert!(saved.dock.is_none());
-    let keys: Vec<&str> = saved.spaces.keys().map(String::as_str).collect();
-    assert_eq!(keys, [layout::HOME, "a", "b"]);
-}
-
-#[gpui::test]
 fn the_spaces_the_pins_and_the_favorites_are_the_same_after_a_restart(cx: &mut TestAppContext) {
     let dir = folder("spaces-restart");
     let (layout_file, look_file, fav_file) = (

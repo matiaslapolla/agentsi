@@ -104,7 +104,9 @@ pub struct StackSave {
     /// Its panes as tabs, in order. A pane that does not read is dropped.
     #[serde(deserialize_with = "readable")]
     pub panes: Vec<PaneKind>,
-    pub front: PaneKind,
+    /// A front that does not read, or is not in `panes`, reads as the first pane.
+    #[serde(default, deserialize_with = "lenient")]
+    pub front: Option<PaneKind>,
 }
 
 /// One folder of a pane in `layout.json`: a name, the open state, and the keys of its items.
@@ -160,13 +162,22 @@ where
         .collect())
 }
 
+/// A value that reads as `T`, or `None`.
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 /// The field `panes` of `layout.json`, or `None` when it does not read at all.
 pub fn read_saved<'de, D>(d: D) -> Result<Option<PanesSave>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let value = Option::<serde_json::Value>::deserialize(d)?;
-    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+    lenient(d)
 }
 
 /// The largest share that a file can give a stack. A larger one, or one that is not a positive
@@ -300,11 +311,7 @@ impl Panes {
                 } else {
                     1.
                 },
-                front: if panes.contains(&s.front) {
-                    s.front
-                } else {
-                    first
-                },
+                front: s.front.filter(|f| panes.contains(f)).unwrap_or(first),
                 panes,
             });
         }
@@ -353,7 +360,7 @@ impl Panes {
                     column: s.side,
                     share: s.share,
                     panes: s.panes.clone(),
-                    front: s.front,
+                    front: Some(s.front),
                 })
                 .collect(),
             open: self.open.iter().copied().collect(),
@@ -989,6 +996,34 @@ mod tests {
         let narrow = gpui_kit::Pixels::from(300.);
         let both = p.shown_width(Side::Left, narrow) + p.shown_width(Side::Right, narrow);
         assert_eq!(narrow - both, control::DOCK_MIN_WIDTH);
+    }
+
+    #[test]
+    fn a_stack_or_a_value_that_does_not_read_is_dropped_and_the_file_still_reads() {
+        let text = r#"{"version":4,"spaces":{},"panes":{
+            "stacks":[
+                {"column":"left","share":1,"panes":["git"],"front":"git"},
+                {"column":"middle","share":1,"panes":["files"],"front":"files"},
+                {"column":"right","share":2,"panes":["git","products"],"front":"git"}
+            ],
+            "open":["products","git"],
+            "stashed":["git","files"]
+        }}"#;
+        let layout: crate::layout::Layout = serde_json::from_str(text).expect("the file reads");
+        let saved = layout.panes.expect("the panes read");
+        assert_eq!(saved.stacks.len(), 2, "the stack of an unknown column goes");
+        assert_eq!(saved.open, [P]);
+        assert_eq!(saved.stashed, [F]);
+        let p = Panes::load(Some(&saved));
+        assert_eq!(p.column(Side::Right), [stack(&[P], P, 2.)]);
+        assert!(p.column(Side::Left).is_empty());
+        assert_eq!(p.side(F), Side::Right, "Files joins the stack of Products");
+        assert_eq!(p.size(Side::Left), f32::from(control::PANE_COLUMN_WIDTH));
+        assert_eq!(p.size(Side::Bottom), f32::from(control::PANE_BOTTOM_HEIGHT));
+
+        let text = r#"{"version":4,"panes":"newer"}"#;
+        let layout: crate::layout::Layout = serde_json::from_str(text).expect("the file reads");
+        assert_eq!(layout.panes, None);
     }
 
     #[test]
