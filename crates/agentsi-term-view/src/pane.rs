@@ -1611,6 +1611,159 @@ mod tests {
         assert_eq!(shape(cx), Some(CursorShape::Bar));
     }
 
+    fn apply(settings: agentsi_ui::appearance::TerminalSettings, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| settings.apply(cx));
+        draw(cx);
+    }
+
+    #[gpui::test]
+    fn a_new_line_height_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let cell_h = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |p, _| p.screen.borrow().metrics.cell_h)
+        };
+        assert_eq!(cell_h(cx), px(16.));
+        apply(
+            TerminalSettings {
+                line_height: 1.5,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(cell_h(cx), px(20.));
+    }
+
+    #[gpui::test]
+    fn a_new_cursor_blink_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::{CursorBlink, TerminalSettings};
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let blinking = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |p, _| {
+                p.screen
+                    .borrow()
+                    .frame()
+                    .cursor
+                    .as_ref()
+                    .map(|c| c.blinking)
+            })
+        };
+        // DECSCUSR 2: a steady block.
+        pane.update(cx, |p, cx| p.feed(b"\x1b[2 q$ ", Instant::now(), cx));
+        draw(cx);
+        assert_eq!(blinking(cx), Some(false));
+        apply(
+            TerminalSettings {
+                cursor_blink: CursorBlink::On,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(blinking(cx), Some(true));
+    }
+
+    #[gpui::test]
+    fn a_new_palette_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::{TerminalPalette, TerminalSettings};
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let background = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |p, _| p.screen.borrow().frame().background)
+        };
+        let colors = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.look.colors);
+        apply(
+            TerminalSettings {
+                palette: TerminalPalette::AgentsiDark,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(colors(cx), terminal::Colors::DARK);
+        let dark = background(cx);
+        apply(
+            TerminalSettings {
+                palette: TerminalPalette::AgentsiLight,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(colors(cx), terminal::Colors::LIGHT);
+        assert_ne!(background(cx), dark);
+    }
+
+    #[gpui::test]
+    fn copy_on_select_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 40, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| p.feed(b"hello world", Instant::now(), cx));
+        draw(cx);
+        let select = |cx: &mut VisualTestContext| {
+            let (start, end) = (cell(&pane, 0, 0, cx), cell(&pane, 0, 4, cx));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        };
+        let clipboard =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| cx.read_from_clipboard()?.text());
+        select(cx);
+        assert_eq!(clipboard(cx), None);
+        apply(
+            TerminalSettings {
+                copy_on_select: true,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        select(cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("hello"));
+    }
+
+    #[gpui::test]
+    fn a_new_option_as_meta_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let option_as_alt =
+            |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.look.option_as_alt);
+        assert!(option_as_alt(cx));
+        apply(
+            TerminalSettings {
+                option_as_meta: false,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert!(!option_as_alt(cx));
+    }
+
+    #[gpui::test]
+    fn a_new_link_key_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::{LinkModifier, TerminalSettings};
+        let (host, cx) = host(cx, 40, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| p.feed(OSC_8, Instant::now(), cx));
+        draw(cx);
+        let on_link = cell(&pane, 0, 1, cx);
+        let click = |cx: &mut VisualTestContext| {
+            cx.simulate_mouse_down(on_link, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(on_link, MouseButton::Left, Modifiers::default());
+        };
+        click(cx);
+        assert!(opened(&host, cx).is_empty(), "a plain click needs Ctrl");
+        apply(
+            TerminalSettings {
+                link_modifier: LinkModifier::None,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        click(cx);
+        assert_eq!(opened(&host, cx), [Link::Url("https://example.com".into())]);
+    }
+
     #[gpui::test]
     fn a_pane_reports_a_new_size_once(cx: &mut TestAppContext) {
         let (host, cx) = host(cx, 100, 30);

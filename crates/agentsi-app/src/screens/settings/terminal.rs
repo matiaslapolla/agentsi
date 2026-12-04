@@ -2,7 +2,7 @@
 //! the palette, the two switches and the link key of `terminal.toml`, with a live sample pane.
 //!
 //! A change applies to each open pane at once and saves the file (see
-//! `crate::terminal_settings`). The scrollback and the shell are read when a pane opens.
+//! `crate::terminal_settings`). The scrollback and the shell are read when a terminal opens.
 
 use std::time::Instant;
 
@@ -25,6 +25,11 @@ const SAMPLE: &[u8] = b"\x1b[1mAgentSI\x1b[0m terminal \x1b[2m(faint)\x1b[0m \x1
 \x1b[31mred \x1b[32mgreen \x1b[33myellow \x1b[34mblue \x1b[35mmagenta \x1b[36mcyan \x1b[37mwhite\x1b[0m\r\n\
 \x1b[91mred \x1b[92mgreen \x1b[93myellow \x1b[94mblue \x1b[95mmagenta \x1b[96mcyan \x1b[97mwhite\x1b[0m\r\n\
 \x1b[32m~/dev/product\x1b[0m $ ";
+
+/// The hints of the two settings that a terminal reads when it opens.
+const SCROLLBACK_HINT: &str = "Applies to new terminals. Open terminals keep their scrollback.";
+const SHELL_HINT: &str =
+    "Applies to new terminals. Enter saves. A terminal of an SSH host uses the shell of the host.";
 
 /// The steps of the scrollback buttons, in MB. A value of the file between two steps stays.
 const SCROLLBACK_STEPS: [u16; 6] = [1, 5, 10, 25, 50, 100];
@@ -196,6 +201,7 @@ impl SettingsScreen {
             .or_else(|| crate::terminal_settings::note(cx));
         let hint = |s: &'static str| {
             div()
+                .debug_selector(move || format!("terminal-hint:{s}"))
                 .text_size(size::xs())
                 .text_color(text::tertiary())
                 .child(s)
@@ -209,7 +215,7 @@ impl SettingsScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("A change applies to each open pane at once. The font family is in the section Fonts."),
+                    .child("A change applies to each open pane at once, except the scrollback and the shell. The font family is in the section Fonts."),
             )
             .child(
                 div()
@@ -280,7 +286,7 @@ impl SettingsScreen {
                     cx,
                 ),
             ))
-            .child(hint("New panes use it. Open panes keep their scrollback."))
+            .child(hint(SCROLLBACK_HINT))
             .child(pair(
                 "Shell",
                 div()
@@ -288,7 +294,7 @@ impl SettingsScreen {
                     .w(control::TRAILING_MAX * 2.)
                     .child(Input::new(&shell)),
             ))
-            .child(hint("Enter saves. New panes of this device use it. Open panes keep their shell, and a pane of an SSH host uses the shell of the host."))
+            .child(hint(SHELL_HINT))
             .child(pair(
                 "Copy on select",
                 Switch::new("terminal-copy-on-select")
@@ -388,6 +394,27 @@ mod tests {
         assert_eq!(agentsi_ui::tokens::size::mono(), gpui::px(15.));
         let file = t.file.with_file_name(crate::terminal_settings::FILE_NAME);
         assert_eq!(crate::terminal_settings::read(&file), (now, None));
+    }
+
+    #[gpui::test]
+    fn the_scrollback_and_shell_rows_say_they_apply_to_new_terminals(cx: &mut TestAppContext) {
+        let (t, cx) = setup(cx, None);
+        t.open(cx, Section::Terminal);
+        for hint in [super::SCROLLBACK_HINT, super::SHELL_HINT] {
+            assert!(hint.starts_with("Applies to new terminals."), "{hint}");
+        }
+        assert!(
+            cx.debug_bounds(
+                "terminal-hint:Applies to new terminals. Open terminals keep their scrollback."
+            )
+            .is_some()
+        );
+        assert!(
+            cx.debug_bounds(
+                "terminal-hint:Applies to new terminals. Enter saves. A terminal of an SSH host uses the shell of the host."
+            )
+            .is_some()
+        );
     }
 
     #[gpui::test]

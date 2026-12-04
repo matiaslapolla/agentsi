@@ -5,8 +5,8 @@
 //! line_height = 1.25        # 1.0 to 1.6, in steps of 0.05
 //! cursor_style = "program"  # program, block, bar or underline
 //! cursor_blink = "program"  # program, on or off
-//! scrollback_mb = 10        # 1 to 100, for new panes
-//! shell = ""                # empty uses $SHELL, for new panes
+//! scrollback_mb = 10        # 1 to 100, for new terminals
+//! shell = ""                # empty uses $SHELL, for new terminals
 //! palette = "follow-theme"  # agentsi-dark, agentsi-light or follow-theme
 //! copy_on_select = false
 //! option_as_meta = true
@@ -17,6 +17,8 @@
 //!   parse gives the default for that part and one line in [`note`]. The app starts anyway.
 //! - [`change`] applies a value at once and saves it. A file that does not parse is not
 //!   overwritten, as `keys.toml` is not.
+//! - A `shell` that names no program on this device gives `$SHELL`, else `/bin/sh`, and one line
+//!   in [`note`].
 
 use std::path::{Path, PathBuf};
 
@@ -166,6 +168,7 @@ pub fn install(cx: &mut App, path: Option<PathBuf>) {
         Some(p) => read(p),
         None => (TerminalSettings::default(), None),
     };
+    let note = join(note, shell_of(&settings.shell, env_shell().as_deref()).1);
     cx.set_global(Setting { path, note });
     settings.apply(cx);
 }
@@ -186,7 +189,10 @@ pub fn change(cx: &mut App, f: impl FnOnce(&mut TerminalSettings)) -> Result<(),
         None => Err("There is no config folder, so the terminal settings cannot be saved.".into()),
     };
     let mut setting = cx.try_global::<Setting>().cloned().unwrap_or_default();
-    setting.note = saved.clone().err();
+    setting.note = join(
+        saved.clone().err(),
+        shell_of(&next.shell, env_shell().as_deref()).1,
+    );
     cx.set_global(setting);
     saved
 }
@@ -194,11 +200,47 @@ pub fn change(cx: &mut App, f: impl FnOnce(&mut TerminalSettings)) -> Result<(),
 /// The program of a new shell on this device: the shell of the settings, else `$SHELL`, else
 /// `/bin/sh`.
 pub fn local_shell(cx: &App) -> String {
-    let shell = TerminalSettings::get(cx).shell;
-    if shell.is_empty() {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
-    } else {
-        shell.to_string()
+    shell_of(&TerminalSettings::get(cx).shell, env_shell().as_deref()).0
+}
+
+fn env_shell() -> Option<String> {
+    std::env::var("SHELL").ok()
+}
+
+/// The shell of a new terminal for the setting `shell` and `$SHELL`, and the line for the owner
+/// when the setting names no program. Each candidate must be a program on this device.
+fn shell_of(shell: &str, env: Option<&str>) -> (String, Option<String>) {
+    if !shell.is_empty() && is_program(shell) {
+        return (shell.to_string(), None);
+    }
+    let fallback = env
+        .filter(|s| !s.is_empty() && is_program(s))
+        .unwrap_or("/bin/sh")
+        .to_string();
+    let note = (!shell.is_empty())
+        .then(|| format!("The shell {shell} is not a program here. New terminals use {fallback}."));
+    (fallback, note)
+}
+
+/// True for an executable file: a path, or a name in the `PATH`.
+fn is_program(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if name.contains('/') {
+        return executable(Path::new(name));
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(name))))
+}
+
+/// Two lines for the owner as one.
+fn join(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
     }
 }
 
@@ -352,6 +394,41 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# my terminal"));
         assert!(text.contains("line_height = 1.35"), "{text}");
+    }
+
+    #[test]
+    fn a_shell_that_is_not_a_program_falls_back_to_shell_then_bin_sh_with_one_note() {
+        assert_eq!(shell_of("/bin/sh", None), ("/bin/sh".into(), None));
+        assert_eq!(shell_of("sh", None), ("sh".into(), None));
+        assert_eq!(shell_of("", Some("/bin/sh")), ("/bin/sh".into(), None));
+        assert_eq!(
+            shell_of("", Some("/no/such/shell")),
+            ("/bin/sh".into(), None)
+        );
+        assert_eq!(shell_of("", None), ("/bin/sh".into(), None));
+        let (shell, note) = shell_of("/no/such/fish", Some("/bin/sh"));
+        assert_eq!(shell, "/bin/sh");
+        let note = note.expect("a note");
+        assert_eq!(note.lines().count(), 1, "{note}");
+        assert!(note.contains("/no/such/fish"), "{note}");
+        // A folder is not a program.
+        assert_eq!(shell_of("/tmp", Some("/no/such")).0, "/bin/sh");
+    }
+
+    #[gpui::test]
+    fn a_bad_shell_in_the_file_gives_one_note_line(cx: &mut gpui::TestAppContext) {
+        let path = tempdir("shell").join(FILE_NAME);
+        std::fs::write(&path, "shell = \"/no/such/fish\"\nfont_size = 99\n").unwrap();
+        cx.update(agentsi_ui::init);
+        cx.update(|cx| install(cx, Some(path)));
+        let line = cx.update(|cx| note(cx)).expect("a note");
+        assert_eq!(line.lines().count(), 1, "{line}");
+        assert!(line.contains("font_size must be"), "{line}");
+        assert!(
+            line.contains("The shell /no/such/fish is not a program"),
+            "{line}"
+        );
+        assert_ne!(cx.update(|cx| local_shell(cx)), "/no/such/fish");
     }
 
     #[test]
