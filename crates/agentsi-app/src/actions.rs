@@ -31,10 +31,6 @@ gpui_kit::actions!(
         ToggleProducts,
         /// Shows or hides the Files pane.
         ToggleFiles,
-        /// Shows or hides the Meetings pane.
-        ToggleMeetings,
-        /// Shows or hides the Tickets pane.
-        ToggleTickets,
         /// Hides each open pane, and the next time shows the same panes again.
         ToggleAllPanes,
         /// Opens the front desk of the active product.
@@ -47,6 +43,8 @@ gpui_kit::actions!(
         OpenStories,
         /// Opens the tickets of the active product.
         OpenTickets,
+        /// Opens the agent trees of the active product.
+        OpenAgents,
         /// Opens the git screen of the active product.
         OpenGit,
         /// Fetches the remotes of the active product from its git screen.
@@ -406,8 +404,8 @@ key_table! {
     ("previous-space", "Previous space", "ctrl-shift-tab", || Box::new(PreviousSpace)),
     ("toggle-products", "Toggle Products", "secondary-shift-o", || Box::new(ToggleProducts)),
     ("toggle-files", "Toggle Files", "secondary-shift-j", || Box::new(ToggleFiles)),
-    ("toggle-meetings", "Toggle Meetings", "secondary-shift-g", || Box::new(ToggleMeetings)),
-    ("toggle-tickets", "Toggle Tickets", "secondary-shift-i", || Box::new(ToggleTickets)),
+    ("meetings", "Meetings page", "secondary-shift-g", || Box::new(OpenMinutes)),
+    ("tickets", "Tickets page", "secondary-shift-i", || Box::new(OpenTickets)),
     ("toggle-alerts", "Show alerts", "secondary-shift-n", || Box::new(ShowAlerts)),
     ("toggle-panes", "Toggle all panes", "secondary-shift-h", || Box::new(ToggleAllPanes)),
     ("product-1", "Go to product 1", "secondary-1", || Box::new(SelectProduct1)),
@@ -556,8 +554,14 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         label: "Open the minutes of the active product",
         icon: IconName::FileText,
-        keywords: &["minutes", "meetings", "list"],
+        keywords: &["minutes", "meetings", "list", "meetings page", "start"],
         action: || Box::new(OpenMinutes),
+    },
+    Entry {
+        label: "Open the agents of the active product",
+        icon: IconName::Bot,
+        keywords: &["agents", "subagents", "agent tree", "tasks", "page"],
+        action: || Box::new(OpenAgents),
     },
     Entry {
         label: "Open the roles of the active product",
@@ -593,7 +597,15 @@ pub const ENTRIES: &[Entry] = &[
         label: "Open the tickets of the active product",
         icon: IconName::Check,
         keywords: &[
-            "tickets", "ticket", "note", "todo", "question", "pending", "waiting",
+            "tickets",
+            "ticket",
+            "note",
+            "todo",
+            "question",
+            "pending",
+            "waiting",
+            "planning",
+            "tickets page",
         ],
         action: || Box::new(OpenTickets),
     },
@@ -1385,27 +1397,6 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(ToggleFiles),
     },
     Entry {
-        label: "Toggle Meetings",
-        icon: IconName::Mic,
-        keywords: &[
-            "meetings pane",
-            "pane",
-            "meeting",
-            "minutes",
-            "show",
-            "hide",
-        ],
-        action: || Box::new(ToggleMeetings),
-    },
-    Entry {
-        label: "Toggle Tickets",
-        icon: IconName::Inbox,
-        keywords: &[
-            "pane", "tickets", "ticket", "stories", "planning", "show", "hide",
-        ],
-        action: || Box::new(ToggleTickets),
-    },
-    Entry {
         label: "Toggle all panes",
         icon: IconName::Maximize,
         keywords: &["panes", "sidebar", "hide", "show", "focus", "zen"],
@@ -1541,6 +1532,7 @@ mod tests {
             "Open the roles of the active product",
             "Open the stories of the active product",
             "Open the tickets of the active product",
+            "Open the agents of the active product",
             "Open the git panel of the active product",
             "Git: Fetch",
             "Git: Pull",
@@ -1707,7 +1699,8 @@ mod tests {
             "previous-space",
             "toggle-products",
             "toggle-files",
-            "toggle-meetings",
+            "meetings",
+            "tickets",
             "toggle-alerts",
             "toggle-panes",
         ] {

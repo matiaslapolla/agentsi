@@ -1,5 +1,5 @@
 //! The agent trees in the app: the badge of a terminal in the terminal navigation, and the
-//! Agents pane with the trees of the terminals of the active product.
+//! Agents page with the trees of the terminals of one product.
 //!
 //! The core sends the whole tree of a terminal with `terminal.agents`, and `CoreState` keeps
 //! it. This module only reads it.
@@ -11,7 +11,9 @@ use agentsi_proto::events::ProgramState;
 use agentsi_proto::terminal_api::{AgentRecord, AgentTokens};
 use agentsi_ui::components::StateMark;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{WorkState, grid, line, radius, size, space, status, text, weight};
+use agentsi_ui::tokens::{
+    WorkState, control, grid, line, radius, size, space, status, surface, text, weight,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -136,7 +138,7 @@ pub fn tokens(t: &AgentTokens) -> String {
     )
 }
 
-/// One terminal of the Agents pane.
+/// One terminal of the Agents page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Tree {
     pane: PaneRef,
@@ -144,16 +146,9 @@ struct Tree {
     rows: Vec<(usize, AgentRecord)>,
 }
 
-/// The trees of the terminals of the active product that have subagents, the focused
+/// The trees of the terminals of `product` on `core` that have subagents, the focused
 /// terminal first, then in the order of the terminal ids.
-fn trees(cores: &Cores, cx: &App) -> Vec<Tree> {
-    let Some(active) = cores.local.read(cx).active.clone() else {
-        return Vec::new();
-    };
-    let Some(core) = cores.of(active.host.as_deref()) else {
-        return Vec::new();
-    };
-    let core = core.read(cx);
+fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
     let focused = core.focused.as_deref();
     let mut out: Vec<Tree> = core
         .agents
@@ -161,7 +156,7 @@ fn trees(cores: &Cores, cx: &App) -> Vec<Tree> {
         .filter(|(id, _)| {
             core.terminals
                 .get(*id)
-                .is_some_and(|t| t.product.as_deref() == Some(active.id.as_str()))
+                .is_some_and(|t| t.product.as_deref() == Some(product))
         })
         .map(|(id, agents)| Tree {
             pane: PaneRef {
@@ -177,6 +172,17 @@ fn trees(cores: &Cores, cx: &App) -> Vec<Tree> {
         .collect();
     out.sort_by_key(|t| Some(t.pane.id.as_str()) != focused);
     out
+}
+
+/// The trees of the active product, for the Agents pane.
+fn active_trees(cores: &Cores, cx: &App) -> Vec<Tree> {
+    let Some(active) = cores.local.read(cx).active.clone() else {
+        return Vec::new();
+    };
+    let Some(core) = cores.of(active.host.as_deref()) else {
+        return Vec::new();
+    };
+    trees(core.read(cx), &active.id, cx)
 }
 
 /// The owner clicked a row of the Agents pane: the shell focuses the terminal of the row.
@@ -200,7 +206,7 @@ impl AgentsPane {
         if let Some(l) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
             observe.push(cx.observe(&l, |this, _, cx| this.refresh(cx)));
         }
-        let shown = trees(&cores, cx);
+        let shown = active_trees(&cores, cx);
         AgentsPane {
             cores,
             shown,
@@ -209,7 +215,7 @@ impl AgentsPane {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let shown = trees(&self.cores, cx);
+        let shown = active_trees(&self.cores, cx);
         if shown != self.shown {
             self.shown = shown;
             cx.notify();
@@ -219,93 +225,177 @@ impl AgentsPane {
 
 impl Render for AgentsPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div()
-            .id("agents-pane")
-            .debug_selector(|| "agents-pane".into())
-            .flex()
-            .flex_col()
-            .size_full()
-            .overflow_y_scroll()
-            .pad_x(space(3));
-        if self.shown.is_empty() {
-            return list.child(
-                div()
-                    .debug_selector(|| "pane-empty:agents".into())
-                    .py(space(2))
-                    .text_size(size::sm())
-                    .text_color(text::tertiary())
-                    .child("No subagent runs in the terminals of this product."),
-            );
-        }
-        let mut n: usize = 0;
-        for tree in &self.shown {
+        let entity = cx.weak_entity();
+        tree_list(&self.shown, move |pane, cx| {
+            let _ = entity.update(cx, |_, cx| cx.emit(FocusTerminal(pane)));
+        })
+    }
+}
+
+/// The rows of `shown`, each tree under the title of its terminal. A click on a row calls
+/// `on_click` with the terminal of the row.
+fn tree_list(
+    shown: &[Tree],
+    on_click: impl Fn(PaneRef, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+    let mut list = div()
+        .id("agents-list")
+        .debug_selector(|| "agents-list".into())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .pad_x(space(3));
+    if shown.is_empty() {
+        return list.child(
+            div()
+                .debug_selector(|| "agents-empty".into())
+                .py(space(2))
+                .text_size(size::sm())
+                .text_color(text::tertiary())
+                .child("No subagent runs in the terminals of this product."),
+        );
+    }
+    let mut n: usize = 0;
+    for tree in shown {
+        list = list.child(
+            div()
+                .pt(space(2))
+                .pb(space(1))
+                .text_size(size::xs())
+                .font_weight(weight::MEDIUM)
+                .text_color(text::secondary())
+                .truncate()
+                .child(tree.title.clone()),
+        );
+        for (depth, a) in &tree.rows {
+            let (pane, on_click) = (tree.pane.clone(), on_click.clone());
+            let selector = format!("agent-row:{}:{}", tree.pane.id, a.id);
             list = list.child(
                 div()
-                    .pt(space(2))
-                    .pb(space(1))
-                    .text_size(size::xs())
-                    .font_weight(weight::MEDIUM)
-                    .text_color(text::secondary())
-                    .truncate()
-                    .child(tree.title.clone()),
-            );
-            for (depth, a) in &tree.rows {
-                let pane = tree.pane.clone();
-                let selector = format!("agent-row:{}:{}", tree.pane.id, a.id);
-                list = list.child(
-                    div()
-                        .id(("agent-row", n))
-                        .debug_selector(move || selector)
-                        .flex()
-                        .items_center()
-                        .gap(space(2))
-                        .py(space(1))
-                        .pl(space(3) * (*depth).min(MAX_DEPTH) as f32)
-                        .rounded(radius::md())
-                        .border_b_1()
-                        .border_color(line::border())
-                        .cursor_pointer()
-                        .text_size(size::sm())
-                        .child(StateMark::new(work_state(a.state)).compact())
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_weight(weight::MEDIUM)
-                                .text_color(text::primary())
-                                .child(a.agent_type.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(text::secondary())
-                                .child(a.task.clone()),
-                        )
-                        .child(
+                    .id(("agent-row", n))
+                    .debug_selector(move || selector)
+                    .flex()
+                    .items_center()
+                    .gap(space(2))
+                    .py(space(1))
+                    .pl(space(3) * (*depth).min(MAX_DEPTH) as f32)
+                    .rounded(radius::md())
+                    .border_b_1()
+                    .border_color(line::border())
+                    .cursor_pointer()
+                    .text_size(size::sm())
+                    .child(StateMark::new(work_state(a.state)).compact())
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(weight::MEDIUM)
+                            .text_color(text::primary())
+                            .child(a.agent_type.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(text::secondary())
+                            .child(a.task.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(size::xs())
+                            .text_color(text::tertiary())
+                            .child(time_of(a)),
+                    )
+                    .when_some(a.tokens.as_ref(), |el, t| {
+                        el.child(
                             div()
                                 .flex_none()
                                 .text_size(size::xs())
                                 .text_color(text::tertiary())
-                                .child(time_of(a)),
+                                .child(tokens(t)),
                         )
-                        .when_some(a.tokens.as_ref(), |el, t| {
-                            el.child(
-                                div()
-                                    .flex_none()
-                                    .text_size(size::xs())
-                                    .text_color(text::tertiary())
-                                    .child(tokens(t)),
-                            )
-                        })
-                        .on_click(
-                            cx.listener(move |_, _, _, cx| cx.emit(FocusTerminal(pane.clone()))),
-                        ),
-                );
-                n += 1;
-            }
+                    })
+                    .on_click(move |_, _, cx| on_click(pane.clone(), cx)),
+            );
+            n += 1;
         }
-        list
+    }
+    list
+}
+
+/// The Agents page: the agent trees of the terminals of one product. It draws again only when
+/// the trees it shows change. A click on a row shows the tab of its terminal.
+pub struct AgentsScreen {
+    product: String,
+    core: Entity<CoreState>,
+    shown: Vec<Tree>,
+    _observe: Vec<Subscription>,
+}
+
+impl AgentsScreen {
+    pub fn new(product: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
+        let mut observe = vec![cx.observe(&core, |this, _, cx| this.refresh(cx))];
+        if let Some(l) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
+            observe.push(cx.observe(&l, |this, _, cx| this.refresh(cx)));
+        }
+        let shown = trees(core.read(cx), &product, cx);
+        AgentsScreen {
+            product,
+            core,
+            shown,
+            _observe: observe,
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let shown = trees(self.core.read(cx), &self.product, cx);
+        if shown != self.shown {
+            self.shown = shown;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for AgentsScreen {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let count: usize = self.shown.iter().map(|t| t.rows.len()).sum();
+        div()
+            .debug_selector(|| "agents-page".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(surface::panel())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space(3))
+                    .h(control::TOOLBAR_HEIGHT)
+                    .flex_none()
+                    .pad_x(space(4))
+                    .border_b_1()
+                    .border_color(line::border())
+                    .child(
+                        div()
+                            .text_size(size::md())
+                            .font_weight(weight::SEMIBOLD)
+                            .text_color(text::primary())
+                            .child("Agents"),
+                    )
+                    .child(
+                        div()
+                            .text_size(size::sm())
+                            .text_color(text::tertiary())
+                            .child(format!("{count} subagents")),
+                    ),
+            )
+            .child(tree_list(&self.shown, |pane, cx| {
+                crate::nav::Terminals::focus(cx, pane)
+            }))
     }
 }
 
@@ -378,7 +468,7 @@ mod tests {
     }
 
     #[::gpui::test]
-    fn the_agents_pane_shows_the_active_product_focused_first_and_draws_only_on_a_change(
+    fn the_agents_page_shows_its_product_focused_first_and_draws_only_on_a_change(
         cx: &mut gpui::TestAppContext,
     ) {
         use agentsi_proto::terminal_api::{AgentTree, TerminalInfo};
@@ -404,14 +494,11 @@ mod tests {
                 s.put(info);
                 s.set_agents(tree(id, 1));
             }
-            s.active = Some(crate::model::ProductRef {
-                host: None,
-                id: "demo".into(),
-            });
             s.focused = Some("t2-a".into());
         });
-        let cores = t.cores.clone();
-        let (pane, cx) = cx.add_window_view(|_, cx| AgentsPane::new(cores, cx));
+        let page_core = core.clone();
+        let (pane, cx) =
+            cx.add_window_view(|_, cx| AgentsScreen::new("demo".into(), page_core, cx));
         let ids = |cx: &mut gpui::VisualTestContext| {
             pane.read_with(cx, |p, _| {
                 p.shown

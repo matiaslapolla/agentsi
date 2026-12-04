@@ -1,7 +1,10 @@
-//! The tickets of a product: Open, Waiting, and Done of the last 14 days. Dropped shows only
-//! with its filter. The list takes focus as one element: the arrow keys move a cursor and
-//! `Enter` opens the ticket of the cursor. An add field at the top makes a ticket.
+//! The Tickets page of a product: Open, Waiting, and Done of the last 14 days, then the Planning
+//! section with the stories that are not implemented. Dropped shows only with its filter. The
+//! list takes focus as one element: the arrow keys move a cursor over the tickets and the
+//! stories, and `Enter` opens the Ticket or the Story screen of the cursor. An add field at the
+//! top makes a ticket.
 
+use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
 use agentsi_proto::ticket_api::{
     Author, AuthorBy, Ticket, TicketAdd, TicketAddParams, TicketKind, TicketList, TicketListParams,
     TicketState,
@@ -16,7 +19,7 @@ use gpui_kit::*;
 use super::minutes::cursor_after;
 use super::parts::{Flash, Load, first_screen_ready, flash_line, notice};
 use super::ticket::owner;
-use super::ticket_rows::{Filters, RowWidth, StateFilter, ticket_row, visible};
+use super::ticket_rows::{Filters, RowWidth, StateFilter, story_row, ticket_row, visible};
 use crate::format;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
@@ -60,10 +63,19 @@ fn group_name(s: TicketState) -> &'static str {
     }
 }
 
+/// A row of the page, in the order that the cursor walks: an index into the tickets or the
+/// stories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Ticket(usize),
+    Story(usize),
+}
+
 pub struct TicketsScreen {
     product: String,
     core: Entity<CoreState>,
     data: Load<Vec<Ticket>>,
+    stories: Load<Vec<Story>>,
     filters: Filters,
     cursor: usize,
     add_kind: TicketKind,
@@ -82,6 +94,7 @@ impl TicketsScreen {
             product,
             core,
             data: Load::Loading,
+            stories: Load::Loading,
             filters: Filters::default(),
             cursor: 0,
             add_kind: TicketKind::Note,
@@ -117,12 +130,46 @@ impl TicketsScreen {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.data.settle(result);
-                this.cursor = this.cursor.min(this.flat().len().saturating_sub(1));
+                this.cursor = this.cursor.min(this.walk().len().saturating_sub(1));
                 first_screen_ready();
                 cx.notify();
             });
         })
         .detach();
+        self.read_stories(cx);
+    }
+
+    fn read_stories(&mut self, cx: &mut Context<Self>) {
+        let call = self.core.read(cx).link.call::<StoryList>(&StoryListParams {
+            product: self.product.clone(),
+            include_archived: false,
+        });
+        cx.spawn(async move |this, cx| {
+            let result = call.await.map(|r| r.stories).map_err(|e| e.to_string());
+            let _ = this.update(cx, |this, cx| {
+                this.stories.settle(result);
+                this.cursor = this.cursor.min(this.walk().len().saturating_sub(1));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn stories(&self) -> &[Story] {
+        match &self.stories {
+            Load::Ready(rows) => rows,
+            _ => &[],
+        }
+    }
+
+    /// The stories of the Planning section: not implemented and not archived.
+    fn planning(&self) -> Vec<usize> {
+        self.stories()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.status == "not_implemented" && s.archived != Some(true))
+            .map(|(i, _)| i)
+            .collect()
     }
 
     fn tickets(&self) -> &[Ticket] {
@@ -136,18 +183,39 @@ impl TicketsScreen {
         visible(self.tickets(), &self.filters, format::now_secs())
     }
 
-    /// The tickets in the order that the cursor walks.
-    fn flat(&self) -> Vec<usize> {
+    /// The rows in the order that the cursor walks: the tickets, then the Planning stories.
+    fn walk(&self) -> Vec<Row> {
         self.groups()
             .into_iter()
             .flat_map(|(_, rows)| rows)
+            .map(Row::Ticket)
+            .chain(self.planning().into_iter().map(Row::Story))
             .collect()
     }
 
     /// The ticket under the cursor.
     pub fn cursor_ticket(&self) -> Option<&Ticket> {
-        let at = *self.flat().get(self.cursor)?;
-        self.tickets().get(at)
+        match self.walk().get(self.cursor)? {
+            Row::Ticket(at) => self.tickets().get(*at),
+            Row::Story(_) => None,
+        }
+    }
+
+    /// Opens the Ticket or the Story screen of `row`.
+    fn open_row(&self, row: Row, cx: &App) {
+        let request = match row {
+            Row::Ticket(i) => self
+                .tickets()
+                .get(i)
+                .map(|t| ScreenRequest::ticket(&self.product, &t.id)),
+            Row::Story(i) => self
+                .stories()
+                .get(i)
+                .map(|s| ScreenRequest::story(&self.product, &s.id)),
+        };
+        if let Some(request) = request {
+            Nav::open(cx, &self.core, request);
+        }
     }
 
     fn target_of(&self, t: &Ticket, cx: &App) -> Target {
@@ -159,10 +227,6 @@ impl TicketsScreen {
             t.id.clone(),
             t.state,
         )
-    }
-
-    fn open(&self, t: &Ticket, cx: &App) {
-        Nav::open(cx, &self.core, ScreenRequest::ticket(&self.product, &t.id));
     }
 
     fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -232,13 +296,13 @@ impl TicketsScreen {
         if k.modifiers.modified() {
             return;
         }
-        let flat = self.flat();
+        let walk = self.walk();
         if k.key == "enter" {
-            if let Some(t) = flat.get(self.cursor).and_then(|i| self.tickets().get(*i)) {
-                self.open(t, cx);
+            if let Some(row) = walk.get(self.cursor) {
+                self.open_row(*row, cx);
             }
             cx.stop_propagation();
-        } else if let Some(to) = cursor_after(&k.key, self.cursor, flat.len()) {
+        } else if let Some(to) = cursor_after(&k.key, self.cursor, walk.len()) {
             self.cursor = to;
             cx.stop_propagation();
             cx.notify();
@@ -322,6 +386,48 @@ impl Render for TicketsScreen {
                         .child(row),
                 );
             }
+        }
+        let planning = self.planning();
+        list = list.child(
+            div()
+                .debug_selector(|| "tickets-planning".into())
+                .pad_x(space(3))
+                .pt(space(3))
+                .text_size(size::sm())
+                .font_weight(weight::SEMIBOLD)
+                .text_color(text::tertiary())
+                .child(format!("Planning · {}", planning.len())),
+        );
+        let quiet = match &self.stories {
+            Load::Loading => Some("Reading the stories…".to_string()),
+            Load::Failed(e) => Some(e.clone()),
+            Load::Ready(_) if planning.is_empty() => Some("No open stories.".to_string()),
+            Load::Ready(_) => None,
+        };
+        list = list.children(quiet.map(|line| {
+            div()
+                .pad_x(space(3))
+                .py(space(1))
+                .text_size(size::sm())
+                .text_color(text::tertiary())
+                .child(line)
+        }));
+        for i in planning {
+            let Some(story) = self.stories().get(i) else {
+                continue;
+            };
+            let row_at = at;
+            at += 1;
+            let row = story_row(("tickets-story", i), story, fit)
+                .selected(self.cursor == row_at)
+                .focused(self.cursor == row_at && focused)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.cursor = row_at;
+                    window.focus(&this.focus, cx);
+                    this.open_row(Row::Story(i), cx);
+                    cx.notify();
+                }));
+            list = list.child(div().pad_x(space(1)).child(row));
         }
         let body = match &self.data {
             Load::Loading => notice("Reading the tickets…", None).into_any_element(),
@@ -495,6 +601,9 @@ mod tests {
         let read = sent(&mut other).unwrap();
         assert_eq!(read["method"], "ticket.list");
         assert_eq!(read["params"]["product"], "demo");
+        let stories = sent(&mut other).unwrap();
+        assert_eq!(stories["method"], "story.list");
+        assert_eq!(stories["params"]["product"], "demo");
         for data in [
             Load::Loading,
             Load::Failed("no core".into()),
@@ -523,5 +632,68 @@ mod tests {
         screen.update(cx, |s, _| s.busy = false);
         screen.update_in(cx, |s, window, cx| s.add(String::new(), window, cx));
         assert!(sent(&mut other).is_none());
+    }
+
+    #[gpui::test]
+    fn enter_opens_the_ticket_of_a_ticket_row_and_the_story_of_a_planning_row(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::nav::{Nav, ScreenRequest};
+        use serde_json::json;
+        cx.update(agentsi_ui::init);
+        let (nav, mut opened) = Nav::channel();
+        cx.update(|cx| cx.set_global(nav));
+        let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let core = cx.new(|_| crate::model::CoreState::new(Arc::new(Link::for_tests(end))));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| super::TicketsScreen::new("demo".into(), core, cx));
+        let ticket: super::Ticket = serde_json::from_value(json!({
+            "product": "demo", "id": "C001", "scope": null, "kind": "todo", "state": "open",
+            "title": "Title C001", "body": "", "waiting_on": null, "assignee": null,
+            "author": {"by": "session", "id": ""}, "updated_by": {"by": "session", "id": ""},
+            "links": [], "objective": null,
+            "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-09T10:00:00.000Z",
+            "closed_at": null
+        }))
+        .unwrap();
+        let story = |id: &str, status: &str| -> super::Story {
+            serde_json::from_value(json!({
+                "id": id, "type": "task", "slug": id, "title": format!("Story {id}"),
+                "owner_role": "dev", "status": status, "approval": "approved",
+                "proposed_by": "pm", "created_at": "2026-10-01T10:00:00.000Z",
+                "updated_at": "2026-10-01T10:00:00.000Z"
+            }))
+            .unwrap()
+        };
+        screen.update(cx, |s, cx| {
+            s.data = Load::Ready(vec![ticket]);
+            s.stories = Load::Ready(vec![
+                story("S1", "implemented"),
+                story("S2", "not_implemented"),
+            ]);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("tickets-planning").is_some());
+        assert!(cx.debug_bounds("list-row:tickets-story-1").is_some());
+        assert!(
+            cx.debug_bounds("list-row:tickets-story-0").is_none(),
+            "the implemented story is not in Planning"
+        );
+        screen.update_in(cx, |s, window, cx| window.focus(&s.focus, cx));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            opened.try_recv().unwrap(),
+            ScreenRequest::ticket("demo", "C001")
+        );
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(
+            opened.try_recv().unwrap(),
+            ScreenRequest::story("demo", "S2")
+        );
+        assert!(
+            screen.read_with(cx, |s, _| s.cursor_ticket().is_none()),
+            "a story row has no ticket"
+        );
     }
 }

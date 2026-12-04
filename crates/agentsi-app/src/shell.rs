@@ -348,6 +348,8 @@ impl Shell {
         cx.set_global(runs);
         let (edits, edit_requests) = crate::nav::Edits::channel();
         cx.set_global(edits);
+        let (terminals, terminal_requests) = crate::nav::Terminals::channel();
+        cx.set_global(terminals);
         let feed = cx.new(|_| ModelFeed);
         cx.set_global(ModelFeedGlobal(feed.clone()));
         if let Some(b) = &bench {
@@ -419,6 +421,7 @@ impl Shell {
         shell.pump_requests(requests, window, cx);
         shell.pump_claude_runs(claude_runs, window, cx);
         shell.pump_edits(edit_requests, window, cx);
+        shell.pump_terminals(terminal_requests, window, cx);
         shell.start(window, cx);
         window.focus(&shell.focus, cx);
         shell
@@ -517,6 +520,23 @@ impl Shell {
                 let editor = std::env::var("EDITOR").ok();
                 let _ =
                     this.update_in(cx, |this, window, cx| this.edit_file(r, editor, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Shows the tab of each terminal that a page asks for.
+    fn pump_terminals(
+        &self,
+        mut requests: mpsc::UnboundedReceiver<PaneRef>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(p) = requests.next().await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.focus_terminal(p.host, &p.id, window, cx)
+                });
             }
         })
         .detach();
@@ -1799,14 +1819,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &actions::ToggleFiles, window, cx| {
                 this.toggle_pane(PaneKind::Files, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &actions::ToggleTickets, window, cx| {
-                this.toggle_pane(PaneKind::Tickets, window, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &actions::ToggleMeetings, window, cx| {
-                    this.toggle_pane(PaneKind::Meetings, window, cx)
-                }),
-            )
             .on_action(
                 cx.listener(|this, _: &actions::ToggleAllPanes, window, cx| {
                     this.toggle_all_panes(window, cx)
@@ -1828,6 +1840,9 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &actions::OpenTickets, window, cx| {
                 this.show_active(ScreenSpec::tickets, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::OpenAgents, window, cx| {
+                this.show_active(ScreenSpec::agents, window, cx)
             }))
             .on_action(cx.listener(|this, _: &actions::OpenGit, window, cx| {
                 this.show_active(ScreenSpec::git, window, cx)
