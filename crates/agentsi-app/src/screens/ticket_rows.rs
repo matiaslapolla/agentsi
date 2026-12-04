@@ -241,6 +241,7 @@ pub fn ticket_row(id: impl Into<ElementId>, t: &Ticket, now: i64, fit: Fit) -> L
         div()
             .debug_selector(move || tags)
             .flex()
+            .min_w_0()
             .gap(space(2))
             .child(kind_tag(t.kind))
             .child(state_tag(t)),
