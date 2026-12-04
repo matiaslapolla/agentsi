@@ -10,6 +10,7 @@ pub fn register(c: &mut Catalog) {
         .event::<TerminalState>()
         .event::<TerminalExit>()
         .event::<TerminalTitle>()
+        .event::<TerminalAgents>()
         .event::<DataChanged>()
         .event::<GitChanged>()
         .event::<GitProgress>()
@@ -101,6 +102,16 @@ impl Event for TerminalTitle {
     const NAME: &'static str = "terminal.title";
     const DESCRIPTION: &'static str = "The program of a terminal set its title.";
     type Params = TerminalTitleParams;
+}
+
+pub struct TerminalAgents;
+
+impl Event for TerminalAgents {
+    const NAME: &'static str = "terminal.agents";
+    const DESCRIPTION: &'static str = "The agent tree of a terminal changed. It holds the whole \
+        tree. The core sends at most one for a terminal each 100 ms, and an empty tree when the \
+        program stopped.";
+    type Params = crate::terminal_api::AgentTree;
 }
 
 pub struct DataChanged;
