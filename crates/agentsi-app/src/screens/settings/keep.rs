@@ -80,6 +80,14 @@ fn pill_kb() -> Option<u64> {
     })
 }
 
+/// Where the section reads the memory of the pill, when set. The golden tests set a fixed
+/// reader, so that a render does not depend on a pill that runs on the machine.
+#[cfg(test)]
+pub struct PillMemory(pub fn() -> Option<u64>);
+
+#[cfg(test)]
+impl Global for PillMemory {}
+
 /// The line under the choice.
 pub fn memory_line(kb: Option<u64>) -> String {
     match kb {
@@ -116,7 +124,13 @@ impl SettingsScreen {
 
     /// Reads `/proc` off the main thread.
     pub(super) fn read_pill_memory(&mut self, cx: &mut Context<Self>) {
-        let read = cx.background_spawn(async move { pill_kb() });
+        #[cfg(test)]
+        let reader = cx
+            .try_global::<PillMemory>()
+            .map_or(pill_kb as fn() -> _, |p| p.0);
+        #[cfg(not(test))]
+        let reader = pill_kb;
+        let read = cx.background_spawn(async move { reader() });
         cx.spawn(async move |this, cx| {
             let kb = read.await;
             let _ = this.update(cx, |this, cx| {

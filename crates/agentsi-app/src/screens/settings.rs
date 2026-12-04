@@ -47,6 +47,8 @@ mod git;
 mod guide;
 mod health;
 mod keep;
+#[cfg(test)]
+pub use keep::PillMemory;
 mod owner;
 mod terminal;
 use crate::model::{CoreState, HostState};

@@ -27,7 +27,7 @@ use crate::model::{CoreState, Cores, ProductRef, StorySessionItem};
 use crate::panes::{Drop, PaneKind, Panes, Side};
 use crate::screens::ScreenSpec;
 use crate::screens::meeting::{MeetingFeed, Meetings};
-use crate::screens::settings::Section;
+use crate::screens::settings::{PillMemory, Section};
 
 /// The real shell in a headless window. Product `a` has the panes `t1-a`, `t2-a` and `t4-a`, a
 /// running meeting, a story session and a reflection. Product `b` has the pane `t3-b`. No pane
@@ -48,6 +48,7 @@ impl ShellGolden {
         let mut h = Headless::new(theme);
         h.cx.update(|cx| {
             crate::alerts::Alerts::install(cx);
+            cx.set_global(PillMemory(|| Some(140 * 1024)));
         });
         h.cx.update(crate::actions::bind);
         let _look =
