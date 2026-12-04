@@ -280,6 +280,23 @@ pub fn with_tabs(
     out
 }
 
+/// The rows of the Pinned section: each pinned terminal that `core` knows, in pin order, with the
+/// id of its product (empty for no product) and the color of that product.
+pub fn pinned(core: &CoreState, look: &LookData, pinned: &[String]) -> Vec<(String, Item)> {
+    let host = core.remote.as_deref();
+    pinned
+        .iter()
+        .filter_map(|id| core.terminals.get(id))
+        .map(|t| {
+            let product = t.product.clone().unwrap_or_default();
+            let mut item = pane(t, look, host);
+            item.hue = look.product(host, &product).hue.or(item.hue);
+            item.pinned = true;
+            (product, item)
+        })
+        .collect()
+}
+
 /// `items` with no terminal row, for top bar mode: the top bar lists the terminals there.
 pub fn without_terminals(items: Vec<Item>) -> Vec<Item> {
     items

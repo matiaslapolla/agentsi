@@ -82,6 +82,8 @@ mod pane_actions;
 #[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
+mod pinned_tests;
+#[cfg(test)]
 mod roles_tests;
 #[cfg(test)]
 mod space_tests;
@@ -2103,7 +2105,7 @@ impl Render for Shell {
 }
 
 impl Shell {
-    /// The product select over the dock, in top bar mode only.
+    /// The pinned terminals and the product select over the dock, in top bar mode only.
     fn top_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         if Navigation::get(cx) != Navigation::Top {
             return None;
@@ -2116,7 +2118,49 @@ impl Shell {
         let on_pick: crate::tab_bar::OnPick = Rc::new(move |product, window, cx| {
             let _ = shell.update(cx, |s, cx| s.select_product(product, window, cx));
         });
-        Some(crate::tab_bar::top_bar(self.products(cx), active, on_pick))
+        let pinned = self.pinned_tabs(cx);
+        Some(crate::tab_bar::top_bar(
+            pinned,
+            self.products(cx),
+            active,
+            on_pick,
+        ))
+    }
+
+    /// The pinned terminals with a tab, in pin order, for the top bar.
+    fn pinned_tabs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let data = self
+            .look
+            .as_ref()
+            .map(|l| l.read(cx).data.clone())
+            .unwrap_or_default();
+        let shell = cx.entity().downgrade();
+        let on_click: crate::tab_bar::OnPinned = Rc::new(move |id, window, cx| {
+            let _ = shell.update(cx, |s, cx| s.focus_terminal(None, id, window, cx));
+        });
+        let panels: Vec<Entity<TerminalPanel>> = self
+            .open
+            .borrow()
+            .terminals
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .filter(|t| self.in_any(t.entity_id(), cx))
+            .collect();
+        let core = self.core.read(cx);
+        self.pinned
+            .iter()
+            .filter_map(|id| {
+                let panel = panels.iter().find(|p| p.read(cx).is(None, id, cx))?;
+                let product = core.terminals.get(id)?.product.clone().unwrap_or_default();
+                let hue = data.product(None, &product).hue;
+                Some(crate::tab_bar::pinned_tab(
+                    id,
+                    hue,
+                    panel.read(cx).mark(cx),
+                    on_click.clone(),
+                ))
+            })
+            .collect()
     }
 
     /// The floating layers over the panes and the dock, from below: the menu, the palette and

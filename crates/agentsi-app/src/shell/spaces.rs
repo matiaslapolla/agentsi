@@ -328,7 +328,8 @@ impl Shell {
         tabs.update(cx, |t, cx| t.set_pins(pins, cx));
     }
 
-    /// The pinned terminals changed: each bar puts its pinned tabs first.
+    /// The pinned terminals changed: each bar puts its pinned tabs first, and the Products pane
+    /// and the top bar list them again.
     pub(super) fn sync_pins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all: Vec<(Entity<DockArea>, Entity<TabGroups>)> = self
             .spaces
@@ -339,6 +340,8 @@ impl Shell {
             self.mirror_pins(&dock, &tabs, cx);
             tabs::reconcile(&dock, &tabs, window, cx);
         }
+        let pinned = self.pinned.clone();
+        self.sidebar.update(cx, |s, cx| s.set_pinned(pinned, cx));
         self.spaces_changed(cx);
         cx.notify();
     }
