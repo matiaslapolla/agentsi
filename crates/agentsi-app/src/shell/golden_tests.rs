@@ -8,21 +8,29 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::channel::mpsc;
-use gpui::{AnyWindowHandle, AppContext as _, Context, Entity, Window};
+use gpui::{AnyWindowHandle, AppContext as _, Context, Entity, Pixels, Point, WeakEntity, Window};
+use gpui_kit::component::dock::PanelId;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Placement, WindowExt as _};
 
 use super::tests::{folder, product, progress, terminal};
-use super::{Open, Persist, Shell, register_panels};
+use super::{Ask, Open, Persist, Shell, register_panels};
+use crate::appearance::Navigation;
 use crate::goldens::{
     Headless, Shot, Theme, WindowSize, assert_golden, compare, describe, failed_dir, golden_name,
     updating,
 };
 use crate::link::{Link, LinkEvent};
+use crate::menus::{MenuRequest, Target};
 use crate::model::{CoreState, Cores, ProductRef, StorySessionItem};
+use crate::panes::{Drop, PaneKind, Panes, Side};
 use crate::screens::ScreenSpec;
 use crate::screens::meeting::{MeetingFeed, Meetings};
+use crate::screens::settings::Section;
 
-/// The real shell in a headless window. Product `a` has the panes `t1-a` and `t2-a`, a running
-/// meeting, a story session and a reflection. Product `b` has the pane `t3-b`.
+/// The real shell in a headless window. Product `a` has the panes `t1-a`, `t2-a` and `t4-a`, a
+/// running meeting, a story session and a reflection. Product `b` has the pane `t3-b`. No pane
+/// has a tab until a case opens one.
 pub(super) struct ShellGolden {
     pub(super) h: Headless,
     pub(super) window: AnyWindowHandle,
@@ -61,6 +69,7 @@ impl ShellGolden {
             s.put(terminal("t1-a", "a", "claude"));
             s.put(terminal("t2-a", "a", "zsh"));
             s.put(terminal("t3-b", "b", "zsh"));
+            s.put(terminal("t4-a", "a", "zsh"));
             s.set_sessions(
                 "a",
                 vec![StorySessionItem {
@@ -112,6 +121,81 @@ impl ShellGolden {
         self.act(|s, window, cx| s.show_screen(spec, window, cx));
     }
 
+    /// Opens a tab for each terminal of `ids`, in the space of product `a`.
+    fn tabs(&mut self, ids: &[&str]) {
+        for id in ids {
+            self.act(|s, window, cx| {
+                let core = s.core.clone();
+                s.add_terminal_panel(id.to_string(), core, window, cx);
+            });
+        }
+    }
+
+    /// Moves the tab of terminal `new` into a new tab group at the `side` of the group of `other`.
+    fn split(&mut self, new: &str, other: &str, side: Placement) {
+        self.act(|s, window, cx| {
+            let panel = |id: &str| {
+                s.open
+                    .borrow()
+                    .terminals
+                    .iter()
+                    .filter_map(WeakEntity::upgrade)
+                    .find(|p| p.read(cx).id == id)
+                    .map(|p| PanelId::from(p.entity_id()))
+            };
+            let found = (panel(new), panel(other));
+            if let (Some(new), Some(other)) = found {
+                s.place_beside(new, other, side, window, cx);
+            }
+        });
+    }
+
+    fn panes(&mut self, f: impl FnOnce(&mut Panes)) {
+        self.act(|s, window, cx| {
+            let mut panes = s.panes.clone();
+            f(&mut panes);
+            s.set_panes(panes, window, cx);
+        });
+    }
+
+    /// Shows `kind` and hides every other pane.
+    fn pane_alone(&mut self, kind: PaneKind) {
+        self.panes(|p| {
+            for k in PaneKind::ALL {
+                p.set_open(k, k == kind);
+            }
+        });
+    }
+
+    fn top_bar(&mut self) {
+        self.act(|_, _, cx| Navigation::Top.apply(cx));
+    }
+
+    fn menu(&mut self) {
+        self.act(|s, window, cx| {
+            let request = MenuRequest {
+                target: Target::Product(product_a()),
+                position: Point::new(Pixels::from(40.), Pixels::from(400.)),
+            };
+            s.open_menu(request, window, cx);
+        });
+    }
+
+    fn palette(&mut self) {
+        self.act(|s, window, cx| s.open_palette("", window, cx));
+    }
+
+    fn prompt(&mut self) {
+        self.act(|s, window, cx| s.ask(Ask::ProductColor(product_a()), window, cx));
+    }
+
+    fn toast(&mut self) {
+        self.act(|_, window, cx| {
+            let toast = Notification::new().message("t1-a is blocked: it waits for an answer");
+            window.push_notification(toast, cx);
+        });
+    }
+
     pub(super) fn capture(&mut self) -> Shot {
         self.h.capture(self.window, self.size)
     }
@@ -140,9 +224,115 @@ pub(super) fn golden(screen: &str, setup: impl Fn(&mut ShellGolden)) {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-#[test]
-fn settings() {
-    golden("settings", |g| g.show(ScreenSpec::settings()));
+fn product_a() -> ProductRef {
+    ProductRef {
+        host: None,
+        id: "a".into(),
+    }
+}
+
+/// One test for each screen, so the screens render in parallel. The golden of `name` is
+/// `<name>-<size>-<theme>.png`, with `-` for each `_`.
+macro_rules! goldens {
+    ($($name:ident => $setup:expr;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                golden(&stringify!($name).replace('_', "-"), $setup);
+            }
+        )+
+    };
+}
+
+goldens! {
+    settings_owner => |g| g.show(ScreenSpec::settings_at(Section::Owner));
+    settings_appearance => |g| g.show(ScreenSpec::settings_at(Section::Appearance));
+    settings_fonts => |g| g.show(ScreenSpec::settings_at(Section::Fonts));
+    settings_terminal => |g| g.show(ScreenSpec::settings_at(Section::Terminal));
+    settings_alerts => |g| g.show(ScreenSpec::settings_at(Section::Alerts));
+    settings_features => |g| g.show(ScreenSpec::settings_at(Section::Features));
+    settings_voice_models => |g| g.show(ScreenSpec::settings_at(Section::VoiceModels));
+    settings_vocabulary => |g| g.show(ScreenSpec::settings_at(Section::Vocabulary));
+    settings_voices => |g| g.show(ScreenSpec::settings_at(Section::Voices));
+    settings_keys => |g| g.show(ScreenSpec::settings_at(Section::Keys));
+    settings_dictation_key => |g| g.show(ScreenSpec::settings_at(Section::DictationKey));
+    settings_git => |g| g.show(ScreenSpec::settings_at(Section::Git));
+    settings_hosts => |g| g.show(ScreenSpec::settings_at(Section::Hosts));
+    settings_guide => |g| g.show(ScreenSpec::settings_at(Section::Guide));
+    settings_health => |g| g.show(ScreenSpec::settings_at(Section::Health));
+    settings_data => |g| g.show(ScreenSpec::settings_at(Section::Data));
+
+    dock_empty => |_| {};
+    dock_1_split => |g| g.tabs(&["t1-a", "t2-a"]);
+    dock_2_splits => |g| {
+        g.tabs(&["t1-a", "t2-a"]);
+        g.split("t2-a", "t1-a", Placement::Right);
+    };
+    dock_4_splits => |g| {
+        g.tabs(&["t1-a", "t2-a", "t3-b", "t4-a"]);
+        g.split("t2-a", "t1-a", Placement::Right);
+        g.split("t3-b", "t1-a", Placement::Bottom);
+        g.split("t4-a", "t2-a", Placement::Bottom);
+    };
+
+    pane_products => |g| g.pane_alone(PaneKind::Products);
+    pane_files => |g| g.pane_alone(PaneKind::Files);
+    pane_alerts => |g| g.pane_alone(PaneKind::Alerts);
+    pane_agents => |g| g.pane_alone(PaneKind::Agents);
+    pane_meetings => |g| g.pane_alone(PaneKind::Meetings);
+    pane_tickets => |g| g.pane_alone(PaneKind::Tickets);
+    panes_stacked => |g| g.panes(|p| {
+        for k in PaneKind::ALL {
+            p.set_open(k, true);
+        }
+    });
+    panes_bottom => |g| g.panes(|p| {
+        for k in [PaneKind::Meetings, PaneKind::Tickets] {
+            p.move_to(k, Drop::Split { side: Side::Bottom, before: None });
+        }
+        p.set_open(PaneKind::Products, true);
+    });
+
+    navigation_sidebar => |g| g.tabs(&["t1-a", "t2-a"]);
+    navigation_top_bar => |g| {
+        g.top_bar();
+        g.tabs(&["t1-a", "t2-a"]);
+    };
+    pinned_sidebar => |g| {
+        g.tabs(&["t1-a", "t2-a"]);
+        g.act(|s, window, cx| s.set_pin("t1-a", true, window, cx));
+    };
+    pinned_top_bar => |g| {
+        g.top_bar();
+        g.tabs(&["t1-a", "t2-a"]);
+        g.act(|s, window, cx| s.set_pin("t1-a", true, window, cx));
+    };
+
+    tickets => |g| g.show(ScreenSpec::tickets("a"));
+    ticket => |g| g.show(ScreenSpec::ticket("a", "T1"));
+    meeting => |g| g.show(ScreenSpec::meeting("a"));
+    minutes => |g| g.show(ScreenSpec::minutes("a"));
+    minute => |g| g.show(ScreenSpec::minute("a", "m1"));
+    stories => |g| g.show(ScreenSpec::stories("a"));
+    story => |g| g.show(ScreenSpec::story("a", "S1"));
+
+    page_desk => |g| g.show(ScreenSpec::desk(&product_a()));
+    page_git => |g| g.show(ScreenSpec::git("a"));
+    page_setup => |g| g.show(ScreenSpec::setup("a"));
+    page_roles => |g| g.show(ScreenSpec::roles("a"));
+    page_memory => |g| g.show(ScreenSpec::memory("a"));
+    page_guide => |g| g.show(ScreenSpec::guide());
+
+    palette => |g| g.palette();
+    menu => |g| g.menu();
+    prompt => |g| g.prompt();
+    toast => |g| g.toast();
+    layers => |g| {
+        g.toast();
+        g.menu();
+        g.palette();
+        g.prompt();
+    };
 }
 
 #[test]
@@ -152,9 +342,9 @@ fn a_one_pixel_token_change_fails_the_golden_and_writes_a_diff() {
     }
     agentsi_ui::tokens::nudge_space(2, 1.);
     let mut g = ShellGolden::new(WindowSize::Laptop, Theme::Dark);
-    g.show(ScreenSpec::settings());
+    g.show(ScreenSpec::settings_at(Section::Owner));
     let image = g.capture().image;
-    let golden = golden_name("settings", WindowSize::Laptop, Theme::Dark);
+    let golden = golden_name("settings-owner", WindowSize::Laptop, Theme::Dark);
     let failed = "nudged-space-2";
     let _ = std::fs::remove_file(failed_dir().join(format!("{failed}.diff.png")));
     assert!(
