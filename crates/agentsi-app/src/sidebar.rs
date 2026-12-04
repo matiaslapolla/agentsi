@@ -40,6 +40,7 @@ use crate::look::{self, Look, LookData, LookGlobal};
 use crate::menus::{self, Target};
 use crate::model::{CoreState, Cores, HostState, ProductRef};
 use crate::pane::{AttentionProbe, Marker};
+use crate::panes::FolderSave;
 use crate::screens::minutes::cursor_after;
 use crate::shell::PaneRef;
 use crate::tabs::SpaceId;
@@ -121,6 +122,20 @@ impl Render for DraggedProduct {
     }
 }
 
+/// An item row on its way to a folder of its product.
+#[derive(Clone)]
+struct DraggedItem {
+    product: ProductRef,
+    item: ItemKey,
+    name: SharedString,
+}
+
+impl Render for DraggedItem {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        neutral_tag(self.name.clone())
+    }
+}
+
 pub struct Sidebar {
     /// The file tree of the Files pane. The shell draws it.
     pub files: Entity<FileTree>,
@@ -144,6 +159,8 @@ pub struct Sidebar {
     placed: Rc<RefCell<Placed>>,
     /// The products that the owner opened or closed, by `look::key`. Absent means open.
     open: BTreeMap<String, bool>,
+    /// The folders of the item rows of each product, by `look::key`.
+    folders: BTreeMap<String, Vec<FolderSave>>,
     /// The hosts whose archived products show. The empty name is this device. Not saved.
     show_archived: std::collections::BTreeSet<String>,
     /// The Products pane is open. Hidden, the view draws only the notices, which the shell
@@ -220,6 +237,7 @@ impl Sidebar {
             stops: Vec::new(),
             placed: Rc::default(),
             open: BTreeMap::new(),
+            folders: BTreeMap::new(),
             show_archived: Default::default(),
             products_shown: true,
             _observe: observe,
@@ -237,6 +255,70 @@ impl Sidebar {
     pub fn set_open_state(&mut self, open: BTreeMap<String, bool>, cx: &mut Context<Self>) {
         self.open = open;
         cx.notify();
+    }
+
+    /// The folders of each product, for `layout.json`.
+    pub fn folders(&self) -> BTreeMap<String, Vec<FolderSave>> {
+        self.folders.clone()
+    }
+
+    /// Takes the folders of `layout.json` at start.
+    pub fn set_folders(
+        &mut self,
+        folders: BTreeMap<String, Vec<FolderSave>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.folders = folders;
+        cx.notify();
+    }
+
+    /// The names of the folders of `product`, in their order.
+    pub fn folder_names(&self, product: &ProductRef) -> Vec<String> {
+        self.folders
+            .get(&look::key(product.host.as_deref(), &product.id))
+            .map(|f| f.iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The folder of `product` that holds `item`.
+    pub fn folder_of(&self, product: &ProductRef, item: &ItemKey) -> Option<String> {
+        let slug = item.slug();
+        self.folders
+            .get(&look::key(product.host.as_deref(), &product.id))?
+            .iter()
+            .find(|f| f.items.contains(&slug))
+            .map(|f| f.name.clone())
+    }
+
+    /// Puts `item` of `product` in the folder `name`. An empty name takes it out of its folder.
+    pub fn move_to_folder(
+        &mut self,
+        product: &ProductRef,
+        item: &ItemKey,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let key = look::key(product.host.as_deref(), &product.id);
+        let folders = self.folders.entry(key.clone()).or_default();
+        tree::move_to_folder(folders, &item.slug(), name);
+        if folders.is_empty() {
+            self.folders.remove(&key);
+        }
+        cx.emit(TreeChanged);
+        cx.notify();
+    }
+
+    fn toggle_folder(&mut self, product: &ProductRef, name: &str, cx: &mut Context<Self>) {
+        let key = look::key(product.host.as_deref(), &product.id);
+        if let Some(f) = self
+            .folders
+            .get_mut(&key)
+            .and_then(|f| f.iter_mut().find(|f| f.name == name))
+        {
+            f.open = !f.open;
+            cx.emit(TreeChanged);
+            cx.notify();
+        }
     }
 
     pub fn is_open(&self, product: &ProductRef) -> bool {
@@ -706,15 +788,34 @@ impl Sidebar {
                 this.stops.push(key.clone());
                 let mut rows = vec![this.placed(key, row)];
                 if open {
-                    for item in list {
-                        rows.push(this.item_row(
-                            &id,
-                            &product,
-                            item,
-                            voice_focus.as_deref(),
-                            focused,
-                            cx,
-                        ));
+                    let folders = this
+                        .folders
+                        .get(&look::key(host.as_deref(), &p.id))
+                        .cloned()
+                        .unwrap_or_default();
+                    let (loose, inside) = tree::split_folders(list, &folders);
+                    let voice = voice_focus.as_deref();
+                    for item in loose {
+                        rows.push(this.item_row(&id, &product, item, voice, focused, cx));
+                    }
+                    for (folder, items) in folders.iter().zip(inside) {
+                        rows.push(this.folder_row(&id, &product, folder, items.len(), cx));
+                        if !folder.open || items.is_empty() {
+                            continue;
+                        }
+                        let held: Vec<AnyElement> = items
+                            .into_iter()
+                            .map(|item| this.item_row(&id, &product, item, voice, focused, cx))
+                            .collect();
+                        rows.push(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(space(1))
+                                .pl(space(3))
+                                .children(held)
+                                .into_any_element(),
+                        );
                     }
                 }
                 rows
@@ -769,6 +870,37 @@ impl Sidebar {
         out
     }
 
+    /// The row of a folder of `product`: its arrow, its name and the count of its items. It
+    /// takes a dropped item row of the same product.
+    fn folder_row(
+        &self,
+        scope: &str,
+        product: &ProductRef,
+        folder: &FolderSave,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (owner, name) = (product.clone(), folder.name.clone());
+        let (into, target) = (product.clone(), folder.name.clone());
+        let drop = cx.listener(move |this, d: &DraggedItem, _, cx| {
+            if d.product == into {
+                this.move_to_folder(&into, &d.item, &target, cx);
+            }
+        });
+        GroupHeader::new(
+            ElementId::Name(format!("{scope}-folder-{}", folder.name).into()),
+            folder.name.clone(),
+        )
+        .collapsed(!folder.open)
+        .count(count)
+        .decorate(move |el| {
+            el.on_drop(drop)
+                .drag_over::<DraggedItem>(|style, _, _, _| style.bg(accent::subtle()))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&owner, &name, cx)))
+        .into_any_element()
+    }
+
     /// One item row under `product`. `scope` makes its element id.
     fn item_row(
         &mut self,
@@ -791,12 +923,18 @@ impl Sidebar {
                 cx.emit(CloseTab(panel));
             })
         });
+        let dragged = DraggedItem {
+            product: product.clone(),
+            item: item.key.clone(),
+            name: item.title.clone().into(),
+        };
         let row = ItemRow::new(
             ElementId::Name(format!("{scope}-{}", item.key.slug()).into()),
             item.title.clone(),
         )
         .decorate(move |el| {
-            el.on_mouse_down(MouseButton::Right, menu)
+            el.on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
+                .on_mouse_down(MouseButton::Right, menu)
                 .when_some(close, |el, close| {
                     el.on_mouse_down(MouseButton::Middle, close)
                 })

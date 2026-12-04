@@ -225,12 +225,19 @@ fn each_entry_of_the_pane_menu_runs_its_action_and_a_running_pane_asks_one_confi
             Cmd::SplitRight,
             Cmd::SplitDown,
             Cmd::CopyFolder,
+            Cmd::NewItemFolder,
+            Cmd::MoveToFolder,
             Cmd::ClosePane,
             Cmd::CloseOthers,
             Cmd::CloseToRight,
         ]
     );
-    for cmd in [Cmd::Rename, Cmd::ColorPane] {
+    for cmd in [
+        Cmd::Rename,
+        Cmd::ColorPane,
+        Cmd::NewItemFolder,
+        Cmd::MoveToFolder,
+    ] {
         run(&f, cx, t2(), cmd);
         assert!(prompt_open(cx), "{cmd:?} asks");
         leave_prompt(cx);
@@ -384,7 +391,9 @@ fn the_story_meeting_reflection_and_group_menus_run_their_entries(cx: &mut TestA
             Cmd::StoryTerminal,
             Cmd::ArchiveStory,
             Cmd::RestoreStory,
-            Cmd::RecordMerge
+            Cmd::RecordMerge,
+            Cmd::NewItemFolder,
+            Cmd::MoveToFolder,
         ]
     );
     run(&f, cx, story(), Cmd::Open);

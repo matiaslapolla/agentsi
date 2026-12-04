@@ -252,6 +252,11 @@ gpui_kit::actions!(
         SplitPaneDown,
         /// Copies the folder of the focused pane to the clipboard.
         CopyPaneFolder,
+        /// Asks for the name of a new folder of the Products tree that takes the row of the
+        /// focused pane.
+        NewPaneFolder,
+        /// Asks for the folder of the Products tree that takes the row of the focused pane.
+        MovePaneToFolder,
         /// Opens the link under the mouse in the focused pane.
         OpenPaneLink,
         /// Copies the link under the mouse in the focused pane.
@@ -1123,6 +1128,22 @@ pub const ENTRIES: &[Entry] = &[
         icon: IconName::Folder,
         keywords: &["copy", "folder", "cwd", "pane", "terminal", "clipboard"],
         action: || Box::new(CopyPaneFolder),
+    },
+    Entry {
+        label: "New sidebar folder with the focused pane",
+        icon: IconName::FolderOpen,
+        keywords: &[
+            "folder", "new", "sidebar", "tree", "pane", "terminal", "row",
+        ],
+        action: || Box::new(NewPaneFolder),
+    },
+    Entry {
+        label: "Move the focused pane to a sidebar folder",
+        icon: IconName::Folder,
+        keywords: &[
+            "folder", "move", "sidebar", "tree", "pane", "terminal", "row",
+        ],
+        action: || Box::new(MovePaneToFolder),
     },
     Entry {
         label: "Open the link under the mouse in the focused pane",

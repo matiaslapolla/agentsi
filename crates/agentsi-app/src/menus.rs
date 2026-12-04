@@ -135,6 +135,9 @@ pub enum Cmd {
     // A favorite.
     RenameFavorite,
     RemoveFavorite,
+    // An item row of the Products tree: a terminal, a story, the meeting or the reflection.
+    NewItemFolder,
+    MoveToFolder,
     // A meeting, a reflection and a story session.
     Open,
     CancelMeeting,
@@ -347,6 +350,9 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
                 on(SplitDown, "Split down"),
                 when(CopyFolder, "Copy folder", f.folder),
                 Item::Separator,
+                on(NewItemFolder, "New folder…"),
+                on(MoveToFolder, "Move to folder…"),
+                Item::Separator,
                 on(ClosePane, "Close"),
                 when(CloseOthers, "Close others", f.tabbed),
                 when(CloseToRight, "Close to the right", f.tabbed),
@@ -364,9 +370,23 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
             on(ArchiveStory, "Archive"),
             on(RestoreStory, "Restore"),
             on(RecordMerge, "Record a merge"),
+            Item::Separator,
+            on(NewItemFolder, "New folder…"),
+            on(MoveToFolder, "Move to folder…"),
         ],
-        Target::Meeting(_) => vec![on(Open, "Open"), when(CancelMeeting, "Cancel", f.meeting)],
-        Target::Reflection(_) => vec![on(Open, "Open")],
+        Target::Meeting(_) => vec![
+            on(Open, "Open"),
+            when(CancelMeeting, "Cancel", f.meeting),
+            Item::Separator,
+            on(NewItemFolder, "New folder…"),
+            on(MoveToFolder, "Move to folder…"),
+        ],
+        Target::Reflection(_) => vec![
+            on(Open, "Open"),
+            Item::Separator,
+            on(NewItemFolder, "New folder…"),
+            on(MoveToFolder, "Move to folder…"),
+        ],
         Target::Group(..) => vec![
             on(RenameGroup, "Rename"),
             on(ColorGroup, "Color"),
@@ -535,6 +555,8 @@ pub fn palette(kind: Kind, cmd: Cmd) -> &'static str {
         (_, RenameGroup) => "Rename the product group of the active product",
         (_, ColorGroup) => "Color the product group of the active product",
         (_, RemoveGroup) => "Remove the product group of the active product",
+        (_, NewItemFolder) => "New sidebar folder with the focused pane",
+        (_, MoveToFolder) => "Move the focused pane to a sidebar folder",
     }
 }
 
@@ -752,6 +774,8 @@ mod tests {
                 "Split right",
                 "Split down",
                 "Copy folder",
+                "New folder…",
+                "Move to folder…",
                 "Close",
                 "Close others",
                 "Close to the right",
@@ -768,9 +792,14 @@ mod tests {
                 "Archive",
                 "Restore",
                 "Record a merge",
+                "New folder…",
+                "Move to folder…",
             ]
         );
-        assert_eq!(labels(&t[2]), ["Open", "Cancel"]);
+        assert_eq!(
+            labels(&t[2]),
+            ["Open", "Cancel", "New folder…", "Move to folder…"]
+        );
         assert_eq!(labels(&t[5]), ["Rename", "Color", "Remove group"]);
         assert_eq!(
             labels(&t[6]),

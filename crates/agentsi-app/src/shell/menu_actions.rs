@@ -376,6 +376,9 @@ impl Shell {
     }
 
     fn perform(&mut self, target: Target, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(cmd, Cmd::NewItemFolder | Cmd::MoveToFolder) {
+            return self.ask_folder(&target, cmd == Cmd::NewItemFolder, window, cx);
+        }
         match target {
             Target::Product(p) => self.product_cmd(p, cmd, window, cx),
             Target::Pane(p) => self.pane_cmd(p, cmd, window, cx),
@@ -1391,6 +1394,8 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
         SplitPaneRight => (Pane, SplitRight),
         SplitPaneDown => (Pane, SplitDown),
         CopyPaneFolder => (Pane, CopyFolder),
+        NewPaneFolder => (Pane, NewItemFolder),
+        MovePaneToFolder => (Pane, MoveToFolder),
         OpenPaneLink => (Pane, OpenLink),
         CopyPaneLink => (Pane, CopyLink),
         ClosePane => (Pane, ClosePane),

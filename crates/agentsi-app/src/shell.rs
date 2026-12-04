@@ -67,6 +67,8 @@ mod alert_actions;
 #[cfg(test)]
 mod alert_tests;
 #[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod layer_tests;
 mod menu_actions;
 #[cfg(test)]
@@ -155,6 +157,10 @@ pub enum Ask {
     SwitchBranch(ProductRef),
     /// The one Confirm before the core of this device restarts.
     RestartCore,
+    /// The name of a new folder of this product that takes this item row.
+    NewFolder(ProductRef, ItemKey),
+    /// The folder of this product that takes this item row.
+    MoveToFolder(ProductRef, ItemKey),
     /// The model of the desk conversation on screen.
     DeskModel,
     /// The effort of the desk conversation on screen.
@@ -620,6 +626,12 @@ impl Shell {
                     s.files.update(cx, |f, _| f.show_ignored = !hide);
                 });
                 let panes = Panes::load(saved.panes.as_ref());
+                let folders = saved
+                    .panes
+                    .as_ref()
+                    .map(|p| p.folders.clone())
+                    .unwrap_or_default();
+                self.sidebar.update(cx, |s, cx| s.set_folders(folders, cx));
                 self.set_panes(panes, window, cx);
                 cx.set_global(ScreenColumns::load(&saved.columns));
                 // Before the dock loads, so a saved settings screen opens at the section.
@@ -723,7 +735,10 @@ impl Shell {
             settings_section: cx
                 .try_global::<OpenedSection>()
                 .map(|s| s.0.id().to_string()),
-            panes: Some(self.panes.save()),
+            panes: Some(crate::panes::PanesSave {
+                folders: sidebar.folders(),
+                ..self.panes.save()
+            }),
             columns: cx
                 .try_global::<ScreenColumns>()
                 .map(ScreenColumns::save)
@@ -1462,6 +1477,34 @@ impl Shell {
                 let at = current(data.pane(p.host.as_deref(), &p.id).hue);
                 cx.new(|cx| Prompt::pick("Color for this pane", colors.clone(), at, window, cx))
             }
+            Ask::NewFolder(..) => cx.new(|cx| {
+                Prompt::text(
+                    "Name for the new folder",
+                    "The row goes into the folder.",
+                    "",
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            }),
+            Ask::MoveToFolder(p, item) => {
+                let (names, now) = {
+                    let s = self.sidebar.read(cx);
+                    (s.folder_names(p), s.folder_of(p, item).unwrap_or_default())
+                };
+                let mut options = vec![Choice::new("No folder", "")];
+                options.extend(names.into_iter().map(|n| Choice::new(n.clone(), n)));
+                cx.new(|cx| {
+                    Prompt::text(
+                        "Folder for this row",
+                        "Type a name to make a folder. Down picks a folder that exists.",
+                        &now,
+                        options,
+                        window,
+                        cx,
+                    )
+                })
+            }
             other => match self
                 .tab_prompt(other, &colors, window, cx)
                 .or_else(|| self.menu_prompt(other, &colors, window, cx))
@@ -1510,6 +1553,41 @@ impl Shell {
         }
     }
 
+    /// The product and the item of the row of `target`, for a folder: a terminal, a story, the
+    /// meeting or the reflection of a product.
+    pub(crate) fn folder_item(&self, target: &Target, cx: &App) -> Option<(ProductRef, ItemKey)> {
+        match target {
+            Target::Pane(p) => {
+                let core = self.cores.of(p.host.as_deref())?.read(cx);
+                let product = core.terminals.get(&p.id)?.product.clone()?;
+                let owner = ProductRef {
+                    host: p.host.clone(),
+                    id: product,
+                };
+                Some((owner, ItemKey::Pane(p.id.clone())))
+            }
+            Target::Story(p, id) => Some((p.clone(), ItemKey::Story(id.clone()))),
+            Target::Meeting(p) => Some((p.clone(), ItemKey::Meeting)),
+            Target::Reflection(p) => Some((p.clone(), ItemKey::Reflection)),
+            _ => None,
+        }
+    }
+
+    /// Asks for the folder of the row of `target`. `new` asks for the name of a new folder.
+    pub(crate) fn ask_folder(
+        &mut self,
+        target: &Target,
+        new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.folder_item(target, cx) {
+            Some((p, item)) if new => self.ask(Ask::NewFolder(p, item), window, cx),
+            Some((p, item)) => self.ask(Ask::MoveToFolder(p, item), window, cx),
+            None => self.notice("This row cannot go in a folder.", cx),
+        }
+    }
+
     fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
         self.core.update(cx, |s, cx| {
             s.notices.push(text.to_string());
@@ -1531,6 +1609,16 @@ impl Shell {
                 || self.menu_answer(&asking.what, text, window, cx)
                 || self.step_answer(&asking.what, text, window, cx))
         {
+            self.refocus(window, cx);
+            return;
+        }
+        if let (PromptEvent::Answer(text), Ask::NewFolder(p, item) | Ask::MoveToFolder(p, item)) =
+            (&event, &asking.what)
+        {
+            if !text.trim().is_empty() || matches!(asking.what, Ask::MoveToFolder(..)) {
+                self.sidebar
+                    .update(cx, |s, cx| s.move_to_folder(p, item, text, cx));
+            }
             self.refocus(window, cx);
             return;
         }
