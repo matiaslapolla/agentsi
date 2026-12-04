@@ -213,17 +213,12 @@ fn the_meetings_pane_is_hidden_at_first_and_its_toggle_shows_its_content(cx: &mu
 }
 
 #[gpui::test]
-fn the_new_panes_open_with_an_empty_state(cx: &mut TestAppContext) {
+fn the_agents_pane_opens_with_an_empty_state(cx: &mut TestAppContext) {
     let dir = folder("panes-empty");
     let (_f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
-    for kind in [PaneKind::Agents, PaneKind::Tickets] {
-        click_toggle(cx, kind);
-        assert_eq!(toggle_state(cx, kind), "open", "{kind:?}");
-        assert!(
-            at(cx, &format!("pane-empty:{}", kind.word())).is_some(),
-            "{kind:?}"
-        );
-    }
+    click_toggle(cx, PaneKind::Agents);
+    assert_eq!(toggle_state(cx, PaneKind::Agents), "open");
+    assert!(at(cx, "pane-empty:agents").is_some());
 }
 
 #[gpui::test]

@@ -3,14 +3,13 @@
 //! It is one child view of the front desk, so the desk module keeps its own file.
 
 use agentsi_proto::ticket_api::{AuthorBy, Ticket, TicketList, TicketListParams, TicketState};
-use agentsi_ui::components::{Button, ListRow};
+use agentsi_ui::components::Button;
 use agentsi_ui::tokens::{size, space, text};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::parts::section;
-use super::ticket::{kind_tag, state_tag};
-use super::tickets::meta;
+use super::ticket_rows::{RowWidth, ticket_row};
 use crate::format;
 use crate::model::CoreState;
 use crate::nav::{Nav, ScreenRequest};
@@ -38,6 +37,7 @@ pub struct DeskTickets {
     product: String,
     core: Entity<CoreState>,
     tickets: Vec<Ticket>,
+    rows: RowWidth,
 }
 
 impl DeskTickets {
@@ -47,6 +47,7 @@ impl DeskTickets {
             product,
             core,
             tickets: Vec::new(),
+            rows: RowWidth::default(),
         }
     }
 
@@ -81,10 +82,13 @@ impl Render for DeskTickets {
         let rows = shown(&self.tickets, now);
         let count = rows.len();
         let product = self.product.clone();
+        let fit = self.rows.fit();
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(space(3))
+            .child(self.rows.probe(cx.entity_id()))
             .child(
                 div()
                     .flex()
@@ -111,18 +115,11 @@ impl Render for DeskTickets {
             })
             .children(rows.into_iter().enumerate().map(|(i, t)| {
                 let id = t.id.clone();
-                ListRow::new(("desk-ticket", i), t.title.clone())
-                    .meta(meta(t, now))
-                    .trailing(
-                        div()
-                            .flex()
-                            .gap(space(2))
-                            .child(kind_tag(t.kind))
-                            .child(state_tag(t)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                ticket_row(("desk-ticket", i), t, now, fit).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         Nav::open(cx, &this.core, ScreenRequest::ticket(&this.product, &id));
-                    }))
+                    },
+                ))
             }))
     }
 }

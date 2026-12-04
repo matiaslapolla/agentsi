@@ -17,7 +17,7 @@ use gpui_kit::*;
 
 use super::form::{Form, FormEvent};
 use super::parts::{Load, column, first_screen_ready, mono, notice, section};
-use super::stories::story_tag;
+use super::ticket_rows::story_tag;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 

@@ -210,8 +210,12 @@ A ticket in the state `open` or `waiting`.
 _Avoid_: Active ticket, live ticket
 
 **Tickets screen**:
-The screen of kind `Tickets` that lists the tickets of one product. Its key is `Ctrl+Shift+I`.
+The screen of kind `Tickets` that lists the tickets of one product. The palette entry "Open the tickets of the active product" opens it.
 _Avoid_: Ticket list, board
+
+**Tickets pane**:
+The pane of kind `tickets` that lists the open tickets and the stories of the active product. Its key is `Ctrl+Shift+I`.
+_Avoid_: Ticket sidebar, ticket panel
 
 **Ticket screen**:
 The screen of kind `Ticket` that shows one ticket. Its id is the argument of the panel.

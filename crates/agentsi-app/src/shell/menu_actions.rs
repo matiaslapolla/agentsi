@@ -543,7 +543,16 @@ impl Shell {
                     });
                 }
             }
-            Cmd::NewTicket => self.ask(Ask::NewTicket(p), window, cx),
+            Cmd::NewTicket => {
+                let in_pane = self.panes.is_shown(crate::panes::PaneKind::Tickets)
+                    && self.tickets_pane.read(cx).product() == Some(&p);
+                if in_pane {
+                    self.tickets_pane
+                        .update(cx, |t, cx| t.focus_add(window, cx));
+                } else {
+                    self.ask(Ask::NewTicket(p), window, cx)
+                }
+            }
             Cmd::OpenTickets => self.show_screen(ScreenSpec::tickets(&p.id).on(p.host), window, cx),
             Cmd::Reflect => self.reflect(p, cx),
             Cmd::CancelReflect => self.cancel_reflect(p, cx),

@@ -41,6 +41,7 @@ mod sidebar;
 mod tab_bar;
 mod tabs;
 mod terminal_settings;
+mod tickets_pane;
 mod tree;
 
 use std::cell::RefCell;

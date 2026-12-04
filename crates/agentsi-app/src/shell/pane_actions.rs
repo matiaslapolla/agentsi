@@ -107,23 +107,6 @@ pub(super) fn drop_selector(drop: Drop) -> String {
     }
 }
 
-/// The content of a pane that has none yet.
-fn empty_pane(kind: PaneKind, what: &'static str) -> AnyElement {
-    div()
-        .debug_selector(move || format!("pane-empty:{}", kind.word()))
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .items_center()
-        .justify_center()
-        .p(space(4))
-        .text_size(size::sm())
-        .text_color(text::tertiary())
-        .child(what)
-        .into_any_element()
-}
-
 impl Shell {
     /// Takes the new panes: the file tree reads while it shows, the log counts its alerts as
     /// seen when it comes in sight, a tree out of sight gives the focus back, and the layout
@@ -138,6 +121,11 @@ impl Shell {
             let tree = self.sidebar.read(cx).files.clone();
             tree.update(cx, |t, cx| t.set_shown(files, cx));
         }
+        let tickets = self.panes.is_shown(PaneKind::Tickets);
+        if before.is_shown(PaneKind::Tickets) != tickets {
+            self.tickets_pane
+                .update(cx, |t, cx| t.set_shown(tickets, cx));
+        }
         if self.panes.is_shown(PaneKind::Alerts)
             && !before.is_shown(PaneKind::Alerts)
             && let Some(center) = Alerts::try_get(cx)
@@ -147,7 +135,8 @@ impl Shell {
         let hid = |k| before.is_shown(k) && !self.panes.is_shown(k);
         let sidebar = self.sidebar.read(cx);
         let lost_focus = (hid(PaneKind::Products) && sidebar.products_focused(window, cx))
-            || (hid(PaneKind::Files) && sidebar.files.read(cx).has_focus(window, cx));
+            || (hid(PaneKind::Files) && sidebar.files.read(cx).has_focus(window, cx))
+            || (hid(PaneKind::Tickets) && self.tickets_pane.read(cx).has_focus(window, cx));
         self.sidebar.update(cx, |s, cx| {
             s.set_products_shown(self.panes.is_shown(PaneKind::Products), cx)
         });
@@ -570,9 +559,7 @@ impl Shell {
             PaneKind::Alerts => self.alert_log.clone().into(),
             PaneKind::Agents => self.agents_pane.clone().into(),
             PaneKind::Meetings => self.meetings.clone().into(),
-            PaneKind::Tickets => {
-                return empty_pane(kind, "The open tickets and the stories show here.");
-            }
+            PaneKind::Tickets => self.tickets_pane.clone().into(),
         };
         view.cached(StyleRefinement::default().flex_1().min_h_0().w_full())
             .into_any_element()

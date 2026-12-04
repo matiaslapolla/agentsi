@@ -14,8 +14,7 @@ use agentsi_ui::tokens::control;
 use gpui_kit::Pixels;
 use serde::{Deserialize, Serialize};
 
-/// One tool outside the dock. Agents and Tickets show an empty state until their
-/// specs fill them: each new pane adds its content view in `shell/pane_actions.rs`.
+/// One tool outside the dock. Each pane has its content view in `shell/pane_actions.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PaneKind {
@@ -56,7 +55,8 @@ impl PaneKind {
             PaneKind::Files => Some("toggle-files"),
             PaneKind::Alerts => Some("toggle-alerts"),
             PaneKind::Meetings => Some("toggle-meetings"),
-            PaneKind::Agents | PaneKind::Tickets => None,
+            PaneKind::Tickets => Some("toggle-tickets"),
+            PaneKind::Agents => None,
         }
     }
 
@@ -120,6 +120,14 @@ pub struct FolderSave {
     pub items: Vec<String>,
 }
 
+/// A section of the Tickets pane, a folder that the owner opens and closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TicketsSection {
+    Tickets,
+    Planning,
+}
+
 /// The field `panes` of `layout.json`. A stack or a value that does not read is dropped, and
 /// `Panes::load` fills its default: a file of a newer app, or one edited by hand, must not cost
 /// the spaces of the rest of the file.
@@ -148,6 +156,13 @@ pub struct PanesSave {
     /// The folders of the Products pane, by `look::key` of their product.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folders: BTreeMap<String, Vec<FolderSave>>,
+    /// The sections of the Tickets pane that the owner closed.
+    #[serde(
+        default,
+        deserialize_with = "readable",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tickets_closed: Vec<TicketsSection>,
 }
 
 /// The items of a list that read as `T`.
@@ -351,7 +366,8 @@ impl Panes {
         }
     }
 
-    /// The panes for `layout.json`. The folders are not part of the panes: the caller adds them.
+    /// The panes for `layout.json`. The folders and the sections of the panes are not part of
+    /// the panes: the caller adds them.
     pub fn save(&self) -> PanesSave {
         PanesSave {
             stacks: self
@@ -369,7 +385,7 @@ impl Panes {
             right_width: self.right,
             bottom_height: self.bottom,
             stashed: self.stashed.clone(),
-            folders: BTreeMap::new(),
+            ..PanesSave::default()
         }
     }
 
@@ -742,7 +758,9 @@ impl Panes {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drop, PaneKind, Panes, Pointer, ShownStack, Side, clamp_width};
+    use super::{
+        Drop, PaneKind, Panes, PanesSave, Pointer, ShownStack, Side, TicketsSection, clamp_width,
+    };
     use agentsi_ui::tokens::control;
 
     const P: PaneKind = PaneKind::Products;
@@ -1039,5 +1057,32 @@ mod tests {
         assert!(p.lengths(Side::Left, 600.).iter().all(|h| *h == 200.));
         p.move_to(A, split(Side::Right, None));
         assert!(p.save().stacks.iter().all(|s| s.share.is_finite()));
+    }
+
+    #[test]
+    fn a_layout_with_the_tickets_pane_open_and_a_closed_section_round_trips() {
+        let mut panes = Panes::default();
+        panes.toggle(T);
+        panes.move_to(T, split(Side::Bottom, None));
+        let saved = PanesSave {
+            tickets_closed: vec![TicketsSection::Planning],
+            ..panes.save()
+        };
+        let json = serde_json::to_string(&saved).unwrap();
+        let back: PanesSave = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, saved);
+        let again = Panes::load(Some(&back));
+        assert_eq!(again, panes);
+        assert!(again.is_shown(T));
+        assert_eq!(again.side(T), Side::Bottom);
+    }
+
+    #[test]
+    fn a_section_that_does_not_read_is_dropped_and_none_closed_is_not_written() {
+        let back: PanesSave =
+            serde_json::from_str(r#"{"tickets_closed": ["planning", "board", 3]}"#).unwrap();
+        assert_eq!(back.tickets_closed, [TicketsSection::Planning]);
+        let json = serde_json::to_value(Panes::default().save()).unwrap();
+        assert!(json.get("tickets_closed").is_none(), "{json}");
     }
 }
