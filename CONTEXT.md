@@ -435,20 +435,24 @@ _Avoid_: Tab folder, tab stack, workspace
 The dock of one product: its tabs, its tab groups, its splits and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. `layout.json` keeps each space (`spaces`, from layout version 3).
 _Avoid_: Workspace, tab set, window
 
-**Pinned tab**:
-A tab that the owner pinned. It sits first in its bar, shows only its icon and its state mark, joins no tab group, and has no close button. "Close others" and "Close to the right" skip it, and a close from its menu asks one Confirm.
-_Avoid_: Sticky tab, locked tab
+**Pinned terminal**:
+A terminal that the owner pinned. It shows in the Pinned section from every space, and `layout.json` keeps the pinned terminal ids in pin order. A screen tab cannot pin.
+_Avoid_: Pinned tab, sticky tab, favorite
+
+**Pinned section**:
+The first section of the terminal navigation, which lists the pinned terminals of every product in pin order.
+_Avoid_: Pins, favorites
 
 **Favorite**:
 A saved target with a label: a screen of a product, a folder, or a terminal command with its folder. `<config>/agentsi/favorites.toml` keeps the list in the order of the section "Favorites" of the sidebar. A click opens the target in the space of its product.
 _Avoid_: Bookmark, shortcut
 
 **Pane**:
-One tool outside the dock: Products (the tree of the products and their items), Files (the file tree of the selected product) or Alerts (the alert log). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. `layout.json` keeps each pane, its column, its order, its height share and its open state (`panes`). A file of before the panes opens with its old `sidebar_mode`. Not a terminal pane, which is a tab in the dock.
+One tool outside the dock: Products (the tree of the products and their items), Files (the file tree of the selected product), Alerts (the alert log), Agents (the agent trees), Meetings (the running meeting and the minutes) or Tickets (the open tickets and the stories). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. `layout.json` keeps each pane, its column, its order, its height share and its open state (`panes`). A file of before the panes opens with its old `sidebar_mode`. Not a terminal pane, which is a tab in the dock.
 _Avoid_: Sidebar mode, panel, tool window
 
 **Column**:
-The left or the right side of the window. A column holds its open panes top to bottom, and the owner resizes it and each pane in it. A column with no open pane takes no width.
+The left side, the right side or the bottom of the window. A column holds pane stacks, and the owner resizes it and each stack in it. A column with no open pane takes no room.
 _Avoid_: Sidebar, dock (the dock is the middle)
 
 **Screen column**:
@@ -485,3 +489,59 @@ _Avoid_: Launcher entry, shortcut, .desktop file
 **App icon**:
 The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of the owner. The launcher and the pane bar show it.
 _Avoid_: Logo, icon (alone)
+
+**Pane stack**:
+One place in a column that holds one or more panes as tabs, with one pane in front. A stack of one pane shows no tab row.
+_Avoid_: Pane group, tab stack, panel
+
+**Bottom column**:
+The column under the dock, between the left and the right column. It holds its stacks side by side.
+_Avoid_: Panel, bottom bar
+
+**Folder**:
+A named set of items in one pane that collapses to one row. An item is in one folder at most.
+_Avoid_: Group (a product group is a different thing), section
+
+**Terminal navigation**:
+The list of the products and their terminals. The setting "Terminal navigation" shows it in the Products pane (sidebar mode) or in the top bar, never in both.
+_Avoid_: Nav, session list, tab list
+
+**Top bar**:
+The row above the dock that holds the terminal navigation in top bar mode. It replaces the dock tab bar.
+_Avoid_: Pane bar (a different row), toolbar
+
+**Feature page**:
+A screen of one feature that is not a priority of the product: Desk, Git, Voice, Setup, Roles, Memory, Hosts or Guide. The palette opens it always.
+_Avoid_: Module, extra, plugin
+
+**Feature toggle**:
+The setting in `features.toml` that shows or hides the entry points of one feature page. Each toggle is off by default.
+_Avoid_: Feature flag
+
+**Agent record**:
+One node of the agent tree of a terminal: an id, a parent, the program, a task, a state, a start time and, after the stop, its tokens.
+_Avoid_: Subagent row, task
+
+**Agent tree**:
+The agent records of one terminal. The root is the program itself.
+_Avoid_: Subagent list, activity
+
+**Role card**:
+One box of the meeting screen with the live lines of one role.
+_Avoid_: Pane (a pane is a tool outside the dock)
+
+**Layer**:
+One fixed level where an overlay draws above the window content: toasts, menus, palette, prompt, from below.
+_Avoid_: Z-index, overlay level
+
+**Golden**:
+A stored PNG of one screen at one window size and theme that the golden test compares with a new render.
+_Avoid_: Snapshot, screenshot test
+
+**Terminal bench**:
+One run of the app with `--bench <kind>` that opens its own panes, measures, prints one JSON report and quits.
+_Avoid_: Benchmark, perf test
+
+**TUI replay**:
+A recorded byte stream of a full-screen program that a terminal bench plays into a pane at its recorded pace.
+_Avoid_: Recording, fixture
