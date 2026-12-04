@@ -336,11 +336,14 @@ goldens! {
     };
 }
 
+/// A screen of the appearance check and the steps that open it.
+type Setup = fn(&mut ShellGolden);
+
 /// Each of the 63 appearances in both themes keeps Settings, the dock with a pane in each
 /// column and the palette free of overlap and cut text at 1280x800.
 #[test]
 fn appearance_combinations() {
-    let screens: [(&str, fn(&mut ShellGolden)); 3] = [
+    let screens: [(&str, Setup); 3] = [
         ("settings", |g| {
             g.show(ScreenSpec::settings_at(Section::Appearance))
         }),
