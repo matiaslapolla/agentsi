@@ -244,8 +244,11 @@ mod tests {
         apply_to_core(&studio, &Change::State(HostState::Up), &mut a);
         assert_eq!(*seen.borrow(), [CoreEvent::Up]);
         // The lists of the new connection go to the new link, not to the old socket: the
-        // terminals, and the story sessions of the one product.
-        assert_eq!(methods(&mut fake), ["terminal.list", "story.list"]);
+        // terminals, the story sessions of the one product, and the agent trees.
+        assert_eq!(
+            methods(&mut fake),
+            ["terminal.list", "story.list", "terminal.agents"]
+        );
         assert_eq!(methods(&mut t.studio), Vec::<String>::new());
         // The same state again changes nothing.
         apply_to_core(&studio, &Change::State(HostState::Up), &mut a);

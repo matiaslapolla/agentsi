@@ -6,6 +6,7 @@
 #![cfg_attr(test, recursion_limit = "256")]
 
 mod actions;
+mod agents;
 mod alerts;
 mod alerts_file;
 mod appearance;

@@ -915,6 +915,14 @@ impl Sidebar {
         let click_key = key.clone();
         let (owner, which, tab) = (product.clone(), item.key.clone(), item.tab);
         let is_focused = matches!(&item.key, ItemKey::Pane(t) if voice_focus == Some(t));
+        let badge = match &item.key {
+            ItemKey::Pane(t) => self
+                .cores
+                .of(product.host.as_deref())
+                .and_then(|c| crate::agents::badge_of(c.read(cx), t))
+                .map(|b| crate::agents::badge_mark(b, t)),
+            _ => None,
+        };
         let menu = self.on_menu(key.clone(), cx);
         // The middle button closes the tab of the row, but not a pinned tab.
         let close = tab.filter(|_| !item.pinned).map(|panel| {
@@ -943,6 +951,7 @@ impl Sidebar {
         .state(item.work)
         .alert(item.alert)
         .meta(item.meta.clone())
+        .trailing(badge)
         .hue(item.hue)
         .tooltip(item.tooltip.clone().map(SharedString::from))
         .selected(is_focused)
