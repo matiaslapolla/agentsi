@@ -34,6 +34,7 @@ use gpui_kit::*;
 
 use crate::actions;
 use crate::alerts::{AlertTarget, Alerts, Raised};
+use crate::appearance::Navigation;
 use crate::bench::{BenchHandle, BenchPlan};
 use crate::columns::ScreenColumns;
 use crate::files::RunFile;
@@ -70,6 +71,8 @@ mod layer_tests;
 mod menu_actions;
 #[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod navigation_tests;
 mod palette_actions;
 #[cfg(test)]
 mod palette_tests;
@@ -1997,6 +2000,7 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
+                            .children(self.top_bar(cx))
                             .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
                             .children(bottom),
                     )
@@ -2007,6 +2011,22 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// The product select over the dock, in top bar mode only.
+    fn top_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if Navigation::get(cx) != Navigation::Top {
+            return None;
+        }
+        let active = match &self.shown {
+            SpaceId::Product(p) => Some(p.clone()),
+            SpaceId::Home => None,
+        };
+        let shell = cx.entity().downgrade();
+        let on_pick: crate::tab_bar::OnPick = Rc::new(move |product, window, cx| {
+            let _ = shell.update(cx, |s, cx| s.select_product(product, window, cx));
+        });
+        Some(crate::tab_bar::top_bar(self.products(cx), active, on_pick))
+    }
+
     /// The floating layers over the panes and the dock, from below: the menu, the palette and
     /// the prompt. Each is deferred with its priority of `tokens::layer`, so the order holds
     /// wherever a layer sits in the tree. The root of the window draws the toasts under them.
@@ -2283,6 +2303,13 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// Top bar mode: each split draws its tab bar, for the tests of tabs, chips and drops on a
+    /// bar. The default, sidebar mode, draws only a thin header.
+    pub(super) fn top_bar_mode(cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::appearance::Navigation::Top.apply(cx));
+        redraw(cx);
+    }
+
     pub(super) fn at(cx: &mut VisualTestContext, name: &str) -> Option<gpui::Bounds<Pixels>> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         cx.debug_bounds(name)
@@ -2445,6 +2472,7 @@ mod tests {
         let dir = folder("drag");
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         assert_eq!(order(&f, cx), ["t1-a", "t2-a", "t3-b", "screen:minutes"]);
         // Forward in one bar: the tab lands before the tab it was dropped on.
@@ -2530,6 +2558,7 @@ mod tests {
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         {
             let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            top_bar_mode(cx);
             four_tabs(&f, cx);
             f.shell.update(cx, |s, _| s.restored = true);
             make_group(&f, "t2-a", "Build", cx);
@@ -2566,6 +2595,7 @@ mod tests {
         assert_eq!(groups_of_a[0].color.as_deref(), Some("sky"));
         // A new window over the same files.
         let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        top_bar_mode(cx);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
         let groups = groups(&f, cx);
@@ -2598,6 +2628,7 @@ mod tests {
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         {
             let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            top_bar_mode(cx);
             with_tabs(&f, cx);
             f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
         }
@@ -2609,6 +2640,7 @@ mod tests {
         )
         .unwrap();
         let (f, cx) = fixture(cx, Persist::File(layout_file), &look_file);
+        top_bar_mode(cx);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
         assert_eq!(order(&f, cx), ["t1-a", "t2-a"]);
@@ -2621,6 +2653,7 @@ mod tests {
     ) {
         let file = folder("actions").join("look.toml");
         let (mut f, cx) = fixture(cx, Persist::None, &file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         // The programs of the terminals ended, so no Confirm comes.
         f.core.update(cx, |s, _| {
@@ -2675,6 +2708,7 @@ mod tests {
     fn closing_tabs_that_run_a_program_asks_one_confirm(cx: &mut TestAppContext) {
         let file = folder("confirm").join("look.toml");
         let (mut f, cx) = fixture(cx, Persist::None, &file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         let tab = tab_of(&f, "t2-a", cx);
         click(cx, &tab);
@@ -2702,6 +2736,7 @@ mod tests {
     fn a_tab_that_closes_or_moves_to_another_bar_leaves_its_group(cx: &mut TestAppContext) {
         let file = folder("eject").join("look.toml");
         let (f, cx) = fixture(cx, Persist::None, &file);
+        top_bar_mode(cx);
         four_tabs(&f, cx);
         make_group(&f, "t2-a", "Build", cx);
         drag_tab(&f, cx, "t3-b", "chip");

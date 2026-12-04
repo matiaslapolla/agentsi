@@ -279,6 +279,14 @@ pub fn with_tabs(
     out
 }
 
+/// `items` with no terminal row, for top bar mode: the top bar lists the terminals there.
+pub fn without_terminals(items: Vec<Item>) -> Vec<Item> {
+    items
+        .into_iter()
+        .filter(|i| !matches!(i.key, ItemKey::Pane(_)))
+        .collect()
+}
+
 /// How many of `items` run, for the chip of a closed product.
 pub fn running(items: &[Item]) -> usize {
     items.iter().filter(|i| i.running).count()

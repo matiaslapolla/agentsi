@@ -6,7 +6,8 @@ use gpui_kit::component::dock::PanelId;
 use serde_json::Value;
 
 use super::tests::{
-    Fixture, active_tab, at, click, fixture, folder, order, panel_of, redraw, with_tabs,
+    Fixture, active_tab, at, click, fixture, folder, order, panel_of, redraw, top_bar_mode,
+    with_tabs,
 };
 use super::{Ask, Persist};
 use crate::favorites::{self, Favorite, Saved};
@@ -172,6 +173,7 @@ fn a_pinned_tab_sits_first_with_icon_width_survives_close_others_and_asks_before
 ) {
     let dir = folder("spaces-pin");
     let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    top_bar_mode(cx);
     select(&f, cx, "a");
     f.shell.update_in(cx, |s, window, cx| {
         s.show_screen(ScreenSpec::minutes("a"), window, cx);

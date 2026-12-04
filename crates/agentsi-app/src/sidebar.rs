@@ -30,6 +30,7 @@ use gpui_kit::*;
 
 use crate::actions::product_id;
 use crate::alerts::{AlertTarget, Alerts};
+use crate::appearance::Navigation;
 use crate::favorites::{Favorites, FavoritesGlobal, Saved};
 use crate::files::{FileTree, FilesSettingChanged, RunFile};
 use crate::git_marks::{MarkChanged, Source};
@@ -574,6 +575,7 @@ impl Sidebar {
             )
         };
         let feed = core.read(cx).meetings.clone();
+        let terminals = Navigation::get(cx) == Navigation::Sidebar;
         let mut lists: Vec<Vec<Item>> = products
             .iter()
             .map(|p| {
@@ -589,7 +591,12 @@ impl Sidebar {
                         *s != space && rows.iter().any(|r| r.key == ItemKey::Pane(id.into()))
                     })
                 };
-                tree::with_tabs(core.read(cx), &data, items, tabs, &elsewhere)
+                let list = tree::with_tabs(core.read(cx), &data, items, tabs, &elsewhere);
+                if terminals {
+                    list
+                } else {
+                    tree::without_terminals(list)
+                }
             })
             .collect();
         let product_work: Vec<(Option<WorkState>, u64)> = products
@@ -821,7 +828,10 @@ impl Sidebar {
             return Vec::new();
         }
         let data = self.data(cx);
-        let items = tree::with_tabs(self.core.read(cx), &data, Vec::new(), &tabs, &|_| false);
+        let mut items = tree::with_tabs(self.core.read(cx), &data, Vec::new(), &tabs, &|_| false);
+        if Navigation::get(cx) == Navigation::Top {
+            items = tree::without_terminals(items);
+        }
         let mut out = vec![
             div()
                 .debug_selector(|| "home-header".into())
