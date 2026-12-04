@@ -47,7 +47,22 @@ pub fn file_url(file: &std::path::Path) -> String {
     url
 }
 
+#[cfg(test)]
+thread_local! {
+    static FIXED_NOW: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Stops the clock of this thread at `secs`, so a render shows the same ages on each run.
+#[cfg(test)]
+pub fn fix_clock(secs: i64) {
+    FIXED_NOW.with(|c| c.set(Some(secs)));
+}
+
 pub fn now_secs() -> i64 {
+    #[cfg(test)]
+    if let Some(secs) = FIXED_NOW.with(std::cell::Cell::get) {
+        return secs;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)

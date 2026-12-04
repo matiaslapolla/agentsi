@@ -668,7 +668,31 @@ pub fn space(steps: u16) -> Pixels {
         Density::Compact => 3.,
         Density::Normal => 4.,
         Density::Comfortable => 5.,
-    } * steps as f32)
+    } * steps as f32
+        + space_nudge(steps))
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SPACE_NUDGE: Cell<(u16, f32)> = const { Cell::new((0, 0.)) };
+}
+
+/// Adds `by` px to `space(steps)` on this thread, for the test that a one-pixel token change
+/// fails a golden.
+#[cfg(feature = "test-support")]
+pub fn nudge_space(steps: u16, by: f32) {
+    SPACE_NUDGE.with(|n| n.set((steps, by)));
+}
+
+#[cfg(feature = "test-support")]
+fn space_nudge(steps: u16) -> f32 {
+    let (nudged, by) = SPACE_NUDGE.with(Cell::get);
+    if nudged == steps { by } else { 0. }
+}
+
+#[cfg(not(feature = "test-support"))]
+const fn space_nudge(_steps: u16) -> f32 {
+    0.
 }
 
 /// One step of the fixed 4 px grid, for what does not follow the density: a dot, a switch,

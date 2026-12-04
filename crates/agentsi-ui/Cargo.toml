@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish = false
 description = "Design system on gpui-component"
 
+[features]
+# Test hooks for the golden tests of the app: a token nudge and the fit records.
+test-support = []
+
 [dependencies]
 # `#[derive(IntoElement)]` expands to `gpui::` paths. It is the same crate that `gpui-kit` re-exports.
 gpui = { workspace = true }

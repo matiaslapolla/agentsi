@@ -73,6 +73,8 @@ mod feature_tests;
 #[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
+mod golden_tests;
+#[cfg(test)]
 mod layer_tests;
 mod menu_actions;
 #[cfg(test)]
@@ -2326,7 +2328,7 @@ mod tests {
     use agentsi_ui::tokens::control;
     use gpui::{Pixels, WeakEntity};
 
-    fn product(id: &str) -> ProductInfo {
+    pub(super) fn product(id: &str) -> ProductInfo {
         ProductInfo {
             id: id.into(),
             name: id.into(),
@@ -2344,7 +2346,7 @@ mod tests {
         .unwrap()
     }
 
-    fn progress(stage: &str, note: Option<&str>) -> Notification {
+    pub(super) fn progress(stage: &str, note: Option<&str>) -> Notification {
         let p = MeetingProgressParams {
             meeting: "m1".into(),
             product: "a".into(),

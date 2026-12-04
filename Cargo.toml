@@ -13,6 +13,10 @@ gpui = { package = "gpui-pre", version = "=0.3.11" }
 # Without the `wayland` feature the program has no window and prints nothing.
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", features = ["wayland", "x11", "font-kit"] }
 gpui-kit = "=0.9.0"
+# The real text shaping and the offscreen GPU renderer of the golden tests, at the version of `gpui`.
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.11" }
+# Reads and writes the PNG files of the golden tests. `gpui` already builds this version.
+image = { version = "0.25", default-features = false, features = ["png"] }
 agentsi-agency = { path = "crates/agentsi-agency" }
 agentsi-models = { path = "crates/agentsi-models" }
 agentsi-proto = { path = "crates/agentsi-proto" }
