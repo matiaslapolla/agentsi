@@ -425,7 +425,7 @@ impl RenderOnce for ItemRow {
                 div()
                     .debug_selector(|| format!("{selector}:title"))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(control::TITLE_MIN)
                     .text_size(size::sm())
                     .text_color(text::primary().hsla())
                     .truncate()

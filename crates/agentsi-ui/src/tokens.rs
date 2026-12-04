@@ -877,6 +877,9 @@ pub mod control {
     pub const SELECTION_INSET: Pixels = px(10.);
     /// The widest trailing element of a list row. The title keeps the rest.
     pub const TRAILING_MAX: Pixels = px(160.);
+    /// The narrowest title of a list row beside a trailing element: a few letters and the
+    /// ellipsis at the largest text offset.
+    pub const TITLE_MIN: Pixels = px(48.);
     /// The width of a side list, for example the branches of the git screen.
     pub const SIDEBAR_WIDTH: Pixels = px(248.);
     /// The first width of a pane column, and the width that a double click on its edge gives.
