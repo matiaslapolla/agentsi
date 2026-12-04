@@ -6,11 +6,11 @@
 //! of a group always sit together in the dock, so the bar needs no sort. [`reconcile`] repairs
 //! that after a change that the groups did not make.
 //!
-//! It also keeps the pinned tabs. A pinned tab sits first in its bar and joins no group.
+//! It also keeps the pinned tabs of its space: the tabs of the pinned terminals, which the shell
+//! keeps for every space. A pinned tab sits first in its bar and joins no group.
 //!
-//! The groups and the pins are layout, not look: `layout.json` keeps them
-//! (`layout::TabGroupSave`, and `pinned` in the panel entry). There is one `TabGroups` for each
-//! space.
+//! The groups are layout, not look: `layout.json` keeps them (`layout::TabGroupSave`). There is
+//! one `TabGroups` for each space.
 
 use std::collections::BTreeSet;
 
@@ -123,22 +123,8 @@ impl TabGroups {
         &self.pinned
     }
 
-    /// Pins or unpins `panel`. A pinned tab leaves its group.
-    pub fn set_pinned(&mut self, panel: PanelId, pinned: bool, cx: &mut Context<Self>) {
-        if self.is_pinned(panel) == pinned {
-            return;
-        }
-        if pinned {
-            self.take(panel);
-            self.pinned.insert(panel);
-        } else {
-            self.pinned.remove(&panel);
-        }
-        self.changed(cx);
-    }
-
-    /// Replaces the pinned tabs, at the restore.
-    pub fn restore_pinned(&mut self, pinned: BTreeSet<PanelId>, cx: &mut Context<Self>) {
+    /// Replaces the pinned tabs. A pinned tab leaves its group.
+    pub fn set_pins(&mut self, pinned: BTreeSet<PanelId>, cx: &mut Context<Self>) {
         for p in &pinned {
             self.take(*p);
         }
@@ -541,19 +527,6 @@ pub fn set_collapsed(
     tabs.update(cx, |t, cx| t.set_collapsed(id, collapsed, cx));
 }
 
-/// Pins or unpins `panel`, then puts the bar in order.
-pub fn set_pinned(
-    dock: &Entity<DockArea>,
-    tabs: &Entity<TabGroups>,
-    panel: PanelId,
-    pinned: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    tabs.update(cx, |t, cx| t.set_pinned(panel, pinned, cx));
-    reconcile(dock, tabs, window, cx);
-}
-
 /// Repairs the groups after a change of the dock: drops the tabs that left, takes the tabs of a
 /// group out of the bars that are not its own, and moves the pinned tabs first and the tabs of
 /// a group together.
@@ -719,13 +692,13 @@ mod tests {
             .update(cx, |t, cx| t.create("Build", p(1), cx))
             .unwrap();
         tabs.update(cx, |t, cx| t.join(p(2), a, cx));
-        tabs.update(cx, |t, cx| t.set_pinned(p(1), true, cx));
+        tabs.update(cx, |t, cx| t.set_pins(BTreeSet::from([p(1)]), cx));
         assert!(tabs.read_with(cx, |t, _| t.is_pinned(p(1))));
         assert_eq!(tabs.read_with(cx, |t, _| t.group_of(p(1))), None);
         tabs.update(cx, |t, cx| t.join(p(1), a, cx));
         assert_eq!(tabs.read_with(cx, |t, _| t.group_of(p(1))), None);
         assert_eq!(tabs.update(cx, |t, cx| t.create("Docs", p(1), cx)), None);
-        tabs.update(cx, |t, cx| t.set_pinned(p(1), false, cx));
+        tabs.update(cx, |t, cx| t.set_pins(BTreeSet::new(), cx));
         tabs.update(cx, |t, cx| t.join(p(1), a, cx));
         assert_eq!(tabs.read_with(cx, |t, _| t.group_of(p(1))), Some(a));
     }

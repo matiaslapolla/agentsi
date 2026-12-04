@@ -187,6 +187,8 @@ pub struct Shell {
     dock: Entity<DockArea>,
     /// The tab groups of the shown space.
     tabs: Entity<TabGroups>,
+    /// The pinned terminals of every space, by terminal id, in pin order.
+    pinned: Vec<String>,
     sidebar: Entity<Sidebar>,
     open: Rc<RefCell<Open>>,
     pub(crate) palette: Option<Palette>,
@@ -359,6 +361,7 @@ impl Shell {
             shown: SpaceId::Home,
             dock,
             tabs,
+            pinned: Vec::new(),
             sidebar,
             open,
             palette: None,
@@ -647,7 +650,9 @@ impl Shell {
                 // so the keys of the active product work also with panes on the screen.
                 let active = self.cores.keep_active(active.as_ref(), cx);
                 self.core.update(cx, |s, _| s.active = active.clone());
+                self.pinned = layout::known_pins(std::mem::take(&mut saved.pinned), &known);
                 let dropped = self.restore_spaces(spaces, &known, window, cx);
+                self.sync_pins(window, cx);
                 if !dropped.is_empty() {
                     let note = format!(
                         "Dropped {} pane{} of terminals or hosts that this device does not know: {}. A core restart ends its terminals.",
@@ -745,6 +750,7 @@ impl Shell {
                 .unwrap_or_default(),
             hide_ignored: !sidebar.files.read(cx).show_ignored,
             recent: self.recent.save(),
+            pinned: self.pinned.clone(),
         };
         if let Err(e) = layout::write(path, &layout) {
             eprintln!(

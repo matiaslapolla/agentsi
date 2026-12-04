@@ -2,7 +2,6 @@
 //! core.
 
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use gpui_kit::component::dock::PanelId;
 use serde_json::Value;
 
 use super::tests::{
@@ -139,7 +138,6 @@ fn a_middle_click_on_a_row_closes_its_tab_but_not_a_pinned_one(cx: &mut TestAppC
     select(&f, cx, "a");
     f.shell.update_in(cx, |s, window, cx| {
         s.show_screen(ScreenSpec::minutes("a"), window, cx);
-        s.show_screen(ScreenSpec::git("a"), window, cx);
     });
     redraw(cx);
     let middle = |cx: &mut VisualTestContext, name: &str| {
@@ -149,17 +147,11 @@ fn a_middle_click_on_a_row_closes_its_tab_but_not_a_pinned_one(cx: &mut TestAppC
         redraw(cx);
     };
     middle(cx, "tree-row:product-a-screen-minutes");
-    assert_eq!(order(&f, cx), ["screen:desk", "screen:git"]);
-    let git = f.shell.read_with(cx, |s, cx| {
-        s.tab_rows(cx)[&space("a")]
-            .iter()
-            .find(|r| r.key == ItemKey::Screen(ScreenKind::Git, None))
-            .map(|r| r.panel)
-            .unwrap()
-    });
-    run(&f, cx, Target::Tab(git), Cmd::PinTab);
-    middle(cx, "tree-row:product-a-screen-git");
-    assert_eq!(order(&f, cx), ["screen:git", "screen:desk"]);
+    assert_eq!(order(&f, cx), ["screen:desk"]);
+    with_tabs(&f, cx);
+    run(&f, cx, pane("t2-a"), Cmd::PinTab);
+    middle(cx, "tree-row:product-a-pane-t2-a");
+    assert_eq!(order(&f, cx), ["t2-a", "screen:desk", "t1-a"]);
     assert_eq!(
         asking(&f, cx),
         None,
@@ -175,33 +167,21 @@ fn a_pinned_tab_sits_first_with_icon_width_survives_close_others_and_asks_before
     let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     top_bar_mode(cx);
     select(&f, cx, "a");
-    f.shell.update_in(cx, |s, window, cx| {
-        s.show_screen(ScreenSpec::minutes("a"), window, cx);
-        s.show_screen(ScreenSpec::git("a"), window, cx);
+    with_tabs(&f, cx);
+    let _ = sent(&mut f);
+    let (t1, t2) = (panel_of(&f, "t1-a", cx), panel_of(&f, "t2-a", cx));
+    let desk = f.shell.read_with(cx, |s, cx| {
+        s.tab_rows(cx)[&space("a")]
+            .iter()
+            .find(|r| r.key == ItemKey::Screen(ScreenKind::Desk, None))
+            .map(|r| r.panel)
+            .unwrap()
     });
-    redraw(cx);
-    let tab = |f: &Fixture, cx: &mut VisualTestContext, kind: ScreenKind| -> PanelId {
-        f.shell.read_with(cx, |s, cx| {
-            s.tab_rows(cx)[&space("a")]
-                .iter()
-                .find(|r| r.key == ItemKey::Screen(kind, None))
-                .map(|r| r.panel)
-                .unwrap()
-        })
-    };
-    let git = tab(&f, cx, ScreenKind::Git);
-    let desk = tab(&f, cx, ScreenKind::Desk);
-    let wide = at(cx, &format!("tab:{}", desk.as_u64()))
-        .unwrap()
-        .size
-        .width;
-    run(&f, cx, Target::Tab(git), Cmd::PinTab);
-    assert_eq!(
-        order(&f, cx),
-        ["screen:git", "screen:desk", "screen:minutes"]
-    );
-    let pinned = at(cx, &format!("tab:{}", git.as_u64())).expect("the pinned tab is drawn");
-    assert!(at(cx, &format!("tab-pinned:{}", git.as_u64())).is_some());
+    let wide = at(cx, &format!("tab:{}", t1.as_u64())).unwrap().size.width;
+    run(&f, cx, pane("t2-a"), Cmd::PinTab);
+    assert_eq!(order(&f, cx), ["t2-a", "screen:desk", "t1-a"]);
+    let pinned = at(cx, &format!("tab:{}", t2.as_u64())).expect("the pinned tab is drawn");
+    assert!(at(cx, &format!("tab-pinned:{}", t2.as_u64())).is_some());
     assert!(
         pinned.size.width < wide,
         "icon width: {:?} against {:?}",
@@ -209,39 +189,34 @@ fn a_pinned_tab_sits_first_with_icon_width_survives_close_others_and_asks_before
         wide
     );
     assert!(
-        at(cx, &format!("tab-close:{}", git.as_u64())).is_none(),
+        at(cx, &format!("tab-close:{}", t2.as_u64())).is_none(),
         "a pinned tab has no close button"
     );
     // A pinned tab joins no tab group.
-    run(&f, cx, Target::Tab(git), Cmd::NewTabGroup);
+    run(&f, cx, pane("t2-a"), Cmd::NewTabGroup);
     assert_eq!(asking(&f, cx), None);
-    // Close others keeps the pinned tab and asks nothing: no program runs in a screen.
-    run(&f, cx, Target::Tab(desk), Cmd::CloseOthers);
-    assert_eq!(order(&f, cx), ["screen:git", "screen:desk"]);
-    // Close on the pinned tab asks one Confirm. "Keep them" keeps it.
-    run(&f, cx, Target::Tab(git), Cmd::CloseTab);
-    assert!(matches!(asking(&f, cx), Some(Ask::CloseTabs(_, 0, 1))));
-    click(cx, "prompt-choice:keep");
-    assert_eq!(order(&f, cx), ["screen:git", "screen:desk"]);
-    run(&f, cx, Target::Tab(git), Cmd::CloseTab);
-    click(cx, "prompt-choice:close");
-    assert_eq!(order(&f, cx), ["screen:desk"]);
-
-    // A pinned terminal tab: the pane menu pins it, and Close others skips it.
-    with_tabs(&f, cx);
-    let _ = sent(&mut f);
-    run(&f, cx, pane("t2-a"), Cmd::PinTab);
-    assert_eq!(order(&f, cx), ["t2-a", "screen:desk", "t1-a"]);
-    f.shell.update_in(cx, |s, window, cx| {
-        let p = s.dock.read(cx).panel(desk).is_some();
-        assert!(p);
-        s.close_others(desk, window, cx)
-    });
+    // Close others skips the pinned tab. t1-a runs a program: one Confirm for it alone.
+    f.shell
+        .update_in(cx, |s, window, cx| s.close_others(desk, window, cx));
     redraw(cx);
-    // t1-a runs a program: one Confirm for it, and the pinned t2-a is not in the count.
     assert!(matches!(asking(&f, cx), Some(Ask::CloseTabs(ref t, 1, 0)) if t.len() == 1));
     click(cx, "prompt-choice:close");
     assert_eq!(order(&f, cx), ["t2-a", "screen:desk"]);
+    // Close on the pinned tab asks one Confirm. "Keep them" keeps it.
+    run(&f, cx, Target::Tab(t2), Cmd::CloseTab);
+    assert!(matches!(asking(&f, cx), Some(Ask::CloseTabs(_, 1, 1))));
+    click(cx, "prompt-choice:keep");
+    assert_eq!(order(&f, cx), ["t2-a", "screen:desk"]);
+    run(&f, cx, Target::Tab(t2), Cmd::CloseTab);
+    click(cx, "prompt-choice:close");
+    assert_eq!(order(&f, cx), ["screen:desk"]);
+    assert!(
+        f.shell.read_with(cx, |s, _| s.pinned.is_empty()),
+        "the pin goes with its tab"
+    );
+    // A screen tab does not pin.
+    run(&f, cx, Target::Tab(desk), Cmd::PinTab);
+    assert!(!f.shell.read_with(cx, |s, cx| s.is_pinned(desk, cx)));
 }
 
 #[gpui::test]
@@ -269,8 +244,8 @@ fn the_spaces_the_pins_and_the_favorites_are_the_same_after_a_restart(cx: &mut T
         assert_eq!(order(&f, cx), ["screen:desk", "t3-b"]);
         f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
     }
-    let text = std::fs::read_to_string(&layout_file).unwrap();
-    assert_eq!(text.matches("\"pinned\": true").count(), 1, "{text}");
+    let saved = layout::read(&layout_file).unwrap().unwrap();
+    assert_eq!(saved.pinned, ["t2-a"]);
     let (back, note) = favorites::read(&fav_file);
     assert_eq!(note, None);
     assert_eq!(back.len(), 1);

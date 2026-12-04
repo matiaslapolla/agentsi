@@ -263,15 +263,17 @@ fn when(cmd: Cmd, label: &'static str, enabled: bool) -> Item {
     })
 }
 
-/// The entries of a tab: its pin, its favorite and, for a terminal, its move to a product.
+/// The entries of a tab: for a terminal its pin and its move to a product, then its favorite. A
+/// screen tab does not pin.
 fn tab_entries(f: &Facts, terminal: bool) -> Vec<Item> {
     use Cmd::*;
-    let mut v = vec![if f.pinned {
-        when(UnpinTab, "Unpin tab", f.tabbed)
-    } else {
-        when(PinTab, "Pin tab", f.tabbed)
-    }];
+    let mut v = Vec::new();
     if terminal {
+        v.push(if f.pinned {
+            when(UnpinTab, "Unpin tab", f.tabbed)
+        } else {
+            when(PinTab, "Pin tab", f.tabbed)
+        });
         v.push(when(MoveToProduct, "Move to product…", f.tabbed));
     }
     v.push(on(AddToFavorites, "Add to favorites"));
@@ -808,7 +810,6 @@ mod tests {
         assert_eq!(
             labels(&t[8]),
             [
-                "Pin tab",
                 "Add to favorites",
                 "New tab group",
                 "Add to tab group",
@@ -846,20 +847,21 @@ mod tests {
         // The folder of the product keeps its name and its place.
         assert!(!labels(&t[12]).contains(&"Rename"));
         assert!(!labels(&t[12]).contains(&"Move to trash"));
-        // A pinned tab offers Unpin, and joins no tab group.
+        // A pinned terminal offers Unpin, and its tab joins no tab group.
         let pinned = Facts {
             pinned: true,
             grouped: false,
+            link: false,
             ..Facts::all()
         };
-        let entries: Vec<(&str, bool)> = items(&t[8], &pinned)
+        let entries: Vec<(&str, bool)> = items(&t[1], &pinned)
             .into_iter()
             .filter_map(|i| match i {
                 Item::Entry(e) => Some((e.label, e.enabled)),
                 Item::Separator => None,
             })
             .collect();
-        assert_eq!(entries[0], ("Unpin tab", true));
+        assert_eq!(entries[2], ("Unpin tab", true));
         assert!(entries.contains(&("New tab group", false)));
         assert!(entries.contains(&("Add to tab group", false)));
         assert_eq!(

@@ -98,7 +98,8 @@ impl Shell {
             .is_some_and(|t| t.read(cx).is_pinned(panel))
     }
 
-    /// Pins or unpins the tab. A pinned tab moves to the start of its bar and leaves its group.
+    /// Pins or unpins the terminal of the tab. A pinned tab moves to the start of its bar and
+    /// leaves its group. A screen tab does not pin.
     pub fn pin_tab(
         &mut self,
         panel: PanelId,
@@ -106,8 +107,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let (Some(dock), Some(tabs)) = (self.dock_of(panel, cx), self.tabs_of(panel, cx)) {
-            tabs::set_pinned(&dock, &tabs, panel, pinned, window, cx);
+        if let Some(TabEntity::Terminal(t)) = self.entity_of(panel, cx) {
+            let id = t.read(cx).id.clone();
+            self.set_pin(&id, pinned, window, cx);
         }
     }
 
@@ -140,16 +142,24 @@ impl Shell {
         }
     }
 
-    /// Closes the tabs now. A terminal tab kills its terminal.
+    /// Closes the tabs now. A terminal tab kills its terminal, and its pin goes.
     fn remove_tabs(&mut self, tabs: &[PanelId], window: &mut Window, cx: &mut Context<Self>) {
+        let pins = self.pinned.len();
         for id in tabs {
             let (Some(tab), Some(dock)) = (self.entity_of(*id, cx), self.dock_of(*id, cx)) else {
                 continue;
             };
+            if let TabEntity::Terminal(t) = &tab {
+                let gone = t.read(cx).id.clone();
+                self.pinned.retain(|p| *p != gone);
+            }
             dock.update(cx, |d, cx| match tab {
                 TabEntity::Terminal(t) => d.remove_panel(t, window, cx),
                 TabEntity::Screen(s) => d.remove_panel(s, window, cx),
             });
+        }
+        if self.pinned.len() != pins {
+            self.sync_pins(window, cx);
         }
     }
 
