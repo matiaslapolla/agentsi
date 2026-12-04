@@ -41,6 +41,7 @@ mod alerts;
 mod appearance;
 mod data;
 mod dictation;
+mod features;
 mod fonts;
 mod git;
 mod guide;
@@ -60,6 +61,7 @@ pub enum Section {
     Fonts,
     Terminal,
     Alerts,
+    Features,
     VoiceModels,
     Vocabulary,
     Voices,
@@ -74,12 +76,13 @@ pub enum Section {
 
 impl Section {
     /// The sections in the order of the list.
-    pub const ALL: [Section; 15] = [
+    pub const ALL: [Section; 16] = [
         Section::Owner,
         Section::Appearance,
         Section::Fonts,
         Section::Terminal,
         Section::Alerts,
+        Section::Features,
         Section::VoiceModels,
         Section::Vocabulary,
         Section::Voices,
@@ -100,6 +103,7 @@ impl Section {
             Section::Fonts => "fonts",
             Section::Terminal => "terminal",
             Section::Alerts => "alerts",
+            Section::Features => "features",
             Section::VoiceModels => "voice-models",
             Section::Vocabulary => "vocabulary",
             Section::Voices => "voices",
@@ -120,6 +124,7 @@ impl Section {
             Section::Fonts => "Fonts",
             Section::Terminal => "Terminal",
             Section::Alerts => "Alerts",
+            Section::Features => "Features",
             Section::VoiceModels => "Voice models",
             Section::Vocabulary => "Vocabulary",
             Section::Voices => "Voices",
@@ -1453,6 +1458,7 @@ impl SettingsScreen {
             Section::Fonts => self.fonts_section(window, cx),
             Section::Terminal => self.terminal_section(window, cx),
             Section::Alerts => self.alerts_section(cx),
+            Section::Features => self.features_section(cx),
             Section::VoiceModels => self.voice_models_section(cx),
             Section::Vocabulary => self.vocabulary_section(window, cx),
             Section::Voices => self.voices_section(),

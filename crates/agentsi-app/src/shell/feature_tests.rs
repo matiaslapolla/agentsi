@@ -140,3 +140,41 @@ fn feature_pages_open_from_the_palette_with_all_toggles_off(cx: &mut TestAppCont
     assert_eq!(active_tab(&f, cx), "screen:settings");
     assert_eq!(opened_section(cx), Some(Section::Hosts));
 }
+
+#[gpui::test]
+fn the_features_section_turns_git_on_and_off_with_no_restart_and_keeps_the_open_git_tab(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("feature-pages-section");
+    let file = dir.join(crate::features::FILE_NAME);
+    cx.update(|cx| crate::features::install(cx, Some(file.clone())));
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    f.shell.update_in(cx, |s, window, cx| {
+        s.show_screen(ScreenSpec::git("a"), window, cx);
+        s.show_screen(ScreenSpec::settings_at(Section::Features), window, cx);
+    });
+    redraw(cx);
+    assert!(at(cx, "settings-page:features").is_some());
+    assert!(at(cx, "tree-row:product-a-screen-git").is_none());
+
+    let toggle = at(cx, "feature-toggle:git").expect("the Git toggle is drawn");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    redraw(cx);
+    assert!(cx.update(|_, cx| Features::get(cx).on(Feature::Git)));
+    assert!(at(cx, "tree-row:product-a-screen-git").is_some());
+    assert!(at(cx, "tree-row:settings-section-git").is_some());
+    let saved = crate::features::read(&file).0;
+    assert!(saved.on(Feature::Git) && !saved.on(Feature::Desk));
+
+    let toggle = at(cx, "feature-toggle:git").expect("the Git toggle is drawn");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    redraw(cx);
+    assert!(at(cx, "tree-row:product-a-screen-git").is_none());
+    let git_tab = f.shell.read_with(cx, |s, cx| {
+        s.tab_rows(cx)
+            .values()
+            .flatten()
+            .any(|r| r.key == crate::tree::ItemKey::Screen(crate::screens::ScreenKind::Git, None))
+    });
+    assert!(git_tab, "the open Git tab stays open");
+}
