@@ -1094,6 +1094,7 @@ impl Shell {
             product: product.clone(),
             cols: None,
             rows: None,
+            scrollback_bytes: Some(crate::terminal_settings::scrollback_bytes(cx) as u64),
         });
         // The tab goes to the space of the pane it sits beside, else of its product.
         let space = match beside {
@@ -1174,10 +1175,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
         self.show_space(space, window, cx);
-        let bench = self
-            .bench
-            .clone()
-            .filter(|b| b.kind() == BenchKind::Terminal);
+        let bench = self.bench.clone().filter(|b| b.kind().pane_records());
         let probe = self.plan.as_ref().and_then(|p| p.probe.clone());
         let panel = cx.new(|cx| TerminalPanel::new(id, core, bench, probe, window, cx));
         self.open.borrow_mut().terminals.push(panel.downgrade());

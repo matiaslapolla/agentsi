@@ -198,7 +198,7 @@ The section "Appearance" has these choices, and each applies at once:
 
 The section "Fonts" picks the font family of the app and the font family of the terminals. Each list shows the bundled fonts first, then the fonts of your system, with a search field.
 
-The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new panes. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
+The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
 
 The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the SSH hosts, the Git config, Health and Data. The section "Guide" opens this page.
 

@@ -47,8 +47,11 @@ const INPUT_BUDGET: usize = 8 << 20;
 /// The replies of the screen that wait for the program. A program that does
 /// not read its input loses the replies past it.
 const REPLY_BUDGET: usize = 1 << 20;
-/// The scrollback of the screen of the core.
+/// The scrollback of the screen of the core, when `terminal.create` gives none.
 const SCROLLBACK_BYTES: usize = 2_000_000;
+/// The scrollback that `terminal.create` can ask for.
+const SCROLLBACK_MIN: u64 = 1_000_000;
+const SCROLLBACK_MAX: u64 = 100_000_000;
 /// After `terminal.kill`, the time before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(2);
 /// After the program exits, the time that the core waits for the rest of
@@ -80,6 +83,12 @@ fn check_size(cols: u16, rows: u16) -> Result<PtySize, RpcError> {
         ));
     }
     Ok(PtySize { cols, rows })
+}
+
+fn scrollback_of(asked: Option<u64>) -> usize {
+    asked.map_or(SCROLLBACK_BYTES, |b| {
+        b.clamp(SCROLLBACK_MIN, SCROLLBACK_MAX) as usize
+    })
 }
 
 fn not_found(id: &str) -> RpcError {
@@ -190,7 +199,7 @@ impl Terminals {
         let screen = agentsi_vt::Terminal::new(agentsi_vt::Options {
             cols: size.cols,
             rows: size.rows,
-            scrollback_bytes: SCROLLBACK_BYTES,
+            scrollback_bytes: scrollback_of(params.scrollback_bytes),
         })
         .map_err(|e| RpcError::internal(format!("cannot make the screen: {e}")))?;
 
@@ -984,5 +993,18 @@ fn program_state(report: &agentsi_vt::StatusReport) -> State {
         state,
         kind,
         msg: msg.or_else(|| text(&report.message)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scrollback_of_a_terminal_is_clamped_to_1_to_100_mb() {
+        assert_eq!(scrollback_of(None), 2_000_000);
+        assert_eq!(scrollback_of(Some(20_000_000)), 20_000_000);
+        assert_eq!(scrollback_of(Some(0)), 1_000_000);
+        assert_eq!(scrollback_of(Some(u64::MAX)), 100_000_000);
     }
 }

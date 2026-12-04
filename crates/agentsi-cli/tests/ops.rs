@@ -412,6 +412,7 @@ fn voice_in_a_pane_turns_the_mode_of_that_pane_on_and_off() {
             product: None,
             cols: None,
             rows: None,
+            scrollback_bytes: None,
         })
         .unwrap();
     let env = [("AGENTSI_TERMINAL", pane.id.as_str())];

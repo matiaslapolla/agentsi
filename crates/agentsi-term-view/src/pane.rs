@@ -11,12 +11,12 @@
 //! nothing.
 
 use std::cell::{Cell as StdCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use agentsi_ui::appearance::{LinkModifier, with_terminal};
-use agentsi_ui::bench::Bench;
+use agentsi_ui::bench::{Bench, BenchKind};
 use agentsi_ui::tokens::{font, motion, size, terminal};
 use agentsi_vt::{
     CursorShape, Grid, Key, KeyAction, KeyEvent, MouseAction, MouseButton as VtButton,
@@ -50,7 +50,9 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct PaneOptions {
     /// The most memory that the scrollback of the screen may use.
     pub scrollback_bytes: usize,
-    /// With a terminal bench, the pane records each read-to-paint time.
+    /// With a terminal bench, the pane records each read-to-paint time. With an open bench, it
+    /// records the time to its first paint of text. With a keys bench, it records the time from
+    /// each key to the paint of its echo.
     pub bench: Option<Bench>,
 }
 
@@ -219,6 +221,10 @@ struct Screen {
     source: Option<(u16, u16)>,
     /// True while a first paint at `source` arrives. It ends at the next RESIZE.
     painting: bool,
+    /// The keys bench: the time of each sent key whose echo has not painted yet.
+    keys_sent: VecDeque<Instant>,
+    /// A paint showed text, for example the prompt.
+    shown_text: bool,
 }
 
 impl Screen {
@@ -364,6 +370,8 @@ impl TerminalPane {
             hover_stale: false,
             source: None,
             painting: false,
+            keys_sent: VecDeque::new(),
+            shown_text: false,
         }));
         let blink = Rc::new(Blink {
             on: StdCell::new(true),
@@ -746,6 +754,13 @@ impl TerminalPane {
             bytes
         };
         if !bytes.is_empty() {
+            if self
+                .bench
+                .as_ref()
+                .is_some_and(|b| b.kind() == BenchKind::Keys)
+            {
+                self.screen.borrow_mut().keys_sent.push_back(Instant::now());
+            }
             self.emit_input(bytes, cx);
             self.redraw(cx);
             self.activity(cx);
@@ -1147,14 +1162,50 @@ impl Render for CellsView {
             },
             move |bounds, screen, window, cx| {
                 paint_cells(&frame, &metrics, bounds, window, cx);
-                let read = screen.borrow_mut().pending_read.take();
-                if let (Some(b), Some(t)) = (&bench, read) {
-                    b.record_latency(t.elapsed().as_secs_f64() * 1000.);
+                let mut s = screen.borrow_mut();
+                let read = s.pending_read.take();
+                if let Some(b) = &bench {
+                    record_paint(b, &frame, read, &mut s);
                 }
             },
         )
         .size_full()
     }
+}
+
+/// The bench samples of one paint of the cells. `read` is the first read that the paint shows.
+fn record_paint(bench: &Bench, frame: &Frame, read: Option<Instant>, s: &mut Screen) {
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.;
+    match bench.kind() {
+        BenchKind::Open => {
+            if !s.shown_text && frame_has_text(frame) {
+                s.shown_text = true;
+                if let Some(at) = bench.take_armed() {
+                    bench.record_latency(ms(at));
+                }
+            }
+        }
+        BenchKind::Keys => {
+            let Some(read) = read else { return };
+            while s.keys_sent.front().is_some_and(|k| *k <= read) {
+                if let Some(k) = s.keys_sent.pop_front() {
+                    bench.record_latency(ms(k));
+                }
+            }
+        }
+        _ => {
+            if let Some(read) = read {
+                bench.record_latency(ms(read));
+            }
+        }
+    }
+}
+
+fn frame_has_text(frame: &Frame) -> bool {
+    frame
+        .rows
+        .iter()
+        .any(|r| r.runs.iter().any(|run| !run.text.trim().is_empty()))
 }
 
 fn origin(bounds: Bounds<Pixels>, m: &Metrics) -> Point<Pixels> {
@@ -1558,6 +1609,159 @@ mod tests {
         });
         draw(cx);
         assert_eq!(shape(cx), Some(CursorShape::Bar));
+    }
+
+    fn apply(settings: agentsi_ui::appearance::TerminalSettings, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| settings.apply(cx));
+        draw(cx);
+    }
+
+    #[gpui::test]
+    fn a_new_line_height_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let cell_h = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |p, _| p.screen.borrow().metrics.cell_h)
+        };
+        assert_eq!(cell_h(cx), px(16.));
+        apply(
+            TerminalSettings {
+                line_height: 1.5,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(cell_h(cx), px(20.));
+    }
+
+    #[gpui::test]
+    fn a_new_cursor_blink_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::{CursorBlink, TerminalSettings};
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let blinking = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |p, _| {
+                p.screen
+                    .borrow()
+                    .frame()
+                    .cursor
+                    .as_ref()
+                    .map(|c| c.blinking)
+            })
+        };
+        // DECSCUSR 2: a steady block.
+        pane.update(cx, |p, cx| p.feed(b"\x1b[2 q$ ", Instant::now(), cx));
+        draw(cx);
+        assert_eq!(blinking(cx), Some(false));
+        apply(
+            TerminalSettings {
+                cursor_blink: CursorBlink::On,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(blinking(cx), Some(true));
+    }
+
+    #[gpui::test]
+    fn a_new_palette_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::{TerminalPalette, TerminalSettings};
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let background = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |p, _| p.screen.borrow().frame().background)
+        };
+        let colors = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.look.colors);
+        apply(
+            TerminalSettings {
+                palette: TerminalPalette::AgentsiDark,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(colors(cx), terminal::Colors::DARK);
+        let dark = background(cx);
+        apply(
+            TerminalSettings {
+                palette: TerminalPalette::AgentsiLight,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert_eq!(colors(cx), terminal::Colors::LIGHT);
+        assert_ne!(background(cx), dark);
+    }
+
+    #[gpui::test]
+    fn copy_on_select_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 40, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| p.feed(b"hello world", Instant::now(), cx));
+        draw(cx);
+        let select = |cx: &mut VisualTestContext| {
+            let (start, end) = (cell(&pane, 0, 0, cx), cell(&pane, 0, 4, cx));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        };
+        let clipboard =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| cx.read_from_clipboard()?.text());
+        select(cx);
+        assert_eq!(clipboard(cx), None);
+        apply(
+            TerminalSettings {
+                copy_on_select: true,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        select(cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("hello"));
+    }
+
+    #[gpui::test]
+    fn a_new_option_as_meta_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::TerminalSettings;
+        let (host, cx) = host(cx, 80, 24);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        let option_as_alt =
+            |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.look.option_as_alt);
+        assert!(option_as_alt(cx));
+        apply(
+            TerminalSettings {
+                option_as_meta: false,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        assert!(!option_as_alt(cx));
+    }
+
+    #[gpui::test]
+    fn a_new_link_key_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
+        use agentsi_ui::appearance::{LinkModifier, TerminalSettings};
+        let (host, cx) = host(cx, 40, 5);
+        let pane = host.read_with(cx, |h, _| h.pane.clone());
+        pane.update(cx, |p, cx| p.feed(OSC_8, Instant::now(), cx));
+        draw(cx);
+        let on_link = cell(&pane, 0, 1, cx);
+        let click = |cx: &mut VisualTestContext| {
+            cx.simulate_mouse_down(on_link, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(on_link, MouseButton::Left, Modifiers::default());
+        };
+        click(cx);
+        assert!(opened(&host, cx).is_empty(), "a plain click needs Ctrl");
+        apply(
+            TerminalSettings {
+                link_modifier: LinkModifier::None,
+                ..TerminalSettings::default()
+            },
+            cx,
+        );
+        click(cx);
+        assert_eq!(opened(&host, cx), [Link::Url("https://example.com".into())]);
     }
 
     #[gpui::test]

@@ -137,6 +137,7 @@ fn start_pane(socket: &SocketPath, dir: &Path, out: &Path) -> String {
             product: None,
             cols: None,
             rows: None,
+            scrollback_bytes: None,
         })
         .unwrap();
     client

@@ -83,6 +83,7 @@ fn start_pane(client: &mut Client, dir: &Path, out: &Path, focus: bool) -> Strin
             product: None,
             cols: None,
             rows: None,
+            scrollback_bytes: None,
         })
         .unwrap()
         .id;

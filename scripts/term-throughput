@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Runs the same throughput tests in AgentSI, Ghostty, Kitty, Alacritty and WezTerm.
+
+    scripts/term-throughput [--runs 5] [--only agentsi,ghostty]
+
+Each terminal starts with its default config, a window of 120 x 40 cells and the mono font
+$TERM_BENCH_FONT (default "JetBrains Mono"). In each terminal the script runs, 5 times each:
+
+- a timed `cat` of a 100 MB text file. The script makes the file from a fixed seed, so each
+  run uses the same bytes.
+- `vtebench`, when it is on the PATH and $VTEBENCH_DIR holds its `benchmarks` folder.
+
+The table keeps the median of the runs. A terminal that is not on the PATH shows as
+"not installed" and does not fail the run. The script writes target/bench/throughput.json and
+exits with 1 only when AgentSI does the `cat` at less than 80 % of the speed of Ghostty, or when
+one of the two gives no number.
+
+AgentSI runs as `agentsi-app --bench idle --program <test>` on the running core. $AGENTSI_APP
+names the program (default: target/release/agentsi-app of $CARGO_TARGET_DIR or of the repo).
+AgentSI takes no size in cells, so $AGENTSI_BENCH_SIZE gives the pane size in pixels (default
+1100x800). The JSON records the grid that each terminal really had.
+"""
+
+import argparse
+import json
+import os
+import random
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "target" / "bench"
+FILE_BYTES = 100 * 1024 * 1024
+SEED = 7501
+COLS, ROWS = 120, 40
+RUN_TIMEOUT = 600
+MIN_RATIO = 0.8
+TERMINALS = ["agentsi", "ghostty", "kitty", "alacritty", "wezterm"]
+# Words of the seeded file, with the escapes of colored log lines.
+WORDS = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "error", "warn",
+         "info", "compile", "test", "pass", "fail", "\x1b[31mred\x1b[0m", "\x1b[1mbold\x1b[0m",
+         "\x1b[32mgreen\x1b[0m", "─╮", "█▌", "⣿", "λ", "→"]
+
+
+def text_file() -> Path:
+    path = OUT_DIR / f"throughput-{SEED}.txt"
+    if path.is_file() and path.stat().st_size == FILE_BYTES:
+        return path
+    rng = random.Random(SEED)
+    data = bytearray()
+    while len(data) < FILE_BYTES:
+        line = " ".join(rng.choice(WORDS) for _ in range(rng.randint(4, 24)))
+        data += line.encode() + b"\n"
+    del data[FILE_BYTES:]
+    path.write_bytes(bytes(data))
+    return path
+
+
+def agentsi_app() -> str:
+    if os.environ.get("AGENTSI_APP"):
+        return os.environ["AGENTSI_APP"]
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    return str(target / "release" / "agentsi-app")
+
+
+def installed(name: str) -> bool:
+    if name == "agentsi":
+        return os.access(agentsi_app(), os.X_OK)
+    return shutil.which(name) is not None
+
+
+def launcher(name: str, script: str) -> list[str]:
+    """The command that opens terminal `name` with `sh -c <script>` in a new window."""
+    font = os.environ.get("TERM_BENCH_FONT", "JetBrains Mono")
+    run = ["sh", "-c", script]
+    if name == "agentsi":
+        size = os.environ.get("AGENTSI_BENCH_SIZE", "1100x800")
+        return [agentsi_app(), "--bench", "idle", "--panes", "1", "--program", script,
+                "--size", size, "--warmup-ms", "0", "--seconds", str(RUN_TIMEOUT)]
+    if name == "ghostty":
+        return ["ghostty", "--config-default-files=false", "--gtk-single-instance=false",
+                f"--window-width={COLS}", f"--window-height={ROWS}", f"--font-family={font}",
+                "-e", *run]
+    if name == "kitty":
+        return ["kitty", "--config", "NONE", "-o", f"font_family={font}",
+                "-o", "remember_window_size=no", "-o", f"initial_window_width={COLS}c",
+                "-o", f"initial_window_height={ROWS}c", *run]
+    if name == "alacritty":
+        return ["alacritty", "--config-file", "/dev/null",
+                "-o", f"window.dimensions.columns={COLS}", "-o", f"window.dimensions.lines={ROWS}",
+                "-o", f"font.normal.family={json.dumps(font)}", "-e", *run]
+    if name == "wezterm":
+        return ["wezterm", "-n", "--config", f"initial_cols={COLS}",
+                "--config", f"initial_rows={ROWS}",
+                "--config", f"font=wezterm.font({json.dumps(font)})",
+                "start", "--always-new-process", "--", *run]
+    raise ValueError(name)
+
+
+def run_in(name: str, body: str, work: Path) -> Path | None:
+    """Runs `body` in a new window of terminal `name`. The body writes its result, then the file
+    `done`. Returns the work folder, or None when the run timed out."""
+    for f in work.iterdir():
+        f.unlink()
+    done = work / "done"
+    script = f"stty size > {shlex.quote(str(work / 'grid'))}; {body}; echo ok > {shlex.quote(str(done))}"
+    proc = subprocess.Popen(launcher(name, script), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + RUN_TIMEOUT
+    while not done.exists() and time.monotonic() < deadline:
+        if proc.poll() is not None and not done.exists():
+            break
+        time.sleep(0.05)
+    # AgentSI stays open for the whole bench time, and some terminals keep the window.
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    return work if done.exists() else None
+
+
+def cat_seconds(name: str, path: Path, work: Path) -> tuple[float | None, str | None]:
+    ns = shlex.quote(str(work / "ns"))
+    body = f"s=$(date +%s%N); cat {shlex.quote(str(path))}; e=$(date +%s%N); echo $((e - s)) > {ns}"
+    if run_in(name, body, work) is None:
+        return None, None
+    grid = (work / "grid").read_text().strip() if (work / "grid").exists() else None
+    return int((work / "ns").read_text()) / 1e9, grid
+
+
+def vtebench_ms(name: str, work: Path) -> dict[str, float] | None:
+    bench_dir = os.environ.get("VTEBENCH_DIR")
+    if not shutil.which("vtebench") or not bench_dir:
+        return None
+    dat = work / "vtebench.dat"
+    body = (f"vtebench -b {shlex.quote(str(Path(bench_dir) / 'benchmarks'))} "
+            f"--dat {shlex.quote(str(dat))} > /dev/null")
+    if run_in(name, body, work) is None or not dat.exists():
+        return None
+    return parse_dat(dat.read_text())
+
+
+def parse_dat(text: str) -> dict[str, float]:
+    """The mean ms of each benchmark of a vtebench `--dat` file: a header of names, then one
+    row of samples, a column for each benchmark."""
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return {}
+    names, columns = lines[0], {n: [] for n in lines[0]}
+    for row in lines[1:]:
+        for n, v in zip(names, row):
+            try:
+                columns[n].append(float(v))
+            except ValueError:
+                pass
+    return {n: statistics.mean(v) for n, v in columns.items() if v}
+
+
+def median(values: list[float]) -> float | None:
+    return statistics.median(values) if values else None
+
+
+def measure(name: str, path: Path, runs: int) -> dict:
+    if not installed(name):
+        return {"installed": False}
+    with tempfile.TemporaryDirectory(prefix="term-throughput-") as tmp:
+        work = Path(tmp)
+        cats, grid, failed = [], None, 0
+        for _ in range(runs):
+            s, g = cat_seconds(name, path, work)
+            if s is None:
+                failed += 1
+            else:
+                cats.append(s)
+                grid = g
+        vte_runs = [r for r in (vtebench_ms(name, work) for _ in range(runs)) if r]
+    cat_s = median(cats)
+    vte = None
+    if vte_runs:
+        vte = {n: median([r[n] for r in vte_runs if n in r]) for n in vte_runs[0]}
+    return {
+        "installed": True,
+        "grid": grid,
+        "cat_runs_s": cats,
+        "cat_failed_runs": failed,
+        "cat_s": cat_s,
+        "cat_mb_s": FILE_BYTES / (1024 * 1024) / cat_s if cat_s else None,
+        "vtebench_ms": vte,
+    }
+
+
+def check(results: dict) -> dict:
+    a = results.get("agentsi", {}).get("cat_mb_s")
+    g = results.get("ghostty", {}).get("cat_mb_s")
+    if a is None or g is None:
+        return {"name": "cat vs ghostty", "ratio": None, "pass": False,
+                "why": "AgentSI or Ghostty gave no number"}
+    ratio = a / g
+    return {"name": "cat vs ghostty", "ratio": ratio, "pass": ratio >= MIN_RATIO}
+
+
+def table(results: dict) -> str:
+    rows = [f"{'terminal':<10} {'cat MB/s':>9} {'cat s':>7} {'grid':>7} {'vtebench ms':>12}"]
+    for name in TERMINALS:
+        r = results.get(name)
+        if r is None:
+            continue
+        if not r["installed"]:
+            rows.append(f"{name:<10} not installed")
+            continue
+        fmt = lambda v, f: f.format(v) if v is not None else "-"
+        vte = r["vtebench_ms"]
+        total = sum(vte.values()) if vte else None
+        grid = "x".join(reversed(r["grid"].split())) if r["grid"] else "-"
+        rows.append(f"{name:<10} {fmt(r['cat_mb_s'], '{:9.1f}'):>9} {fmt(r['cat_s'], '{:7.2f}'):>7} "
+                    f"{grid:>7} {fmt(total, '{:12.1f}'):>12}")
+    return "\n".join(rows)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--only", default=",".join(TERMINALS),
+                    help="comma-separated terminals, from: " + ", ".join(TERMINALS))
+    args = ap.parse_args()
+    names = [n for n in args.only.split(",") if n]
+    unknown = [n for n in names if n not in TERMINALS]
+    if unknown or args.runs < 1:
+        ap.error(f"unknown terminal {unknown}" if unknown else "--runs must be 1 or more")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = text_file()
+    results = {name: measure(name, path, args.runs) for name in names}
+    verdict = check(results)
+    report = {
+        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "file_bytes": FILE_BYTES,
+        "seed": SEED,
+        "runs": args.runs,
+        "cells": [COLS, ROWS],
+        "font": os.environ.get("TERM_BENCH_FONT", "JetBrains Mono"),
+        "terminals": results,
+        "check": verdict,
+    }
+    (OUT_DIR / "throughput.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(table(results))
+    ratio = verdict["ratio"]
+    line = f"{ratio * 100:.0f} % of Ghostty" if ratio is not None else verdict["why"]
+    print(f"{'PASS' if verdict['pass'] else 'FAIL'} throughput: AgentSI cat at {line} (>= 80 %)")
+    return 0 if verdict["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
