@@ -1,5 +1,5 @@
 //! The agent tree of a terminal on a real core: the Claude Code hooks of the fixtures make
-//! the tree, and a prompt and the exit clear it.
+//! the tree, the tokens come from the transcript, and a prompt and the exit clear it.
 
 mod common;
 
@@ -137,6 +137,36 @@ fn the_hooks_of_a_session_make_a_tree_with_the_parents_states_and_tasks() {
     // The program itself is no record: its state stays the terminal state.
     let t = &c.ok("terminal.list", json!({}))["terminals"][0];
     assert_eq!(t["state"], "done");
+}
+
+#[test]
+fn a_stop_gives_the_sum_of_the_usage_tokens_of_its_transcript_and_no_cost() {
+    let dir = TempDir::new();
+    let core = CoreProc::start(&dir);
+    let mut c = Framed::connect(&core.socket.path);
+    let id = terminal(&mut c, &["sleep", "30"]);
+    for (event, payload) in session() {
+        hook(&mut c, &id, &event, payload);
+    }
+    let mut general = || {
+        let agents = tree(&mut c, &id);
+        agents.into_iter().find(|a| a["id"] == GENERAL).unwrap()
+    };
+    wait_until("the tokens of the general-purpose agent", || {
+        !general()["tokens"].is_null()
+    });
+    // msg_01SumReviewA counts once, with its last line; msg_01SumReviewB adds to it.
+    assert_eq!(
+        general()["tokens"],
+        json!({"input_tokens": 8, "output_tokens": 161, "cache_read": 19200, "cache_write": 1500})
+    );
+    for a in tree(&mut c, &id) {
+        let keys: Vec<&String> = a.as_object().unwrap().keys().collect();
+        assert!(!keys.iter().any(|k| k.contains("cost")), "{keys:?}");
+        if a["id"] != GENERAL {
+            assert!(a["tokens"].is_null(), "no transcript, no tokens: {a}");
+        }
+    }
 }
 
 #[test]

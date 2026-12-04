@@ -2,10 +2,12 @@
 //! the Claude Code hooks. After the first OSC 7501 record with an id, the hooks do not write.
 
 use agentsi_proto::events::ProgramState;
-use agentsi_proto::terminal_api::AgentRecord;
+use agentsi_proto::terminal_api::{AgentRecord, AgentTokens};
 use agentsi_proto::voice_api::HookKind;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The most records of one tree, as in the OSC 7501 store of the screen.
@@ -33,6 +35,14 @@ struct Entry {
     /// The count of the last change, so the record changed longest ago is known.
     touched: u64,
     record: AgentRecord,
+}
+
+/// What a hook did to the tree.
+#[derive(Debug, Default)]
+pub struct Hooked {
+    pub changed: bool,
+    /// The agent that stopped and its transcript, for its tokens.
+    pub stopped: Option<(String, PathBuf)>,
 }
 
 #[derive(Default)]
@@ -139,9 +149,9 @@ impl Tree {
 
     /// A Claude Code hook. `PreToolUse` of `Agent` queues its task by agent type, and the next
     /// `SubagentStart` of that type takes the oldest one.
-    pub fn hook(&mut self, event: HookKind, payload: &Value, now: u64) -> bool {
+    pub fn hook(&mut self, event: HookKind, payload: &Value, now: u64) -> Hooked {
         if self.osc {
-            return false;
+            return Hooked::default();
         }
         match event {
             HookKind::PreToolUse => {
@@ -159,14 +169,27 @@ impl Tree {
                         self.queued.pop_front();
                     }
                 }
-                false
+                Hooked::default()
             }
-            HookKind::SubagentStart => {
-                self.start(text(payload, "agent_id"), text(payload, "agent_type"), now)
+            HookKind::SubagentStart => Hooked {
+                changed: self.start(text(payload, "agent_id"), text(payload, "agent_type"), now),
+                stopped: None,
+            },
+            HookKind::SubagentStop => {
+                let id = text(payload, "agent_id");
+                let changed = self.stop(id, now);
+                let path = text(payload, "agent_transcript_path");
+                Hooked {
+                    changed,
+                    stopped: (changed && !path.is_empty())
+                        .then(|| (id.to_string(), PathBuf::from(path))),
+                }
             }
-            HookKind::SubagentStop => self.stop(text(payload, "agent_id"), now),
-            HookKind::UserPromptSubmit => self.clear_finished(),
-            _ => false,
+            HookKind::UserPromptSubmit => Hooked {
+                changed: self.clear_finished(),
+                stopped: None,
+            },
+            _ => Hooked::default(),
         }
     }
 
@@ -217,6 +240,20 @@ impl Tree {
         true
     }
 
+    /// The tokens of an agent that stopped.
+    pub fn set_tokens(&mut self, id: &str, tokens: AgentTokens) -> bool {
+        let Some(i) = self.find(id) else {
+            return false;
+        };
+        let mut record = self.entries[i].record.clone();
+        if self.osc || record.tokens == Some(tokens) {
+            return false;
+        }
+        record.tokens = Some(tokens);
+        self.put(record);
+        true
+    }
+
     /// A new prompt: the records that are done or in error go, with the tasks that no
     /// subagent took. A finished record stays while a record beneath it works.
     fn clear_finished(&mut self) -> bool {
@@ -254,4 +291,46 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn finished(state: ProgramState) -> bool {
     matches!(state, ProgramState::Done | ProgramState::Error)
+}
+
+/// The sum of the `usage` of each model reply in a transcript. The transcript writes one line
+/// for each content block of a reply, and each line repeats the `usage` of the reply: a reply
+/// counts once, with the `usage` of its last line.
+pub fn tokens(path: &Path) -> std::io::Result<AgentTokens> {
+    let file = std::fs::File::open(path)?;
+    let mut total = AgentTokens::default();
+    let mut replies: BTreeMap<String, AgentTokens> = BTreeMap::new();
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = serde_json::from_str::<Value>(&line?) else {
+            continue;
+        };
+        let message = &line["message"];
+        let Some(usage) = message.get("usage") else {
+            continue;
+        };
+        let n = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+        let reply = AgentTokens {
+            input_tokens: n("input_tokens"),
+            output_tokens: n("output_tokens"),
+            cache_read: n("cache_read_input_tokens"),
+            cache_write: n("cache_creation_input_tokens"),
+        };
+        match message.get("id").and_then(Value::as_str) {
+            Some(id) => {
+                replies.insert(id.to_string(), reply);
+            }
+            None => add(&mut total, reply),
+        }
+    }
+    for reply in replies.into_values() {
+        add(&mut total, reply);
+    }
+    Ok(total)
+}
+
+fn add(total: &mut AgentTokens, reply: AgentTokens) {
+    total.input_tokens += reply.input_tokens;
+    total.output_tokens += reply.output_tokens;
+    total.cache_read += reply.cache_read;
+    total.cache_write += reply.cache_write;
 }

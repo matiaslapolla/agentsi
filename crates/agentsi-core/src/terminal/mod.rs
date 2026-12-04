@@ -808,12 +808,30 @@ impl Term {
         );
     }
 
-    /// A Claude Code hook for the agent tree.
+    /// A Claude Code hook for the agent tree. The tokens of an agent that stopped come later,
+    /// from a blocking job, so the hook does not wait for its transcript.
     pub fn agent_hook(self: &Arc<Self>, event: HookKind, payload: &serde_json::Value) {
         if lock(&self.screen).exit.is_some() {
             return;
         }
-        self.change_agents(|t| t.hook(event, payload, agents::now_ms()));
+        let mut stopped = None;
+        self.change_agents(|t| {
+            let hooked = t.hook(event, payload, agents::now_ms());
+            stopped = hooked.stopped;
+            hooked.changed
+        });
+        let Some((agent, path)) = stopped else {
+            return;
+        };
+        let term = self.clone();
+        crate::blocking::spawn(move || match agents::tokens(&path) {
+            Ok(tokens) => term.change_agents(|t| t.set_tokens(&agent, tokens)),
+            Err(e) => eprintln!(
+                "core: no tokens for agent {agent} of {}: {}: {e}",
+                term.id,
+                path.display()
+            ),
+        });
     }
 
     /// Changes the agent tree with `change`, which tells whether the tree changed. A change
