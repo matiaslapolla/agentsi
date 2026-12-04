@@ -1,5 +1,5 @@
-//! The window: the pane bar, the panes in their columns, the dock of panels, and the command
-//! palette.
+//! The window: the pane bar, the panes in their columns, the dock of panels, and the floating
+//! layers over them: the menu, the command palette and the prompt.
 //!
 //! At start the shell reads the products and the terminals of the core, then
 //! restores the saved layout. It drops each terminal panel whose terminal the core
@@ -24,7 +24,7 @@ use agentsi_proto::events::Lagged;
 use agentsi_proto::marks_api::Verdict;
 use agentsi_proto::terminal_api::{Create, CreateParams, List};
 use agentsi_ui::bench::{Bench, BenchKind};
-use agentsi_ui::tokens::{font, size, space, surface, text};
+use agentsi_ui::tokens::{font, layer, size, space, surface, text};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::Placement;
@@ -65,6 +65,8 @@ use agentsi_ui::tokens::label::Hue;
 mod alert_actions;
 #[cfg(test)]
 mod alert_tests;
+#[cfg(test)]
+mod layer_tests;
 mod menu_actions;
 #[cfg(test)]
 mod menu_tests;
@@ -1623,7 +1625,6 @@ impl Render for Shell {
             keys::text(cx, "new-terminal"),
             keys::text(cx, keys::PALETTE),
         );
-        let palette = self.palette_view(cx);
         div()
             .id("shell")
             .track_focus(&self.focus)
@@ -1999,13 +2000,30 @@ impl Render for Shell {
                     .child(self.dock_area(empty, &terminal_key, &palette_key, drops))
                     .children(right),
             )
-            .children(palette)
-            .children(self.asking.as_ref().map(|a| a.prompt.clone()))
-            .children(self.menu_layer())
+            .children(self.layers(cx))
     }
 }
 
 impl Shell {
+    /// The floating layers over the panes and the dock, from below: the menu, the palette and
+    /// the prompt. Each is deferred with its priority of `tokens::layer`, so the order holds
+    /// wherever a layer sits in the tree. The root of the window draws the toasts under them.
+    fn layers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let palette = self
+            .palette_view(cx)
+            .map(|p| deferred(p).with_priority(layer::PALETTE).into_any_element());
+        let prompt = self.asking.as_ref().map(|a| {
+            deferred(a.prompt.clone())
+                .with_priority(layer::PROMPT)
+                .into_any_element()
+        });
+        self.menu_layer()
+            .into_iter()
+            .chain(palette)
+            .chain(prompt)
+            .collect()
+    }
+
     /// The dock of the shown space, with the hint of an empty dock and the drop lines of an
     /// empty column. With the Products pane hidden, the notices of the sidebar show under the
     /// dock.

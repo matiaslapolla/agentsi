@@ -12,7 +12,7 @@ use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{control, space};
+use agentsi_ui::tokens::{control, layer, space};
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
@@ -180,7 +180,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The open menu, as a layer over the window.
+    /// The open menu, as a layer over the window (`Shell::layers`).
     pub(super) fn menu_layer(&self) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;
         Some(
@@ -191,7 +191,7 @@ impl Shell {
                     .anchor(Anchor::TopLeft)
                     .child(m.popup.clone()),
             )
-            .with_priority(gpui_kit::base::POPUP_PRIORITY)
+            .with_priority(layer::MENU)
             .into_any_element(),
         )
     }

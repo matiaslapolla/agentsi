@@ -347,6 +347,7 @@ impl Shell {
             .items_start()
             .pt(space(16))
             .bg(surface::base().alpha(control::SCRIM_ALPHA))
+            .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.close_palette(window, cx)),

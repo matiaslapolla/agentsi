@@ -285,6 +285,7 @@ impl Render for Prompt {
             .items_start()
             .pt(space(16))
             .bg(surface::base().alpha(control::SCRIM_ALPHA))
+            .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PromptEvent::Cancel)),
