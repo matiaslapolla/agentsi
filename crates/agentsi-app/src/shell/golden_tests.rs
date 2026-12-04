@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use agentsi_ui::appearance::Appearance;
 use futures::channel::mpsc;
 use gpui::{AnyWindowHandle, AppContext as _, Context, Entity, Pixels, Point, WeakEntity, Window};
 use gpui_kit::component::dock::PanelId;
@@ -333,6 +334,52 @@ goldens! {
         g.palette();
         g.prompt();
     };
+}
+
+/// Each of the 63 appearances in both themes keeps Settings, the dock with a pane in each
+/// column and the palette free of overlap and cut text at 1280x800.
+#[test]
+fn appearance_combinations() {
+    let screens: [(&str, fn(&mut ShellGolden)); 3] = [
+        ("settings", |g| {
+            g.show(ScreenSpec::settings_at(Section::Appearance))
+        }),
+        ("columns", |g| {
+            g.tabs(&["t1-a", "t2-a"]);
+            g.panes(|p| {
+                p.move_to(
+                    PaneKind::Tickets,
+                    Drop::Split {
+                        side: Side::Bottom,
+                        before: None,
+                    },
+                );
+                for k in [PaneKind::Products, PaneKind::Agents, PaneKind::Tickets] {
+                    p.set_open(k, true);
+                }
+            });
+        }),
+        ("palette", |g| g.palette()),
+    ];
+    let mut failed = Vec::new();
+    for theme in Theme::ALL {
+        for (screen, setup) in screens {
+            let mut g = ShellGolden::new(WindowSize::Laptop, theme);
+            setup(&mut g);
+            for appearance in Appearance::all() {
+                g.act(|_, _, cx| appearance.apply(cx));
+                let faults = g.capture().faults;
+                if !faults.is_empty() {
+                    failed.push(format!(
+                        "{screen} {} {appearance:?}: {}",
+                        theme.name(),
+                        describe(&faults)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]

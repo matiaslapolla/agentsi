@@ -920,6 +920,10 @@ pub mod control {
     pub const WINDOW_HEIGHT: Pixels = px(820.);
     /// The opacity of the base surface behind a palette or a dialog.
     pub const SCRIM_ALPHA: f32 = 0.6;
+    /// The narrowest role card of the Meeting screen. A narrower screen puts fewer cards in a row.
+    pub const ROLE_CARD_MIN_WIDTH: Pixels = px(280.);
+    /// The lowest role card. Rows that do not fit scroll.
+    pub const ROLE_CARD_MIN_HEIGHT: Pixels = px(200.);
 }
 
 /// Durations. Each transition uses `EASE_OUT`.
