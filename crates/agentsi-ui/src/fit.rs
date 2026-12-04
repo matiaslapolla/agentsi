@@ -108,7 +108,7 @@ pub enum Fault {
     Cut { glyph: Rect, parent: Rect },
     /// A control drew smaller than its minimum.
     Undersized(Control),
-    /// A glyph passes the edge of the window.
+    /// A glyph with no clipping parent passes the edge of the window.
     OutsideWindow(Rect),
 }
 
@@ -128,7 +128,9 @@ pub fn check(frame: &Frame) -> Vec<Fault> {
                 parent: g.mask,
             });
         }
+        // A smaller mask is a scroll area or a clipped container that cuts the glyph on purpose.
         if let Some(w) = frame.window
+            && g.mask.contains(w)
             && !w.contains(g.bounds)
         {
             faults.push(Fault::OutsideWindow(g.bounds));
@@ -282,6 +284,30 @@ mod tests {
         assert!(matches!(check(&f)[..], [Fault::Cut { .. }]));
         let f = frame(vec![glyph(1, 30., parent)], Vec::new());
         assert_eq!(check(&f), Vec::new(), "a glyph out of sight is not drawn");
+    }
+
+    #[test]
+    fn a_half_row_of_a_scroll_list_at_the_window_bottom_passes() {
+        let list = rect(0., 200., 400., 100.);
+        let half = Glyph {
+            order: 1,
+            bounds: rect(10., 294., 8., 12.),
+            mask: list,
+        };
+        assert_eq!(check(&frame(vec![half], Vec::new())), Vec::new());
+    }
+
+    #[test]
+    fn an_unclipped_label_past_the_window_bottom_fails() {
+        let label = Glyph {
+            order: 1,
+            bounds: rect(10., 294., 8., 12.),
+            mask: SCREEN,
+        };
+        assert_eq!(
+            check(&frame(vec![label], Vec::new())),
+            vec![Fault::OutsideWindow(rect(10., 294., 8., 12.))]
+        );
     }
 
     #[test]
