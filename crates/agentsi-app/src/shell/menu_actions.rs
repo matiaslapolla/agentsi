@@ -151,7 +151,10 @@ impl Shell {
                 .and_then(|panel| panel.read(cx).link_at_pointer(cx)),
             _ => None,
         };
-        let items = menus::items(&request.target, &self.menu_facts(&request.target, cx));
+        let items = menus::with_features(
+            menus::items(&request.target, &self.menu_facts(&request.target, cx)),
+            crate::features::Features::get(cx),
+        );
         let shell = cx.weak_entity();
         let target = request.target;
         // The focus goes back where it was, unless the entry moves it.

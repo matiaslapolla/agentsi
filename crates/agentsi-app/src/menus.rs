@@ -19,6 +19,7 @@ use gpui_kit::*;
 
 use agentsi_proto::ticket_api::TicketState;
 
+use crate::features::{Feature, Features};
 use crate::files::FileRef;
 use crate::model::ProductRef;
 use crate::shell::PaneRef;
@@ -473,6 +474,34 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
     }
 }
 
+/// The feature page of `cmd`, or `None` for a command of no feature page.
+fn feature_of(cmd: Cmd) -> Option<Feature> {
+    match cmd {
+        Cmd::OpenDesk => Some(Feature::Desk),
+        Cmd::OpenGit => Some(Feature::Git),
+        Cmd::UpdateBrief => Some(Feature::Setup),
+        Cmd::TalkToPane | Cmd::VoiceMode => Some(Feature::Voice),
+        _ => None,
+    }
+}
+
+/// `items` without the entries of a feature page whose toggle is off, and without a separator
+/// that would stand first, last or next to another.
+pub fn with_features(items: Vec<Item>, features: Features) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    for item in items {
+        match item {
+            Item::Entry(e) if feature_of(e.cmd).is_some_and(|f| !features.on(f)) => {}
+            Item::Separator if matches!(out.last(), None | Some(Item::Separator)) => {}
+            item => out.push(item),
+        }
+    }
+    if matches!(out.last(), Some(Item::Separator)) {
+        out.pop();
+    }
+    out
+}
+
 /// The label of the palette entry that does what `cmd` does on a target of `kind`. The tests
 /// check that each menu entry has one.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -680,8 +709,9 @@ pub fn popup(
 #[cfg(test)]
 mod tests {
     // No glob import: `super` brings `gpui::test` in as `test`, and `#[test]` then loops.
-    use super::{Cmd, Entry, Facts, Item, Target, confirms, items, palette};
+    use super::{Cmd, Entry, Facts, Item, Target, confirms, items, palette, with_features};
     use crate::actions::ENTRIES;
+    use crate::features::{Feature, Features};
     use crate::model::ProductRef;
     use crate::shell::PaneRef;
     use agentsi_proto::ticket_api::TicketState;
@@ -893,6 +923,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn feature_pages_that_are_off_take_their_entries_out_of_the_menus() {
+        let t = targets();
+        let cmds = |items: &[Item]| -> Vec<Cmd> {
+            items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Entry(e) => Some(e.cmd),
+                    Item::Separator => None,
+                })
+                .collect()
+        };
+        let off = Features::default();
+        let product = with_features(items(&t[0], &Facts::all()), off);
+        for cmd in [Cmd::OpenDesk, Cmd::OpenGit, Cmd::UpdateBrief] {
+            assert!(!cmds(&product).contains(&cmd), "{cmd:?}");
+        }
+        let pane = with_features(items(&t[1], &Facts::all()), off);
+        assert!(!cmds(&pane).contains(&Cmd::TalkToPane));
+        assert!(!cmds(&pane).contains(&Cmd::VoiceMode));
+        let doubled = pane
+            .windows(2)
+            .any(|w| matches!(w, [Item::Separator, Item::Separator]));
+        assert!(!doubled, "no separator next to another");
+        assert!(!matches!(pane.first(), Some(Item::Separator)));
+        assert!(!matches!(pane.last(), Some(Item::Separator)));
+        // Git on gives its entry back, and the others stay out.
+        let mut git = off;
+        git.set(Feature::Git, true);
+        let product = cmds(&with_features(items(&t[0], &Facts::all()), git));
+        assert!(product.contains(&Cmd::OpenGit));
+        assert!(!product.contains(&Cmd::OpenDesk));
     }
 
     #[test]

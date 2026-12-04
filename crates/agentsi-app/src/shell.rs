@@ -67,6 +67,8 @@ mod alert_actions;
 #[cfg(test)]
 mod alert_tests;
 #[cfg(test)]
+mod feature_tests;
+#[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
 mod layer_tests;

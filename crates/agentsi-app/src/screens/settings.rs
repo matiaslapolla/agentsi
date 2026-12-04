@@ -33,6 +33,7 @@ use gpui_kit::*;
 use super::git_config::GitConfigEditor;
 use super::parts::{Load, column, mono, notice, section};
 use crate::columns::{self, ScreenColumn};
+use crate::features::{Feature, Features};
 use crate::hosts::{Hosts, HostsGlobal, RemoteHost};
 use crate::keys::{self, Captured};
 
@@ -137,10 +138,17 @@ impl Section {
     }
 
     /// The sections that this app shows. The dictation key needs a dictation global (not on
-    /// macOS), and the hosts need `hosts.toml`.
+    /// macOS), the hosts need `hosts.toml`, and a section of a feature page needs its toggle.
     pub fn shown(cx: &App) -> Vec<Section> {
+        Section::shown_with(None, cx)
+    }
+
+    /// `shown`, and `open` too when only its feature toggle hides it: a section that the
+    /// palette opened, or that was open when its toggle went off, stays.
+    pub fn shown_with(open: Option<Section>, cx: &App) -> Vec<Section> {
         let dictation = cx.try_global::<DictationGlobal>().is_some();
         let hosts = cx.try_global::<HostsGlobal>().is_some();
+        let features = Features::get(cx);
         Section::ALL
             .into_iter()
             .filter(|s| match s {
@@ -148,6 +156,7 @@ impl Section {
                 Section::Hosts => hosts,
                 _ => true,
             })
+            .filter(|s| open == Some(*s) || Feature::of_section(*s).is_none_or(|f| features.on(f)))
             .collect()
     }
 }
@@ -408,7 +417,7 @@ impl SettingsScreen {
         if e.keystroke.modifiers.modified() {
             return;
         }
-        let shown = Section::shown(cx);
+        let shown = Section::shown_with(Some(self.section), cx);
         let now = self.shown_section(&shown);
         match section_after(e.keystroke.key.as_str(), &shown, now) {
             Some(next) => {
@@ -1460,7 +1469,7 @@ impl SettingsScreen {
 
 impl Render for SettingsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = Section::shown(cx);
+        let shown = Section::shown_with(Some(self.section), cx);
         let now = self.shown_section(&shown);
         let nav = self.nav(&shown, now, window, cx);
         let content = self.render_section(now, window, cx);

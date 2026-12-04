@@ -34,6 +34,7 @@ use crate::actions::product_id;
 use crate::alerts::{AlertTarget, Alerts};
 use crate::appearance::Navigation;
 use crate::favorites::{Favorites, FavoritesGlobal, Saved};
+use crate::features::Features;
 use crate::files::{FileTree, FilesSettingChanged, RunFile};
 use crate::git_marks::{MarkChanged, Source};
 use crate::hosts::{Hosts, HostsGlobal, RemoteHost};
@@ -687,6 +688,7 @@ impl Sidebar {
         };
         let feed = core.read(cx).meetings.clone();
         let terminals = Navigation::get(cx) == Navigation::Sidebar;
+        let features = Features::get(cx);
         let mut lists: Vec<Vec<Item>> = products
             .iter()
             .map(|p| {
@@ -703,6 +705,7 @@ impl Sidebar {
                     })
                 };
                 let list = tree::with_tabs(core.read(cx), &data, items, tabs, &elsewhere);
+                let list = tree::without_hidden_pages(list, features);
                 if terminals {
                     list
                 } else {
@@ -1003,16 +1006,20 @@ impl Sidebar {
         self.placed(key, row)
     }
 
-    /// The tabs of no product, under "Home". Nothing shows while Home has no tab.
+    /// The tabs of no product, under "Home". Nothing shows while Home has no row.
     fn home_rows(&mut self, focused: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let tabs = self.tabs.get(&SpaceId::Home).cloned().unwrap_or_default();
         if tabs.is_empty() {
             return Vec::new();
         }
         let data = self.data(cx);
-        let mut items = tree::with_tabs(self.core.read(cx), &data, Vec::new(), &tabs, &|_| false);
+        let items = tree::with_tabs(self.core.read(cx), &data, Vec::new(), &tabs, &|_| false);
+        let mut items = tree::without_hidden_pages(items, Features::get(cx));
         if Navigation::get(cx) == Navigation::Top {
             items = tree::without_terminals(items);
+        }
+        if items.is_empty() {
+            return Vec::new();
         }
         let mut out = vec![
             div()

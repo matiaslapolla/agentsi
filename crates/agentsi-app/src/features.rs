@@ -157,11 +157,6 @@ impl Features {
     }
 }
 
-/// The toggle of `f` in effect.
-pub fn shown(f: Feature, cx: &App) -> bool {
-    Features::get(cx).on(f)
-}
-
 /// `<config>/agentsi/features.toml`.
 pub fn path() -> Option<PathBuf> {
     crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
