@@ -898,25 +898,6 @@ pub mod control {
     pub const SCRIM_ALPHA: f32 = 0.6;
 }
 
-/// The draw priorities of the floating layers of the window, from below. Each layer draws
-/// above the panes and the dock.
-///
-/// The toasts are the lowest layer: the root of the window draws them with the window content,
-/// before each deferred layer.
-pub mod layer {
-    /// The context menus.
-    pub const MENU: usize = 70;
-    /// The command palette.
-    pub const PALETTE: usize = 80;
-    /// The prompt, which can open over the palette.
-    pub const PROMPT: usize = 90;
-
-    // A select or an input popup inside a layer draws at the popup priority of the
-    // components, so that priority must stay above each layer.
-    const _: () = assert!(PROMPT < gpui_kit::base::POPUP_PRIORITY);
-    const _: () = assert!(MENU < PALETTE && PALETTE < PROMPT);
-}
-
 /// Durations. Each transition uses `EASE_OUT`.
 pub mod motion {
     use std::time::Duration;
