@@ -20,6 +20,9 @@
 //!   terminal 50 times, and takes the time from each open to the paint of its prompt.
 //! - `--bench keys --panes 20 --seconds 36`: 20 `cat` panes, the first one in view. The bench
 //!   sends 1000 keys at 30 per second into it, and takes the time from each key to its echo.
+//! - `--bench tui --replay nvim --panes 20`: the first pane plays the TUI replay
+//!   `verification/replays/nvim` at its recorded pace after the warm-up, and 19 `sh` panes stay
+//!   idle. `--seconds` must cover the replay.
 //! - `--size WxH` fixes the area of the panes, so that runs on different monitors compare.
 
 use std::cell::RefCell;
@@ -55,6 +58,13 @@ const KEY_CHARS: [&str; 26] = [
     "t", "u", "v", "w", "x", "y", "z",
 ];
 
+/// Plays the TUI replay of the timing file `$1` and the output file `$2` after `$3` seconds.
+/// After the replay the pane stays silent.
+const REPLAYER: &str =
+    r#"sleep "$3"; scriptreplay --log-timing "$1" --log-out "$2"; exec sleep 86400"#;
+/// The folder of the TUI replays, in the repo of this build.
+const REPLAYS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../verification/replays");
+
 /// The most panes of one bench run.
 const PANES_MAX: usize = 32;
 
@@ -73,6 +83,8 @@ pub struct BenchPlan {
     /// panes fill the window, whose size the window manager decides.
     pub size: Option<(f32, f32)>,
     pub argv: Vec<String>,
+    /// The program of the first pane, when it is not `argv`: the replay of the tui bench.
+    lead: Option<Vec<String>>,
     pub probe: Option<AttentionProbe>,
     /// The terminals that the bench made, to kill at the end.
     pub made: Rc<RefCell<Vec<String>>>,
@@ -121,6 +133,10 @@ impl BenchPlan {
             kind,
             size,
             argv: vec!["sh".into(), "-c".into(), script],
+            lead: bench
+                .args()
+                .replay
+                .map(|name| replay_argv(&name, bench.args().warmup.as_secs_f64())),
             probe: (kind == BenchKind::Attention).then(AttentionProbe::default),
             made: Rc::default(),
         })
@@ -166,7 +182,15 @@ impl BenchPlan {
             BenchKind::Open => self.panes.saturating_sub(1).max(1),
             _ => self.panes,
         };
-        let created: Vec<_> = (0..first).map(|_| link.call::<Create>(&params)).collect();
+        let created: Vec<_> = (0..first)
+            .map(|i| match (i, &self.lead) {
+                (0, Some(argv)) => link.call::<Create>(&CreateParams {
+                    argv: argv.clone(),
+                    ..params.clone()
+                }),
+                _ => link.call::<Create>(&params),
+            })
+            .collect();
         let plan = self.clone();
         let alert = self.kind == BenchKind::Alert;
         cx.spawn_in(window, async move |this, cx| {
@@ -243,6 +267,29 @@ impl BenchPlan {
             drop(link.call::<Kill>(&TerminalId { id: id.clone() }));
         }
     }
+}
+
+/// The program that plays the TUI replay `name` after `delay` seconds.
+fn replay_argv(name: &str, delay: f64) -> Vec<String> {
+    let file = |ext: &str| format!("{REPLAYS_DIR}/{name}.{ext}");
+    let (timing, out) = (file("timing"), file("out"));
+    if !std::path::Path::new(&out).is_file() {
+        eprintln!(
+            "agentsi-app bench: no replay {out}. verification/replays/README.md says how to record it."
+        );
+    }
+    let delay = format!("{delay:.3}");
+    [
+        "sh",
+        "-c",
+        REPLAYER,
+        "sh",
+        timing.as_str(),
+        out.as_str(),
+        delay.as_str(),
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 /// All the panes as tabs of one group. The first tab is in view.
@@ -394,6 +441,18 @@ mod tests {
             Instant::now(),
         );
         BenchPlan::new(&bench, &args).unwrap()
+    }
+
+    #[test]
+    fn the_tui_bench_plays_its_replay_in_the_first_pane_only() {
+        let p = plan("--bench tui --replay htop --panes 20 --warmup-ms 1500");
+        let lead = p.lead.expect("a replay program");
+        assert_eq!(lead[2], REPLAYER);
+        assert!(lead[4].ends_with("verification/replays/htop.timing"));
+        assert!(lead[5].ends_with("verification/replays/htop.out"));
+        assert_eq!(lead[6], "1.500");
+        assert_eq!(p.argv[2], "exec sh");
+        assert!(plan("--bench terminal").lead.is_none());
     }
 
     #[test]

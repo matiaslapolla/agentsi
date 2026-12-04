@@ -1,0 +1,46 @@
+#!/bin/sh
+# Records one TUI replay into verification/replays/<name>.out and <name>.timing with
+# `script` (util-linux). The program runs at 120 x 40 cells. A replay over 2 MB fails.
+# Usage: scripts/record-replay <claude|nvim|htop>
+set -eu
+name=${1:-}
+root=$(cd "$(dirname "$0")/.." && pwd)
+dir="$root/verification/replays"
+limit=$((2 * 1024 * 1024))
+command -v script >/dev/null 2>&1 || { echo "record-replay: no \`script\` (util-linux)" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+case "$name" in
+  claude)
+    command -v claude >/dev/null 2>&1 || { echo "record-replay: no \`claude\`" >&2; exit 1; }
+    echo "record-replay: ask Claude Code one question that streams a long answer, then quit with /exit."
+    program='exec claude'
+    ;;
+  nvim)
+    command -v nvim >/dev/null 2>&1 || { echo "record-replay: no \`nvim\`" >&2; exit 1; }
+    seq -f 'line %05g the quick brown fox jumps over the lazy dog' 1 5000 >"$work/file.txt"
+    # Scrolls one line each 4 ms from the top to the end of the file, then quits.
+    program="exec nvim --clean -c 'set nowrap' \
+      -c 'call timer_start(4, {-> execute(\"normal! \\<C-e>\")}, {\"repeat\": 4960})' \
+      -c 'call timer_start(4 * 4960 + 500, {-> execute(\"qa!\")})' '$work/file.txt'"
+    ;;
+  htop)
+    command -v htop >/dev/null 2>&1 || { echo "record-replay: no \`htop\`" >&2; exit 1; }
+    # Redraws every 0.2 s for 10 s.
+    program='exec timeout -s INT 10 htop -d 2'
+    ;;
+  *)
+    echo "usage: scripts/record-replay <claude|nvim|htop>" >&2
+    exit 2
+    ;;
+esac
+mkdir -p "$dir"
+script --quiet --log-out "$work/$name.out" --log-timing "$work/$name.timing" \
+  --command "stty cols 120 rows 40; $program"
+size=$(wc -c <"$work/$name.out")
+if [ "$size" -gt "$limit" ]; then
+  echo "record-replay: $name is $size bytes, more than 2 MB. Record a shorter session." >&2
+  exit 1
+fi
+mv "$work/$name.out" "$work/$name.timing" "$dir/"
+echo "record-replay: wrote $dir/$name.out ($size bytes) and $dir/$name.timing"

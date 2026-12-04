@@ -1,4 +1,4 @@
-//! Bench mode: `--bench <idle|scroll|terminal|start|attention|alert|open|keys> --seconds <n> --json`.
+//! Bench mode: `--bench <idle|scroll|terminal|start|attention|alert|open|keys|tui> --seconds <n> --json`.
 //!
 //! A view puts `Bench::marker` in its root and calls `Bench::start` in its context.
 //! The marker records the time of each paint and each input event. After a warm-up,
@@ -38,6 +38,8 @@ pub enum BenchKind {
     Open,
     /// Take the time from a key event that the bench sends to the paint of its echo.
     Keys,
+    /// Play a TUI replay into a pane and take the time from each PTY read to its paint.
+    Tui,
 }
 
 impl BenchKind {
@@ -51,6 +53,7 @@ impl BenchKind {
             "alert" => BenchKind::Alert,
             "open" => BenchKind::Open,
             "keys" => BenchKind::Keys,
+            "tui" => BenchKind::Tui,
             _ => return None,
         })
     }
@@ -64,6 +67,7 @@ impl BenchKind {
             BenchKind::Alert => "alert",
             BenchKind::Open => "open",
             BenchKind::Keys => "keys",
+            BenchKind::Tui => "tui",
         }
     }
 
@@ -71,7 +75,7 @@ impl BenchKind {
     pub fn pane_records(self) -> bool {
         matches!(
             self,
-            BenchKind::Terminal | BenchKind::Open | BenchKind::Keys
+            BenchKind::Terminal | BenchKind::Open | BenchKind::Keys | BenchKind::Tui
         )
     }
 }
@@ -88,10 +92,15 @@ pub struct BenchArgs {
     pub runs: u32,
     /// The window must stay without focus for the whole measurement.
     pub unfocused: bool,
+    /// For `tui`: the TUI replay to play, one of [`REPLAYS`].
+    pub replay: Option<String>,
 }
 
-pub const USAGE: &str = "usage: --bench <idle|scroll|terminal|start|attention|alert|open|keys> [--seconds <0.1..3600>] \
-[--warmup-ms <0..600000>] [--speed <px/s>] [--runs <1..100>] [--unfocused] [--json]";
+pub const USAGE: &str = "usage: --bench <idle|scroll|terminal|start|attention|alert|open|keys|tui> [--seconds <0.1..3600>] \
+[--warmup-ms <0..600000>] [--speed <px/s>] [--runs <1..100>] [--replay <claude|nvim|htop>] [--unfocused] [--json]";
+
+/// The TUI replays of `verification/replays/`.
+pub const REPLAYS: [&str; 3] = ["claude", "nvim", "htop"];
 
 const SECONDS_MAX: f64 = 3600.;
 const WARMUP_MS_MAX: u64 = 600_000;
@@ -109,6 +118,7 @@ const ATTENTION_P95_MS: f64 = 100.;
 /// The pass lines of `docs/specs/agentsi-terminal-speed.md`.
 const OPEN_P99_MS: f64 = 100.;
 const KEYS_P99_MS: f64 = 16.;
+const TUI_P99_MS: f64 = 8.;
 /// The open bench opens and closes one terminal this many times: one sample each.
 pub const OPEN_RUNS: usize = 50;
 /// The alert bench waits this long after the `blocked` state before it counts frames.
@@ -135,6 +145,7 @@ impl BenchArgs {
             speed: 4000.,
             runs: 1,
             unfocused: false,
+            replay: None,
         };
         let mut it = args.into_iter();
         while let Some(a) = it.next() {
@@ -178,10 +189,20 @@ impl BenchArgs {
                     }
                     out.runs = n;
                 }
+                "--replay" => {
+                    let v = value("--replay")?;
+                    if !REPLAYS.contains(&v.as_str()) {
+                        return Err(format!("unknown replay `{v}`. {USAGE}"));
+                    }
+                    out.replay = Some(v);
+                }
                 "--unfocused" => out.unfocused = true,
                 "--json" => out.json = true,
                 _ => {}
             }
+        }
+        if kind == Some(BenchKind::Tui) && out.replay.is_none() {
+            return Err(format!("--bench tui needs --replay. {USAGE}"));
         }
         if kind == Some(BenchKind::Alert) && !warmup_given {
             out.warmup = ALERT_WAIT;
@@ -495,6 +516,7 @@ impl Bench {
             BenchKind::Open => (latency_ms.n > 0)
                 .then_some(latency_ms.n >= OPEN_RUNS && latency_ms.p99 < OPEN_P99_MS),
             BenchKind::Keys => (latency_ms.n > 0).then_some(latency_ms.p99 < KEYS_P99_MS),
+            BenchKind::Tui => (latency_ms.n > 0).then_some(latency_ms.p99 < TUI_P99_MS),
             BenchKind::Start => {
                 first_paint_ms.map(|f| f + process_age_at_main_ms.unwrap_or(0.) <= START_P95_MS)
             }
@@ -758,6 +780,8 @@ mod tests {
             "--bench scroll --speed nan",
             "--bench start --runs 0",
             "--bench start --runs 101",
+            "--bench tui",
+            "--bench tui --replay vim",
         ] {
             let e = args(bad).expect_err(bad);
             assert!(e.contains("usage:"), "{bad}: {e}");
@@ -908,6 +932,20 @@ mod tests {
         assert_eq!(v["latency_ms"]["n"], 1000);
         assert_eq!(v["latency_ms"]["p99"], 16.);
         assert_eq!(v["pass"], false);
+    }
+
+    #[test]
+    fn a_tui_run_names_its_replay_and_needs_a_p99_below_8_ms() {
+        let a = args("--bench tui --replay nvim").unwrap().unwrap();
+        assert_eq!(
+            (a.kind, a.replay.as_deref()),
+            (BenchKind::Tui, Some("nvim"))
+        );
+        assert_eq!(measured("tui --replay htop", &[]).pass, None);
+        assert_eq!(measured("tui --replay htop", &[3.; 500]).pass, Some(true));
+        let mut slow = vec![3.; 500];
+        slow[..10].fill(8.);
+        assert_eq!(measured("tui --replay htop", &slow).pass, Some(false));
     }
 
     #[test]
