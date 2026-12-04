@@ -1,0 +1,174 @@
+[
+  {
+    "event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Map the hook bridge and review the token sum."
+    }
+  },
+  {
+    "event": "PreToolUse",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Agent",
+      "tool_input": {
+        "description": "Find the hook bridge",
+        "prompt": "Find where the hook bridge forwards events.",
+        "subagent_type": "Explore"
+      },
+      "tool_use_id": "toolu_01HookBridgeSearch"
+    }
+  },
+  {
+    "event": "PreToolUse",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Agent",
+      "tool_input": {
+        "description": "Review the token sum",
+        "prompt": "Review how the tokens of a transcript are summed.",
+        "subagent_type": "general-purpose"
+      },
+      "tool_use_id": "toolu_01TokenSumReview"
+    }
+  },
+  {
+    "event": "SubagentStart",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "SubagentStart",
+      "agent_id": "a3f9c2107be4d5a61",
+      "agent_type": "Explore"
+    }
+  },
+  {
+    "event": "SubagentStart",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "SubagentStart",
+      "agent_id": "a8d41e6c2f0b9735e",
+      "agent_type": "general-purpose"
+    }
+  },
+  {
+    "event": "PreToolUse",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "PreToolUse",
+      "agent_id": "a8d41e6c2f0b9735e",
+      "agent_type": "general-purpose",
+      "tool_name": "Agent",
+      "tool_input": {
+        "description": "Read the transcript format",
+        "prompt": "Read the format of a subagent transcript.",
+        "subagent_type": "Explore"
+      },
+      "tool_use_id": "toolu_01TranscriptFormat"
+    }
+  },
+  {
+    "event": "SubagentStart",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "SubagentStart",
+      "agent_id": "a51b7c9e3d2f4a086",
+      "agent_type": "Explore"
+    }
+  },
+  {
+    "event": "SubagentStop",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_id": "a51b7c9e3d2f4a086",
+      "agent_transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94/subagents/agent-a51b7c9e3d2f4a086.jsonl",
+      "agent_type": "Explore",
+      "last_assistant_message": "Each line is one JSON record.",
+      "background_tasks": []
+    }
+  },
+  {
+    "event": "SubagentStop",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_id": "a3f9c2107be4d5a61",
+      "agent_transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94/subagents/agent-a3f9c2107be4d5a61.jsonl",
+      "agent_type": "Explore",
+      "last_assistant_message": "The bridge is in crates/agentsi-core/src/hook.rs.",
+      "background_tasks": []
+    }
+  },
+  {
+    "event": "SubagentStop",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_id": "a8d41e6c2f0b9735e",
+      "agent_transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94/subagents/agent-a8d41e6c2f0b9735e.jsonl",
+      "agent_type": "general-purpose",
+      "last_assistant_message": "The sum counts each message once.",
+      "background_tasks": []
+    }
+  },
+  {
+    "event": "Stop",
+    "payload": {
+      "session_id": "0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94",
+      "transcript_path": "/home/owner/.claude/projects/-work-demo/0f6d2c4e-8b1a-4c37-9e52-3d7a1b6f0c94.jsonl",
+      "cwd": "/work/demo",
+      "prompt_id": "7c2e9a10-4d5b-4f6e-a1c8-2b3d4e5f6a70",
+      "permission_mode": "default",
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "Done.",
+      "background_tasks": []
+    }
+  }
+]

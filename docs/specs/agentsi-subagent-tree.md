@@ -38,7 +38,11 @@ Read from the installed binary on 2026-12-04:
 - `PreToolUse` of the tool `Agent` gives `tool_input.description` and `tool_input.subagent_type`.
 - The transcript of a subagent has the `usage` of each model reply and the model name.
 
-Unknown: whether the shared hook input carries the `agent_id` of the calling agent, which decides the nesting below the first level. Plan unit U1 answers it. If the field is not there, each subagent hangs from the root.
+- The shared hook input has `agent_id` and `agent_type` only when the hook fires inside a subagent. Thus `PreToolUse` of `Agent` inside a subagent names the calling agent, and that agent is the parent of the next subagent. `SubagentStart` replaces `agent_id` with the id of the new subagent, so it does not name the parent.
+- `agent_transcript_path` can be an empty string.
+- The transcript writes one line for each content block of a model reply. The lines of one reply repeat its `message.id` and its `usage`.
+
+The fixtures in `crates/agentsi-core/tests/fixtures/agents/` follow the hook schemas of the binary (2026-12-04). They are documented, not captured: no session ran to make them. A queued owner job captures real payloads.
 
 ### Bridge and hook kinds
 
