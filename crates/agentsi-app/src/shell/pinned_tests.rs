@@ -105,7 +105,7 @@ fn the_pinned_section_comes_first_and_a_click_shows_the_space_of_another_product
 }
 
 #[gpui::test]
-fn the_pinned_terminals_are_the_first_tabs_of_the_top_bar_and_stay_after_a_product_change(
+fn the_pinned_terminals_follow_the_product_select_in_the_top_bar_and_stay_after_a_product_change(
     cx: &mut TestAppContext,
 ) {
     let dir = folder("pinned_top_bar");
@@ -118,7 +118,7 @@ fn the_pinned_terminals_are_the_first_tabs_of_the_top_bar_and_stay_after_a_produ
     let check = |cx: &mut VisualTestContext| {
         let (b, a) = (left(cx, "pinned-tab:t3-b"), left(cx, "pinned-tab:t2-a"));
         assert!(b < a, "the pin order");
-        assert!(a < left(cx, "product-select"), "before the product select");
+        assert!(left(cx, "product-select") < b, "after the product select");
         assert!(at(cx, "pinned-tab:t1-a").is_none());
     };
     check(cx);

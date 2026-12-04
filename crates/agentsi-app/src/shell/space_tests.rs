@@ -160,7 +160,7 @@ fn a_middle_click_on_a_row_closes_its_tab_but_not_a_pinned_one(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn a_pinned_tab_sits_first_with_icon_width_survives_close_others_and_asks_before_it_closes(
+fn a_pinned_tab_sits_first_shows_once_with_the_pinned_terminals_survives_close_others_and_asks_before_it_closes(
     cx: &mut TestAppContext,
 ) {
     let dir = folder("spaces-pin");
@@ -177,16 +177,16 @@ fn a_pinned_tab_sits_first_with_icon_width_survives_close_others_and_asks_before
             .map(|r| r.panel)
             .unwrap()
     });
-    let wide = at(cx, &format!("tab:{}", t1.as_u64())).unwrap().size.width;
+    assert!(at(cx, &format!("tab:{}", t1.as_u64())).is_some());
     run(&f, cx, pane("t2-a"), Cmd::PinTab);
     assert_eq!(order(&f, cx), ["t2-a", "screen:desk", "t1-a"]);
-    let pinned = at(cx, &format!("tab:{}", t2.as_u64())).expect("the pinned tab is drawn");
-    assert!(at(cx, &format!("tab-pinned:{}", t2.as_u64())).is_some());
     assert!(
-        pinned.size.width < wide,
-        "icon width: {:?} against {:?}",
-        pinned.size.width,
-        wide
+        at(cx, "pinned-tab:t2-a").is_some(),
+        "the pinned terminal is drawn"
+    );
+    assert!(
+        at(cx, &format!("tab:{}", t2.as_u64())).is_none(),
+        "the pinned tab is not an open thing of the top bar too"
     );
     assert!(
         at(cx, &format!("tab-close:{}", t2.as_u64())).is_none(),

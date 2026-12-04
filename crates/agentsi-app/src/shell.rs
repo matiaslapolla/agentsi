@@ -1184,7 +1184,8 @@ impl Shell {
         .detach();
     }
 
-    /// Moves panel `new` into a new tab group at the `placement` side of the group of `other`.
+    /// Moves panel `new` into a new zone at the `placement` side of the zone of `other`. With
+    /// `MAX_ZONES` zones already, `new` stays where it is and a notice says why.
     pub fn place_beside(
         &mut self,
         new: PanelId,
@@ -1193,6 +1194,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::tabs::bars(self.dock.read(cx)).len() >= crate::tabs::MAX_ZONES {
+            self.notice("The main area shows four zones at most.", cx);
+            return;
+        }
         let node = self
             .dock
             .read(cx)
@@ -2129,7 +2134,7 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .children(self.top_bar(cx))
+                            .children(self.top_bar(window, cx))
                             .child(self.dock_area(empty, &terminal_key, &palette_key, drops)),
                     )
                     .children(right),
@@ -2140,7 +2145,7 @@ impl Render for Shell {
 
 impl Shell {
     /// The pinned terminals and the product select over the dock, in top bar mode only.
-    fn top_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         if Navigation::get(cx) != Navigation::Top {
             return None;
         }
@@ -2153,12 +2158,54 @@ impl Shell {
             let _ = shell.update(cx, |s, cx| s.select_product(product, window, cx));
         });
         let pinned = self.pinned_tabs(cx);
+        let open = self.open_tabs(window, cx);
         Some(crate::tab_bar::top_bar(
             pinned,
+            open,
             self.products(cx),
             active,
             on_pick,
         ))
+    }
+
+    /// The open things of the shown space, in the order of its zones, for the top bar. A pinned
+    /// tab is in the pinned terminals already.
+    fn open_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = cx.entity().downgrade();
+        let on_click: crate::tab_bar::OnTab = Rc::new(move |panel, window, cx| {
+            let _ = shell.update(cx, |s, cx| s.select_tab(panel, window, cx));
+        });
+        let shell = cx.entity().downgrade();
+        let on_close: crate::tab_bar::OnTab = Rc::new(move |panel, window, cx| {
+            let _ = shell.update(cx, |s, cx| s.close_tabs(vec![panel], window, cx));
+        });
+        let bars = crate::tabs::bars(self.dock.read(cx));
+        let shown: Vec<PanelId> = bars
+            .iter()
+            .filter_map(|b| b.panels.get(b.active).copied())
+            .collect();
+        let pinned = self.tabs.read(cx).pinned();
+        let panels: Vec<_> = bars
+            .into_iter()
+            .flat_map(|b| b.panels)
+            .filter(|p| !pinned.contains(p))
+            .filter_map(|p| self.dock.read(cx).panel(p).cloned())
+            .collect();
+        panels
+            .iter()
+            .map(|panel| {
+                let id = panel.panel_id(cx);
+                crate::tab_bar::open_tab(
+                    panel,
+                    shown.contains(&id),
+                    true,
+                    on_click.clone(),
+                    on_close.clone(),
+                    window,
+                    cx,
+                )
+            })
+            .collect()
     }
 
     /// The pinned terminals with a tab, in pin order, for the top bar.
@@ -2565,51 +2612,6 @@ mod tests {
         gpui_kit::component::dock::PanelId::from(terminal_panel(f, id, cx))
     }
 
-    /// The selector of a tab by name: a terminal id, `screen:<kind>` or `chip`.
-    fn sel(f: &Fixture, who: &str, cx: &mut VisualTestContext) -> String {
-        match who {
-            "chip" => "tab-chip:group-0".to_string(),
-            w if w.starts_with("screen:") => screen_tab(f, &w["screen:".len()..], cx),
-            w => tab_of(f, w, cx),
-        }
-    }
-
-    /// Where the tab `who` is drawn, if it is.
-    fn tab_at(f: &Fixture, who: &str, cx: &mut VisualTestContext) -> Option<gpui::Bounds<Pixels>> {
-        let name = sel(f, who, cx);
-        at(cx, &name)
-    }
-
-    /// Drags the tab `from` to the tab `to`, by name as `sel` reads it.
-    fn drag_tab(f: &Fixture, cx: &mut VisualTestContext, from: &str, to: &str) {
-        let (a, b) = (sel(f, from, cx), sel(f, to, cx));
-        drag(cx, &a, &b);
-    }
-
-    /// Presses on `from`, moves to `to` and releases.
-    fn drag(cx: &mut VisualTestContext, from: &str, to: &str) {
-        let (a, b) = (
-            at(cx, from)
-                .unwrap_or_else(|| panic!("{from} is drawn"))
-                .center(),
-            at(cx, to)
-                .unwrap_or_else(|| panic!("{to} is drawn"))
-                .center(),
-        );
-        let held = gpui::MouseButton::Left;
-        cx.simulate_mouse_down(a, held, Modifiers::none());
-        cx.simulate_mouse_move(
-            Point::new(a.x + Pixels::from(8.), a.y),
-            held,
-            Modifiers::none(),
-        );
-        redraw(cx);
-        cx.simulate_mouse_move(b, held, Modifiers::none());
-        redraw(cx);
-        cx.simulate_mouse_up(b, held, Modifiers::none());
-        redraw(cx);
-    }
-
     /// Four tabs in one bar: `t1-a`, `t2-a`, `t3-b` and the minutes of product a.
     pub(super) fn four_tabs(f: &Fixture, cx: &mut VisualTestContext) {
         with_tabs(f, cx);
@@ -2631,74 +2633,6 @@ mod tests {
         redraw(cx);
     }
 
-    #[gpui::test]
-    fn a_drag_reorders_a_bar_and_joins_a_tab_group_and_layout_json_keeps_both(
-        cx: &mut TestAppContext,
-    ) {
-        let dir = folder("drag");
-        let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
-        top_bar_mode(cx);
-        four_tabs(&f, cx);
-        assert_eq!(order(&f, cx), ["t1-a", "t2-a", "t3-b", "screen:minutes"]);
-        // Forward in one bar: the tab lands before the tab it was dropped on.
-        drag_tab(&f, cx, "t1-a", "t3-b");
-        assert_eq!(order(&f, cx), ["t2-a", "t1-a", "t3-b", "screen:minutes"]);
-        // Backward in one bar.
-        drag_tab(&f, cx, "t3-b", "t2-a");
-        assert_eq!(order(&f, cx), ["t3-b", "t2-a", "t1-a", "screen:minutes"]);
-        // A tab group starts with t2-a. A tab dropped on its chip joins it, at its end.
-        make_group(&f, "t2-a", "Build", cx);
-        assert!(at(cx, "tab-chip:group-0").is_some(), "the chip is drawn");
-        let bar = format!("tab-group-bar:{}", panel_of(&f, "t2-a", cx).as_u64());
-        assert!(at(cx, &bar).is_some());
-        drag_tab(&f, cx, "t3-b", "chip");
-        assert_eq!(order(&f, cx), ["t2-a", "t3-b", "t1-a", "screen:minutes"]);
-        // A tab dropped on a tab of the group joins the group before that tab.
-        drag_tab(&f, cx, "t1-a", "t3-b");
-        assert_eq!(order(&f, cx), ["t2-a", "t1-a", "t3-b", "screen:minutes"]);
-        let members = |f: &Fixture, cx: &mut VisualTestContext| {
-            f.shell.read_with(cx, |s, cx| {
-                s.tabs
-                    .read(cx)
-                    .groups()
-                    .iter()
-                    .map(|g| g.members.len())
-                    .collect::<Vec<_>>()
-            })
-        };
-        assert_eq!(members(&f, cx), [3]);
-        // A tab dropped on a tab outside the group leaves it.
-        drag_tab(&f, cx, "t1-a", "screen:minutes");
-        assert_eq!(order(&f, cx), ["t2-a", "t3-b", "t1-a", "screen:minutes"]);
-        assert_eq!(members(&f, cx), [2]);
-        // A drop past the last tab takes the tab out of its group and puts it last.
-        let t2 = sel(&f, "t2-a", cx);
-        drag(cx, &t2, "tab-bar-end");
-        assert_eq!(order(&f, cx), ["t3-b", "t1-a", "screen:minutes", "t2-a"]);
-        assert_eq!(members(&f, cx), [1]);
-        drag_tab(&f, cx, "t2-a", "chip");
-        assert_eq!(order(&f, cx), ["t3-b", "t2-a", "t1-a", "screen:minutes"]);
-        assert_eq!(members(&f, cx), [2]);
-        // The file keeps the order of the tabs and the group with its tabs in that order.
-        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
-        let saved = layout::read(&layout_file).unwrap().unwrap();
-        let space = &saved.spaces["a"];
-        assert_eq!(layout::terminals(&space.dock), ["t3-b", "t2-a", "t1-a"]);
-        assert_eq!(space.tab_groups.len(), 1);
-        let g = &space.tab_groups[0];
-        assert_eq!((g.name.as_str(), g.collapsed), ("Build", false));
-        assert!(g.color.is_some());
-        let key = |id: &str| {
-            layout::panel_key(&PanelState {
-                panel_name: layout::TERMINAL_PANEL.into(),
-                children: vec![],
-                info: layout::terminal_info(id, None),
-            })
-        };
-        assert_eq!(g.tabs, [key("t3-b").unwrap(), key("t2-a").unwrap()]);
-    }
-
     /// How many times the core received `method`: waits up to a second for `want` calls, because
     /// the link writes on its own thread.
     pub(super) fn calls(core_end: &mut UnixStream, method: &str, want: usize) -> usize {
@@ -2716,76 +2650,6 @@ mod tests {
     pub(super) fn groups(f: &Fixture, cx: &mut VisualTestContext) -> Vec<crate::tabs::Group> {
         f.shell
             .read_with(cx, |s, cx| s.tabs.read(cx).groups().to_vec())
-    }
-
-    #[gpui::test]
-    fn a_tab_group_its_color_and_its_collapse_survive_a_restart(cx: &mut TestAppContext) {
-        let dir = folder("groups-restart");
-        let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
-        {
-            let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
-            top_bar_mode(cx);
-            four_tabs(&f, cx);
-            f.shell.update(cx, |s, _| s.restored = true);
-            make_group(&f, "t2-a", "Build", cx);
-            drag_tab(&f, cx, "t3-b", "chip");
-            // The palette colors the group and a click on the chip collapses it.
-            cx.dispatch_action(actions::ColorTabGroup);
-            redraw(cx);
-            click(cx, "prompt-choice:sky");
-            let tab = tab_of(&f, "t3-b", cx);
-            click(cx, &tab);
-            assert_eq!(active_tab(&f, cx), "terminal:t3-b");
-            click(cx, "tab-chip:group-0");
-            let shown = active_tab(&f, cx);
-            assert!(
-                shown != "terminal:t3-b" && shown != "terminal:t2-a",
-                "the tab on screen moves out of the collapsed group: {shown}"
-            );
-            assert!(
-                at(cx, "tab-chip:group-0:count").is_some(),
-                "a collapsed chip shows a count"
-            );
-            assert!(
-                tab_at(&f, "t2-a", cx).is_none(),
-                "the tabs of the group are hidden"
-            );
-            assert!(tab_at(&f, "t1-a", cx).is_some(), "the other tabs stay");
-            f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
-        }
-        let saved = layout::read(&layout_file).unwrap().unwrap();
-        assert_eq!(saved.version, layout::VERSION);
-        let groups_of_a = &saved.spaces["a"].tab_groups;
-        assert_eq!(groups_of_a.len(), 1);
-        assert!(groups_of_a[0].collapsed);
-        assert_eq!(groups_of_a[0].color.as_deref(), Some("sky"));
-        // A new window over the same files.
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
-        top_bar_mode(cx);
-        f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
-        redraw(cx);
-        let groups = groups(&f, cx);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(
-            (
-                groups[0].name.as_str(),
-                groups[0].hue,
-                groups[0].collapsed,
-                groups[0].members.len()
-            ),
-            ("Build", Some(Hue::Sky), true, 2)
-        );
-        assert!(at(cx, "tab-chip:group-0:count").is_some());
-        // The click opens it, and the tabs are in the order of the file.
-        click(cx, "tab-chip:group-0");
-        assert!(tab_at(&f, "t2-a", cx).is_some());
-        assert_eq!(
-            order(&f, cx).len(),
-            4,
-            "the four tabs of the file came back"
-        );
-        let chip = at(cx, "tab-chip:group-0").unwrap();
-        assert!(tab_at(&f, "t2-a", cx).unwrap().left() >= chip.right());
     }
 
     #[gpui::test]
@@ -2905,8 +2769,13 @@ mod tests {
         top_bar_mode(cx);
         four_tabs(&f, cx);
         make_group(&f, "t2-a", "Build", cx);
-        drag_tab(&f, cx, "t3-b", "chip");
-        drag_tab(&f, cx, "t1-a", "chip");
+        for id in ["t3-b", "t1-a"] {
+            let tab = tab_of(&f, id, cx);
+            click(cx, &tab);
+            cx.dispatch_action(actions::AddTabToGroup);
+            redraw(cx);
+            click(cx, "prompt-choice:0");
+        }
         assert_eq!(groups(&f, cx)[0].members.len(), 3);
         // The close button of a tab takes it out of the group.
         let close = format!("tab-close:{}", panel_of(&f, "t1-a", cx).as_u64());

@@ -777,6 +777,8 @@ impl Shell {
             Cmd::CloseOthers => self.close_others(tab, window, cx),
             Cmd::CloseToRight => self.close_to_the_right(tab, window, cx),
             Cmd::CloseTab => self.close_tabs(vec![tab], window, cx),
+            Cmd::SplitRight => self.split_tab(tab, Placement::Right, window, cx),
+            Cmd::SplitDown => self.split_tab(tab, Placement::Bottom, window, cx),
             Cmd::AddToFavorites => self.favorite_screen(tab, cx),
             Cmd::MoveToProduct => self.notice(
                 "Only a terminal tab moves to another product. A screen belongs to its product.",
@@ -784,6 +786,32 @@ impl Shell {
             ),
             _ => {}
         }
+    }
+
+    /// Moves the open thing of `tab` into a new zone at the `placement` side of its zone. A zone
+    /// that shows only this thing has nothing to keep, so it stays.
+    fn split_tab(
+        &mut self,
+        tab: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(space) = self.space_of_panel(tab, cx) else {
+            return;
+        };
+        self.show_space(space, window, cx);
+        let Some(bar) = crate::tabs::bar_of(self.dock.read(cx), tab) else {
+            return;
+        };
+        let Some(&other) = bar.panels.iter().find(|p| **p != tab) else {
+            self.notice(
+                "This zone shows only this page: open another thing first.",
+                cx,
+            );
+            return;
+        };
+        self.place_beside(tab, other, placement, window, cx);
     }
 
     /// Saves the screen of a tab as a favorite.

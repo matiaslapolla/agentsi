@@ -431,6 +431,9 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
             v.extend(group_entries(f));
             v.extend([
                 Item::Separator,
+                when(SplitRight, "Split right", f.tabbed),
+                when(SplitDown, "Split down", f.tabbed),
+                Item::Separator,
                 on(CloseTab, "Close"),
                 on(CloseOthers, "Close others"),
                 on(CloseToRight, "Close to the right"),
@@ -844,6 +847,8 @@ mod tests {
                 "New tab group",
                 "Add to tab group",
                 "Remove from tab group",
+                "Split right",
+                "Split down",
                 "Close",
                 "Close others",
                 "Close to the right",
