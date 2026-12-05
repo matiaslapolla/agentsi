@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use agentsi_ui::components::{neutral_tag, status_tag};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
-    Status, WorkState, control, font, line, radius, size, space, status, surface, text, weight,
+    Status, WorkState, control, font, radius, shadow, size, space, status, surface, text, weight,
 };
 use gpui_kit::component::tag::Tag;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -156,8 +156,7 @@ pub fn stats(items: Vec<Div>) -> Div {
         .gap_y(space(3))
         .p(space(4))
         .rounded(radius::lg())
-        .border_1()
-        .border_color(line::border())
+        .shadow(shadow::sm())
         .bg(surface::raised())
         .children(items)
 }
@@ -251,15 +250,13 @@ pub enum Flash {
 
 /// The line that tells the owner what the last write did.
 pub fn flash_line(flash: &Flash) -> Div {
-    let (text_color, tint, border, message) = match flash {
-        Flash::Done(m) => (status::ok(), Status::Ok.tint(), status::ok(), m),
-        Flash::Failed(m) => (status::danger(), Status::Danger.tint(), status::danger(), m),
+    let (text_color, tint, message) = match flash {
+        Flash::Done(m) => (status::ok(), Status::Ok.tint(), m),
+        Flash::Failed(m) => (status::danger(), Status::Danger.tint(), m),
     };
     div()
         .p(space(3))
         .rounded(radius::md())
-        .border_1()
-        .border_color(border.alpha(status::BORDER_ALPHA))
         .bg(tint)
         .text_size(size::sm())
         .text_color(text_color)

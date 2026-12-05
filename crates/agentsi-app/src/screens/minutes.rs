@@ -5,7 +5,7 @@
 use agentsi_proto::meeting_api::{MeetingStart, MeetingStartParams, MeetingStartResult};
 use agentsi_ui::components::{Button, ListRow, status_tag};
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, control, line, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, size, space, surface, text, weight};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -143,18 +143,12 @@ impl MinutesScreen {
             run.question.clone()
         };
         let (core, id) = (self.core.clone(), self.product.clone());
-        div()
-            .flex_none()
-            .py(space(1))
-            .pad_x(space(3))
-            .border_b_1()
-            .border_color(line::border())
-            .child(
-                ListRow::new("meetings-live", title)
-                    .meta(run.stage.clone())
-                    .trailing(status_tag("running", Status::Info))
-                    .on_click(move |_, _, cx| Nav::open(cx, &core, ScreenRequest::meeting(&id))),
-            )
+        div().flex_none().py(space(1)).pad_x(space(3)).child(
+            ListRow::new("meetings-live", title)
+                .meta(run.stage.clone())
+                .trailing(status_tag("running", Status::Info))
+                .on_click(move |_, _, cx| Nav::open(cx, &core, ScreenRequest::meeting(&id))),
+        )
     }
 
     fn start_row(&self, input: &Entity<InputState>, busy: bool, cx: &mut Context<Self>) -> Div {
@@ -164,8 +158,6 @@ impl MinutesScreen {
             .flex_none()
             .gap(space(1))
             .p(space(4))
-            .border_b_1()
-            .border_color(line::border())
             .child(
                 div()
                     .flex()
@@ -212,8 +204,6 @@ impl Render for MinutesScreen {
                     .h(control::TOOLBAR_HEIGHT)
                     .flex_none()
                     .pad_x(space(4))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(
                         div()
                             .text_size(size::md())

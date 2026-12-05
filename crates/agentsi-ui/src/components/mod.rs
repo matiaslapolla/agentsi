@@ -7,7 +7,8 @@
 mod button;
 mod card;
 mod display;
-mod pane_toggle;
+mod pane_tab;
+mod scroll;
 mod switch;
 mod tab_chip;
 #[cfg(test)]
@@ -21,10 +22,11 @@ pub use display::{
     ring_spread, state_icon, status_tag,
 };
 pub use gpui_kit::component::{kbd::Kbd, tag::Tag};
-pub use pane_toggle::PaneToggle;
+pub use pane_tab::PaneTab;
+pub use scroll::{ScrollY, ScrollYExt, list_scrollbar};
 pub use switch::Switch;
 pub use tab_chip::TabChip;
-pub use tree::{GroupHeader, ItemRow, ProductRow, running_chip};
+pub use tree::{GroupHeader, ItemRow, ProductRow, nested, running_chip};
 
 use std::rc::Rc;
 

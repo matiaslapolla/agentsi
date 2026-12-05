@@ -10,8 +10,9 @@ use agentsi_proto::story_api::{
     StoryConfigGet, StoryConfigParams, StoryDiscard, StoryGet, StoryGetResult, StoryIdParams,
     StoryReject, StoryRejectParams, StoryResultParams, StoryResultSet, StoryReview, StoryRun,
 };
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -581,8 +582,7 @@ impl StoryScreen {
                 .gap(space(3))
                 .p(space(4))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(section(&title, None))
                 .child(lines_block(&lines))
@@ -706,8 +706,7 @@ fn diff_block(d: &StoryData) -> Option<Div> {
                 div()
                     .p(space(3))
                     .rounded(radius::lg())
-                    .border_1()
-                    .border_color(line::border())
+                    .shadow(shadow::sm())
                     .bg(surface::raised())
                     .child(lines_block(shown)),
             )
@@ -773,12 +772,18 @@ impl Render for StoryScreen {
                 menus::request(cx, Target::Story(product.clone(), id.clone()), e.position)
             });
         let d = match &self.data {
-            Load::Loading => return root.child(notice("Reading the story…", None)),
+            Load::Loading => {
+                return root
+                    .child(notice("Reading the story…", None))
+                    .into_any_element();
+            }
             Load::Failed(e) => {
-                return root.child(notice(
-                    format!("The story did not load: {e}"),
-                    Some(super::parts::reload_hint(cx)),
-                ));
+                return root
+                    .child(notice(
+                        format!("The story did not load: {e}"),
+                        Some(super::parts::reload_hint(cx)),
+                    ))
+                    .into_any_element();
             }
             Load::Ready(d) => d.clone(),
         };
@@ -787,19 +792,21 @@ impl Render for StoryScreen {
             Err(e) => mono(format!("Error: {e}")),
         });
         let s = &d.get.story;
-        root.track_scroll(&self.scroll).overflow_y_scroll().child(
-            column()
-                .child(self.header(&d, cx))
-                .children(message)
-                .children(self.pending_card(&d, cx))
-                .children(form)
-                .child(want(s))
-                .child(criteria(s))
-                .children(session_block(&d))
-                .children(diff_block(&d))
-                .children(results_block(s))
-                .children(log_block(&d)),
-        )
+        root.scroll_y_with(&self.scroll)
+            .child(
+                column()
+                    .child(self.header(&d, cx))
+                    .children(message)
+                    .children(self.pending_card(&d, cx))
+                    .children(form)
+                    .child(want(s))
+                    .child(criteria(s))
+                    .children(session_block(&d))
+                    .children(diff_block(&d))
+                    .children(results_block(s))
+                    .children(log_block(&d)),
+            )
+            .into_any_element()
     }
 }
 

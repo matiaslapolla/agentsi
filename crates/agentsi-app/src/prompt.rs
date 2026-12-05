@@ -11,7 +11,7 @@
 
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{control, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{control, line, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -302,6 +302,7 @@ impl Render for Prompt {
                     .p(space(3))
                     .rounded(radius::lg())
                     .bg(surface::overlay())
+                    .shadow(shadow::md())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()

@@ -3,7 +3,7 @@
 //! A tab of a page that is open when its toggle goes off stays open.
 
 use agentsi_ui::components::Switch;
-use agentsi_ui::tokens::{Status, line, size, space, text};
+use agentsi_ui::tokens::{Status, size, space, text};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -27,8 +27,6 @@ fn feature_row(feature: Feature, on: bool) -> Div {
         .justify_between()
         .gap(space(4))
         .py(space(2))
-        .border_b_1()
-        .border_color(line::border())
         .child(
             div()
                 .flex()

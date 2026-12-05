@@ -1,4 +1,4 @@
-//! The toast, the count of the Alerts toggle, the log and the open action over the real shell,
+//! The toast, the unseen count of the app menu button, the log and the open action over the real shell,
 //! with a fake core.
 
 use agentsi_proto::rpc::Notification;
@@ -44,7 +44,7 @@ fn blocked(id: &str) -> Notification {
 }
 
 #[gpui::test]
-fn a_blocked_pane_in_a_hidden_tab_shows_a_toast_and_the_alerts_toggle_counts_it(
+fn a_blocked_pane_in_a_hidden_tab_shows_a_toast_and_the_app_menu_button_counts_it(
     cx: &mut TestAppContext,
 ) {
     let look = folder("alert-toast").join("look.toml");
@@ -66,7 +66,7 @@ fn a_blocked_pane_in_a_hidden_tab_shows_a_toast_and_the_alerts_toggle_counts_it(
 }
 
 #[gpui::test]
-fn the_alerts_toggle_opens_the_log_and_open_shows_the_pane_and_ends_its_glow(
+fn the_alerts_entry_of_the_app_menu_opens_the_log_and_open_shows_the_pane_and_ends_its_glow(
     cx: &mut TestAppContext,
 ) {
     let look = folder("alert-log").join("look.toml");
@@ -77,7 +77,7 @@ fn the_alerts_toggle_opens_the_log_and_open_shows_the_pane_and_ends_its_glow(
         note("terminal.state", json!({"id": "t1-a", "state": "error"})),
     );
     assert!(at(cx, "alert-log").is_none());
-    click(cx, "pane-toggle:alerts:hidden");
+    super::tests::pick_pane(cx, crate::panes::PaneKind::Alerts);
     assert!(at(cx, "alert-log").is_some(), "the pane opens");
     let unseen = cx.update(|_, cx| Alerts::try_get(cx).unwrap().read(cx).unseen());
     assert_eq!(unseen, 0, "opening the log counts the alerts as seen");

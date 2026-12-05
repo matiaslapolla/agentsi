@@ -149,8 +149,6 @@ impl RenderOnce for StateMark {
             .when(!self.compact, |el| el.px(space(2)))
             .rounded(radius::FULL)
             .bg(s.tint().hsla())
-            .border_1()
-            .border_color(s.color().alpha(status::BORDER_ALPHA))
             .text_size(size::xs())
             .font_weight(weight::MEDIUM)
             .text_color(s.color().hsla())

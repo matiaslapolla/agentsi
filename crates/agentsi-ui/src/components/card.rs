@@ -6,7 +6,7 @@ use gpui_kit::*;
 use super::{
     ClickHandler, Force, Look, fade, focus_handle, focus_ring, look, use_interaction, wire,
 };
-use crate::tokens::{accent, control, line, radius, size, space, state, surface, text, weight};
+use crate::tokens::{accent, control, radius, shadow, size, space, state, surface, text, weight};
 
 /// A raised card. With a click handler it takes focus, Enter and Space activate it,
 /// and its border moves to the accent on hover. Without one, it takes no input.
@@ -54,13 +54,11 @@ impl RenderOnce for Card {
         let clickable = self.on_click.is_some();
         let state = use_interaction(&self.id, clickable, window, cx);
         let (look, ring) = look(&state, self.force, self.disabled, window, cx);
-        let accent_border = accent::base().alpha(accent::HOVER_BORDER_ALPHA);
-        let (border, fill) = match look {
-            Look::Rest => (line::border().hsla(), surface::raised().hsla()),
-            Look::Hover => (accent_border, surface::raised().hsla()),
-            Look::Pressed => (accent_border, state::pressed(surface::raised()).hsla()),
+        let (lift, fill) = match look {
+            Look::Rest => (shadow::sm(), surface::raised().hsla()),
+            Look::Hover => (shadow::md(), surface::overlay().hsla()),
+            Look::Pressed => (shadow::sm(), state::pressed(surface::overlay()).hsla()),
         };
-        let border = fade(&self.id, "border", border, window, cx);
         let fill = fade(&self.id, "fill", fill, window, cx);
         let el = div()
             .id(self.id.clone())
@@ -74,8 +72,7 @@ impl RenderOnce for Card {
             .gap(space(3))
             .p(space(4))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(border)
+            .shadow(lift)
             .bg(fill)
             .text_size(size::base())
             .text_color(text::primary().hsla())
@@ -215,7 +212,7 @@ impl RenderOnce for ListRow {
                             .truncate()
                             .child(self.title),
                     )
-                    .when_some(self.meta, |el, m| {
+                    .when_some(self.meta.filter(|_| control::shows_meta()), |el, m| {
                         el.child(
                             div()
                                 .text_size(size::xs())

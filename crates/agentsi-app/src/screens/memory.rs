@@ -11,8 +11,9 @@ use agentsi_proto::reflect_api::{
     MemoryRetire, MemoryRetireParams, Proposal, ReflectCancel, ReflectCancelParams, ReflectRevert,
     ReflectRevertParams, ReflectRun, ReflectRunParams, ReflectionEntry, Signal,
 };
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{Button, Card, Force, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -456,8 +457,7 @@ fn code_block(body: &str) -> Div {
         .flex_col()
         .p(space(3))
         .rounded(radius::md())
-        .border_1()
-        .border_color(line::border())
+        .shadow(shadow::sm())
         .bg(surface::raised())
         .children(body.trim_end().lines().map(|l| mono(l.to_string())))
 }
@@ -735,8 +735,7 @@ impl MemoryScreen {
                 .gap(space(3))
                 .p(space(4))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(section(&title, None))
                 .children(self.pending_lines().into_iter().map(mono))
@@ -775,12 +774,18 @@ impl Render for MemoryScreen {
             .size_full()
             .bg(surface::panel());
         let d = match &self.data {
-            Load::Loading => return root.child(notice("Reading the memory…", None)),
+            Load::Loading => {
+                return root
+                    .child(notice("Reading the memory…", None))
+                    .into_any_element();
+            }
             Load::Failed(e) => {
-                return root.child(notice(
-                    format!("The memory did not load: {e}"),
-                    Some(super::parts::reload_hint(cx)),
-                ));
+                return root
+                    .child(notice(
+                        format!("The memory did not load: {e}"),
+                        Some(super::parts::reload_hint(cx)),
+                    ))
+                    .into_any_element();
             }
             Load::Ready(d) => d.clone(),
         };
@@ -828,15 +833,17 @@ impl Render for MemoryScreen {
             })
             .children(reflections);
 
-        root.track_scroll(&self.scroll).overflow_y_scroll().child(
-            column()
-                .child(header)
-                .child(self.reflect_row(cx))
-                .children(self.flash.as_ref().map(flash_line))
-                .children(self.pending_card(cx))
-                .children(blocks)
-                .child(reflections_block),
-        )
+        root.scroll_y_with(&self.scroll)
+            .child(
+                column()
+                    .child(header)
+                    .child(self.reflect_row(cx))
+                    .children(self.flash.as_ref().map(flash_line))
+                    .children(self.pending_card(cx))
+                    .children(blocks)
+                    .child(reflections_block),
+            )
+            .into_any_element()
     }
 }
 

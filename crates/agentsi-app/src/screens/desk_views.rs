@@ -28,7 +28,7 @@ use agentsi_proto::story_api::{
 };
 use agentsi_proto::ticket_api::{Ticket, TicketGet, TicketGetParams, TicketGetResult};
 use agentsi_ui::components::{Button, Card, neutral_tag};
-use agentsi_ui::tokens::{WorkState, control, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{WorkState, control, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
 use gpui_kit::component::checkbox::Checkbox;
@@ -738,8 +738,7 @@ impl DeskConversation {
                 Some(state) => div()
                     .h(control::DESK_VIEW_HEIGHT)
                     .rounded(radius::md())
-                    .border_1()
-                    .border_color(line::border())
+                    .shadow(shadow::sm())
                     .overflow_hidden()
                     .child(Diff::new(state).size_full())
                     .into_any_element(),
@@ -828,8 +827,7 @@ fn table_view(row: usize, title: &str, columns: &[String], rows: &[Vec<String>])
                 .max_h(control::DESK_VIEW_HEIGHT)
                 .overflow_scroll()
                 .rounded(radius::md())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .child(table),
         )
         .when(rows.is_empty(), |el| {

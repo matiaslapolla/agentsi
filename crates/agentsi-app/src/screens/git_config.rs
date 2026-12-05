@@ -11,7 +11,7 @@ use agentsi_proto::git_api::{
     GitConfigSetParams, starts_program,
 };
 use agentsi_ui::components::{Button, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -344,8 +344,7 @@ impl GitConfigEditor {
                 .gap(space(3))
                 .p(space(4))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(section("Save a key that starts a program", None))
                 .children(lines.into_iter().map(|l| {

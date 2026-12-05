@@ -16,7 +16,7 @@ use crate::components::label_tag;
 use crate::style::StyleExt as _;
 use crate::tokens::label::Hue;
 use crate::tokens::{
-    WorkState, accent, control, radius, size, space, state, surface, text, weight,
+    WorkState, accent, control, line, radius, size, space, state, surface, text, weight,
 };
 
 /// A change to the element of a row, for example drag and drop. The sidebar knows its
@@ -263,7 +263,7 @@ impl RenderOnce for ProductRow {
                                 )
                             }),
                     )
-                    .when_some(self.meta, |el, m| {
+                    .when_some(self.meta.filter(|_| control::shows_meta()), |el, m| {
                         el.child(
                             div()
                                 .debug_selector(|| format!("{selector}:meta"))
@@ -454,6 +454,31 @@ impl RenderOnce for ItemRow {
         };
         wire(el, &state, self.on_click)
     }
+}
+
+/// The open things of one product under its row: indented past the arrow of the product row,
+/// with a guide line under that arrow, in the indent, down to the last item row.
+pub fn nested(id: impl Into<SharedString>, rows: Vec<AnyElement>) -> Div {
+    let id: SharedString = id.into();
+    let line_x = space(2) + arrow_box() / 2.;
+    div()
+        .debug_selector(move || format!("nested:{id}"))
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(space(1))
+        .pl(line_x + space(2))
+        .child(
+            div()
+                .debug_selector(move || "nested-line".into())
+                .absolute()
+                .top_0()
+                .bottom(space(2))
+                .left(line_x)
+                .w(px(1.))
+                .bg(line::border()),
+        )
+        .children(rows)
 }
 
 /// The header of a product group: an arrow, a color square, the name and the number of products.

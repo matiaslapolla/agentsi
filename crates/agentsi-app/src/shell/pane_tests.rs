@@ -1,4 +1,4 @@
-//! The pane bar, the stacks in the two columns, the resize and the move of the panes, over the
+//! The app menu, the stacks in the two columns, the resize and the move of the panes, over the
 //! real shell with a fake core.
 
 use gpui::{
@@ -8,7 +8,7 @@ use gpui::{
 
 use super::Persist;
 use super::pane_actions::drop_selector;
-use super::tests::{Fixture, at, click, fixture, folder, redraw};
+use super::tests::{Fixture, at, click, fixture, folder, pick_pane, redraw};
 use crate::alerts::{Alerts, Name};
 use crate::layout;
 use crate::panes::{Drop, PaneKind, Panes, Side};
@@ -47,22 +47,6 @@ fn split(side: Side, before: Option<PaneKind>) -> Drop {
 
 fn bounds(cx: &mut VisualTestContext, name: &str) -> gpui::Bounds<Pixels> {
     at(cx, name).unwrap_or_else(|| panic!("{name} is drawn"))
-}
-
-/// The toggle of `kind`, open or hidden, whichever is drawn.
-fn toggle_state(cx: &mut VisualTestContext, kind: PaneKind) -> &'static str {
-    let open = at(cx, &format!("pane-toggle:{}:open", kind.word())).is_some();
-    let hidden = at(cx, &format!("pane-toggle:{}:hidden", kind.word())).is_some();
-    match (open, hidden) {
-        (true, false) => "open",
-        (false, true) => "hidden",
-        _ => panic!("one toggle of {kind:?} is drawn"),
-    }
-}
-
-fn click_toggle(cx: &mut VisualTestContext, kind: PaneKind) {
-    let state = toggle_state(cx, kind);
-    click(cx, &format!("pane-toggle:{}:{state}", kind.word()));
 }
 
 /// Presses at `from`, moves past the drag threshold, then to `to`, and releases there unless
@@ -104,48 +88,40 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 #[gpui::test]
-fn the_toggles_are_bright_for_open_panes_and_muted_for_hidden_ones(cx: &mut TestAppContext) {
-    let dir = folder("panes-toggles");
+fn the_top_row_has_no_pane_toggle_and_each_pane_entry_of_the_app_menu_toggles_its_pane(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("panes-menu");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     redraw(cx);
-    let bar = bounds(cx, "pane-bar");
-    assert_eq!(bar.size.height, control::TOOLBAR_HEIGHT);
-    assert_eq!(bar.size.width, control::WINDOW_WIDTH);
-    assert_eq!(toggle_state(cx, P), "open");
-    for k in &PaneKind::ALL[1..] {
-        assert_eq!(toggle_state(cx, *k), "hidden", "{k:?}");
+    let row = bounds(cx, "top-row");
+    assert_eq!(row.size.height, control::TOOLBAR_HEIGHT);
+    assert_eq!(row.size.width, control::WINDOW_WIDTH);
+    assert!(row.contains(&bounds(cx, "app-menu").center()));
+    for k in PaneKind::ALL {
+        for state in ["open", "hidden"] {
+            let name = format!("pane-toggle:{}:{state}", k.word());
+            assert!(at(cx, &name).is_none(), "{name}");
+        }
     }
-    let order: Vec<_> = PaneKind::ALL
-        .iter()
-        .map(|k| {
-            let name = format!("pane-toggle:{}:{}", k.word(), toggle_state(cx, *k));
-            bounds(cx, &name).left()
-        })
-        .collect();
-    assert!(
-        order.windows(2).all(|w| w[0] < w[1]),
-        "Products, Files, Alerts"
-    );
-    for page in ["agents", "meetings", "tickets"] {
-        assert!(
-            at(cx, &format!("pane-toggle:{page}:hidden")).is_none(),
-            "{page}"
-        );
-        assert!(
-            at(cx, &format!("pane-toggle:{page}:open")).is_none(),
-            "{page}"
-        );
+    assert!(panes(&f, cx).is_open(P));
+    for k in &PaneKind::ALL[1..] {
+        assert!(!panes(&f, cx).is_open(*k), "{k:?}");
     }
 
-    click_toggle(cx, F);
-    assert_eq!(toggle_state(cx, F), "open");
+    pick_pane(cx, F);
     assert!(panes(&f, cx).is_open(F));
     assert!(at(cx, "pane:files").is_some());
-    assert_eq!(toggle_state(cx, P), "open", "Products is open behind Files");
-    click_toggle(cx, P);
-    assert_eq!(toggle_state(cx, P), "hidden");
+    assert!(panes(&f, cx).is_open(P), "Products is open behind Files");
+    pick_pane(cx, P);
+    assert!(!panes(&f, cx).is_open(P));
     assert!(at(cx, "pane:products").is_none());
     assert!(at(cx, "tree-row:product-a").is_none());
+    pick_pane(cx, A);
+    assert!(panes(&f, cx).is_open(A));
+    assert!(at(cx, "pane:alerts").is_some());
+    pick_pane(cx, A);
+    assert!(!panes(&f, cx).is_open(A));
 
     // The palette action of each pane does the same.
     for (kind, action) in [
@@ -160,8 +136,6 @@ fn the_toggles_are_bright_for_open_panes_and_muted_for_hidden_ones(cx: &mut Test
         cx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
         redraw(cx);
         assert_eq!(panes(&f, cx).is_open(kind), !was, "{kind:?}");
-        let want = if was { "hidden" } else { "open" };
-        assert_eq!(toggle_state(cx, kind), want, "{kind:?}");
         assert_eq!(at(cx, &format!("pane:{}", kind.word())).is_some(), !was);
     }
 }
@@ -179,10 +153,11 @@ fn files_opens_as_a_tab_of_the_stack_of_products_and_a_click_on_a_tab_brings_it_
         s.set_products(vec![a, b], cx);
     });
     assert!(
-        at(cx, "pane-tab:products:front").is_none(),
-        "one pane shows no tab row"
+        at(cx, "pane-tab:products:front").is_some(),
+        "a stack of one pane shows its one tab"
     );
-    click_toggle(cx, F);
+    assert!(at(cx, "pane-tab:products:back").is_none());
+    pick_pane(cx, F);
     assert!(at(cx, "pane:files").is_some());
     assert!(at(cx, "pane:products").is_none());
     assert!(at(cx, "pane-tab:files:front").is_some());
@@ -209,7 +184,7 @@ fn with_all_panes_hidden_the_dock_takes_the_full_width_and_toggle_all_brings_the
 ) {
     let dir = folder("panes-all");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
-    click_toggle(cx, A);
+    pick_pane(cx, A);
     let dock = bounds(cx, "dock-area");
     assert_eq!(dock.left(), control::PANE_COLUMN_WIDTH);
     assert_eq!(
@@ -219,8 +194,8 @@ fn with_all_panes_hidden_the_dock_takes_the_full_width_and_toggle_all_brings_the
     cx.dispatch_action(crate::actions::ToggleAllPanes);
     redraw(cx);
     assert!(panes(&f, cx).open().is_empty());
-    assert_eq!(toggle_state(cx, P), "hidden");
-    assert_eq!(toggle_state(cx, A), "hidden");
+    assert!(!panes(&f, cx).is_open(P));
+    assert!(!panes(&f, cx).is_open(A));
     assert!(at(cx, "pane-column:left").is_none());
     let dock = bounds(cx, "dock-area");
     assert_eq!(dock.left(), Pixels::ZERO);
@@ -315,7 +290,7 @@ fn a_header_drag_splits_and_joins_a_stack_moves_a_pane_to_another_column_and_esc
 ) {
     let dir = folder("panes-move");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
-    click_toggle(cx, F);
+    pick_pane(cx, F);
     assert_eq!(fronts(&f, cx, Side::Left), [F]);
     // The tab of Files to the lower half of its stack: a new stack under it.
     let column = bounds(cx, "pane-column:left");
@@ -393,9 +368,9 @@ fn the_panes_survive_a_restart_and_an_old_layout_gives_the_default_panes(cx: &mu
         let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
         f.shell.update(cx, |s, _| s.restored = true);
         // Files stacks with Products.
-        click_toggle(cx, F);
+        pick_pane(cx, F);
         // Alerts opens on the right, and both columns resize.
-        click_toggle(cx, A);
+        pick_pane(cx, A);
         assert_eq!(fronts(&f, cx, Side::Right), [A]);
         let edge = bounds(cx, "pane-edge:right").center();
         drag_to(
@@ -436,8 +411,8 @@ fn the_panes_survive_a_restart_and_an_old_layout_gives_the_default_panes(cx: &mu
         std::fs::read_to_string(dir.join(layout::BACKUP)).unwrap(),
         old
     );
-    assert_eq!(toggle_state(cx, P), "open");
-    assert_eq!(toggle_state(cx, F), "hidden");
+    assert!(panes(&f, cx).is_open(P));
+    assert!(!panes(&f, cx).is_open(F));
 }
 
 #[gpui::test]
@@ -475,7 +450,7 @@ fn the_panes_and_the_dock_do_not_overlap_at_three_widths_with_both_columns_open(
 }
 
 #[gpui::test]
-fn the_alerts_toggle_counts_the_unseen_alerts_also_when_the_pane_is_hidden(
+fn the_app_menu_button_counts_the_unseen_alerts_also_when_the_pane_is_hidden(
     cx: &mut TestAppContext,
 ) {
     let dir = folder("panes-count");
@@ -502,17 +477,17 @@ fn the_alerts_toggle_counts_the_unseen_alerts_also_when_the_pane_is_hidden(
         });
         redraw(cx);
     };
-    assert!(at(cx, "pane-toggle-count:alerts:1").is_none());
+    assert!(at(cx, "app-menu-count:1").is_none());
     raise(cx);
-    assert_eq!(toggle_state(cx, A), "hidden");
-    assert!(at(cx, "pane-toggle-count:alerts:1").is_some());
-    click_toggle(cx, A);
+    assert!(!panes(&f, cx).is_open(A));
+    assert!(at(cx, "app-menu-count:1").is_some());
+    pick_pane(cx, A);
     assert!(
-        at(cx, "pane-toggle-count:alerts:1").is_none(),
+        at(cx, "app-menu-count:1").is_none(),
         "the open log counts its alerts as seen"
     );
     assert!(at(cx, "alert-row-0").is_some());
-    click_toggle(cx, A);
+    pick_pane(cx, A);
     assert!(!panes(&f, cx).is_open(A));
 }
 

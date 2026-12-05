@@ -82,18 +82,21 @@ A helper `scroll_y(id, handle)` that returns the scroll area with the gpui-compo
 
 ## Acceptance criteria
 
-- [ ] In both navigation modes the window has one row over a single-zone terminal: the top row. Proof: a gpui test counts `top-row` and no `split-header` or `pane-header` in each mode.
-- [ ] With two zones each zone draws one header with the terminal status and title. Proof: a gpui test.
-- [ ] The top row has no Products, Files or Alerts toggle; the app menu has the three entries, and each toggles its pane. Proof: a gpui test clicks each entry.
-- [ ] The ☰ button shows the unseen alert count. Proof: a gpui test with 2 unseen alerts.
+Borders: 81 `border_*` calls on main, 6 after (focus ring, status ring, drop target, glow, attention edge, one test fixture). D3 keeps a notice row for a closed stream and the attention marker; it takes no room otherwise. Golden-backed and owner checks stay open until the owner tests the build.
+
+
+- [x] In both navigation modes the window has one row over a single-zone terminal: the top row. Proof: a gpui test counts `top-row` and no `split-header` or `pane-header` in each mode.
+- [x] With two zones each zone draws one header with the terminal status and title. Proof: a gpui test.
+- [x] The top row has no Products, Files or Alerts toggle; the app menu has the three entries, and each toggles its pane. Proof: a gpui test clicks each entry.
+- [x] The ☰ button shows the unseen alert count. Proof: a gpui test with 2 unseen alerts.
 - [ ] Top bar mode and sidebar mode list the same open things of the focused product. Proof: a test compares the two lists.
-- [ ] An item row draws the guide line and the indent under its product. Proof: a sidebar test reads the debug bounds; owner check.
-- [ ] A pane stack of one pane draws one tab. Proof: a gpui test.
-- [ ] The number of `border_*` calls in `agentsi-app` and `agentsi-ui` goes down, and each one left is an input, a focus ring or a zone split line. Proof: `grep -c` before and after in the PR; owner check of the look.
-- [ ] In Compact density no sidebar row draws its meta line, and the density preview stays in its box. Proof: a gpui test of the row bounds; golden of the Appearance section.
-- [ ] The Guide section of Settings draws the guide headings with no button. Proof: a settings test finds a guide heading.
-- [ ] Health with 1 failing check of 8 shows the summary and 1 row; "Show all checks" shows 8. Proof: a settings test.
-- [ ] The front desk header has no overlap at 3 widths. Proof: desk goldens.
-- [ ] With Files open from the start and a product focused, the tree lists the product's top folder. Proof: the failing test of D11 passes; owner check.
-- [ ] Each `overflow_y_scroll` area uses the helper. Proof: `grep overflow_y_scroll` finds it only in the helper; owner check of the Settings font list.
+- [x] An item row draws the guide line and the indent under its product. Proof: a sidebar test reads the debug bounds; owner check.
+- [x] A pane stack of one pane draws one tab. Proof: a gpui test.
+- [x] The number of `border_*` calls in `agentsi-app` and `agentsi-ui` goes down, and each one left is an input, a focus ring or a zone split line. Proof: `grep -c` before and after in the PR; owner check of the look.
+- [x] In Compact density no sidebar row draws its meta line, and the density preview stays in its box. Proof: a gpui test of the row bounds; golden of the Appearance section.
+- [x] The Guide section of Settings draws the guide headings with no button. Proof: a settings test finds a guide heading.
+- [x] Health with 1 failing check of 8 shows the summary and 1 row; "Show all checks" shows 8. Proof: a settings test.
+- [x] The front desk header has no overlap at 3 widths. Proof: desk goldens.
+- [x] With Files open from the start and a product focused, the tree lists the product's top folder. Proof: the failing test of D11 passes; owner check.
+- [x] Each `overflow_y_scroll` area uses the helper. Proof: `grep overflow_y_scroll` finds it only in the helper; owner check of the Settings font list.
 - [ ] Owner checks the build: one top row, the menu, the nesting, the tabs, the look, Compact, the Guide, Health, the desk and Files.

@@ -4,6 +4,7 @@
 //! The palette has an entry for each of the three. A write goes through the core, and
 //! then each screen reads its data again.
 
+use agentsi_ui::components::ScrollYExt as _;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ use agentsi_proto::marks_api::{
     PendingDecisionItem, PendingItem, PendingPriority, Verdict,
 };
 use agentsi_ui::components::{Button, Card, Force, ListRow, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, control, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -709,14 +710,7 @@ impl Render for DeskScreen {
         let stacked = self.width.get().is_some_and(stacks);
         let conversation = div()
             .size_full()
-            .border_color(line::border())
-            .map(|el| {
-                if stacked {
-                    el.border_b_1()
-                } else {
-                    el.border_l_1()
-                }
-            })
+            .bg(surface::base())
             .child(self.conversation.clone());
         // Notes the width of the desk. A change of the layout draws again after this frame: a
         // view cannot be marked dirty while it draws.
@@ -1003,8 +997,8 @@ impl DeskScreen {
                         .gap(space(1))
                         .p(space(4))
                         .rounded(radius::lg())
-                        .border_1()
-                        .border_color(line::border())
+                        .shadow(shadow::sm())
+                        .bg(surface::raised())
                         .child(
                             div()
                                 .text_size(size::base())
@@ -1074,8 +1068,7 @@ impl DeskScreen {
             );
 
         column_box()
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll()
+            .scroll_y_with(&self.scroll)
             .child(
                 column()
                     .child(header)

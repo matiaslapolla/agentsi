@@ -1,11 +1,12 @@
 //! What the shell does when an alert is raised: the tone, the toast and the system
 //! notification. It also opens the target of an alert. The alert log is the Alerts pane.
 
+use agentsi_ui::components::ScrollYExt as _;
 use std::time::Instant;
 
 use agentsi_ui::components::{Button, StateMark, Switch, state_icon};
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{line, size, space, text};
+use agentsi_ui::tokens::{size, space, text};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -253,8 +254,6 @@ impl Render for AlertLog {
             .justify_between()
             .gap(space(2))
             .py(space(2))
-            .border_b_1()
-            .border_color(line::border())
             .text_size(size::sm())
             .text_color(text::secondary())
             .child("All products")
@@ -286,7 +285,7 @@ impl Render for AlertLog {
             .flex()
             .flex_col()
             .size_full()
-            .overflow_y_scroll()
+            .scroll_y()
             .pad_x(space(3))
             .child(switch)
             .when(rows.is_empty(), |el| {
@@ -314,8 +313,6 @@ impl Render for AlertLog {
                     .flex_col()
                     .gap(space(1))
                     .py(space(2))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(
                         div()
                             .flex()

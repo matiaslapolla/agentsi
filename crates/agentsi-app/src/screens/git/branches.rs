@@ -8,9 +8,10 @@ use agentsi_proto::git_api::{
     GitBranch, GitBranchCreate, GitBranchCreateParams, GitBranches, GitBranchesResult, GitDone,
     GitFile, GitOutcome, GitSwitch, GitSwitchParams, GitSwitchResult,
 };
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{Button, ListRow};
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -233,8 +234,6 @@ impl GitScreen {
             .gap(space(2))
             .pad_x(space(3))
             .py(space(2))
-            .border_b_1()
-            .border_color(line::border())
             .child(mono(b.name.clone()))
             .child(div().flex_1())
             .child(
@@ -278,8 +277,7 @@ impl GitScreen {
                 .m(space(3))
                 .p(space(3))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(section(&format!("New branch from {from}"), None))
                 .child(
@@ -318,8 +316,7 @@ impl GitScreen {
                 .m(space(3))
                 .p(space(3))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(
                     div()
@@ -366,7 +363,7 @@ impl GitScreen {
                     .debug_selector(|| "git-branches".into())
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_y()
                     .p(space(1))
                     .child(
                         div()

@@ -2,11 +2,12 @@
 //!
 //! The panel attaches with `terminal.attach`, feeds the stream into a
 //! `TerminalPane` and returns a CREDIT for each DATA frame. The pane's input,
-//! replies, size and focus go back as frames on the same channel. The header shows
-//! the program state, the attention marker and the voice switch.
+//! replies, size and focus go back as frames on the same channel. The zone header shows the
+//! title and the program state. A notice row over the pane shows a stream that ended and the
+//! attention marker, and takes no room otherwise.
 //!
 //! The panel holds the core of its terminal's host. A stream of an SSH host ends when the
-//! link breaks. The panel then keeps its last screen and says so in the header. When the
+//! link breaks. The panel then keeps its last screen and says so in the notice row. When the
 //! host answers again, the panel attaches again: the terminal may have outlived the link.
 
 use std::cell::RefCell;
@@ -24,11 +25,11 @@ use agentsi_proto::voice_api::{
 };
 use agentsi_term_view::{Link as PaneLink, PaneEvent, PaneOptions, PaneOutput, TerminalPane};
 use agentsi_ui::bench::Bench;
-use agentsi_ui::components::{ChangesDot, StateMark, StatusDot, Switch, state_icon, status_tag};
+use agentsi_ui::components::{ChangesDot, StateMark, StatusDot, state_icon, status_tag};
 use agentsi_ui::style::{self, StyleExt as _};
 use agentsi_ui::tokens::WorkState;
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{Status, control, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, radius, size, space, surface, text};
 use futures::StreamExt;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::{Icon, IconName};
@@ -708,8 +709,7 @@ pub fn voice_mode(core: &Entity<CoreState>, id: &str, on: Option<bool>, cx: &mut
     .detach();
 }
 
-/// The header of a terminal panel, in its own cached view: a frame of the pane
-/// does not draw it again.
+/// The notice row of a terminal panel: a stream that ended and the attention marker.
 pub struct PaneHeader {
     id: String,
     core: Entity<CoreState>,
@@ -755,73 +755,28 @@ impl Render for PaneHeader {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let core = self.core.read(cx);
         let term = core.terminals.get(&self.id);
-        let shown = shown(core, &self.id, cx);
-        let (title, hue) = (shown.title, shown.hue);
-        let product = term
-            .and_then(|t| t.product.clone())
-            .and_then(|p| core.product(&p).map(|p| p.name.clone()).or(Some(p)));
-        let place = match (product, &core.remote) {
-            (Some(p), Some(host)) => Some(format!("{p} · {host}")),
-            (None, Some(host)) => Some(host.clone()),
-            (p, None) => p,
-        };
         let attention = term.and_then(Term::attention);
-        let voice = term.is_some_and(|t| t.voice);
         let closed = self.shown_state(&core.host);
         let probe = self.probe.clone();
+        if closed.is_none() && attention.is_none() {
+            return div().debug_selector(|| "pane-notice:none".into());
+        }
         div()
-            .size_full()
+            .debug_selector(|| "pane-notice".into())
+            .w_full()
             .flex()
             .flex_none()
             .items_center()
             .gap(space(2))
             .h(control::height_md())
             .pad_x(space(2))
-            .bg(surface::panel())
-            .border_b_1()
-            .border_color(line::border())
+            .bg(surface::raised())
             .text_size(size::sm())
-            .when_some(hue, |el, h| {
-                el.child(tab_bar(h, format!("header-color:{}", self.id)))
-            })
-            .child(StatusDot(status_of(term)))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(text::primary())
-                    .font_weight(weight::MEDIUM)
-                    .child(title),
-            )
-            .when_some(place, |el, p| {
-                el.child(div().flex_none().text_color(text::tertiary()).child(p))
-            })
-            .child(div().flex_1())
             .when_some(closed, |el, why| el.child(status_tag(why, Status::Off)))
             .when_some(attention, |el, msg| {
                 el.child(StateMark::new(WorkState::Blocked).reason(msg))
                     .when_some(probe, |el, probe| el.child(probe.element(Marker::Pane)))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(space(2))
-                    .child(
-                        Switch::new(ElementId::Name(format!("voice-{}", self.id).into()))
-                            .checked(voice)
-                            .accessibility_label("Voice mode")
-                            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                voice_mode(&this.core, &this.id, Some(*on), cx)
-                            })),
-                    )
-                    .child(div().text_color(text::secondary()).child(if voice {
-                        "Voice on"
-                    } else {
-                        "Voice off"
-                    })),
-            )
     }
 }
 
@@ -1043,14 +998,7 @@ impl Render for TerminalPanel {
             .flex_col()
             .bg(surface::base())
             .glow(format!("pane-glow:{}:{key}", self.id), glow.map(|g| g.0))
-            .child(
-                self.header.clone().cached(
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(control::height_md())
-                        .flex_none(),
-                ),
-            )
+            .child(self.header.clone())
             .child(div().flex_1().min_h_0().child(self.pane.clone()))
             .when_some(fade, |el, (state, alert)| {
                 el.child(style::tint_fade(

@@ -101,7 +101,7 @@ The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Cla
 
 ## The window
 
-The window has the pane bar at the top, a sidebar at each side, and the main area in the middle. The main area shows open things: terminals and pages. A page is a screen of a product, such as Agents, Meetings or Tickets. The main area splits into four zones at most.
+The window has the top row at the top, a sidebar at each side, and the main area in the middle. The main area shows open things: terminals and pages. A page is a screen of a product, such as Agents, Meetings or Tickets. The main area splits into four zones at most.
 
 ### The sidebar tree
 
@@ -123,25 +123,25 @@ You give a label and a color to a product, a pane or a tab. You put products int
 
 *The sidebar tree. A product shows its terminals, its meeting and its story sessions.*
 
-This tree is the Products pane. The app has three panes: Products, Files and Alerts. The pane bar at the top of the window has one toggle for each pane. A bright toggle is an open pane, and a muted toggle is a hidden pane. The Alerts toggle shows the count of the alerts of every product that you did not see.
+This tree is the Products pane. The app has three panes: Products, Files and Alerts. The ☰ button at the right end of the top row opens the app menu. Its first three entries open or hide the panes, and a check marks each open pane. The ☰ button shows the count of the alerts of every product that you did not see. The app menu also holds New terminal, Settings, the Guide, the terminal navigation and Quit.
 
 The focused product is the product of the space on screen. Files and Alerts follow it, whether you show the space from the main area, the Products pane, the top bar, the palette or a pinned terminal.
 
-- A click on a toggle opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
+- A pane entry of the app menu opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
 - Files shows the folders and files of the focused product. `Ctrl+Shift+E` opens Files and puts the focus in the tree. On Home, Files keeps the last product.
 - Alerts shows the alerts of the focused product. Turn on "All products" to see the alerts of every product. On Home, Alerts shows every alert.
 - The window has two sidebars for panes: left and right.
 - Drag the inner edge of a sidebar to resize it. A sidebar is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px.
 - A sidebar holds pane stacks. A stack holds one pane, or more panes as tabs. A click on a tab brings its pane to the front. Two stacks in one sidebar share its height. Drag the edge between them to resize them.
-- Drag the header or the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a sidebar, and at the edge of an empty sidebar. Escape ends the drag and changes nothing.
+- Each stack shows a tab for each of its panes, also a stack of one pane. Drag the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a sidebar, and at the edge of an empty sidebar. Escape ends the drag and changes nothing.
 - The side columns inside a screen resize the same way: the section list of Settings, the list and the commit list of Git, and the desk conversation. A double click on the edge sets the first width again.
 - The app keeps the panes, their stacks, their places and their sizes for the next start. A pane of the old bottom column opens on the right. An older `layout.json` goes to `layout.v3.json.bak`, and the app starts with the default panes.
 
 The setting "Terminal navigation" in Settings, Appearance, chooses where the terminals show. The change applies at once.
 
 - Products pane (the default): the tree lists the terminals of each product.
-- Top bar: a top bar over the main area has the product select, the pinned terminals, then one tab for each open terminal and page of the focused product. The tree lists no terminal.
-- In both modes each zone shows only a thin header with the title of what it shows. Drag the header to move it, use its button to close it, and right-click it for its menu.
+- Top bar: the top row has the product select, the pinned terminals, one tab for each open terminal and page of the focused product, and a + button for a new terminal. The tree lists no terminal.
+- With one zone, the main area shows no header. With two zones or more, each zone shows a thin header with the title of what it shows. Drag the header to move it, use its button to close it, and right-click it for its menu.
 
 To pin a terminal, use "Pin tab" in the menu of its row or its tab. A pinned terminal shows from every product. Only a terminal pins, not a screen.
 
@@ -182,7 +182,7 @@ In the Files pane:
 
 ### Zones
 
-- A zone shows one open thing. It has a thin header and no tab bar. Choose what it shows from the Products pane, the top bar or the palette.
+- A zone shows one open thing. It has no tab bar, and a thin header when the main area has two zones or more. Choose what it shows from the Products pane, the top bar or the palette.
 - "Split right" and "Split down" in the menu of a terminal open a new terminal beside it. In the menu of a page they move the page to a new zone beside its zone.
 - Drag the header of a zone to the edge of another zone to make a zone there.
 - The main area holds four zones at most. A fifth split does not happen, and a notice says why.
@@ -251,7 +251,7 @@ The section "Fonts" picks the font family of the app and the font family of the 
 
 The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
 
-The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the SSH hosts, the Git config, Health and Data. The section "Guide" opens this page.
+The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the SSH hosts, the Git config, Health and Data. The section "Guide" shows this page in place.
 
 The Health section shows one row for each check of `agentsi doctor`: the tool, its status and what a failed check blocks. "Check again" runs the checks again. In the Data section, "Back up now" copies the database and the registry into the backups folder, and shows the paths of both copies.
 

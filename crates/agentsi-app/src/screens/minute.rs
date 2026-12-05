@@ -10,6 +10,7 @@
 //! when they have none. "Make the call" runs `call.render` and reads `call.get` each second to
 //! show the progress that `meeting.render` reports, as the Call screen does.
 
+use agentsi_ui::components::ScrollYExt as _;
 use std::time::Duration;
 
 use agentsi_proto::call_api::{
@@ -22,7 +23,7 @@ use agentsi_proto::marks_api::{
 };
 use agentsi_ui::components::{Button, Card, Force, neutral_tag, status_tag};
 use agentsi_ui::tokens::{
-    Status, control, font, line, radius, size, space, status, surface, text, weight,
+    Status, control, font, radius, size, space, status, surface, text, weight,
 };
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -676,15 +677,7 @@ fn usage(m: &MinutesDetail) -> Div {
             )
             .child(mono(model))
     };
-    let row = || {
-        div()
-            .flex()
-            .items_baseline()
-            .gap(space(3))
-            .py(space(2))
-            .border_b_1()
-            .border_color(line::border())
-    };
+    let row = || div().flex().items_baseline().gap(space(3)).py(space(2));
     if m.usage.is_empty() {
         return div().child(small("No usage is stored for this minutes."));
     }
@@ -800,12 +793,18 @@ impl Render for MinuteScreen {
             .size_full()
             .bg(surface::panel());
         let m = match &self.data {
-            Load::Loading => return root.child(notice("Reading the minutes…", None)),
+            Load::Loading => {
+                return root
+                    .child(notice("Reading the minutes…", None))
+                    .into_any_element();
+            }
             Load::Failed(e) => {
-                return root.child(notice(
-                    format!("These minutes did not load: {e}"),
-                    Some(super::parts::reload_hint(cx)),
-                ));
+                return root
+                    .child(notice(
+                        format!("These minutes did not load: {e}"),
+                        Some(super::parts::reload_hint(cx)),
+                    ))
+                    .into_any_element();
             }
             Load::Ready(m) => m,
         };
@@ -889,8 +888,6 @@ impl Render for MinuteScreen {
                 .gap(space(1))
                 .p(space(4))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(status::danger().alpha(status::BORDER_ALPHA))
                 .bg(Status::Danger.tint())
                 .child(
                     div()
@@ -950,15 +947,17 @@ impl Render for MinuteScreen {
             Tab::Usage => usage(m),
         };
 
-        root.track_scroll(&self.scroll).overflow_y_scroll().child(
-            column()
-                .child(header)
-                .children(flash)
-                .children(failed_check)
-                .child(figures)
-                .child(bar)
-                .child(content),
-        )
+        root.scroll_y_with(&self.scroll)
+            .child(
+                column()
+                    .child(header)
+                    .children(flash)
+                    .children(failed_check)
+                    .child(figures)
+                    .child(bar)
+                    .child(content),
+            )
+            .into_any_element()
     }
 }
 

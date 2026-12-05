@@ -15,6 +15,7 @@
 //!   folder outside a repo.
 //! - The open and closed state is `layout.json` data: the sidebar keeps it and the shell saves it.
 
+use agentsi_ui::components::ScrollYExt as _;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -24,9 +25,7 @@ use agentsi_ui::components::{
     GroupHeader, ItemRow, Kbd, ProductRow, StateMark, StatusDot, neutral_tag, running_chip,
 };
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{
-    Status, WorkState, accent, control, line, size, space, surface, text, weight,
-};
+use agentsi_ui::tokens::{Status, WorkState, accent, control, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -819,6 +818,7 @@ impl Sidebar {
                 }
                 this.stops.push(key.clone());
                 let mut rows = vec![this.placed(key, row)];
+                let mut children = Vec::new();
                 if open {
                     let folders = this
                         .folders
@@ -828,10 +828,10 @@ impl Sidebar {
                     let (loose, inside) = tree::split_folders(list, &folders);
                     let voice = voice_focus.as_deref();
                     for item in loose {
-                        rows.push(this.item_row(&id, &product, item, voice, focused, cx));
+                        children.push(this.item_row(&id, &product, item, voice, focused, cx));
                     }
                     for (folder, items) in folders.iter().zip(inside) {
-                        rows.push(this.folder_row(&id, &product, folder, items.len(), cx));
+                        children.push(this.folder_row(&id, &product, folder, items.len(), cx));
                         if !folder.open || items.is_empty() {
                             continue;
                         }
@@ -839,7 +839,7 @@ impl Sidebar {
                             .into_iter()
                             .map(|item| this.item_row(&id, &product, item, voice, focused, cx))
                             .collect();
-                        rows.push(
+                        children.push(
                             div()
                                 .flex()
                                 .flex_col()
@@ -849,6 +849,11 @@ impl Sidebar {
                                 .into_any_element(),
                         );
                     }
+                }
+                if !children.is_empty() {
+                    rows.push(
+                        agentsi_ui::components::nested(id.to_string(), children).into_any_element(),
+                    );
                 }
                 rows
             };
@@ -1385,8 +1390,6 @@ impl Render for Sidebar {
                 .flex_col()
                 .gap(space(2))
                 .p(space(3))
-                .border_t_1()
-                .border_color(line::border())
                 .when_some(host_off, |el, why| el.child(caption(why)))
                 .children(notices.into_iter().map(caption))
         });
@@ -1427,7 +1430,7 @@ impl Render for Sidebar {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_y()
                     .gap(space(1))
                     .p(space(2))
                     .children(pinned_rows)
@@ -1619,7 +1622,7 @@ mod tests {
         let (_core_end, cx) = fixture(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // x, y, width and height, measured with the arrow of the tree (N5). The header (48 px)
-        // and the switch of the sidebar modes (45 px) went to the pane bar, so each row is
+        // and the switch of the sidebar modes (45 px) went to the top row, so each row is
         // 93 px higher than before the panes.
         let before = [
             ("sidebar-column", [0., 0., 248., 820.]),
@@ -1679,9 +1682,19 @@ mod tests {
             for pair in rows.windows(2) {
                 assert!(pair[0].bottom() <= pair[1].top(), "{ctx}: two rows overlap");
             }
-            // The text of a row with a path keeps two lines inside the row.
+            // The text of a row with a path stays inside the row. A compact row hides its meta.
             let text = bounds(cx, "tree-row:product-a:text");
-            let ink = (f32::from(size::sm()) + f32::from(size::xs())) * INK_EM;
+            let meta_line = if control::shows_meta() {
+                f32::from(size::xs())
+            } else {
+                0.
+            };
+            let ink = (f32::from(size::sm()) + meta_line) * INK_EM;
+            assert_eq!(
+                cx.debug_bounds("tree-row:product-a:meta").is_some(),
+                a.density != agentsi_ui::appearance::Density::Compact,
+                "{ctx}: only a compact row hides the meta"
+            );
             let mid = f32::from(text.top() + text.size.height / 2.);
             assert!(mid - ink / 2. >= f32::from(rows[0].top()), "{ctx}");
             assert!(mid + ink / 2. <= f32::from(rows[0].bottom()), "{ctx}");

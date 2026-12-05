@@ -6,8 +6,9 @@ use agentsi_proto::story_api::{
     ProductParams, Story, StoryList, StoryListParams, StoryNew, StoryNewParams, StorySuggest,
 };
 use agentsi_ui::components::Button;
+use agentsi_ui::components::list_scrollbar;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, control, line, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -250,35 +251,38 @@ impl Render for StoriesScreen {
             Load::Ready(_) => {
                 let focused = self.focus.is_focused(window);
                 let fit = self.rows.fit();
-                uniform_list(
-                    "stories-list",
-                    count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .filter_map(|i| {
-                                let s = this.rows().get(i)?;
-                                let (id, product) = (s.id.clone(), this.product.clone());
-                                let row = story_row(("stories-row", i), s, fit)
-                                    .selected(this.cursor == i)
-                                    .focused(this.cursor == i && focused)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.cursor = i;
-                                        window.focus(&this.focus, cx);
-                                        Nav::open(
-                                            cx,
-                                            &this.core,
-                                            ScreenRequest::story(&product, &id),
-                                        );
-                                        cx.notify();
-                                    }));
-                                Some(div().pad_x(space(1)).child(row))
-                            })
-                            .collect::<Vec<_>>()
-                    }),
+                list_scrollbar(
+                    uniform_list(
+                        "stories-list",
+                        count,
+                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                            range
+                                .filter_map(|i| {
+                                    let s = this.rows().get(i)?;
+                                    let (id, product) = (s.id.clone(), this.product.clone());
+                                    let row = story_row(("stories-row", i), s, fit)
+                                        .selected(this.cursor == i)
+                                        .focused(this.cursor == i && focused)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.cursor = i;
+                                            window.focus(&this.focus, cx);
+                                            Nav::open(
+                                                cx,
+                                                &this.core,
+                                                ScreenRequest::story(&product, &id),
+                                            );
+                                            cx.notify();
+                                        }));
+                                    Some(div().pad_x(space(1)).child(row))
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(&self.scroll)
+                    .flex_1()
+                    .p(space(1)),
+                    &self.scroll,
                 )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .p(space(1))
                 .into_any_element()
             }
         };
@@ -290,8 +294,6 @@ impl Render for StoriesScreen {
                 .h(control::TOOLBAR_HEIGHT)
                 .flex_none()
                 .pad_x(space(4))
-                .border_b_1()
-                .border_color(line::border())
                 .child(
                     div()
                         .text_size(size::md())

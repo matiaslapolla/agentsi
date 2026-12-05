@@ -64,6 +64,12 @@ impl GuideScreen {
         self.pending = None;
     }
 
+    /// The text of the parsed page.
+    #[cfg(test)]
+    pub fn text(&self, cx: &App) -> String {
+        self.page.read(cx).rendered_text().as_str().to_string()
+    }
+
     /// The index of the block at the top of the page.
     #[cfg(test)]
     pub fn top(&self, cx: &App) -> usize {

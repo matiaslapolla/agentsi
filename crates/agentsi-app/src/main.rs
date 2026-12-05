@@ -34,7 +34,6 @@ mod model;
 mod nav;
 mod palette;
 mod pane;
-mod pane_bar;
 mod panes;
 mod prompt;
 mod screens;
@@ -43,6 +42,7 @@ mod sidebar;
 mod tab_bar;
 mod tabs;
 mod terminal_settings;
+mod top_row;
 mod tree;
 
 use std::cell::RefCell;

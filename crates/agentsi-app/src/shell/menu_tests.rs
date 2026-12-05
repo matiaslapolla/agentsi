@@ -518,7 +518,12 @@ fn a_right_click_opens_the_menu_of_a_row_a_tab_and_a_zone_header_and_a_pick_runs
     assert!(open(&f, cx), "the tab of a pane has a menu");
     cx.simulate_keystrokes("escape");
     redraw(cx);
-    // The thin header of a zone opens the menu of what the zone shows.
+    // The thin header of a zone opens the menu of what the zone shows. Only a split shows it.
+    let t2 = super::tests::panel_of(&f, "t2-a", cx);
+    f.shell.update_in(cx, |s, window, cx| {
+        s.run_menu(Target::Tab(t2), Cmd::SplitRight, window, cx)
+    });
+    redraw(cx);
     right_click(cx, "split-header");
     assert!(open(&f, cx), "the header of a zone has a menu");
     cx.simulate_keystrokes("escape");

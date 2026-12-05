@@ -5,6 +5,7 @@
 //! stage keeps the files off the product repo and off the clipboard. See
 //! `docs/specs/agentsi-desktop-setup.md`.
 
+use agentsi_ui::components::ScrollYExt as _;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -24,7 +25,7 @@ use agentsi_proto::setup_api::{
 };
 use agentsi_proto::story_api::{StoryConfig, StoryConfigGet, StoryConfigParams};
 use agentsi_ui::components::{Button, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1102,8 +1103,7 @@ fn card() -> Div {
         .gap(space(3))
         .p(space(4))
         .rounded(radius::lg())
-        .border_1()
-        .border_color(line::border())
+        .shadow(shadow::sm())
         .bg(surface::raised())
 }
 
@@ -1773,8 +1773,7 @@ impl Render for SetupScreen {
             .id("setup-screen")
             .size_full()
             .bg(surface::panel())
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll()
+            .scroll_y_with(&self.scroll)
             .child(
                 column()
                     .child(

@@ -156,8 +156,10 @@ fn sample() -> Stateful<Div> {
         .id(SAMPLE)
         .debug_selector(|| SAMPLE.into())
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(space(3))
+        .overflow_hidden()
         .child(
             div()
                 .w(control::SIDEBAR_WIDTH)
@@ -235,8 +237,8 @@ mod tests {
         assert_eq!(got(cx, "settings-root"), [0., 0., 1280.]);
         assert_eq!(got(cx, "settings-nav"), [0., 0., 200.]);
         assert_eq!(got(cx, "screen-column"), [300., 0., 880.]);
-        // The border at the right of the list takes 1 px.
-        assert_eq!(got(cx, "settings-header"), [12., 12., 175.]);
+        // The list meets the section with a tone change, not a border.
+        assert_eq!(got(cx, "settings-header"), [12., 12., 176.]);
     }
 
     #[gpui::test]
@@ -309,9 +311,15 @@ mod tests {
                 "{ctx}: the sample row and button overlap"
             );
             assert!(button.right() <= sample.right(), "{ctx}: the sample is cut");
-            // The two lines of the sample row stay inside it.
+            // The text of the sample row stays inside it.
             let text = bounds(cx, "list-row:appearance-sample-row:text");
-            let ink = (f32::from(size::sm()) + f32::from(size::xs())) * INK_EM;
+            // A compact row hides its meta line.
+            let meta_line = if control::shows_meta() {
+                f32::from(size::xs())
+            } else {
+                0.
+            };
+            let ink = (f32::from(size::sm()) + meta_line) * INK_EM;
             let mid = f32::from(text.top() + text.size.height / 2.);
             assert!(mid - ink / 2. >= f32::from(row.top()), "{ctx}");
             assert!(mid + ink / 2. <= f32::from(row.bottom()), "{ctx}");

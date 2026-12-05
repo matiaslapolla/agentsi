@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{accent, control, line, radius, space, surface, text};
+use agentsi_ui::tokens::{accent, control, radius, shadow, space, surface, text};
 use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
@@ -191,8 +191,7 @@ impl Render for TabPreview {
             .max_w(space(48))
             .overflow_hidden()
             .whitespace_nowrap()
-            .border_1()
-            .border_color(line::strong())
+            .shadow(shadow::md())
             .rounded(radius::md())
             .bg(surface::overlay())
             .text_color(text::primary())
@@ -324,8 +323,9 @@ pub fn open_tab(
         .into_any_element()
 }
 
-/// The top bar of top bar mode, over the dock: the product select, the pinned terminals, then
-/// `open`, the open things of the focused product. `products` are in the order of the Products
+/// The top bar of top bar mode, in the top row: the product select, the pinned terminals,
+/// `open`, the open things of the focused product, then the new terminal button that acts on
+/// `shell`. `products` are in the order of the Products
 /// pane, with their names.
 pub fn top_bar(
     pinned: Vec<AnyElement>,
@@ -333,6 +333,7 @@ pub fn top_bar(
     products: Vec<(ProductRef, String)>,
     active: Option<ProductRef>,
     on_pick: OnPick,
+    shell: FocusHandle,
 ) -> Div {
     let label = active
         .as_ref()
@@ -342,14 +343,11 @@ pub fn top_bar(
     div()
         .debug_selector(|| "top-bar".into())
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .items_center()
-        .w_full()
-        .h(control::height_md())
-        .pad_x(space(2))
-        .bg(surface::base())
-        .border_b_1()
-        .border_color(line::border())
+        .h_full()
+        .gap(space(1))
         .child(
             Button::new("product-select")
                 .label(label)
@@ -381,17 +379,35 @@ pub fn top_bar(
                 .overflow_x_scroll()
                 .children(open),
         )
+        .child(
+            Button::new("top-bar-new")
+                .icon(IconName::Plus)
+                .xsmall()
+                .ghost()
+                .tab_stop(false)
+                .debug_selector(|| "top-bar-new".into())
+                .tooltip("New terminal")
+                .on_click(move |_, window, cx| {
+                    shell.dispatch_action(&crate::actions::NewTerminal, window, cx)
+                }),
+        )
 }
 
 impl GroupedTabs {
-    /// The thin header of a split in sidebar mode: the title of the tab on screen, a drag that
-    /// moves the tab, its menu on a right click, and its close button.
+    /// The thin header of a zone beside another zone: the title of the tab on screen, a drag
+    /// that moves the tab, its menu on a right click, and its close button. A main area of one
+    /// zone draws no header: the top bar or the Products pane names what it shows.
     fn split_header(
         &self,
         group: &TabGroupContext,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        if self.tabs.read(cx).zones() < 2 {
+            return div()
+                .debug_selector(|| "split-header:none".into())
+                .into_any_element();
+        }
         let ix = group.active_ix();
         let header = div()
             .id("split-header")
@@ -403,8 +419,6 @@ impl GroupedTabs {
             .h(control::height_sm())
             .pad_x(space(2))
             .gap(space(1))
-            .border_b_1()
-            .border_color(line::border())
             .bg(surface::base())
             .text_size(agentsi_ui::tokens::size::xs())
             .text_color(text::secondary());

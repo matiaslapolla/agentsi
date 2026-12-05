@@ -456,7 +456,7 @@ A saved target with a label: a screen of a product, a folder, or a terminal comm
 _Avoid_: Bookmark, shortcut
 
 **Pane**:
-One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the Alerts toggle counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. `layout.json` keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
+One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the app menu button counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. `layout.json` keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
 _Avoid_: Sidebar mode, panel, tool window
 
 **Sidebar**:
@@ -479,9 +479,13 @@ _Avoid_: Active product (when you mean the shown space), selected product
 A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. `layout.json` keeps one width for each screen column (`columns`).
 _Avoid_: Sidebar, side panel
 
-**Pane bar**:
-The row at the top of the window. It shows the app icon and name, one toggle for each of the three panes and the palette hint. A bright toggle is an open pane, and a muted toggle a hidden pane. The Alerts toggle shows the count of the unseen alerts.
-_Avoid_: Top bar, toolbar, icon rail
+**Top row**:
+The one row at the top of the window (`top_row.rs`). It shows the app icon, then the app name in sidebar mode or the top bar in top bar mode, then the palette hint and the ☰ button of the app menu. The ☰ button shows the count of the unseen alerts.
+_Avoid_: Pane bar, title bar, toolbar, icon rail
+
+**App menu**:
+The menu of the ☰ button of the top row. It lists Products, Files and Alerts with their keys and a check on each open pane, New terminal, Settings, Guide, the two kinds of terminal navigation and Quit.
+_Avoid_: Hamburger menu, main menu, context menu (a different menu)
 
 **File tree**:
 The folders and files of the focused product, as the core reads them one folder at a time (`files.list`). A row shows the name, an icon of its kind and the color of its git state: changed, new or ignored. New file, New folder and Rename show an inline name field. Move to trash moves to the system trash, and nothing deletes for good. The core refuses a path that leaves the folder of the product.
@@ -496,18 +500,18 @@ Shift+F10 (the action "Context menu" in `keys.toml`) and the Menu key (fixed). I
 
 **Launcher**:
 The program of the desktop that lists the installed apps and starts them, for example Walker on Omarchy. It is not part of AgentSI.
-_Avoid_: App launcher, app menu, start menu
+_Avoid_: App launcher, start menu
 
 **Desktop entry**:
 The file `agentsi.desktop` that `install.sh` writes to `${XDG_DATA_HOME:-~/.local/share}/applications/`. It makes the launcher list the app.
 _Avoid_: Launcher entry, shortcut, .desktop file
 
 **App icon**:
-The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of the owner. The launcher and the pane bar show it.
+The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of the owner. The launcher and the top row show it.
 _Avoid_: Logo, icon (alone)
 
 **Pane stack**:
-One place in a sidebar that holds one or more panes as tabs, with one pane in front. A stack of one pane shows no tab row.
+One place in a sidebar that holds one or more panes as tabs, with one pane in front. A stack of one pane shows its one tab. The tab in front joins the pane body.
 _Avoid_: Pane group, tab stack, panel
 
 **Folder**:
@@ -519,8 +523,8 @@ The list of the products and their terminals. The setting "Terminal navigation" 
 _Avoid_: Nav, session list, tab list
 
 **Top bar**:
-The row above the dock in top bar mode. It holds the product select, the pinned terminals, then one tab for each open thing of the focused product. In sidebar mode the top bar is gone. In both modes each zone shows only a thin header with the title of what it shows.
-_Avoid_: Pane bar (a different row), toolbar
+The navigation of top bar mode, inside the top row. It holds the product select, the pinned terminals, one tab for each open thing of the focused product, then the new terminal button. In sidebar mode the top bar is gone. A zone shows a thin header with the title of what it shows only when the main area has two zones or more.
+_Avoid_: Top row (the whole row), toolbar
 
 **Feature page**:
 A screen of one feature that is not a priority of the product: Desk, Git, Voice, Setup, Roles, Memory, Hosts or Guide. The palette opens it always.

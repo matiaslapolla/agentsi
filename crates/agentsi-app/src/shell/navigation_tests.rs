@@ -2,7 +2,8 @@
 //!
 //! In sidebar mode the Products pane lists the terminals. In top bar mode the top bar holds the
 //! product select, the pinned terminals and the open things of the focused product, and the
-//! Products pane lists no terminal. In both modes each zone draws only a thin header.
+//! Products pane lists no terminal. In both modes a zone draws a thin header only when the space
+//! has two zones or more.
 
 use gpui::TestAppContext;
 
@@ -26,9 +27,15 @@ fn the_navigation_shows_the_terminals_in_the_sidebar_or_in_the_top_bar_and_no_zo
     redraw(cx);
     let (t1, t2) = (tab_of(&f, "t1-a", cx), tab_of(&f, "t2-a", cx));
 
-    // Sidebar mode, the default: terminal rows, a thin header, no tab bar and no top bar.
+    // Sidebar mode, the default: terminal rows, no zone header with one zone, no tab bar and no
+    // top bar.
     assert!(at(cx, "tree-row:product-a-pane-t2-a").is_some());
-    assert!(at(cx, "split-header").is_some());
+    assert!(at(cx, "split-header").is_none(), "one zone has no header");
+    assert!(
+        at(cx, "pane-notice").is_none(),
+        "a terminal draws no header row"
+    );
+    assert!(at(cx, "top-row").is_some());
     assert!(
         at(cx, "tab-bar-end").is_none(),
         "no tab bar in sidebar mode"
@@ -37,9 +44,18 @@ fn the_navigation_shows_the_terminals_in_the_sidebar_or_in_the_top_bar_and_no_zo
     assert!(at(cx, &t2).is_none());
 
     // Top bar mode, with no restart: the select, the pinned terminal, then the open things of
-    // the focused product. Each zone keeps its thin header and draws no tab bar.
+    // the focused product. No zone draws a tab bar.
     top_bar_mode(cx);
     let bar = at(cx, "top-bar").expect("the top bar");
+    let row = at(cx, "top-row").expect("the top row");
+    assert!(
+        row.contains(&bar.center()),
+        "the top bar is in the top row, not a second row"
+    );
+    assert!(
+        at(cx, "pane-notice").is_none(),
+        "a terminal draws no header row"
+    );
     let select = at(cx, "product-select").expect("the product select");
     let pinned = at(cx, "pinned-tab:t1-a").expect("the pinned terminal");
     let open = at(cx, &t2).expect("the open terminal of the focused product");
@@ -63,10 +79,7 @@ fn the_navigation_shows_the_terminals_in_the_sidebar_or_in_the_top_bar_and_no_zo
         at(cx, &t1).is_none(),
         "a pinned tab shows once, with the pinned terminals"
     );
-    assert!(
-        at(cx, "split-header").is_some(),
-        "a zone keeps its thin header"
-    );
+    assert!(at(cx, "split-header").is_none(), "one zone has no header");
     assert!(at(cx, "tab-bar-end").is_none(), "no zone has a tab bar");
     assert!(
         at(cx, "tree-row:product-a-pane-t2-a").is_none(),
@@ -160,6 +173,7 @@ fn a_page_splits_right_from_its_menu_and_a_fifth_zone_is_refused(cx: &mut TestAp
     });
     redraw(cx);
     assert_eq!(zones(&f, cx), 2);
+    assert!(at(cx, "split-header").is_some(), "two zones have headers");
     let (t1, t2, t3) = (
         panel_of(&f, "t1-a", cx),
         panel_of(&f, "t2-a", cx),
@@ -217,4 +231,23 @@ fn a_page_splits_right_from_its_menu_and_a_fifth_zone_is_refused(cx: &mut TestAp
             .any(|b| b.panels.contains(&tickets))
     });
     assert!(open, "the page stays open");
+}
+
+#[gpui::test]
+fn the_item_rows_of_a_product_sit_indented_with_a_guide_line_under_the_arrow(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("nesting");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    with_tabs(&f, cx);
+    redraw(cx);
+    let product = at(cx, "tree-row:product-a").expect("the product row");
+    let item = at(cx, "tree-row:product-a-story-S1").expect("an item row");
+    let line = at(cx, "nested-line").expect("the guide line");
+    assert!(item.left() > product.left(), "the item rows are indented");
+    assert!(
+        line.left() > product.left() && line.right() <= item.left(),
+        "the line sits in the indent: {line:?} {item:?}"
+    );
+    assert!(line.top() >= product.bottom() && line.bottom() >= item.bottom() - item.size.height);
 }

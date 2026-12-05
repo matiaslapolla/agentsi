@@ -12,7 +12,7 @@ use agentsi_proto::git_api::{
 };
 use agentsi_ui::components::Button;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text};
 use gpui_kit::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,8 +222,7 @@ impl GitScreen {
             .m(space(3))
             .p(space(3))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised());
         let muted = |t: String| {
             div()
@@ -291,8 +290,6 @@ impl GitScreen {
                     .debug_selector(|| "git-progress".into())
                     .pad_x(space(4))
                     .py(space(1))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(mono(line)),
             );
         }
@@ -307,8 +304,6 @@ impl GitScreen {
                     .debug_selector(|| "git-sync-note".into())
                     .pad_x(space(4))
                     .py(space(1))
-                    .border_b_1()
-                    .border_color(line::border())
                     .text_size(size::sm())
                     .text_color(color)
                     .children(t.lines().take(20).map(|l| div().child(l.to_string()))),

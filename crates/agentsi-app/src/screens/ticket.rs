@@ -7,7 +7,8 @@ use agentsi_proto::ticket_api::{
     TicketUpdateParams,
 };
 use agentsi_ui::components::Button;
-use agentsi_ui::tokens::{line, radius, size, space, surface, text, weight};
+use agentsi_ui::components::ScrollYExt as _;
+use agentsi_ui::tokens::{radius, shadow, size, space, surface, text, weight};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -534,8 +535,7 @@ impl TicketScreen {
             .gap(space(3))
             .p(space(4))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(Input::new(&e.title))
             .child(Textarea::new(&e.body).h(space(40)))
@@ -573,8 +573,7 @@ impl TicketScreen {
             .gap(space(3))
             .p(space(4))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(section(&format!("Promote {} to a story", t.id), None))
             .child(mono(
@@ -655,8 +654,7 @@ impl Render for TicketScreen {
             div()
                 .id("ticket-scroll")
                 .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
+                .scroll_y_with(&self.scroll)
                 .child(
                     column()
                         .py(space(8))

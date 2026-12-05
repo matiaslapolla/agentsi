@@ -5,6 +5,7 @@
 //! The list has no field for the call, so it asks `call.get` for the rows in view, once for
 //! each row and each read of the list.
 
+use agentsi_ui::components::list_scrollbar;
 use std::collections::{HashMap, HashSet};
 
 use agentsi_proto::call_api::{CallGet, CallGetParams};
@@ -217,54 +218,57 @@ impl MinutesList {
             }
         }
         let focused = self.focus.is_focused(window);
-        uniform_list(
-            "minutes-list",
-            self.rows().len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                this.ask_calls(range.clone(), cx);
-                range
-                    .filter_map(|i| {
-                        let m = this.rows().get(i)?;
-                        let id = m.id.clone();
-                        let product = this.product.clone();
-                        let play = this.has_call(&m.id).then(|| {
-                            let (core, product, id) =
-                                (this.core.clone(), product.clone(), id.clone());
-                            Button::new(("minutes-play", i))
-                                .ghost()
-                                .small()
-                                .icon(IconName::Play)
-                                .on_click(move |_, _, cx| {
-                                    // The row under the mark must not open the minutes too.
-                                    cx.stop_propagation();
-                                    Nav::open(cx, &core, ScreenRequest::call(&product, &id));
-                                })
-                        });
-                        let trailing = div()
-                            .flex()
-                            .items_center()
-                            .gap(space(2))
-                            .when_some(play, |el, b| el.child(b))
-                            .child(minutes_status(m.status.as_deref()));
-                        let row = ListRow::new(("minutes-row", i), m.question.clone())
-                            .meta(minutes_meta(m))
-                            .selected(this.cursor == i)
-                            .focused(this.cursor == i && focused)
-                            .trailing(trailing)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.cursor = i;
-                                window.focus(&this.focus, cx);
-                                Nav::open(cx, &this.core, ScreenRequest::minute(&product, &id));
-                                cx.notify();
-                            }));
-                        Some(div().pad_x(space(1)).child(row))
-                    })
-                    .collect::<Vec<_>>()
-            }),
+        list_scrollbar(
+            uniform_list(
+                "minutes-list",
+                self.rows().len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    this.ask_calls(range.clone(), cx);
+                    range
+                        .filter_map(|i| {
+                            let m = this.rows().get(i)?;
+                            let id = m.id.clone();
+                            let product = this.product.clone();
+                            let play = this.has_call(&m.id).then(|| {
+                                let (core, product, id) =
+                                    (this.core.clone(), product.clone(), id.clone());
+                                Button::new(("minutes-play", i))
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Play)
+                                    .on_click(move |_, _, cx| {
+                                        // The row under the mark must not open the minutes too.
+                                        cx.stop_propagation();
+                                        Nav::open(cx, &core, ScreenRequest::call(&product, &id));
+                                    })
+                            });
+                            let trailing = div()
+                                .flex()
+                                .items_center()
+                                .gap(space(2))
+                                .when_some(play, |el, b| el.child(b))
+                                .child(minutes_status(m.status.as_deref()));
+                            let row = ListRow::new(("minutes-row", i), m.question.clone())
+                                .meta(minutes_meta(m))
+                                .selected(this.cursor == i)
+                                .focused(this.cursor == i && focused)
+                                .trailing(trailing)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.cursor = i;
+                                    window.focus(&this.focus, cx);
+                                    Nav::open(cx, &this.core, ScreenRequest::minute(&product, &id));
+                                    cx.notify();
+                                }));
+                            Some(div().pad_x(space(1)).child(row))
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .p(space(1)),
+            &self.scroll,
         )
-        .track_scroll(&self.scroll)
-        .flex_1()
-        .p(space(1))
         .into_any_element()
     }
 }
