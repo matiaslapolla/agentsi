@@ -9,7 +9,9 @@ use agentsi_ui::components::PaneTab;
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{accent, control, line, radius, shadow, size, space, surface, text};
 use gpui_kit::base::InteractiveElementExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::{IconName, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -138,6 +140,24 @@ impl Shell {
     ) {
         let mut panes = self.panes.clone();
         panes.toggle(kind);
+        self.set_panes(panes, window, cx);
+    }
+
+    pub(super) fn toggle_collapsed(
+        &mut self,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut panes = self.panes.clone();
+        panes.toggle_collapsed(side);
+        self.set_panes(panes, window, cx);
+    }
+
+    /// A click on an icon of a rail: the column expands with that pane in front.
+    fn expand_to(&mut self, kind: PaneKind, window: &mut Window, cx: &mut Context<Self>) {
+        let mut panes = self.panes.clone();
+        panes.expand_to(kind);
         self.set_panes(panes, window, cx);
     }
 
@@ -367,6 +387,9 @@ impl Shell {
         if stacks.is_empty() {
             return None;
         }
+        if self.panes.is_collapsed(side) {
+            return Some(self.rail(side, &stacks, cx));
+        }
         let last = stacks.len() - 1;
         let frames: Vec<AnyElement> = stacks
             .iter()
@@ -418,9 +441,72 @@ impl Shell {
         )
     }
 
+    /// A collapsed column: one icon for each open pane, in stack order, and the expand button.
+    fn rail(&self, side: Side, stacks: &[ShownStack], cx: &mut Context<Self>) -> AnyElement {
+        let icons: Vec<AnyElement> = stacks
+            .iter()
+            .flat_map(|s| s.tabs.iter().map(move |k| (*k, *k == s.front)))
+            .map(|(kind, front)| {
+                Button::new(ElementId::Name(format!("rail-{}", kind.word()).into()))
+                    .icon(pane_icon(kind))
+                    .ghost()
+                    .small()
+                    .tab_stop(false)
+                    .selected(front)
+                    .tooltip(kind.name())
+                    .debug_selector(move || format!("rail:{}", kind.word()))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.expand_to(kind, window, cx)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id(ElementId::Name(format!("pane-rail-{}", side.word()).into()))
+            .debug_selector(move || format!("pane-rail:{}", side.word()))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_center()
+            .gap(space(1))
+            .py(space(2))
+            .h_full()
+            .w(control::RAIL_WIDTH)
+            .bg(PaneTab::strip())
+            .children(icons)
+            .child(div().flex_1())
+            .child(self.collapse_button(side, true, cx))
+            .into_any_element()
+    }
+
+    /// The button that collapses a column to its rail, or expands the rail.
+    fn collapse_button(&self, side: Side, collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
+        let icon = match (side, collapsed) {
+            (Side::Left, false) | (Side::Right, true) => IconName::PanelLeftClose,
+            (Side::Left, true) | (Side::Right, false) => IconName::PanelRightClose,
+        };
+        let verb = if collapsed { "Expand" } else { "Collapse" };
+        Button::new(ElementId::Name(format!("collapse-{}", side.word()).into()))
+            .icon(icon)
+            .ghost()
+            .xsmall()
+            .tab_stop(false)
+            .tooltip(format!("{verb} the {} sidebar", side.word()))
+            .debug_selector(move || format!("collapse:{}", side.word()))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.toggle_collapsed(side, window, cx)),
+            )
+            .into_any_element()
+    }
+
     /// The tab strip of a stack: one tab for each pane, also for a stack of one pane, with the
     /// one in front joined to the pane body. A tab drags its pane; a click brings it to front.
-    fn stack_header(&self, stack: &ShownStack, cx: &mut Context<Self>) -> AnyElement {
+    fn stack_header(
+        &self,
+        stack: &ShownStack,
+        collapse: Option<Side>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tabs: Vec<AnyElement> = stack
             .tabs
             .iter()
@@ -452,6 +538,13 @@ impl Shell {
             .gap(space(1))
             .bg(PaneTab::strip())
             .children(tabs)
+            .when_some(collapse, |el, side| {
+                el.child(div().flex_1()).child(
+                    div()
+                        .self_center()
+                        .child(self.collapse_button(side, false, cx)),
+                )
+            })
             .into_any_element()
     }
 
@@ -499,7 +592,7 @@ impl Shell {
             .flex_basis(Pixels::ZERO)
             .w_full()
             .min_h(control::PANE_MIN_HEIGHT)
-            .child(self.stack_header(stack, cx))
+            .child(self.stack_header(stack, (n == 0).then_some(side), cx))
             .child(self.pane_content(front, cx));
         frame.style().flex_grow = Some(stack.share);
         // The line before a later stack takes no room, so the lengths follow the shares.
@@ -544,5 +637,14 @@ impl Shell {
             );
         }
         frame.into_any_element()
+    }
+}
+
+/// The icon of a pane on a rail.
+fn pane_icon(kind: PaneKind) -> IconName {
+    match kind {
+        PaneKind::Products => IconName::LayoutDashboard,
+        PaneKind::Files => IconName::Folder,
+        PaneKind::Alerts => IconName::Bell,
     }
 }

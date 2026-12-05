@@ -131,6 +131,7 @@ The focused product is the product of the space on screen. Files and Alerts foll
 - Files shows the folders and files of the focused product. `Ctrl+Shift+E` opens Files and puts the focus in the tree. On Home, Files keeps the last product.
 - Alerts shows the alerts of the focused product. Turn on "All products" to see the alerts of every product. On Home, Alerts shows every alert.
 - The window has two sidebars for panes: left and right.
+- The button at the end of the tab strip collapses a sidebar to a rail: one icon for each open pane. A click on an icon expands the sidebar with that pane in front. `Ctrl+Alt+B` collapses or expands the left sidebar, and `Ctrl+Alt+Shift+B` the right one. The app keeps the collapsed sidebars after a restart.
 - Drag the inner edge of a sidebar to resize it. A sidebar is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px.
 - A sidebar holds pane stacks. A stack holds one pane, or more panes as tabs. A click on a tab brings its pane to the front. Two stacks in one sidebar share its height. Drag the edge between them to resize them.
 - Each stack shows a tab for each of its panes, also a stack of one pane. Drag the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a sidebar, and at the edge of an empty sidebar. Escape ends the drag and changes nothing.

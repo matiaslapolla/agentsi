@@ -29,7 +29,7 @@ A screen never writes `rgb(…)`, `hsla(…)` or `px(…)`. A token color goes s
 
 | Group | Values |
 |---|---|
-| Surfaces | `BASE` `#0b0c0f`, `PANEL` `#101115`, `RAISED` `#16171c`, `OVERLAY` `#1e2027`. A pressed fill is `state::pressed(fill)`: the fill with a 4 % light layer |
+| Surfaces | `BASE` `#040506`, `PANEL` `#0e0f13`, `RAISED` `#17181e`, `OVERLAY` `#1e2027`. A pressed fill is `state::pressed(fill)`: the fill with a 4 % light layer |
 | Text | `PRIMARY` `#e8e9ed`, `SECONDARY` `#a4a8b2`, `TERTIARY` `#8a8f9a` |
 | Accent | `BASE` `#8b7cf6`, `HOVER` `#9d90f8`, `PRESSED` `#7a6af0`, `SUBTLE` (16 % over `PANEL`) |
 | Status | `OK` `#4ade80`, `WARN` `#f2b84b`, `DANGER` `#f87171`, `INFO` `#60a5fa`, `OFF` `#9a9faa`, each with a 14 % tint |

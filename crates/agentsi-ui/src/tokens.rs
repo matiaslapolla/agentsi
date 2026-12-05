@@ -94,9 +94,9 @@ pub struct Palette {
 impl Palette {
     /// The colors of the app before the color theme existed.
     pub const DARK: Palette = Palette {
-        surface_base: Color(0x0b0c0f),
-        surface_panel: Color(0x101115),
-        surface_raised: Color(0x16171c),
+        surface_base: Color(0x040506),
+        surface_panel: Color(0x0e0f13),
+        surface_raised: Color(0x17181e),
         surface_overlay: Color(0x1e2027),
         text_primary: Color(0xe8e9ed),
         text_secondary: Color(0xa4a8b2),
@@ -128,10 +128,10 @@ impl Palette {
 
     /// The light color theme. Each value passes the contrast tests of this file.
     pub const LIGHT: Palette = Palette {
-        surface_base: Color(0xeef0f3),
-        surface_panel: Color(0xf7f8fa),
+        surface_base: Color(0xe3e6eb),
+        surface_panel: Color(0xf4f5f7),
         surface_raised: Color(0xffffff),
-        surface_overlay: Color(0xe8eaee),
+        surface_overlay: Color(0xe9ebef),
         text_primary: Color(0x15171c),
         text_secondary: Color(0x484d59),
         text_tertiary: Color(0x5c6270),
@@ -892,6 +892,8 @@ pub mod control {
     pub const SIDEBAR_WIDTH: Pixels = px(248.);
     /// The first width of a pane column, and the width that a double click on its edge gives.
     pub const PANE_COLUMN_WIDTH: Pixels = SIDEBAR_WIDTH;
+    /// A collapsed sidebar: one icon button for each open pane.
+    pub const RAIL_WIDTH: Pixels = px(40.);
     /// The narrowest pane column. The widest is `PANE_COLUMN_MAX` of the window width.
     pub const PANE_COLUMN_MIN: Pixels = px(180.);
     pub const PANE_COLUMN_MAX: f32 = 0.5;
@@ -1101,6 +1103,22 @@ mod tests {
     }
 
     #[test]
+    fn each_surface_step_reads_apart_from_the_next_in_both_palettes() {
+        for p in [Palette::DARK, Palette::LIGHT] {
+            let steps = [
+                ("base and panel", p.surface_base, p.surface_panel),
+                ("panel and raised", p.surface_panel, p.surface_raised),
+            ];
+            for (name, a, b) in steps {
+                let c = contrast(a, b);
+                assert!(c >= 1.06, "{name}: {c:.3} to 1");
+            }
+            let hover = contrast(p.surface_raised, p.surface_overlay);
+            assert!(hover >= 1.06, "raised and overlay: {hover:.3} to 1");
+        }
+    }
+
+    #[test]
     fn the_8_label_colors_are_distinct_and_reach_4_5_to_1_on_each_surface_and_on_their_tint() {
         for palette in [Palette::DARK, Palette::LIGHT] {
             set_palette_for_test(palette);
@@ -1214,10 +1232,10 @@ mod tests {
 
     #[test]
     fn the_color_functions_read_the_palette() {
-        assert_eq!(surface::panel(), Color(0x101115));
+        assert_eq!(surface::panel(), Color(0x0e0f13));
         assert_eq!(
             accent::subtle(),
-            Color(0x8b7cf6).over(Color(0x101115), 0.16)
+            Color(0x8b7cf6).over(Color(0x0e0f13), 0.16)
         );
         let light = Palette {
             surface_panel: Color(0xf7f8fa),
@@ -1226,7 +1244,7 @@ mod tests {
         set_palette_for_test(light);
         assert_eq!(surface::panel(), Color(0xf7f8fa));
         set_palette_for_test(Palette::DARK);
-        assert_eq!(surface::panel(), Color(0x101115));
+        assert_eq!(surface::panel(), Color(0x0e0f13));
     }
 
     #[test]

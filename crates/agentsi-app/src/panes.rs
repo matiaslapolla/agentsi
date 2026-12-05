@@ -45,7 +45,7 @@ impl PaneKind {
 }
 
 /// A column of pane stacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
@@ -115,6 +115,13 @@ pub struct PanesSave {
     /// The folders of the Products pane, by `look::key` of their product.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folders: BTreeMap<String, Vec<FolderSave>>,
+    /// The columns that show as a rail.
+    #[serde(
+        default,
+        deserialize_with = "readable",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub collapsed: Vec<Side>,
 }
 
 /// The items of a list that read as `T`.
@@ -198,6 +205,8 @@ pub struct Panes {
     left: f32,
     right: f32,
     stashed: Vec<PaneKind>,
+    /// The columns that show as a rail. Each keeps its width for the expand.
+    collapsed: BTreeSet<Side>,
 }
 
 impl Default for Panes {
@@ -219,6 +228,7 @@ impl Default for Panes {
             left: width,
             right: width,
             stashed: Vec::new(),
+            collapsed: BTreeSet::new(),
         }
     }
 }
@@ -300,6 +310,7 @@ impl Panes {
             left: size_or(saved.left_width, control::PANE_COLUMN_WIDTH),
             right: size_or(saved.right_width, control::PANE_COLUMN_WIDTH),
             stashed,
+            collapsed: saved.collapsed.iter().copied().collect(),
         }
     }
 
@@ -321,6 +332,7 @@ impl Panes {
             left_width: self.left,
             right_width: self.right,
             stashed: self.stashed.clone(),
+            collapsed: self.collapsed.iter().copied().collect(),
             ..PanesSave::default()
         }
     }
@@ -368,7 +380,6 @@ impl Panes {
         self.open.contains(&kind)
     }
 
-    #[cfg(test)]
     pub fn side(&self, kind: PaneKind) -> Side {
         self.stacks[self.stack_of(kind)].side
     }
@@ -379,9 +390,13 @@ impl Panes {
         (0..self.stacks.len()).flat_map(|i| self.tabs(i)).collect()
     }
 
-    /// True when `kind` is open and in front of its stack: the window draws its content.
+    /// True when `kind` is open, in front of its stack and its column is not a rail: the window
+    /// draws its content.
     pub fn is_shown(&self, kind: PaneKind) -> bool {
-        self.is_open(kind) && self.shown_stack(self.stack_of(kind)).front == kind
+        let i = self.stack_of(kind);
+        self.is_open(kind)
+            && !self.is_collapsed(self.stacks[i].side)
+            && self.shown_stack(i).front == kind
     }
 
     /// The shown stacks of a column, in order.
@@ -407,14 +422,34 @@ impl Panes {
         }
     }
 
+    /// True when the column shows as a rail.
+    pub fn is_collapsed(&self, side: Side) -> bool {
+        self.collapsed.contains(&side)
+    }
+
+    /// Collapses the column to a rail, or expands it.
+    pub fn toggle_collapsed(&mut self, side: Side) {
+        if !self.collapsed.remove(&side) {
+            self.collapsed.insert(side);
+        }
+    }
+
+    /// Expands the column with `kind` in front, from a click on its rail icon.
+    pub fn expand_to(&mut self, kind: PaneKind) {
+        self.collapsed.remove(&self.side(kind));
+        self.bring_to_front(kind);
+    }
+
     /// The width that a column takes in a window `window` px wide: 0 for a column with no open
-    /// pane. When the two columns would leave the dock less than `DOCK_MIN_WIDTH`, both get
-    /// narrower in the same ratio.
+    /// pane, `RAIL_WIDTH` for a collapsed one. When the two columns would leave the dock less
+    /// than `DOCK_MIN_WIDTH`, both get narrower in the same ratio.
     pub fn shown_width(&self, side: Side, window: Pixels) -> Pixels {
         let window = f32::from(window);
         let clamped = |s: Side| {
             if self.shown(s).is_empty() {
                 0.
+            } else if self.is_collapsed(s) {
+                f32::from(control::RAIL_WIDTH)
             } else {
                 clamp_width(self.size(s), window)
             }
@@ -425,14 +460,15 @@ impl Panes {
         Pixels::from(fit(clamped(side)))
     }
 
-    /// Opens or hides a pane. An opened pane comes to the front of its stack. Returns false
-    /// when nothing changed.
+    /// Opens or hides a pane. An opened pane comes to the front of its stack, and its column
+    /// expands from a rail. Returns false when nothing changed.
     pub fn set_open(&mut self, kind: PaneKind, open: bool) -> bool {
         if !open {
             return self.open.remove(&kind);
         }
         let added = self.open.insert(kind);
-        self.bring_to_front(kind) || added
+        let expanded = self.collapsed.remove(&self.side(kind));
+        self.bring_to_front(kind) || added || expanded
     }
 
     /// Puts an open pane in front of its stack. Returns false when nothing changed.
@@ -446,8 +482,9 @@ impl Panes {
         was != kind
     }
 
+    /// Shows or hides a pane. A pane on a rail shows: its column expands.
     pub fn toggle(&mut self, kind: PaneKind) {
-        let open = !self.is_open(kind);
+        let open = !self.is_open(kind) || self.is_collapsed(self.side(kind));
         self.set_open(kind, open);
     }
 
@@ -654,6 +691,41 @@ impl Panes {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_collapsed_sides_survive_a_save_and_an_old_file_reads_as_expanded() {
+        let mut p = super::Panes::default();
+        p.toggle_collapsed(super::Side::Right);
+        let saved = p.save();
+        assert_eq!(saved.collapsed, [super::Side::Right]);
+        let back = super::Panes::load(Some(&saved));
+        assert!(back.is_collapsed(super::Side::Right));
+        assert!(!back.is_collapsed(super::Side::Left));
+        let old: super::PanesSave =
+            serde_json::from_str(r#"{"stacks": [], "open": ["products"]}"#).unwrap();
+        let old = super::Panes::load(Some(&old));
+        assert!(!old.is_collapsed(super::Side::Left) && !old.is_collapsed(super::Side::Right));
+        let mut p = back.clone();
+        p.set_open(super::PaneKind::Alerts, true);
+        assert!(
+            !p.is_collapsed(super::Side::Right),
+            "an opened pane expands its column"
+        );
+        let mut p = back.clone();
+        p.set_open(super::PaneKind::Alerts, true);
+        p.toggle_collapsed(super::Side::Right);
+        p.toggle(super::PaneKind::Alerts);
+        assert!(
+            p.is_shown(super::PaneKind::Alerts),
+            "the toggle of a pane on a rail shows it"
+        );
+        let wide = gpui_kit::px(1280.);
+        assert_eq!(
+            back.shown_width(super::Side::Left, wide),
+            gpui_kit::px(248.)
+        );
+    }
+
     use super::{Drop, PaneKind, Panes, PanesSave, Pointer, ShownStack, Side, clamp_width};
     use agentsi_ui::tokens::control;
 
