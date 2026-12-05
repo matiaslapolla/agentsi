@@ -2789,11 +2789,13 @@ mod tests {
             click(cx, "prompt-choice:0");
         }
         assert_eq!(groups(&f, cx)[0].members.len(), 3);
-        // The close button of a tab takes it out of the group.
+        // The close button of a tab takes it out of the group, once its running program is confirmed.
         let close = format!("tab-close:{}", panel_of(&f, "t1-a", cx).as_u64());
         let tab = tab_of(&f, "t1-a", cx);
         click(cx, &tab);
         click(cx, &close);
+        redraw(cx);
+        click(cx, "prompt-choice:close");
         assert_eq!(groups(&f, cx)[0].members.len(), 2);
         // A tab that the dock moves to another bar leaves the group at the next change.
         let moved = panel_of(&f, "t3-b", cx);
