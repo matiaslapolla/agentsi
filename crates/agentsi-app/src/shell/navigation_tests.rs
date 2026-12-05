@@ -174,6 +174,28 @@ fn a_page_splits_right_from_its_menu_and_a_fifth_zone_is_refused(cx: &mut TestAp
     redraw(cx);
     assert_eq!(zones(&f, cx), 2);
     assert!(at(cx, "split-header").is_some(), "two zones have headers");
+    // Back to one zone: the header goes at once.
+    f.shell
+        .update_in(cx, |s, window, cx| s.close_tabs(vec![minutes], window, cx));
+    redraw(cx);
+    assert_eq!(zones(&f, cx), 1);
+    assert!(at(cx, "split-header").is_none(), "one zone has no header");
+    f.shell.update_in(cx, |s, window, cx| {
+        s.show_screen(ScreenSpec::minutes("a"), window, cx)
+    });
+    redraw(cx);
+    let minutes = f.shell.read_with(cx, |s, cx| {
+        s.open_screens(cx)
+            .into_iter()
+            .find(|p| p.read(cx).kind == ScreenKind::Minutes)
+            .map(|p| PanelId::from(p.entity_id()))
+            .expect("the Meetings page")
+    });
+    f.shell.update_in(cx, |s, window, cx| {
+        s.run_menu(Target::Tab(minutes), Cmd::SplitRight, window, cx)
+    });
+    redraw(cx);
+    assert_eq!(zones(&f, cx), 2);
     let (t1, t2, t3) = (
         panel_of(&f, "t1-a", cx),
         panel_of(&f, "t2-a", cx),
