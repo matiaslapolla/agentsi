@@ -1809,6 +1809,16 @@ impl Render for Shell {
                     this.toggle_all_panes(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &actions::CollapseLeftSidebar, window, cx| {
+                    this.toggle_collapsed(Side::Left, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &actions::CollapseRightSidebar, window, cx| {
+                    this.toggle_collapsed(Side::Right, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &actions::OpenRoles, window, cx| {
                 this.show_active(ScreenSpec::roles, window, cx)
             }))

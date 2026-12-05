@@ -510,6 +510,10 @@ _Avoid_: Launcher entry, shortcut, .desktop file
 The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of the owner. The launcher and the top row show it.
 _Avoid_: Logo, icon (alone)
 
+**Rail**:
+A collapsed sidebar: a strip of 40 px with one icon for each open pane, in stack order, and the expand button. A click on an icon expands the sidebar with that pane in front. `layout.json` keeps the collapsed sides (`collapsed`) and the width of each sidebar for the expand.
+_Avoid_: Mini sidebar, icon bar, activity bar
+
 **Pane stack**:
 One place in a sidebar that holds one or more panes as tabs, with one pane in front. A stack of one pane shows its one tab. The tab in front joins the pane body.
 _Avoid_: Pane group, tab stack, panel

@@ -33,6 +33,10 @@ gpui_kit::actions!(
         ToggleFiles,
         /// Hides each open pane, and the next time shows the same panes again.
         ToggleAllPanes,
+        /// Collapses the left sidebar to a rail, or expands it.
+        CollapseLeftSidebar,
+        /// Collapses the right sidebar to a rail, or expands it.
+        CollapseRightSidebar,
         /// Opens the front desk of the active product.
         OpenDesk,
         /// Opens the minutes of the active product.
@@ -408,6 +412,8 @@ key_table! {
     ("tickets", "Tickets page", "secondary-shift-i", || Box::new(OpenTickets)),
     ("toggle-alerts", "Show alerts", "secondary-shift-n", || Box::new(ShowAlerts)),
     ("toggle-panes", "Toggle all panes", "secondary-shift-h", || Box::new(ToggleAllPanes)),
+    ("collapse-left", "Collapse left sidebar", "secondary-alt-b", || Box::new(CollapseLeftSidebar)),
+    ("collapse-right", "Collapse right sidebar", "secondary-alt-shift-b", || Box::new(CollapseRightSidebar)),
     ("product-1", "Go to product 1", "secondary-1", || Box::new(SelectProduct1)),
     ("product-2", "Go to product 2", "secondary-2", || Box::new(SelectProduct2)),
     ("product-3", "Go to product 3", "secondary-3", || Box::new(SelectProduct3)),
@@ -1397,6 +1403,18 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(ToggleFiles),
     },
     Entry {
+        label: "Collapse left sidebar",
+        icon: IconName::PanelLeftClose,
+        keywords: &["sidebar", "rail", "collapse", "expand", "left", "panes"],
+        action: || Box::new(CollapseLeftSidebar),
+    },
+    Entry {
+        label: "Collapse right sidebar",
+        icon: IconName::PanelRightClose,
+        keywords: &["sidebar", "rail", "collapse", "expand", "right", "panes"],
+        action: || Box::new(CollapseRightSidebar),
+    },
+    Entry {
         label: "Toggle all panes",
         icon: IconName::Maximize,
         keywords: &["panes", "sidebar", "hide", "show", "focus", "zen"],
@@ -1703,6 +1721,8 @@ mod tests {
             "tickets",
             "toggle-alerts",
             "toggle-panes",
+            "collapse-left",
+            "collapse-right",
         ] {
             let at = KEY_ACTIONS.iter().position(|a| a.id == id).unwrap();
             let ks = parse_key(BINDINGS[at].0, OperatingSystem::Linux).unwrap();

@@ -573,3 +573,49 @@ fn the_notices_stay_in_sight_with_the_products_pane_hidden(cx: &mut TestAppConte
         "{under_dock:?} in {dock:?}"
     );
 }
+
+#[gpui::test]
+fn a_sidebar_collapses_to_a_rail_of_its_panes_and_a_rail_icon_expands_it(cx: &mut TestAppContext) {
+    let dir = folder("panes-rail");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    pick_pane(cx, F);
+    let wide = bounds(cx, "dock-area").size.width;
+    click(cx, "collapse:left");
+    assert!(panes(&f, cx).is_collapsed(Side::Left));
+    let rail = bounds(cx, "pane-rail:left");
+    assert_eq!(rail.size.width, control::RAIL_WIDTH);
+    assert!(at(cx, "pane:products").is_none() && at(cx, "pane:files").is_none());
+    let (p, fi) = (bounds(cx, "rail:products"), bounds(cx, "rail:files"));
+    assert!(rail.contains(&p.center()) && rail.contains(&fi.center()));
+    assert!(p.top() < fi.top(), "the icons keep the stack order");
+    assert!(
+        bounds(cx, "dock-area").size.width > wide,
+        "the dock takes the width"
+    );
+    assert!(
+        at(cx, "pane-edge:left").is_none(),
+        "a rail has no resize edge"
+    );
+
+    // A rail icon expands the column with its pane in front.
+    click(cx, "rail:products");
+    assert!(!panes(&f, cx).is_collapsed(Side::Left));
+    assert!(at(cx, "pane:products").is_some());
+    assert_eq!(bounds(cx, "dock-area").size.width, wide);
+
+    // The expand button of the rail and the actions toggle each side.
+    click(cx, "collapse:left");
+    click(cx, "collapse:left");
+    assert!(!panes(&f, cx).is_collapsed(Side::Left));
+    cx.dispatch_action(crate::actions::CollapseLeftSidebar);
+    redraw(cx);
+    assert!(at(cx, "pane-rail:left").is_some());
+    cx.dispatch_action(crate::actions::CollapseLeftSidebar);
+    redraw(cx);
+    assert!(at(cx, "pane-rail:left").is_none());
+    pick_pane(cx, A);
+    cx.dispatch_action(crate::actions::CollapseRightSidebar);
+    redraw(cx);
+    assert!(at(cx, "rail:alerts").is_some());
+    assert!(!panes(&f, cx).is_shown(A), "a pane on a rail is not shown");
+}
