@@ -26,7 +26,7 @@ use agentsi_proto::marks_api::{
 use agentsi_proto::rpc::Notification;
 use agentsi_ui::components::{Button, Card, StateMark, neutral_tag};
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{WorkState, font, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{WorkState, font, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -859,8 +859,7 @@ impl DeskConversation {
                         .pad_x(space(3))
                         .py(space(2))
                         .rounded(radius::lg())
-                        .border_1()
-                        .border_color(line::border())
+                        .shadow(shadow::sm())
                         .bg(surface::raised())
                         .text_size(size::base())
                         .text_color(text::primary())
@@ -1068,8 +1067,7 @@ impl DeskConversation {
             .gap(space(2))
             .p(space(3))
             .rounded(radius::md())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(
                 div()
@@ -1113,11 +1111,15 @@ impl Render for DeskConversation {
             .child(
                 div()
                     .flex()
+                    .flex_1()
                     .items_center()
                     .gap(space(2))
                     .min_w_0()
+                    .overflow_hidden()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(size::md())
                             .font_weight(weight::SEMIBOLD)
                             .text_color(text::primary())
@@ -1128,6 +1130,7 @@ impl Render for DeskConversation {
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .gap(space(1))
                     .when(working, |el| {
                         el.child(

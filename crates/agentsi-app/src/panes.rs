@@ -23,7 +23,7 @@ pub enum PaneKind {
 }
 
 impl PaneKind {
-    /// The order of the toggles in the pane bar.
+    /// The order of the panes in the app menu.
     pub const ALL: [PaneKind; 3] = [PaneKind::Products, PaneKind::Files, PaneKind::Alerts];
 
     pub const fn name(self) -> &'static str {
@@ -31,15 +31,6 @@ impl PaneKind {
             PaneKind::Products => "Products",
             PaneKind::Files => "Files",
             PaneKind::Alerts => "Alerts",
-        }
-    }
-
-    /// The id of its key in `keys.toml`.
-    pub const fn key_id(self) -> &'static str {
-        match self {
-            PaneKind::Products => "toggle-products",
-            PaneKind::Files => "toggle-files",
-            PaneKind::Alerts => "toggle-alerts",
         }
     }
 

@@ -102,11 +102,21 @@ pub struct TabGroups {
     groups: Vec<Group>,
     next: GroupId,
     pinned: BTreeSet<PanelId>,
+    /// The zones of the main area. A zone draws its header only beside another zone.
+    zones: usize,
 }
 
 impl EventEmitter<TabsChanged> for TabGroups {}
 
 impl TabGroups {
+    pub fn zones(&self) -> usize {
+        self.zones
+    }
+
+    pub fn set_zones(&mut self, zones: usize) {
+        self.zones = zones;
+    }
+
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }

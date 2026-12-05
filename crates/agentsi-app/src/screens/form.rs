@@ -5,7 +5,7 @@
 //! write button, and `Enter` then does nothing.
 
 use agentsi_ui::components::Button;
-use agentsi_ui::tokens::{line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -372,8 +372,7 @@ impl Render for Form {
             .gap(space(3))
             .p(space(4))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(
                 div()

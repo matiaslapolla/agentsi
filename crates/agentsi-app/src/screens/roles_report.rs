@@ -5,7 +5,7 @@
 use agentsi_proto::agency_api::AuditReport;
 use agentsi_proto::roles_api::BriefView;
 use agentsi_ui::components::{neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, size, space, text, weight};
+use agentsi_ui::tokens::{Status, size, space, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -189,8 +189,7 @@ fn block() -> Div {
         .gap(space(3))
         .p(space(4))
         .rounded(agentsi_ui::tokens::radius::lg())
-        .border_1()
-        .border_color(line::border())
+        .shadow(agentsi_ui::tokens::shadow::sm())
         .bg(agentsi_ui::tokens::surface::raised())
 }
 
@@ -213,8 +212,6 @@ fn table<const N: usize>(head: [&str; N], rows: Vec<[String; N]>) -> Div {
                 .flex()
                 .gap(space(3))
                 .pb(space(1))
-                .border_b_1()
-                .border_color(line::border())
                 .children(head.iter().enumerate().map(|(i, h)| {
                     let c = div().flex_1();
                     if i == 0 {

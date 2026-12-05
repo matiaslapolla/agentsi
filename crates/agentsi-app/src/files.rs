@@ -964,7 +964,7 @@ impl Render for FileTree {
             )
             .flex()
             .flex_col()
-            .flex_1()
+            .size_full()
             .min_h_0()
             .gap(space(2))
             .p(space(2))

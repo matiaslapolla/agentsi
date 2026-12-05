@@ -13,7 +13,7 @@ use agentsi_proto::clear_api::{
 use agentsi_proto::ops_api::{DataBackup, DataBackupParams};
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_ui::components::Button;
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -634,8 +634,7 @@ impl SettingsScreen {
             .gap(space(3))
             .p(space(4))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(section("Clear plan", None))
             .children(lines)
@@ -688,8 +687,7 @@ impl SettingsScreen {
             .gap(space(2))
             .p(space(4))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(section("Deleted", None))
             .child(
@@ -812,8 +810,6 @@ fn pair_row(left: Div, right: Div) -> Div {
         .justify_between()
         .gap(space(4))
         .py(space(2))
-        .border_b_1()
-        .border_color(line::border())
         .child(left)
         .child(right)
 }

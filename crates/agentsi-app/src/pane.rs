@@ -2,11 +2,12 @@
 //!
 //! The panel attaches with `terminal.attach`, feeds the stream into a
 //! `TerminalPane` and returns a CREDIT for each DATA frame. The pane's input,
-//! replies, size and focus go back as frames on the same channel. The header shows
-//! the program state, the attention marker and the voice switch.
+//! replies, size and focus go back as frames on the same channel. The zone header shows the
+//! title and the program state. A notice row over the pane shows a stream that ended and the
+//! attention marker, and takes no room otherwise.
 //!
 //! The panel holds the core of its terminal's host. A stream of an SSH host ends when the
-//! link breaks. The panel then keeps its last screen and says so in the header. When the
+//! link breaks. The panel then keeps its last screen and says so in the notice row. When the
 //! host answers again, the panel attaches again: the terminal may have outlived the link.
 
 use std::cell::RefCell;
@@ -24,11 +25,11 @@ use agentsi_proto::voice_api::{
 };
 use agentsi_term_view::{Link as PaneLink, PaneEvent, PaneOptions, PaneOutput, TerminalPane};
 use agentsi_ui::bench::Bench;
-use agentsi_ui::components::{ChangesDot, StateMark, StatusDot, Switch, state_icon, status_tag};
+use agentsi_ui::components::{ChangesDot, StateMark, StatusDot, state_icon, status_tag};
 use agentsi_ui::style::{self, StyleExt as _};
 use agentsi_ui::tokens::WorkState;
 use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{Status, control, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, radius, size, space, surface, text};
 use futures::StreamExt;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::{Icon, IconName};
@@ -123,7 +124,7 @@ pub fn pane_target(host: Option<&str>, id: &str) -> AlertTarget {
     }
 }
 
-/// What the tab and the header of a pane show: the label of the owner, else the program title.
+/// What the tab and the zone header of a pane show: the label of the owner, else the program title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub title: String,
@@ -133,7 +134,7 @@ pub struct Shown {
     pub hue: Option<Hue>,
 }
 
-/// Names terminal `id` of `core` for the tab, the header and the tree.
+/// Names terminal `id` of `core` for the tab, the zone header and the tree.
 pub fn shown(core: &CoreState, id: &str, cx: &App) -> Shown {
     let term = core.terminals.get(id);
     let program = term
@@ -233,7 +234,7 @@ enum Stream {
     Attaching,
     /// A channel belongs to one link: the panel never sends it on the next link of its host.
     Open(u32, Arc<Link>),
-    /// The stream ended. The header shows the reason.
+    /// The stream ended. The notice shows the reason.
     Closed,
     /// The link of an SSH host broke. The panel attaches again when the host answers.
     Lost,
@@ -254,7 +255,7 @@ pub struct TerminalPanel {
     pub shown: bool,
     /// The tab moves to another space: its removal lets the terminal go and does not end it.
     kept: bool,
-    header: Entity<PaneHeader>,
+    notice: Entity<PaneNotice>,
     _subscriptions: Vec<Subscription>,
     _stream: Option<Task<()>>,
 }
@@ -302,7 +303,7 @@ impl TerminalPanel {
                 }
             }));
         }
-        let header = cx.new(|cx| PaneHeader::new(id.clone(), core.clone(), probe, cx));
+        let notice = cx.new(|cx| PaneNotice::new(id.clone(), core.clone(), probe, cx));
         let mut panel = TerminalPanel {
             id,
             core,
@@ -313,7 +314,7 @@ impl TerminalPanel {
             last_use: 0,
             shown: false,
             kept: false,
-            header,
+            notice,
             _subscriptions: subscriptions,
             _stream: None,
         };
@@ -374,7 +375,7 @@ impl TerminalPanel {
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let link = self.core.read(cx).link.clone();
         self.stream = Stream::Attaching;
-        self.header.update(cx, |h, cx| {
+        self.notice.update(cx, |h, cx| {
             h.closed = None;
             h.lost = false;
             cx.notify();
@@ -507,10 +508,10 @@ impl TerminalPanel {
         }
     }
 
-    /// The link of the host broke. The header follows the state of the host.
+    /// The link of the host broke. The notice follows the state of the host.
     fn set_lost(&mut self, cx: &mut Context<Self>) {
         self.stream = Stream::Lost;
-        self.header.update(cx, |h, cx| {
+        self.notice.update(cx, |h, cx| {
             h.lost = true;
             cx.notify();
         });
@@ -518,7 +519,7 @@ impl TerminalPanel {
 
     fn set_closed(&mut self, why: String, cx: &mut Context<Self>) {
         self.stream = Stream::Closed;
-        self.header.update(cx, |h, cx| {
+        self.notice.update(cx, |h, cx| {
             h.closed = Some(why);
             cx.notify();
         });
@@ -664,7 +665,7 @@ impl TerminalPanel {
 
     /// Starts conversation mode with this pane, or stops it (`voice.converse` toggle). The
     /// core turns voice mode of the pane on with the mode and puts it back at the stop, so the
-    /// switch of the header reads the state again when the call ends.
+    /// Voice mode entry of the menu reads the state again when the call ends.
     pub fn talk(&self, cx: &mut Context<Self>) {
         let call = self.core.read(cx).link.call::<Converse>(&ConverseParams {
             action: ConverseAction::Toggle,
@@ -708,9 +709,8 @@ pub fn voice_mode(core: &Entity<CoreState>, id: &str, on: Option<bool>, cx: &mut
     .detach();
 }
 
-/// The header of a terminal panel, in its own cached view: a frame of the pane
-/// does not draw it again.
-pub struct PaneHeader {
+/// The notice row of a terminal panel: a stream that ended and the attention marker.
+pub struct PaneNotice {
     id: String,
     core: Entity<CoreState>,
     /// Why the stream ended, once it ended.
@@ -722,14 +722,14 @@ pub struct PaneHeader {
     _observe: Subscription,
 }
 
-impl PaneHeader {
+impl PaneNotice {
     fn new(
         id: String,
         core: Entity<CoreState>,
         probe: Option<AttentionProbe>,
         cx: &mut Context<Self>,
     ) -> Self {
-        PaneHeader {
+        PaneNotice {
             _observe: cx.observe(&core, |_, _, cx| cx.notify()),
             id,
             core,
@@ -740,7 +740,7 @@ impl PaneHeader {
     }
 }
 
-impl PaneHeader {
+impl PaneNotice {
     /// The tag of a stream that ended.
     fn shown_state(&self, host: &HostState) -> Option<String> {
         match (host, self.lost) {
@@ -751,77 +751,32 @@ impl PaneHeader {
     }
 }
 
-impl Render for PaneHeader {
+impl Render for PaneNotice {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let core = self.core.read(cx);
         let term = core.terminals.get(&self.id);
-        let shown = shown(core, &self.id, cx);
-        let (title, hue) = (shown.title, shown.hue);
-        let product = term
-            .and_then(|t| t.product.clone())
-            .and_then(|p| core.product(&p).map(|p| p.name.clone()).or(Some(p)));
-        let place = match (product, &core.remote) {
-            (Some(p), Some(host)) => Some(format!("{p} · {host}")),
-            (None, Some(host)) => Some(host.clone()),
-            (p, None) => p,
-        };
         let attention = term.and_then(Term::attention);
-        let voice = term.is_some_and(|t| t.voice);
         let closed = self.shown_state(&core.host);
         let probe = self.probe.clone();
+        if closed.is_none() && attention.is_none() {
+            return div().debug_selector(|| "pane-notice:none".into());
+        }
         div()
-            .size_full()
+            .debug_selector(|| "pane-notice".into())
+            .w_full()
             .flex()
             .flex_none()
             .items_center()
             .gap(space(2))
             .h(control::height_md())
             .pad_x(space(2))
-            .bg(surface::panel())
-            .border_b_1()
-            .border_color(line::border())
+            .bg(surface::raised())
             .text_size(size::sm())
-            .when_some(hue, |el, h| {
-                el.child(tab_bar(h, format!("header-color:{}", self.id)))
-            })
-            .child(StatusDot(status_of(term)))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(text::primary())
-                    .font_weight(weight::MEDIUM)
-                    .child(title),
-            )
-            .when_some(place, |el, p| {
-                el.child(div().flex_none().text_color(text::tertiary()).child(p))
-            })
-            .child(div().flex_1())
             .when_some(closed, |el, why| el.child(status_tag(why, Status::Off)))
             .when_some(attention, |el, msg| {
                 el.child(StateMark::new(WorkState::Blocked).reason(msg))
                     .when_some(probe, |el, probe| el.child(probe.element(Marker::Pane)))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(space(2))
-                    .child(
-                        Switch::new(ElementId::Name(format!("voice-{}", self.id).into()))
-                            .checked(voice)
-                            .accessibility_label("Voice mode")
-                            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                voice_mode(&this.core, &this.id, Some(*on), cx)
-                            })),
-                    )
-                    .child(div().text_color(text::secondary()).child(if voice {
-                        "Voice on"
-                    } else {
-                        "Voice off"
-                    })),
-            )
     }
 }
 
@@ -1043,14 +998,7 @@ impl Render for TerminalPanel {
             .flex_col()
             .bg(surface::base())
             .glow(format!("pane-glow:{}:{key}", self.id), glow.map(|g| g.0))
-            .child(
-                self.header.clone().cached(
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(control::height_md())
-                        .flex_none(),
-                ),
-            )
+            .child(self.notice.clone())
             .child(div().flex_1().min_h_0().child(self.pane.clone()))
             .when_some(fade, |el, (state, alert)| {
                 el.child(style::tint_fade(
@@ -1166,13 +1114,13 @@ mod tests {
 
     fn word(panel: &Entity<TerminalPanel>, cx: &mut gpui::VisualTestContext) -> Option<String> {
         panel.read_with(cx, |p, cx| {
-            let h = p.header.read(cx);
+            let h = p.notice.read(cx);
             h.shown_state(&p.core.read(cx).host)
         })
     }
 
     #[gpui::test]
-    fn the_header_of_a_lost_pane_follows_the_state_of_the_host(cx: &mut TestAppContext) {
+    fn the_notice_of_a_lost_pane_follows_the_state_of_the_host(cx: &mut TestAppContext) {
         let (core, panel, cx) = panel(cx);
         cx.run_until_parked();
         assert!(panel.read_with(cx, |p, _| matches!(p.stream, Stream::Lost)));

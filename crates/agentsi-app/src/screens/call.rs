@@ -16,9 +16,10 @@ use agentsi_proto::call_api::{
     CallAudio, CallAudioParams, CallCancel, CallCancelParams, CallGet, CallGetParams,
     CallGetResult, CallHeard, CallHeardParams, CallRender, CallRenderParams, Segment, decode_pcm,
 };
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{AgentCard, Button, Card, Force, neutral_tag, status_tag};
 use agentsi_ui::tokens::{
-    Status, WorkState, accent, line, radius, size, space, surface, text, weight,
+    Status, WorkState, accent, radius, shadow, size, space, surface, text, weight,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -586,12 +587,18 @@ impl Render for CallScreen {
             .size_full()
             .bg(surface::panel());
         let c = match &self.data {
-            Load::Loading => return root.child(notice("Reading the call…", None)),
+            Load::Loading => {
+                return root
+                    .child(notice("Reading the call…", None))
+                    .into_any_element();
+            }
             Load::Failed(e) => {
-                return root.child(notice(
-                    format!("This call did not load: {e}"),
-                    Some(super::parts::reload_hint(cx)),
-                ));
+                return root
+                    .child(notice(
+                        format!("This call did not load: {e}"),
+                        Some(super::parts::reload_hint(cx)),
+                    ))
+                    .into_any_element();
             }
             Load::Ready(c) => c,
         };
@@ -770,8 +777,7 @@ impl Render for CallScreen {
             .gap_y(space(4))
             .p(space(6))
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .children(
                 participants(&c.segments)
@@ -824,21 +830,23 @@ impl Render for CallScreen {
             stat("Listened", if c.heard { "yes" } else { "no" }),
         ]);
 
-        root.overflow_y_scroll().child(
-            column()
-                .child(header)
-                .children(self.flash.as_ref().map(flash_line))
-                .when(c.segments.is_empty(), |el| {
-                    el.child(notice(
-                        "These minutes have no call script.",
-                        Some("A meeting writes a script with its synthesis.".into()),
-                    ))
-                })
-                .child(toolbar)
-                .child(stage)
-                .child(figures)
-                .child(segments),
-        )
+        root.scroll_y()
+            .child(
+                column()
+                    .child(header)
+                    .children(self.flash.as_ref().map(flash_line))
+                    .when(c.segments.is_empty(), |el| {
+                        el.child(notice(
+                            "These minutes have no call script.",
+                            Some("A meeting writes a script with its synthesis.".into()),
+                        ))
+                    })
+                    .child(toolbar)
+                    .child(stage)
+                    .child(figures)
+                    .child(segments),
+            )
+            .into_any_element()
     }
 }
 

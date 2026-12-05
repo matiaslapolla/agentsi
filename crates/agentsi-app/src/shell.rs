@@ -1,4 +1,4 @@
-//! The window: the pane bar, the panes in their columns, the dock of panels, and the floating
+//! The window: the top row, the panes in their columns, the dock of panels, and the floating
 //! layers over them: the menu, the command palette and the prompt.
 //!
 //! At start the shell reads the products and the terminals of the core, then
@@ -1756,7 +1756,7 @@ fn shell_argv_for(remote: bool, cx: &App) -> Vec<String> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
-        let pane_bar = self.pane_bar(cx);
+        let top_row = self.top_row(window, cx);
         let left = self.pane_column(Side::Left, window, cx);
         let right = self.pane_column(Side::Right, window, cx);
         let drops = self.empty_column_drops();
@@ -2131,7 +2131,7 @@ impl Render for Shell {
                 |el, b| el.child(b.marker()),
             )
             .map(|el| self.pane_listeners(el, cx))
-            .child(pane_bar)
+            .child(top_row)
             .child(
                 div()
                     .flex()
@@ -2146,7 +2146,6 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .children(self.top_bar(window, cx))
                             .child(self.dock_area(empty, &terminal_key, &palette_key, drops)),
                     )
                     .children(right),
@@ -2156,8 +2155,9 @@ impl Render for Shell {
 }
 
 impl Shell {
-    /// The pinned terminals and the product select over the dock, in top bar mode only.
-    fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// The product select, the pinned terminals and the open things, for the top row in top bar
+    /// mode only.
+    pub(super) fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         if Navigation::get(cx) != Navigation::Top {
             return None;
         }
@@ -2177,6 +2177,7 @@ impl Shell {
             self.products(cx),
             active,
             on_pick,
+            self.focus.clone(),
         ))
     }
 
@@ -2528,10 +2529,23 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    /// Top bar mode: each split draws its tab bar, for the tests of tabs, chips and drops on a
-    /// bar. The default, sidebar mode, draws only a thin header.
+    /// Top bar mode: the top row lists the open things of the focused product. The default,
+    /// sidebar mode, lists them in the Products pane.
     pub(super) fn top_bar_mode(cx: &mut VisualTestContext) {
         cx.update(|_, cx| crate::appearance::Navigation::Top.apply(cx));
+        redraw(cx);
+    }
+
+    /// Opens the app menu and picks the entry of `kind` with the keys. The panes are the first
+    /// entries, in `PaneKind::ALL` order.
+    pub(super) fn pick_pane(cx: &mut VisualTestContext, kind: crate::panes::PaneKind) {
+        click(cx, "app-menu");
+        let ix = crate::panes::PaneKind::ALL
+            .iter()
+            .position(|k| *k == kind)
+            .expect("a pane kind");
+        let downs = vec!["down"; ix + 1].join(" ");
+        cx.simulate_keystrokes(&format!("{downs} enter"));
         redraw(cx);
     }
 

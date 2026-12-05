@@ -281,9 +281,15 @@ fn each_component_has_the_height_of_the_tokens_in_each_of_the_63_combinations(
         assert_eq!(plain.size.height, control::row(), "{ctx}");
         // No two rows overlap.
         assert!(meta.bottom() <= plain.top(), "{ctx}");
-        // The two lines of text stay inside the row, and the text box is not cut at the sides.
+        // The text stays inside the row, and the text box is not cut at the sides.
         let text = bounds(cx, "list-row:meta:text");
-        let ink = (f32::from(size::sm()) + f32::from(size::xs())) * INK_EM;
+        // A compact row hides its meta line.
+        let meta_line = if control::shows_meta() {
+            f32::from(size::xs())
+        } else {
+            0.
+        };
+        let ink = (f32::from(size::sm()) + meta_line) * INK_EM;
         let (top, bottom) = (
             f32::from(text.top() + text.size.height / 2.) - ink / 2.,
             f32::from(text.top() + text.size.height / 2.) + ink / 2.,

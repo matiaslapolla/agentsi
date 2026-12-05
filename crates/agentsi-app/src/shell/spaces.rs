@@ -43,6 +43,8 @@ impl Space {
                 move |this, dock, e: &DockEvent, window, cx| {
                     if matches!(e, DockEvent::LayoutChanged) {
                         tabs::cap_zones(dock, window, cx);
+                        let zones = tabs::bars(dock.read(cx)).len();
+                        groups.update(cx, |g, _| g.set_zones(zones));
                         this.mirror_pins(dock, &groups, cx);
                         tabs::reconcile(dock, &groups, window, cx);
                         this.spaces_changed(cx);

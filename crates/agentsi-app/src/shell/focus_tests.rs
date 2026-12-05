@@ -188,3 +188,69 @@ fn a_pinned_terminal_of_b_focuses_b(cx: &mut TestAppContext) {
     click(cx, "tree-row:pinned-pane-t3-b");
     follows_b(&f, cx, &events);
 }
+
+#[gpui::test]
+fn files_open_reads_the_folder_of_the_focused_product(cx: &mut TestAppContext) {
+    let (mut f, cx, _) = setup(cx, "focus-files");
+    cx.dispatch_action(actions::ShowFiles);
+    redraw(cx);
+    let _ = crate::model::two_cores::methods(&mut f.core_end);
+    f.shell.update_in(cx, |s, window, cx| {
+        s.select_product(&product("b"), window, cx)
+    });
+    redraw(cx);
+    assert_eq!(
+        super::tests::calls(&mut f.core_end, "files.list", 1),
+        1,
+        "the tree reads the top folder of b"
+    );
+    let tree = f
+        .shell
+        .read_with(cx, |s, cx| s.sidebar.read(cx).files.clone());
+    let list: agentsi_proto::files_api::FilesListResult = serde_json::from_value(serde_json::json!({
+        "path": "", "truncated": false, "entries": [{"name": "src", "kind": "folder", "size": 0, "modified": 0}]
+    }))
+    .unwrap();
+    tree.update(cx, |t, cx| {
+        t.loaded(&product("b"), String::new(), Ok(list), cx)
+    });
+    redraw(cx);
+    assert!(
+        at(cx, "file-row:src").is_some(),
+        "the tree draws the folder of b"
+    );
+}
+
+#[gpui::test]
+fn files_saved_open_reads_the_folder_of_the_restored_product(cx: &mut TestAppContext) {
+    let dir = folder("files-restore");
+    let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
+    let with_path = |f: &Fixture, cx: &mut VisualTestContext| {
+        f.core.update(cx, |s, cx| {
+            let mut b = s.product("b").cloned().unwrap();
+            b.path = Some("/w/b".into());
+            let a = s.product("a").cloned().unwrap();
+            s.set_products(vec![a, b], cx);
+        });
+    };
+    {
+        let (f, cx) = super::tests::fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        with_path(&f, cx);
+        cx.dispatch_action(actions::ShowFiles);
+        f.shell.update_in(cx, |s, window, cx| {
+            s.select_product(&product("b"), window, cx)
+        });
+        redraw(cx);
+        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+    }
+    let (mut f, cx) = super::tests::fixture(cx, Persist::File(layout_file), &look_file);
+    with_path(&f, cx);
+    let _ = crate::model::two_cores::methods(&mut f.core_end);
+    f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
+    redraw(cx);
+    assert_eq!(
+        super::tests::calls(&mut f.core_end, "files.list", 1),
+        1,
+        "the tree reads the top folder of b"
+    );
+}

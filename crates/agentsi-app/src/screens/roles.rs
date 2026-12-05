@@ -18,7 +18,8 @@ use agentsi_proto::roles_api::{
     RolesValidateParams, RolesValidateResult, RosterEntry,
 };
 use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, radius, size, space, surface, text, weight};
+use agentsi_ui::components::{ScrollY, ScrollYExt as _};
+use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -832,8 +833,7 @@ impl RolesScreen {
                 .gap(space(3))
                 .p(space(4))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(section(&title, None))
                 .child(line_list(&lines))
@@ -875,7 +875,7 @@ impl RolesScreen {
         )
     }
 
-    fn definition_block(&self) -> Option<Stateful<Div>> {
+    fn definition_block(&self) -> Option<ScrollY> {
         let (agent, def) = self.definition.as_ref()?;
         let body = match def {
             Ok(d) => {
@@ -904,11 +904,10 @@ impl RolesScreen {
                 .flex_col()
                 .gap(space(1))
                 .max_h(space(80))
-                .overflow_y_scroll()
+                .scroll_y()
                 .p(space(3))
                 .rounded(radius::lg())
-                .border_1()
-                .border_color(line::border())
+                .shadow(shadow::sm())
                 .bg(surface::raised())
                 .child(section(
                     &format!("Definition of {}", role_label(agent)),
@@ -952,15 +951,15 @@ impl Render for RolesScreen {
             // The general roles belong to no product: their form stays open without a roster.
             if self.form.is_some() {
                 return root
-                    .track_scroll(&self.scroll)
-                    .overflow_y_scroll()
-                    .child(column().child(mono(line)).child(self.general_block(cx)));
+                    .scroll_y_with(&self.scroll)
+                    .child(column().child(mono(line)).child(self.general_block(cx)))
+                    .into_any_element();
             }
             let hint = matches!(self.data, Load::Failed(_)).then(|| super::parts::reload_hint(cx));
-            return root.child(notice(line, hint));
+            return root.child(notice(line, hint)).into_any_element();
         }
         let Load::Ready(r) = &self.data else {
-            return root;
+            return root.into_any_element();
         };
         let r = r.clone();
         let roster = r.roster.clone().unwrap_or_default();
@@ -1084,24 +1083,26 @@ impl Render for RolesScreen {
                 .children(stray.iter().map(|o| mono(format!("agents/{o}.md"))))
         });
 
-        root.track_scroll(&self.scroll).overflow_y_scroll().child(
-            column()
-                .child(header)
-                .children(message)
-                .children(self.pending_card(cx))
-                .children(self.validation_block())
-                .children(self.definition_block())
-                .child(self.general_block(cx))
-                .child(roles_block)
-                .children(self.picker_block(&r, cx))
-                .child(specialists_block)
-                .children(overlays_block)
-                .child(roles_report::brief_section(
-                    &self.brief,
-                    &crate::format::date_from_secs(crate::format::now_secs()),
-                ))
-                .child(roles_report::audit_section(&self.audit)),
-        )
+        root.scroll_y_with(&self.scroll)
+            .child(
+                column()
+                    .child(header)
+                    .children(message)
+                    .children(self.pending_card(cx))
+                    .children(self.validation_block())
+                    .children(self.definition_block())
+                    .child(self.general_block(cx))
+                    .child(roles_block)
+                    .children(self.picker_block(&r, cx))
+                    .child(specialists_block)
+                    .children(overlays_block)
+                    .child(roles_report::brief_section(
+                        &self.brief,
+                        &crate::format::date_from_secs(crate::format::now_secs()),
+                    ))
+                    .child(roles_report::audit_section(&self.audit)),
+            )
+            .into_any_element()
     }
 }
 

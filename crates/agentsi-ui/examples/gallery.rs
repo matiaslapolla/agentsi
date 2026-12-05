@@ -4,12 +4,13 @@
 //! `cargo run -p agentsi-ui --example gallery --release -- --bench idle --seconds 10 --json`
 //!
 //! `AGENTSI_LIFETIME=<s>` closes the window after that many seconds.
+use agentsi_ui::components::ScrollYExt as _;
 use std::time::{Duration, Instant};
 
 use agentsi_ui::bench::Bench;
 use agentsi_ui::components::{
-    Button, Card, Force, GroupHeader, ItemRow, ListRow, PaneToggle, ProductRow, StateMark,
-    StatusDot, Switch, TabChip, key_hint, neutral_tag, running_chip, status_tag,
+    Button, Card, Force, GroupHeader, ItemRow, ListRow, ProductRow, StateMark, StatusDot, Switch,
+    TabChip, key_hint, neutral_tag, running_chip, status_tag,
 };
 use agentsi_ui::tokens::label::Hue;
 use agentsi_ui::tokens::{
@@ -239,23 +240,6 @@ impl StatesPanel {
                             .checked(false)
                             .force(f)
                             .disabled(d),
-                    )
-                    .into_any_element()
-            }))
-            .child(row("Pane toggle", &|i, f, _| {
-                div()
-                    .flex()
-                    .gap(space(3))
-                    .child(
-                        PaneToggle::new(format!("g-pt-on-{i}"), IconName::Folder, true)
-                            .label("Files")
-                            .force(f),
-                    )
-                    .child(
-                        PaneToggle::new(format!("g-pt-off-{i}"), IconName::Bell, false)
-                            .label("Alerts")
-                            .count(3)
-                            .force(f),
                     )
                     .into_any_element()
             }))
@@ -560,7 +544,7 @@ impl Render for StatesPanel {
             .flex_col()
             .gap(space(8))
             .p(space(8))
-            .overflow_y_scroll()
+            .scroll_y()
             .child(
                 div()
                     .flex()

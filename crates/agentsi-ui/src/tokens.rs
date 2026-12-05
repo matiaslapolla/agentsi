@@ -268,6 +268,29 @@ pub mod line {
     }
 }
 
+/// The shadows that lift a surface off the one behind it, in place of a border.
+pub mod shadow {
+    use gpui_kit::{BoxShadow, hsla, point, px};
+
+    fn drop(y: f32, blur: f32, alpha: f32) -> Vec<BoxShadow> {
+        vec![BoxShadow {
+            color: hsla(0., 0., 0., alpha),
+            offset: point(px(0.), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+            inset: false,
+        }]
+    }
+    /// A card, a stat block or a framed list over a panel.
+    pub fn sm() -> Vec<BoxShadow> {
+        drop(1., 3., 0.18)
+    }
+    /// A hovered card, a menu, the palette, a prompt or a popover.
+    pub fn md() -> Vec<BoxShadow> {
+        drop(4., 14., 0.28)
+    }
+}
+
 /// The one violet accent.
 pub mod accent {
     use super::{Color, current_palette};
@@ -279,8 +302,6 @@ pub mod accent {
             current_palette().accent_subtle_alpha,
         )
     }
-    /// Opacity of the accent border of a hovered card.
-    pub const HOVER_BORDER_ALPHA: f32 = 0.6;
     pub fn base() -> Color {
         current_palette().accent_base
     }
@@ -292,23 +313,6 @@ pub mod accent {
     }
     pub fn on() -> Color {
         current_palette().accent_on
-    }
-}
-
-/// A toggle of the pane bar. An open pane has an accent fill and an accent line under it.
-pub mod toggle {
-    use super::{Color, accent, current_palette, surface};
-    /// The fill of the toggle of an open pane, over the base surface of the bar.
-    pub fn open() -> Color {
-        accent::base().over(surface::base(), current_palette().accent_subtle_alpha)
-    }
-    /// The same fill under the pointer: the accent 1.5 times as strong.
-    pub fn open_hover() -> Color {
-        accent::base().over(surface::base(), current_palette().accent_subtle_alpha * 1.5)
-    }
-    /// The line at the bottom of the toggle of an open pane.
-    pub fn line() -> Color {
-        accent::base()
     }
 }
 
@@ -840,6 +844,10 @@ pub mod control {
         let grow = (f32::from(current().text_offset) - 2.).max(0.) * 3.;
         by_density(32., 44., 52.) + px(grow)
     }
+    /// A row of two lines shows its meta line. A compact row has room for the title only.
+    pub fn shows_meta() -> bool {
+        current().density != Density::Compact
+    }
     /// The vertical padding of a row of the sidebar and of the tree.
     pub fn row_pad() -> Pixels {
         by_density(4., 6., 8.)
@@ -891,11 +899,9 @@ pub mod control {
     pub const DOCK_MIN_WIDTH: Pixels = px(240.);
     /// The lowest pane in a column.
     pub const PANE_MIN_HEIGHT: Pixels = px(120.);
-    /// The accent line under the toggle of an open pane.
-    pub const TOGGLE_LINE: Pixels = px(2.);
     /// A drop line of a pane drag.
     pub const DROP_LINE: Pixels = px(2.);
-    /// The app icon of the pane bar.
+    /// The app icon of the top row.
     pub const APP_ICON: Pixels = px(18.);
     /// The sample pane of the Terminal section: 4 rows at the largest font size and line height.
     pub const TERMINAL_SAMPLE_HEIGHT: Pixels = px(176.);
@@ -1034,16 +1040,6 @@ fn text_pairs_in_effect() -> Vec<(String, Color, Color)> {
     }
     for fill in [accent::base(), accent::hover(), accent::pressed()] {
         pairs.push(("accent::on() on an accent fill".into(), accent::on(), fill));
-    }
-    for (fname, fill) in [
-        ("toggle::open()", toggle::open()),
-        ("toggle::open_hover()", toggle::open_hover()),
-        (
-            "pressed toggle::open_hover()",
-            state::pressed(toggle::open_hover()),
-        ),
-    ] {
-        pairs.push((format!("text::primary() on {fname}"), text::primary(), fill));
     }
     for s in Status::ALL {
         pairs.push((format!("{s:?} on its tint"), s.color(), s.tint()));

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use agentsi_proto::files_api::{FilesFind, FilesFindParams, FilesFindResult};
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, radius, size, space, surface, text};
+use agentsi_ui::tokens::{control, radius, shadow, size, space, surface, text};
 use gpui_kit::component::IconName;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dock::PanelId;
@@ -361,6 +361,7 @@ impl Shell {
                     .h_auto()
                     .rounded(radius::lg())
                     .bg(surface::overlay())
+                    .shadow(shadow::md())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         Command::new(&state)

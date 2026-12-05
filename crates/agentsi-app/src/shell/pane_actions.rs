@@ -1,12 +1,13 @@
-//! The panes in the window: their toggles, their stacks in the two columns, and the resize and
+//! The panes in the window: the top row, their stacks in the two columns, and the resize and
 //! the move of a pane with the pointer.
 //!
 //! A drag moves a value only while it moves, and the layout file is written once, at the end of
 //! the drag. The content of each pane is a cached view, so a change in one pane does not draw
 //! the others.
 
+use agentsi_ui::components::PaneTab;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{accent, control, line, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{accent, control, line, radius, shadow, size, space, surface, text};
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,7 +15,6 @@ use gpui_kit::*;
 
 use super::Shell;
 use crate::alerts::Alerts;
-use crate::pane_bar::{self, OnToggle};
 use crate::panes::{Drop, PaneKind, Panes, Pointer, ShownStack, Side};
 
 /// What the pointer does to the panes now.
@@ -59,8 +59,7 @@ impl Render for DraggedPane {
             .pad_x(space(3))
             .py(space(1))
             .rounded(radius::md())
-            .border_1()
-            .border_color(line::strong())
+            .shadow(shadow::md())
             .bg(surface::overlay())
             .text_size(size::sm())
             .text_color(text::primary())
@@ -315,13 +314,15 @@ impl Shell {
         )
     }
 
-    pub(super) fn pane_bar(&self, cx: &mut Context<Self>) -> Div {
-        let shell = cx.entity().downgrade();
-        let on_toggle: OnToggle = std::rc::Rc::new(move |kind, window, cx| {
-            let _ = shell.update(cx, |s, cx| s.toggle_pane(kind, window, cx));
-        });
-        let unseen = Alerts::try_get(cx).map_or(0, |c| c.read(cx).unseen());
-        pane_bar::pane_bar(&self.panes, unseen, on_toggle, cx)
+    pub(super) fn top_row(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let menu = crate::top_row::AppMenu {
+            panes: self.panes.clone(),
+            navigation: crate::appearance::Navigation::get(cx),
+            unseen: Alerts::try_get(cx).map_or(0, |c| c.read(cx).unseen()),
+            context: self.focus.clone(),
+        };
+        let top_bar = self.top_bar(window, cx);
+        crate::top_row::top_row(top_bar, menu, cx)
     }
 
     fn moving(&self) -> Option<(PaneKind, Option<Drop>)> {
@@ -403,11 +404,6 @@ impl Shell {
                 .h_full()
                 .w(self.panes.shown_width(side, viewport.width))
                 .bg(surface::base())
-                .border_color(line::border())
-                .map(|el| match side {
-                    Side::Left => el.border_r_1(),
-                    Side::Right => el.border_l_1(),
-                })
                 .on_drag_move::<SplitEdge>(cx.listener(
                     move |this, e: &DragMoveEvent<SplitEdge>, _, cx| {
                         let edge = *e.drag(cx);
@@ -422,56 +418,41 @@ impl Shell {
         )
     }
 
-    /// The header of a stack. A stack of one pane shows the name of its pane, and a stack of
-    /// more shows a tab for each, with the one in front marked. A header or a tab drags its pane.
+    /// The tab strip of a stack: one tab for each pane, also for a stack of one pane, with the
+    /// one in front joined to the pane body. A tab drags its pane; a click brings it to front.
     fn stack_header(&self, stack: &ShownStack, cx: &mut Context<Self>) -> AnyElement {
-        let row = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(control::height_sm())
-            .border_b_1()
-            .border_color(line::border())
-            .text_size(size::xs())
-            .font_weight(weight::SEMIBOLD);
-        if let [kind] = stack.tabs.as_slice() {
-            return self
-                .pane_handle(*kind, row.pad_x(space(3)).text_color(text::tertiary()), cx)
-                .child(kind.name())
-                .into_any_element();
-        }
         let tabs: Vec<AnyElement> = stack
             .tabs
             .iter()
             .map(|&kind| {
                 let front = kind == stack.front;
-                let tab = div()
-                    .flex()
-                    .items_center()
-                    .h_full()
-                    .pad_x(space(3))
-                    .text_color(if front {
-                        text::primary()
-                    } else {
-                        text::tertiary()
-                    })
-                    .when(front, |el| el.border_b_2().border_color(accent::base()));
-                self.pane_handle(kind, tab, cx)
+                self.pane_handle(kind, div().h_full().min_w_0(), cx)
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.front_pane(kind, window, cx)),
                     )
                     .child(
                         div()
+                            .h_full()
                             .debug_selector(move || {
                                 let state = if front { "front" } else { "back" };
                                 format!("pane-tab:{}:{state}", kind.word())
                             })
-                            .child(kind.name()),
+                            .child(PaneTab::new(kind.name(), front)),
                     )
                     .into_any_element()
             })
             .collect();
-        row.children(tabs).into_any_element()
+        div()
+            .flex()
+            .flex_none()
+            .items_end()
+            .h(control::height_sm())
+            .pt(space(1))
+            .pad_x(space(1))
+            .gap(space(1))
+            .bg(PaneTab::strip())
+            .children(tabs)
+            .into_any_element()
     }
 
     /// `el` as the handle of `kind`: a drag on it moves the pane.
@@ -523,15 +504,7 @@ impl Shell {
         frame.style().flex_grow = Some(stack.share);
         // The line before a later stack takes no room, so the lengths follow the shares.
         if n > 0 {
-            frame = frame.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .border_t_1()
-                    .border_color(line::border()),
-            );
+            frame = frame.child(div().absolute().top_0().left_0().right_0());
         }
         if let Some((moved, to)) = self.moving() {
             let before = Drop::Split {

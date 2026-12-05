@@ -4,6 +4,7 @@
 //! The core sends the whole tree of a terminal with `terminal.agents`, and `CoreState` keeps
 //! it. This module only reads it.
 
+use agentsi_ui::components::{ScrollY, ScrollYExt as _};
 use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -11,9 +12,7 @@ use agentsi_proto::events::ProgramState;
 use agentsi_proto::terminal_api::{AgentRecord, AgentTokens};
 use agentsi_ui::components::StateMark;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{
-    WorkState, control, grid, line, radius, size, space, status, surface, text, weight,
-};
+use agentsi_ui::tokens::{WorkState, control, grid, radius, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -74,8 +73,6 @@ pub fn badge_mark(b: Badge, id: &str) -> AnyElement {
         .pad_x(grid(1))
         .rounded(radius::FULL)
         .bg(b.state.tint())
-        .border_1()
-        .border_color(b.state.color().alpha(status::BORDER_ALPHA))
         .text_size(size::xs())
         .font_weight(weight::MEDIUM)
         .text_color(b.state.color())
@@ -176,10 +173,7 @@ fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
 
 /// The rows of `shown`, each tree under the title of its terminal. A click on a row calls
 /// `on_click` with the terminal of the row.
-fn tree_list(
-    shown: &[Tree],
-    on_click: impl Fn(PaneRef, &mut App) + Clone + 'static,
-) -> Stateful<Div> {
+fn tree_list(shown: &[Tree], on_click: impl Fn(PaneRef, &mut App) + Clone + 'static) -> ScrollY {
     let mut list = div()
         .id("agents-list")
         .debug_selector(|| "agents-list".into())
@@ -188,7 +182,7 @@ fn tree_list(
         .flex_1()
         .min_h_0()
         .w_full()
-        .overflow_y_scroll()
+        .scroll_y()
         .pad_x(space(3));
     if shown.is_empty() {
         return list.child(
@@ -225,8 +219,6 @@ fn tree_list(
                     .py(space(1))
                     .pl(space(3) * (*depth).min(MAX_DEPTH) as f32)
                     .rounded(radius::md())
-                    .border_b_1()
-                    .border_color(line::border())
                     .cursor_pointer()
                     .text_size(size::sm())
                     .child(StateMark::new(work_state(a.state)).compact())
@@ -319,8 +311,6 @@ impl Render for AgentsScreen {
                     .h(control::TOOLBAR_HEIGHT)
                     .flex_none()
                     .pad_x(space(4))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(
                         div()
                             .text_size(size::md())

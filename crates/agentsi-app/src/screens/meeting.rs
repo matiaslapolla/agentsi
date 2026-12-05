@@ -6,6 +6,7 @@
 //! here too, and a screen that opens late shows what the feed already has. A screen
 //! draws only when the feed changes.
 
+use agentsi_ui::components::{ScrollY, ScrollYExt as _};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -22,7 +23,7 @@ use agentsi_proto::rpc::Notification;
 use agentsi_ui::components::{Button, Tag, status_tag};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
-    Status, WorkState, control, font, line, radius, size, space, surface, text, weight,
+    Status, WorkState, control, font, radius, shadow, size, space, surface, text, weight,
 };
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::IconName;
@@ -936,8 +937,6 @@ impl MeetingScreen {
             .h(control::TOOLBAR_HEIGHT)
             .flex_none()
             .pad_x(space(4))
-            .border_b_1()
-            .border_color(line::border())
             .child(
                 div()
                     .text_size(size::md())
@@ -1010,8 +1009,6 @@ impl MeetingScreen {
             .flex_none()
             .gap(space(2))
             .p(space(4))
-            .border_b_1()
-            .border_color(line::border())
             .child(
                 div()
                     .flex()
@@ -1139,7 +1136,7 @@ impl MeetingScreen {
     }
 
     /// A bordered text panel that scrolls: the context or the answer of one role.
-    fn panel(&self, id: &'static str, body: Result<String, String>) -> Stateful<Div> {
+    fn panel(&self, id: &'static str, body: Result<String, String>) -> ScrollY {
         let (text_color, body) = match body {
             Ok(b) => (text::primary(), b),
             Err(e) => (Status::Danger.color(), e),
@@ -1148,11 +1145,11 @@ impl MeetingScreen {
             .id(id)
             .debug_selector(move || id.to_string())
             .max_h(space(80))
-            .overflow_y_scroll()
+            .scroll_y()
+            .scroll_id(id)
             .p(space(3))
             .rounded(radius::md())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .font_family(font::mono())
             .text_size(size::xs())
@@ -1178,8 +1175,7 @@ impl MeetingScreen {
             .min_h_0()
             .min_w_0()
             .rounded(radius::lg())
-            .border_1()
-            .border_color(line::border())
+            .shadow(shadow::sm())
             .bg(surface::raised())
             .child(
                 div()
@@ -1188,8 +1184,6 @@ impl MeetingScreen {
                     .flex_none()
                     .gap(space(2))
                     .p(space(2))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(
                         div()
                             .flex_1()
@@ -1211,8 +1205,7 @@ impl MeetingScreen {
             .child(
                 div()
                     .id(("meeting-role-card-lines", i))
-                    .track_scroll(&scroll)
-                    .overflow_y_scroll()
+                    .scroll_y_with(&scroll)
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1275,7 +1268,7 @@ impl MeetingScreen {
                 div()
                     .id("meeting-role-cards")
                     .debug_selector(move || format!("meeting-role-cards:{columns}"))
-                    .overflow_y_scroll()
+                    .scroll_y()
                     .flex_1()
                     .min_h_0()
                     .child(

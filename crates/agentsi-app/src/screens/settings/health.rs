@@ -1,12 +1,14 @@
-//! The Health section: one row for each check of `core.doctor`, and "Check again". A run
-//! takes up to 15 seconds for each tool, so the screen shows the old rows while it waits.
-//! The Data section holds "Back up now" (`data.backup`) in `data.rs`.
+//! The Health section: one summary line, the checks of `core.doctor` that need attention, a
+//! switch that shows the other checks, and "Check again". A run takes up to 15 seconds for each
+//! tool, so the screen shows the old rows while it waits. The Data section holds "Back up now"
+//! (`data.backup`) in `data.rs`.
 
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::doctor::{Level, Status as Check};
 use agentsi_proto::ops_api::{CoreDoctor, CoreDoctorResult, DoctorCheck};
 use agentsi_ui::components::{Button, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, line, size, space, text, weight};
+use agentsi_ui::tokens::{Status, size, space, text, weight};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::SettingsScreen;
@@ -16,13 +18,23 @@ use crate::screens::parts::{Load, mono, section};
 pub(super) struct HealthState {
     pub(super) checks: Option<Load<Vec<DoctorCheck>>>,
     pub(super) running: bool,
+    pub(super) show_all: bool,
 }
 
-fn level_word(l: Level) -> &'static str {
-    match l {
-        Level::Required => "required",
-        Level::Stories => "stories",
-        Level::Optional => "optional",
+/// A check that blocks something: it failed, or a tool that is not optional is missing.
+fn needs_attention(c: &DoctorCheck) -> bool {
+    match c.status {
+        Check::Ok => false,
+        Check::Missing => c.level != Level::Optional,
+        Check::Fail => true,
+    }
+}
+
+fn summary(checks: &[DoctorCheck]) -> String {
+    match checks.iter().filter(|c| needs_attention(c)).count() {
+        0 => "All checks pass".into(),
+        1 => "1 check needs attention".into(),
+        n => format!("{n} checks need attention"),
     }
 }
 
@@ -33,39 +45,37 @@ fn row(c: &DoctorCheck) -> Div {
         Check::Missing => status_tag("missing", Status::Warn),
         Check::Fail => status_tag("fail", Status::Danger),
     };
-    let detail = if c.detail.is_empty() {
-        c.blocks.clone()
-    } else if c.blocks.is_empty() || c.status == Check::Ok {
-        c.detail.clone()
-    } else {
-        format!("{} · blocks {}", c.detail, c.blocks)
-    };
+    let why =
+        (c.status != Check::Ok && !c.blocks.is_empty()).then(|| format!("Blocks {}", c.blocks));
     let name = c.name.clone();
     div()
         .debug_selector(move || format!("health-row:{name}"))
         .flex()
-        .items_start()
+        .items_center()
         .gap(space(3))
-        .py(space(2))
-        .border_b_1()
-        .border_color(line::border())
+        .py(space(1))
         .child(
             div()
                 .w(space(40))
                 .flex_none()
+                .truncate()
                 .text_size(size::sm())
                 .font_weight(weight::MEDIUM)
                 .text_color(text::primary())
                 .child(c.name.clone()),
         )
-        .child(div().w(space(20)).flex_none().child(tag))
-        .child(
-            div()
-                .w(space(20))
-                .flex_none()
-                .child(mono(level_word(c.level))),
-        )
-        .child(div().flex_1().min_w_0().child(mono(detail)))
+        .child(div().flex_none().child(tag))
+        .when_some(why, |el, why| {
+            el.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(size::sm())
+                    .text_color(text::secondary())
+                    .child(why),
+            )
+        })
 }
 
 impl SettingsScreen {
@@ -115,7 +125,46 @@ impl SettingsScreen {
                 .text_size(size::sm())
                 .text_color(Status::Danger.color())
                 .child(format!("The checks did not run: {e}")),
-            Some(Load::Ready(checks)) => div().flex().flex_col().children(checks.iter().map(row)),
+            Some(Load::Ready(checks)) => {
+                let hidden = checks.iter().filter(|c| !needs_attention(c)).count();
+                let show_all = self.health.show_all;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(space(1))
+                    .child(
+                        div()
+                            .debug_selector(|| "health-summary".into())
+                            .text_size(size::sm())
+                            .font_weight(weight::MEDIUM)
+                            .text_color(text::primary())
+                            .child(summary(checks)),
+                    )
+                    .children(
+                        checks
+                            .iter()
+                            .filter(|c| show_all || needs_attention(c))
+                            .map(row),
+                    )
+                    .when(hidden > 0, |el| {
+                        el.child(
+                            div().child(
+                                Button::new("health-all")
+                                    .ghost()
+                                    .small()
+                                    .label(if show_all {
+                                        "Hide passing checks".to_string()
+                                    } else {
+                                        format!("Show all checks ({})", checks.len())
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.health.show_all = !this.health.show_all;
+                                        cx.notify();
+                                    })),
+                            ),
+                        )
+                    })
+            }
         };
         div()
             .debug_selector(|| "health-section".into())
@@ -133,7 +182,7 @@ impl SettingsScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("The tools that AgentSI needs, checked on the host of this core. A check can take a few seconds."),
+                    .child("The tools that AgentSI needs, on the host of this core."),
             )
             .child(body)
             .child(
@@ -141,7 +190,11 @@ impl SettingsScreen {
                     Button::new("health-check")
                         .secondary()
                         .small()
-                        .label(if running { "Checking…" } else { "Check again" })
+                        .label(if running {
+                            "Checking…"
+                        } else {
+                            "Check again"
+                        })
                         .disabled(running)
                         .on_click(cx.listener(|this, _, _, cx| this.check_health(cx))),
                 ),
@@ -195,7 +248,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_health_section_runs_core_doctor_shows_each_row_and_checks_again(
+    fn the_health_section_runs_core_doctor_shows_the_failing_rows_and_checks_again(
         cx: &mut TestAppContext,
     ) {
         let (mut t, cx) = setup(cx, None);
@@ -206,8 +259,14 @@ mod tests {
         });
         t.screen.update(cx, |s, _| s.scroll.scroll_to_bottom());
         draw(cx);
-        assert!(cx.debug_bounds("health-row:core").is_some());
+        assert!(cx.debug_bounds("health-summary").is_some());
+        assert!(
+            cx.debug_bounds("health-row:core").is_none(),
+            "a passing check hides"
+        );
         assert!(cx.debug_bounds("health-row:git").is_some());
+        click(&t, cx, "button:health-all");
+        assert!(cx.debug_bounds("health-row:core").is_some());
 
         click(&t, cx, "button:health-check");
         assert_eq!(methods(&mut t), ["core.doctor"]);

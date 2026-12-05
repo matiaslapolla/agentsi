@@ -10,8 +10,9 @@ use agentsi_proto::ticket_api::{
     TicketState,
 };
 use agentsi_ui::components::Button;
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, line, size, space, surface, text, weight};
+use agentsi_ui::tokens::{control, size, space, surface, text, weight};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -440,8 +441,7 @@ impl Render for TicketsScreen {
             Load::Ready(_) => div()
                 .id("tickets-scroll")
                 .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
+                .scroll_y_with(&self.scroll)
                 .child(list)
                 .into_any_element(),
         };
@@ -509,8 +509,6 @@ impl Render for TicketsScreen {
                     .h(control::TOOLBAR_HEIGHT)
                     .flex_none()
                     .pad_x(space(4))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(
                         div()
                             .text_size(size::md())
@@ -532,8 +530,6 @@ impl Render for TicketsScreen {
                     .flex_none()
                     .gap(space(2))
                     .p(space(4))
-                    .border_b_1()
-                    .border_color(line::border())
                     .child(
                         div()
                             .flex()

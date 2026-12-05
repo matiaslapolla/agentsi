@@ -6,8 +6,9 @@
 //! app at once and saves it in `appearance.toml` (see `crate::appearance`).
 
 use agentsi_ui::appearance::Fonts;
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{ItemRow, Switch};
-use agentsi_ui::tokens::{Status, control, font, line, radius, size, space, text};
+use agentsi_ui::tokens::{Status, control, font, radius, size, space, surface, text};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -144,11 +145,11 @@ impl SettingsScreen {
                     .id(SharedString::from(format!("font-list-{key}")))
                     .debug_selector(move || format!("font-list:{key}"))
                     .h(control::DESK_CHART_HEIGHT)
-                    .overflow_y_scroll()
+                    .scroll_y()
+                    .scroll_id(SharedString::from(format!("font-scroll-{key}")))
                     .p(space(1))
                     .rounded(radius::md())
-                    .border_1()
-                    .border_color(line::border())
+                    .bg(surface::base())
                     .children(rows)
                     .when(more > 0, |el| {
                         el.child(

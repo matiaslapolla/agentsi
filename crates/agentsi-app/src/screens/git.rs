@@ -20,9 +20,11 @@ use agentsi_proto::git_api::{
     GitDiffParams, GitDiffResult, GitDone, GitLog, GitLogParams, GitLogResult, GitPathsParams,
     GitRepoParams, GitStage, GitStatus, GitStatusResult, GitUnstage,
 };
+use agentsi_ui::components::ScrollYExt as _;
+use agentsi_ui::components::list_scrollbar;
 use agentsi_ui::components::{Button, ListRow, neutral_tag, status_tag};
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, control, line, size, space, surface, text, weight};
+use agentsi_ui::tokens::{Status, control, size, space, surface, text, weight};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -539,7 +541,8 @@ fn diff_body(id: &'static str, view: &DiffView, state: Option<&Entity<DiffState>
         (DiffView::Text(lines), _) => div()
             .id(id)
             .size_full()
-            .overflow_y_scroll()
+            .scroll_y()
+            .scroll_id(id)
             .p(space(3))
             .flex()
             .flex_col()
@@ -609,8 +612,6 @@ impl GitScreen {
             .h(control::TOOLBAR_HEIGHT)
             .flex_none()
             .pad_x(space(4))
-            .border_b_1()
-            .border_color(line::border())
             .child(
                 div()
                     .debug_selector(|| "git-branch".into())
@@ -640,47 +641,50 @@ impl GitScreen {
         let items = items_of(&self.rows());
         let focused = self.focus.is_focused(window);
         let count = items.len();
-        uniform_list(
-            "git-files",
-            count,
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let rows = this.rows();
-                let items = items_of(&rows);
-                range
-                    .filter_map(|i| {
-                        let item = items.get(i)?.clone();
-                        Some(match item {
-                            Item::Head { staged, count } => {
-                                this.head(i, staged, count, cx).into_any_element()
-                            }
-                            Item::File(n) => {
-                                let r = rows.get(n)?;
-                                let meta = r.orig_path.as_ref().map(|o| format!("from {o}"));
-                                let row = ListRow::new(("git-file", i), r.path.clone())
-                                    .selected(this.cursor == n)
-                                    .focused(this.cursor == n && focused)
-                                    .trailing(state_tag(&r.letter))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.cursor = n;
-                                        window.focus(&this.focus, cx);
-                                        this.select(cx);
-                                        cx.notify();
-                                    }));
-                                let row = match meta {
-                                    Some(m) => row.meta(m),
-                                    None => row,
-                                };
-                                div().pad_x(space(1)).child(row).into_any_element()
-                            }
+        list_scrollbar(
+            uniform_list(
+                "git-files",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    let rows = this.rows();
+                    let items = items_of(&rows);
+                    range
+                        .filter_map(|i| {
+                            let item = items.get(i)?.clone();
+                            Some(match item {
+                                Item::Head { staged, count } => {
+                                    this.head(i, staged, count, cx).into_any_element()
+                                }
+                                Item::File(n) => {
+                                    let r = rows.get(n)?;
+                                    let meta = r.orig_path.as_ref().map(|o| format!("from {o}"));
+                                    let row = ListRow::new(("git-file", i), r.path.clone())
+                                        .selected(this.cursor == n)
+                                        .focused(this.cursor == n && focused)
+                                        .trailing(state_tag(&r.letter))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.cursor = n;
+                                            window.focus(&this.focus, cx);
+                                            this.select(cx);
+                                            cx.notify();
+                                        }));
+                                    let row = match meta {
+                                        Some(m) => row.meta(m),
+                                        None => row,
+                                    };
+                                    div().pad_x(space(1)).child(row).into_any_element()
+                                }
+                            })
                         })
-                    })
-                    .collect::<Vec<_>>()
-            }),
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0()
+            .p(space(1)),
+            &self.scroll,
         )
-        .track_scroll(&self.scroll)
-        .flex_1()
-        .min_h_0()
-        .p(space(1))
     }
 
     fn head(&self, i: usize, staged: bool, count: usize, cx: &mut Context<Self>) -> Div {
@@ -739,8 +743,6 @@ impl GitScreen {
             .h(control::row())
             .flex_none()
             .pad_x(space(3))
-            .border_b_1()
-            .border_color(line::border())
             .child(mono(format!(
                 "{} · {}",
                 shown.path,
@@ -776,8 +778,7 @@ impl GitScreen {
             .debug_selector(|| "git-bar".into())
             .flex_none()
             .p(space(3))
-            .border_t_1()
-            .border_color(line::border())
+            .bg(surface::base())
             .child(
                 div()
                     .flex()
@@ -852,8 +853,7 @@ impl Render for GitScreen {
                                 .size_full()
                                 .flex()
                                 .flex_col()
-                                .border_r_1()
-                                .border_color(line::border())
+                                .bg(surface::base())
                                 .child(self.file_list(window, cx)),
                             cx,
                         ))
@@ -866,7 +866,7 @@ impl Render for GitScreen {
             (_, Tab::Config) => div()
                 .id("git-config")
                 .size_full()
-                .overflow_y_scroll()
+                .scroll_y()
                 .p(space(4))
                 .child(self.config.clone())
                 .into_any_element(),

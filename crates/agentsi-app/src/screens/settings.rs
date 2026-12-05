@@ -8,6 +8,7 @@
 //! The `models.*` events of the core reach the screen through the `ModelFeed` entity. They
 //! skip `CoreState`, so a download redraws this screen only.
 
+use agentsi_ui::components::{ScrollY, ScrollYExt as _};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -339,6 +340,8 @@ pub struct SettingsScreen {
     clear: data::ClearState,
     /// The Health section: the rows of `core.doctor`.
     health: health::HealthState,
+    /// The Guide section: the guide page. The first draw of the section makes it.
+    guide: Option<Entity<crate::screens::guide::GuideScreen>>,
     /// The Owner section: the name and the language of the owner.
     owner_state: owner::OwnerState,
     /// The error of the last save of the Appearance section.
@@ -443,7 +446,7 @@ impl SettingsScreen {
         now: Section,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> ScrollY {
         let focused = self.nav_focus.is_focused(window);
         div()
             .id("settings-nav")
@@ -451,14 +454,12 @@ impl SettingsScreen {
             .track_focus(&self.nav_focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.nav_key(e, cx)))
             .size_full()
-            .overflow_y_scroll()
+            .scroll_y()
             .flex()
             .flex_col()
             .gap(space(1))
             .p(space(3))
             .bg(surface::base())
-            .border_r_1()
-            .border_color(line::border())
             .child(
                 div()
                     .debug_selector(|| "settings-header".into())
@@ -528,6 +529,7 @@ impl SettingsScreen {
                 .map(DictationKey::new),
             clear: data::ClearState::default(),
             health: health::HealthState::default(),
+            guide: None,
             owner_state: owner::OwnerState::default(),
             appearance_error: None,
             fonts: fonts::FontsState::default(),
@@ -1275,8 +1277,6 @@ fn pair(label: impl Into<SharedString>, value: impl IntoElement) -> Div {
         .justify_between()
         .gap(space(4))
         .py(space(2))
-        .border_b_1()
-        .border_color(line::border())
         .child(
             div()
                 .text_size(size::base())
@@ -1500,13 +1500,19 @@ impl Render for SettingsScreen {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
                     .track_focus(&self.focus)
-                    .on_key_down(
-                        cx.listener(|this, e: &KeyDownEvent, _, cx| this.scroll_key(e, cx)),
-                    )
-                    .track_scroll(&self.scroll)
-                    .child(column().child(content)),
+                    .map(|page| {
+                        // The guide page scrolls by itself and takes the page keys.
+                        if now == Section::Guide {
+                            return page.child(content).into_any_element();
+                        }
+                        page.scroll_y_with(&self.scroll)
+                            .on_key_down(
+                                cx.listener(|this, e: &KeyDownEvent, _, cx| this.scroll_key(e, cx)),
+                            )
+                            .child(column().child(content))
+                            .into_any_element()
+                    }),
             )
     }
 }

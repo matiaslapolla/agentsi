@@ -6,8 +6,9 @@ use crate::columns::{self, ScreenColumn};
 use crate::screens::parts::{Load, mono, notice};
 use agentsi_proto::git_api::{GitShow, GitShowFile, GitShowParams, GitShowResult};
 use agentsi_ui::components::ListRow;
+use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, line, space};
+use agentsi_ui::tokens::{control, space, surface};
 use gpui_kit::component::diff::DiffState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -112,7 +113,7 @@ impl GitScreen {
                 .id("git-history")
                 .debug_selector(|| "git-history".into())
                 .size_full()
-                .overflow_y_scroll()
+                .scroll_y()
                 .p(space(1))
                 .children(commits.iter().enumerate().map(|(i, c)| {
                     let id = c.id.clone();
@@ -147,7 +148,7 @@ impl GitScreen {
                 .id("git-commit-files")
                 .debug_selector(|| "git-commit-files".into())
                 .size_full()
-                .overflow_y_scroll()
+                .scroll_y()
                 .p(space(1))
                 .children(show.files.iter().enumerate().map(|(i, f)| {
                     let row = ListRow::new(("git-commit-file", i), f.path.clone())
@@ -187,8 +188,6 @@ impl GitScreen {
                 .h(control::row())
                 .flex_none()
                 .pad_x(space(3))
-                .border_b_1()
-                .border_color(line::border())
                 .child(mono(format!(
                     "{} · {}",
                     show.commit.id.chars().take(8).collect::<String>(),
@@ -215,18 +214,11 @@ impl GitScreen {
             .size_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(line::border())
+            .gap(space(2))
+            .bg(surface::base())
             .child(div().flex_1().min_h_0().child(self.commit_list(cx)))
             .when_some(files, |el, files| {
-                el.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .border_t_1()
-                        .border_color(line::border())
-                        .child(files),
-                )
+                el.child(div().flex_1().min_h_0().child(files))
             });
         columns::on_column_drag(div(), ScreenColumn::GitHistory, cx)
             .size_full()
