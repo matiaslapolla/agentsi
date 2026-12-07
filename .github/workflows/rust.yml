@@ -3,9 +3,9 @@ name: Rust
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", "deny.toml", "scripts/zig.sh", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", "scripts/zig.sh", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", "deny.toml", "scripts/zig.sh", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", "scripts/zig.sh", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read
@@ -53,7 +53,13 @@ jobs:
         run: |
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: cargo test --workspace --locked --no-fail-fast
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - run: cargo nextest run --workspace --locked --no-fail-fast
+      - name: Doctests, also after a failed nextest run
+        if: ${{ !cancelled() }}
+        run: cargo test --doc --workspace --locked
 
   deny:
     runs-on: ubuntu-24.04

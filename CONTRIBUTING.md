@@ -52,8 +52,11 @@ The Rust rebuild lives in `crates/`. `crates/README.md` lists the crates. The Ty
    ```sh
    export AGENTSI_ZIG=$(scripts/zig.sh)
    cargo build --workspace
-   cargo test --workspace
+   cargo nextest run --workspace
+   cargo test --doc --workspace
    ```
+
+   `cargo nextest` needs cargo-nextest. `mise install` reads its version from `mise.toml`. Without mise, run `cargo install --locked cargo-nextest`. `make tests` runs both commands.
 
 The first build compiles GPUI and takes several minutes. Later builds take seconds.
 

@@ -259,7 +259,7 @@ test("audit() reads a data root and never runs claude", () => {
   );
   try {
     const script = `import { audit, getProduct } from ${JSON.stringify(join(import.meta.dirname, "index.ts"))}; console.log(JSON.stringify(await audit(getProduct("demo"))));`;
-    const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       encoding: "utf8",
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AGENTSI_HOME: home, AGENTSI_DATABASE_URL: "postgres://x:x@127.0.0.1:1/x" },
     });

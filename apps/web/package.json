@@ -9,7 +9,7 @@
     "build": "next build",
     "start": "next start -p 3361 -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
+    "lint": "oxlint",
     "test": "node --import tsx --test \"lib/**/*.test.ts\"",
     "smoke": "tsx scripts/smoke.ts",
     "smoke:demo": "tsx scripts/smoke.ts --demo --report ../../docs/reviews/web-smoke-demo.md",
@@ -38,11 +38,10 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "eslint": "10.12.0",
-    "eslint-config-next": "16.4.3",
+    "oxlint": "1.96.0",
     "playwright-core": "1.64.0",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3"
+    "typescript": "^7.0.2"
   }
 }
