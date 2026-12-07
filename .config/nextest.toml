@@ -1,0 +1,4 @@
+[profile.default]
+# Each golden test of agentsi-app starts its own wgpu renderer in its own process.
+# 4 at a time keeps the run under 4 GB, and it is faster than 8 on this 8-core machine.
+test-threads = 4

@@ -31,8 +31,9 @@ core: release ## Build, then run the core in the foreground
 pill: release ## Build, then run the voice pill in the foreground
 	target/release/agentsi-pill
 
-tests: ## Run the tests of the whole workspace
-	$(CARGO) test --workspace
+tests: ## Run the tests of the whole workspace (nextest, then the doctests)
+	$(CARGO) nextest run --workspace
+	$(CARGO) test --doc --workspace
 
 clippy: ## Run clippy with warnings as errors
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
