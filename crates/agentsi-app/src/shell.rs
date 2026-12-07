@@ -74,8 +74,6 @@ mod focus_tests;
 #[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
-mod golden_tests;
-#[cfg(test)]
 mod layer_tests;
 mod menu_actions;
 #[cfg(test)]

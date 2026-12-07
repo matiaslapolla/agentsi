@@ -558,10 +558,6 @@ _Avoid_: Pane (a pane is a tool in a sidebar)
 One fixed level where an overlay draws above the window content: toasts, menus, palette, prompt, from below.
 _Avoid_: Z-index, overlay level
 
-**Golden**:
-A stored PNG of one screen at one window size and theme that the golden test compares with a new render.
-_Avoid_: Snapshot, screenshot test
-
 **Terminal bench**:
 One run of the app with `--bench <kind>` that opens its own panes, measures, prints one JSON report and quits.
 _Avoid_: Benchmark, perf test

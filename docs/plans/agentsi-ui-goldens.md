@@ -1,5 +1,7 @@
 # Plan: AgentSI UI goldens
 
+**Status:** dropped 2026-12-07 by the owner, with the golden screenshots of its spec.
+
 Spec: `docs/specs/agentsi-ui-goldens.md`. It starts after specs 2 and 3 are merged, because the goldens cover their screens.
 
 ## U1 — Layer order

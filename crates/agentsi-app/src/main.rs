@@ -20,8 +20,6 @@ mod features;
 mod files;
 mod format;
 mod git_marks;
-#[cfg(test)]
-mod goldens;
 mod guide;
 mod hosts;
 mod keys;
