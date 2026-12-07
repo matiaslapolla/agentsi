@@ -57,7 +57,9 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       - run: cargo nextest run --workspace --locked --no-fail-fast
-      - run: cargo test --doc --workspace --locked
+      - name: Doctests, also after a failed nextest run
+        if: ${{ !cancelled() }}
+        run: cargo test --doc --workspace --locked
 
   deny:
     runs-on: ubuntu-24.04
