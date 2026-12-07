@@ -30,8 +30,26 @@ fn noisy_shell(dir: &Path, extra: &Path) -> PathBuf {
 }
 
 /// The `PATH` of the started programs: the fake tools, then the system for `sh` and `git`.
+/// The system part links each program of `/usr/bin` and `/bin` except `claude`, because a
+/// machine with Claude Code installed has a real `claude` there, and the tests decide where
+/// `claude` is.
 fn base_path(bin: &Path) -> String {
-    format!("{}:/usr/bin:/bin", bin.display())
+    let system = bin.parent().expect("bin has a parent").join("system");
+    if !system.exists() {
+        std::fs::create_dir_all(&system).unwrap();
+        for dir in ["/usr/bin", "/bin"] {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let link = system.join(entry.file_name());
+                if entry.file_name() != "claude" && std::fs::symlink_metadata(&link).is_err() {
+                    std::os::unix::fs::symlink(entry.path(), link).unwrap();
+                }
+            }
+        }
+    }
+    format!("{}:{}", bin.display(), system.display())
 }
 
 /// A core on the data root `root` that reads the login shell `shell`.

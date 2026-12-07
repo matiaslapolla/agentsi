@@ -252,16 +252,27 @@ fn osc_7501_records_with_ids_make_a_tree_of_two_levels_that_the_hooks_do_not_cha
 #[test]
 fn a_test_pane_prints_100_mb_with_no_reader_and_the_core_grows_less_than_4_mb() {
     let dir = TempDir::new();
+    let warm = dir.0.join("warm");
     let core = CoreProc::start(&dir);
     let mut control = Framed::connect(&core.socket.path);
     subscribe(&mut control);
+    let output = "yes 'a line of output from a busy program 0123456789'";
     let id = create(
         &mut control,
-        "read go; yes 'a line of output from a busy program 0123456789' | head -c 100000000; echo",
+        &format!(
+            "read go; {output} | head -c 10000000; touch '{}'; read go; {output} | head -c 100000000; echo",
+            warm.display()
+        ),
     );
     // The pane attaches and then reads nothing and returns no credit.
     let mut pane = Framed::connect(&core.socket.path);
     pane.ok("terminal.attach", json!({"id": id}));
+    // The first 10 MB fill the scrollback (2 MB) and the buffers of the
+    // core, about 4 MB in all (3.8-4.3 MB measured). The baseline comes
+    // after them, so the limit sees only growth with the output: 0 KiB for
+    // 100 MB and for 300 MB more in the same measure.
+    control.ok("terminal.input", json!({"id": id, "text": "go\n"}));
+    wait_until("the first 10 MB", || warm.exists());
     std::thread::sleep(Duration::from_millis(300));
     let before = rss_kib(core.pid());
     let start = Instant::now();

@@ -1,6 +1,6 @@
 # AgentSI UI: one layer order, golden screenshots and a working appearance
 
-**Status:** approved 2026-12-04 · **Source:** grilling of 2026-12-04, brief `docs/ideas/agentsi-terminal-first.md` (spec 4)
+**Status:** dropped 2026-12-07 by the owner ("we will not do screenshot tests"): the golden screenshot tests and their harness are removed; the layer order and the appearance work that landed stay · approved 2026-12-04 · **Source:** grilling of 2026-12-04, brief `docs/ideas/agentsi-terminal-first.md` (spec 4)
 
 ## Problem
 

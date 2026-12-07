@@ -24,7 +24,4 @@ toml = { workspace = true }
 toml_edit = { workspace = true }
 
 [dev-dependencies]
-agentsi-ui = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
-gpui_wgpu = { workspace = true, features = ["test-support"] }
-image = { workspace = true }
