@@ -89,13 +89,24 @@ pub struct Bound {
     listener: Option<UnixListener>,
     socket: SocketPath,
     /// `serve` takes it out, to hand it to its caller.
-    lock: Option<File>,
+    lock: Option<Lock>,
 }
 
 /// The lock of the socket after `serve`. Keep it until the work of the core has
 /// stopped: while it lives, a second core exits with `AlreadyRunning`.
 #[must_use]
-pub struct HeldLock(#[allow(dead_code)] File);
+pub struct HeldLock(#[allow(dead_code)] Lock);
+
+/// A taken lock file. Drop frees the lock explicitly: a child that another
+/// thread forks holds a copy of the descriptor until its exec, and a close
+/// alone leaves the lock taken until that copy closes too.
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 /// How often a serving core checks that its socket file still exists.
 const SOCKET_WATCH: std::time::Duration = std::time::Duration::from_secs(1);
@@ -103,18 +114,18 @@ const SOCKET_WATCH: std::time::Duration = std::time::Duration::from_secs(1);
 /// Takes the lock, removes a stale socket and listens with mode 0600.
 pub fn bind(socket: &SocketPath) -> Result<Bound, BindError> {
     prepare_folder(socket)?;
-    let mut lock = OpenOptions::new()
+    let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
         .open(socket.lock())?;
-    match lock.try_lock() {
-        Ok(()) => {}
+    let mut lock = match file.try_lock() {
+        Ok(()) => Lock(file),
         Err(std::fs::TryLockError::WouldBlock) => return Err(BindError::AlreadyRunning),
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-    }
+    };
     if std::os::unix::net::UnixStream::connect(&socket.path).is_ok() {
         return Err(BindError::AlreadyRunning);
     }
@@ -122,8 +133,8 @@ pub fn bind(socket: &SocketPath) -> Result<Bound, BindError> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
     }
-    lock.set_len(0)?;
-    writeln!(lock, "{}", std::process::id())?;
+    lock.0.set_len(0)?;
+    writeln!(lock.0, "{}", std::process::id())?;
     let listener = UnixListener::bind(&socket.path)?;
     let bound = Bound {
         listener: Some(listener),
@@ -550,6 +561,41 @@ mod tests {
         assert!(matches!(bind(&socket), Err(BindError::AlreadyRunning)));
         drop(held);
         assert!(bind(&socket).is_ok());
+    }
+
+    /// A child that another thread forks holds a copy of the lock descriptor
+    /// until its exec. Before the explicit unlock, 8 to 20 of these 100 rebinds
+    /// failed with `AlreadyRunning`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_lock_frees_while_another_thread_starts_children() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = Arc::new(AtomicBool::new(false));
+        let spawner = std::thread::spawn({
+            let stop = stop.clone();
+            move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("true").status();
+                }
+            }
+        });
+        let mut refused = 0;
+        for _ in 0..100 {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = SocketPath {
+                path: dir.path().join("core.sock"),
+                default: false,
+            };
+            let held = bind(&socket)
+                .unwrap()
+                .serve(Core::new(), euid(), std::future::ready(()))
+                .await
+                .unwrap();
+            drop(held);
+            refused += usize::from(bind(&socket).is_err());
+        }
+        stop.store(true, Ordering::Relaxed);
+        spawner.join().unwrap();
+        assert_eq!(refused, 0);
     }
 
     /// B2 of the review: the mode changes after the text of its reply, and
