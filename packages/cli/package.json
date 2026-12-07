@@ -5,6 +5,6 @@
   "private": true,
   "type": "module",
   "bin": { "agentsi": "bin/agentsi.mjs" },
-  "scripts": { "typecheck": "tsc -p .", "test": "node --import tsx --test \"src/**/*.test.ts\" ../../plugin/hooks/push-guard.test.mjs" },
+  "scripts": { "typecheck": "tsc -p .", "test": "node --test \"src/**/*.test.ts\" ../../plugin/hooks/push-guard.test.mjs" },
   "dependencies": { "@agentsi/core": "workspace:*", "tsx": "^4.20.0" }
 }
