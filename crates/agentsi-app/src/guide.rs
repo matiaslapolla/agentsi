@@ -11,7 +11,7 @@ pub const PAGE: &str = include_str!("../../../docs/guide/README.md");
 
 /// The page that says how to undo an update, and the link that `PAGE` uses for it.
 pub const GO_BACK: &str = include_str!("../../../docs/guide/go-back.md");
-const GO_BACK_FILE: &str = "go-back.md";
+pub const GO_BACK_FILE: &str = "go-back.md";
 
 /// The anchor of the section "Install and start".
 pub const INSTALL: &str = "install-and-start";

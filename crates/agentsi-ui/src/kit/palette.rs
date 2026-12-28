@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use gpui_kit::component::input::Escape;
-use gpui_kit::component::{IconName, IconNamed as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -22,7 +21,7 @@ pub struct Found {
     kind: SharedString,
     group: Option<SharedString>,
     stays: bool,
-    icon: Option<SharedString>,
+    icon: Option<Icon>,
     keys: Option<SharedString>,
     on_run: Handler,
 }
@@ -69,12 +68,7 @@ impl Found {
         self
     }
     pub fn icon(mut self, icon: Icon) -> Found {
-        self.icon = Some(icon.path());
-        self
-    }
-    /// The icon of a command, which the app names.
-    pub fn icon_name(mut self, icon: IconName) -> Found {
-        self.icon = Some(icon.path());
+        self.icon = Some(icon);
         self
     }
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Found {
@@ -190,11 +184,7 @@ impl RenderOnce for Palette {
                     }
                 })
                 .on_click(move |_, window, cx| run(i, window, cx))
-                .children(
-                    found
-                        .icon
-                        .map(|i| Icon::draw_path(i, false, Some(c.text_3.into()))),
-                )
+                .children(found.icon.map(|i| i.draw(false, Some(c.text_3.into()))))
                 .child(
                     stack(Gap::Tight)
                         .gap_0()

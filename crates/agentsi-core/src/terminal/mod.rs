@@ -881,10 +881,6 @@ impl Term {
         std::mem::take(&mut lock(&self.prompt))
     }
 
-    pub fn publish_event<E: agentsi_proto::Event>(&self, params: &E::Params) {
-        self.publish::<E>(params);
-    }
-
     /// `who` names the program that reports, for the activity record.
     fn set_state(&self, current: &mut Option<State>, next: State, who: &str) {
         if current.as_ref() == Some(&next) {

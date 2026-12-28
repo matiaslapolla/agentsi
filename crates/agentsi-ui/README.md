@@ -1,63 +1,23 @@
 # agentsi-ui
 
-The design system of the AgentSI app. It has two parts until the redesign ends:
+The design system of AgentSI. Spec: `docs/specs/redesign-k1-kit.md`.
 
-- `kit`: the components of the 0.3 redesign. New screens use only this. See [KIT.md](KIT.md).
-- `tokens` and `components`: the look of the present screens. Each one stays until its screen moves to the kit, and unit Z1 deletes the rest.
-
-Both parts read their colors from `palette.json`. Specs: `docs/specs/redesign-k1-kit.md` and `docs/specs/agentsi-desktop-ui.md`.
+- `kit`: the components. A screen uses only this. See [KIT.md](KIT.md).
+- `palette.json`: the one place that names a color.
+- `appearance`: the theme, the text size and the motion that the owner picks, and the settings of the terminals.
+- `tokens`: the values of the cells of a terminal and of the bars and dots of the pill, and the fonts.
+- `layer`: the order of what floats. `bench`: the bench mode of the gallery and of the app.
 
 ## Run
 
 ```sh
 export CARGO_TARGET_DIR=~/.cache/agentsi-target
-cargo run -p agentsi-ui --example gallery --release            # the old components
-cargo run -p agentsi-ui --example gallery --release -- --kit   # the kit
+cargo run -p agentsi-ui --example gallery --release
 cargo run -p agentsi-ui --example gallery --release -- --bench idle --seconds 10 --json
 cargo test -p agentsi-ui
 ```
 
-`AGENTSI_LIFETIME=<s>` closes the gallery after that many seconds. `examples/frame_probe.rs` is the minimal window of the U2 gate. It prints the frames of each second.
-
-## Use the old components
-
-1. In `Application::run`, call `agentsi_ui::init(cx)`. It initializes `gpui-component`, loads the bundled fonts and sets the theme.
-2. Take each color, size, space, radius and duration from `agentsi_ui::tokens`.
-3. Take the components from `agentsi_ui::components`. It holds the own components and re-exports the parts of `gpui-component` that the design uses.
-
-A screen never writes `rgb(…)`, `hsla(…)` or `px(…)`. A token color goes straight into `bg`, `text_color` and `border_color`. `style::StyleExt::pad_x` takes the place of `px`. If a screen needs a new value, add a token here.
-
-## Tokens
-
-`src/tokens.rs` gives the old names to the colors of `palette.json`. The test `each_text_and_fill_pair_reaches_4_5_to_1` checks each text color on each fill where the components draw it. If you add a color, add its pairs to `text_pairs`.
-
-| Group | Values |
-|---|---|
-| Surfaces | `base`, `panel`, `raised`, `overlay`: the `canvas`, `surface`, `raised` and `hover` of the palette. A pressed fill is `state::pressed(fill)` |
-| Text | `primary`, `secondary`, `tertiary` |
-| Accent | `accent::base` for selection, focus and running work. `ink` for the main action |
-| Status | `ok`, `warn`, `danger`, `info`, `off`, each with a tint |
-| Type | Atkinson Hyperlegible Next for the UI, JetBrains Mono for terminals and ids. Sizes 12, 13, 14, 16, 20 and 28 px |
-| Space and radius | `space(n)` is `4 × n` px. Radius 6, 8 and 12 px |
-| Motion | Hover and press 120 ms, panels 180 ms, dialogs 260 ms, all ease-out |
-
-`tokens::terminal` holds the colors of a terminal pane, with the 16 ANSI colors, and its row height, padding, cursor bar and faint text opacity.
-
-## Components
-
-| Component | From | Notes |
-|---|---|---|
-| `Button` | own | Primary, secondary, ghost and danger. Sizes `Sm` and `Md`. A button with only an icon is a ghost `Button` with `icon(…)` |
-| `Card` | own | With a click handler, it takes focus and the border moves to the accent on hover. Without one, it takes no input |
-| `ListRow` | own | 44 px. No focus handle: the list takes focus and sets `focused` on the row of its cursor. The trailing element is at most 160 px wide |
-| `StatusDot`, `AttentionMarker` | own | Show state. No input. Long text ends with an ellipsis |
-| `Tag` (`status_tag`, `neutral_tag`) | `gpui-component` | Status color on its tint, 20 px high, with an ellipsis |
-| `Kbd` | `gpui-component` | Takes a `Keystroke` |
-| `Switch` | `gpui-component` | The thumb moves on a spring. The switch has no hover or press style |
-
-The own components move their colors with `gpui_kit::base::motion::transition`, 120 ms ease-out. GPUI turns Enter and Space on a focused element with a click handler into a click, so a component adds no key listener.
-
-`Button`, `Card` and `ListRow` accept `force(Force::Hover)` and the other states, so that the gallery shows each state without input.
+`AGENTSI_LIFETIME=<s>` closes the gallery after that many seconds. `examples/frame_probe.rs` is a minimal window that prints the frames of each second.
 
 ## Rules for an idle window
 
@@ -70,7 +30,7 @@ The bench measures 0 frames per second on an idle window. These rules keep it at
 ## Rules for a smooth scroll
 
 - Put each list that scrolls in its own view. Put the other areas of the screen in views with `Entity::cached`. Then a scroll frame renders only the list.
-- Do not give each row of a list a focus handle. In the gallery, one focus handle in each row cost 3 ms of CPU in each frame of a scroll.
+- Do not give each row of a list a focus handle. One focus handle in each row cost 3 ms of CPU in each frame of a scroll.
 
 ## Bench mode
 
@@ -83,7 +43,7 @@ The bench measures 0 frames per second on an idle window. These rules keep it at
 - The bench also records each change of window focus. A run with input reports `"valid": false` and `"pass": null`.
 - On Hyprland with `follow_mouse = 1`, a pointer that crosses the window gives it focus. Thus do not move the pointer during a bench.
 - The terminal pane records each PTY-to-paint time with `Bench::record_latency`. Only the samples after the warm-up count.
-- `--bench attention`: the attention marker of the app records the time from a scripted `blocked` state to its paint. The pass line needs 20 samples and a p95 of 100 ms or less.
+- `--bench attention` (in `agentsi-app`): the attention marker of the app records the time from a scripted `blocked` state to its paint. The pass line needs 20 samples and a p95 of 100 ms or less.
 
 - `--bench stream` (in `agentsi-app`): `Bench::frame_start` and `Bench::frame_end` in the root view time each frame. `layout_ms` is the time of the render, the layout and the paint on the window thread. It is wall time, so other work on the same cores makes it longer. `frame_ms` adds the present, so it depends on the GPU driver. It is an upper bound: a task that waits in the queue counts too. The report names the processor and the driver. The pass line is a p95 of `frame_ms` of 16 ms or less, on a machine with a real GPU. There is no verdict when the reply did not end in the measured time.
 

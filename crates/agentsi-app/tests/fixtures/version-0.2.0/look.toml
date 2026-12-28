@@ -1,0 +1,15 @@
+[products.lumen]
+label = "api"
+color = "teal"
+
+[products."@studio/demo"]
+color = "violet"
+
+[panes.t1]
+label = "build"
+
+[[groups]]
+name = "Work"
+color = "sky"
+collapsed = true
+products = ["lumen", "orchard"]

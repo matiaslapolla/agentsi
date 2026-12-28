@@ -225,7 +225,23 @@ impl ScreenSpec {
         }
     }
 
-    /// The call of the minutes `id`.
+    /// The guide at its page "Go back to the previous version".
+    pub fn guide_go_back() -> Self {
+        ScreenSpec {
+            arg: Some(crate::guide::GO_BACK_FILE.into()),
+            ..ScreenSpec::guide()
+        }
+    }
+
+    /// What changed in this version. It belongs to no product.
+    pub fn news() -> Self {
+        ScreenSpec {
+            kind: ScreenKind::News,
+            ..ScreenSpec::guide()
+        }
+    }
+
+    /// The minutes `id`.
     pub fn minute(product: &str, id: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Minute,

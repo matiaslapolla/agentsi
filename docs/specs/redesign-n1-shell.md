@@ -70,7 +70,7 @@ The settings `look.*`, `features.*`, `favorites.*` and `appearance.navigation` a
 2. Add a `ScreenKind` with its name, its title and its `Place` (`Centre` or `Detail`), its constructor in `nav.rs`, and its arm in `ScreenView`.
 3. Add an entry in `menus::DETAILS` and an action in `actions.rs`.
 4. When the screen has its own title, add its kind to `has_title` in `shell/detail.rs`.
-5. Add its files to `MOVED` in `tests/screens_on_the_kit.rs`.
+5. The test `tests/screens_on_the_kit.rs` reads the new file too: it has no raw value.
 
 To replace a screen, change its arm in `ScreenView`: U1 changes the arm of `ScreenKind::Desk`, whose argument is the id of the conversation. Then delete the line of the unit in `LATER` of `tests/words.rs`.
 

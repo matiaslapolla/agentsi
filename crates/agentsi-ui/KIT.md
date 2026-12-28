@@ -67,13 +67,12 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `DecisionBlock` | A decision or a priority | `Saving` shows Undo. The screen keeps the 5 s |
 | `ObjectBlock` | A table, diff, ticket, story or chart in a conversation | `on_open` opens it in Detail. `copies` gives its text to the clipboard |
 
-`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, `side_part` (a part of the sidebar), `band` (a line about all of an area), `notices` (lines above the composer, which scroll when they are many), and `said`: a sentence with the mark of a state. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
+`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, `side_part` (a part of the sidebar), `band` (a line about all of an area), `notices` (lines above the composer, which scroll when they are many), `over` and `question` (a small question over the window), `side_column` (a list whose width the owner drags), and `said`: a sentence with the mark of a state. `kit::glow`, `kit::tint_fade` and `kit::listening` lie over a part that calls the owner. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
 
-## When you move a screen
+## When you write a screen
 
-1. Use only `kit` in the file. Remove `tokens`, `components` and `style`. Import each part of `gpui_kit::component` on its own line.
-2. Add the file to `MOVED` in `crates/agentsi-app/tests/screens_on_the_kit.rs`. The test then finds each raw value.
-3. If the kit misses something, add it to the kit, with its states in `examples/gallery/specimens.rs`. The tests measure each specimen with long text, at 3 widths and 2 text sizes, and with the keyboard.
+1. Use only `kit` in the file. Import each part of `gpui_kit::component` on its own line. The test `crates/agentsi-app/tests/screens_on_the_kit.rs` reads each file of the app and finds each raw value.
+2. If the kit misses something, add it to the kit, with its states in `examples/gallery/specimens.rs`. The tests measure each specimen with long text, at 3 widths and 2 text sizes, and with the keyboard.
 
 ## Rules inside the kit
 

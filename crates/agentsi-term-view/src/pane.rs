@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use agentsi_ui::appearance::{LinkModifier, with_terminal};
 use agentsi_ui::bench::{Bench, BenchKind};
-use agentsi_ui::tokens::{font, motion, size, terminal};
+use agentsi_ui::tokens::{CARET_BLINK, CARET_IDLE, font, terminal};
 use agentsi_vt::{
     CursorShape, Grid, Key, KeyAction, KeyEvent, MouseAction, MouseButton as VtButton,
     MouseEvent as VtMouse, MouseGeometry, Options, Palette, Rgb, Scroll, Terminal, mode,
@@ -109,7 +109,7 @@ impl Look {
     fn now() -> Look {
         Look {
             family: font::mono(),
-            font_size: size::mono(),
+            font_size: terminal::font_size(),
             line_height: terminal::line_height(),
             colors: terminal::colors(),
             option_as_alt: with_terminal(|t| t.option_as_meta),
@@ -650,16 +650,13 @@ impl TerminalPane {
     /// it, because the frame that tells whether the program asked for a blinking cursor is built
     /// after the bytes arrive.
     fn ensure_blink(&mut self, cx: &mut Context<Self>) {
-        if self.blink_running
-            || !self.wants_blink()
-            || self.last_activity.elapsed() >= motion::CARET_IDLE
-        {
+        if self.blink_running || !self.wants_blink() || self.last_activity.elapsed() >= CARET_IDLE {
             return;
         }
         self.blink_running = true;
         cx.spawn(async move |pane, cx| {
             loop {
-                cx.background_executor().timer(motion::CARET_BLINK).await;
+                cx.background_executor().timer(CARET_BLINK).await;
                 let more = pane.update(cx, |p, cx| p.blink_tick(cx)).unwrap_or(false);
                 if !more {
                     break;
@@ -681,9 +678,9 @@ impl TerminalPane {
     }
 
     /// One phase of the blink. Returns false when the blink stops: no focus, no blinking cursor, or
-    /// no typing and no output for `motion::CARET_IDLE`.
+    /// no typing and no output for `CARET_IDLE`.
     fn blink_tick(&mut self, cx: &mut Context<Self>) -> bool {
-        let stop = !self.wants_blink() || self.last_activity.elapsed() >= motion::CARET_IDLE;
+        let stop = !self.wants_blink() || self.last_activity.elapsed() >= CARET_IDLE;
         if stop {
             self.blink_running = false;
             if !self.blink.on.get() {

@@ -5,14 +5,15 @@
 
 use crate::link::{self, LinkEvent, LinkSender};
 use crate::state::{Effect, Input, Mark, Model, Phase};
-use agentsi_ui::tokens::{self, font, radius, size, space, status, surface, text};
+use agentsi_ui::kit::{self, Gap, Work};
+use agentsi_ui::tokens::pill::{self, STEP};
+use agentsi_ui::tokens::{Color, current_palette};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
-    App, Bounds, Context, Entity, MouseButton, Pixels, Render, Size, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
-    prelude::*,
+    App, Bounds, Context, Entity, MouseButton, Pixels, Render, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,8 +21,6 @@ use std::time::{Duration, Instant};
 
 const FRAME: Duration = Duration::from_millis(33);
 const BARS: usize = 9;
-/// The pill hangs this many steps of `space` under the top edge of the output.
-const TOP_MARGIN_STEPS: u16 = 3;
 
 /// Counts the frames that the view draws. `AGENTSI_PILL_STATS` prints it.
 pub static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -48,54 +47,52 @@ fn wide(phase: Phase) -> bool {
     phase == Phase::Error
 }
 
-fn window_size(phase: Phase) -> Size<Pixels> {
-    Size::new(if wide(phase) { space(80) } else { space(42) }, space(10))
-}
-
 pub fn run(options: Options) {
-    gpui_platform::application().run(move |cx: &mut App| {
-        agentsi_ui::init(cx);
-        cx.set_quit_mode(gpui::QuitMode::Explicit);
-        let Options {
-            start,
-            link,
-            mut events,
-            hook,
-            keep,
-            voices,
-            lifetime,
-        } = options;
-        let app = cx.new(|_| PillApp {
-            model: start,
-            window: None,
-            opening: false,
-            link,
-            hook,
-            armed: 0,
-            ticking: false,
-            since: Instant::now(),
-        });
-        app.update(cx, |app, cx| app.sync(cx));
-        // This task owns the app. With no window, nothing else does.
-        cx.spawn(async move |cx| {
-            while let Some(event) = events.next().await {
-                app.update(cx, |app, cx| match event {
-                    LinkEvent::Input(input) => app.input(input, cx),
-                    LinkEvent::DictationTarget(_) => {}
-                    LinkEvent::Keep(k) => keep(k),
-                    LinkEvent::Voices => voices(),
-                });
-            }
-        })
-        .detach();
-        if let Some(lifetime) = lifetime {
+    gpui_platform::application()
+        .with_assets(kit::Assets)
+        .run(move |cx: &mut App| {
+            agentsi_ui::init(cx);
+            cx.set_quit_mode(gpui::QuitMode::Explicit);
+            let Options {
+                start,
+                link,
+                mut events,
+                hook,
+                keep,
+                voices,
+                lifetime,
+            } = options;
+            let app = cx.new(|_| PillApp {
+                model: start,
+                window: None,
+                opening: false,
+                link,
+                hook,
+                armed: 0,
+                ticking: false,
+                since: Instant::now(),
+            });
+            app.update(cx, |app, cx| app.sync(cx));
+            // This task owns the app. With no window, nothing else does.
             cx.spawn(async move |cx| {
-                cx.background_executor().timer(lifetime).await;
-                cx.update(|cx| cx.quit());
+                while let Some(event) = events.next().await {
+                    app.update(cx, |app, cx| match event {
+                        LinkEvent::Input(input) => app.input(input, cx),
+                        LinkEvent::DictationTarget(_) => {}
+                        LinkEvent::Keep(k) => keep(k),
+                        LinkEvent::Voices => voices(),
+                    });
+                }
             })
             .detach();
-        }
-    });
+            if let Some(lifetime) = lifetime {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(lifetime).await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+        });
 }
 
 /// The window that shows now, and the width class it opened with.
@@ -175,7 +172,7 @@ impl PillApp {
             let opened = Instant::now();
             let bounds = Bounds {
                 origin: point(Pixels::ZERO, Pixels::ZERO),
-                size: window_size(phase),
+                size: pill::window(width_class),
             };
             let window = cx.open_window(
                 WindowOptions {
@@ -187,12 +184,7 @@ impl PillApp {
                         namespace: "agentsi-pill".to_string(),
                         layer: Layer::Overlay,
                         anchor: Anchor::TOP,
-                        margin: Some((
-                            space(TOP_MARGIN_STEPS),
-                            Pixels::ZERO,
-                            Pixels::ZERO,
-                            Pixels::ZERO,
-                        )),
+                        margin: Some((pill::MARGIN, Pixels::ZERO, Pixels::ZERO, Pixels::ZERO)),
                         keyboard_interactivity: KeyboardInteractivity::None,
                         ..Default::default()
                     }),
@@ -290,34 +282,9 @@ struct PillView {
 impl Render for PillView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         FRAMES.fetch_add(1, Ordering::Relaxed);
-        let phase = self.snap.phase;
-        let t = self.snap.since.elapsed().as_secs_f32();
-        let content = match phase {
-            Phase::Error => {
-                error_line(self.snap.error.as_deref().unwrap_or("Error")).into_any_element()
-            }
-            Phase::Listening => {
-                listening(t, self.snap.mark == Some(Mark::Toggle)).into_any_element()
-            }
-            Phase::Transcribing => dots(t).into_any_element(),
-            Phase::Waiting => waiting().into_any_element(),
-            Phase::Preparing | Phase::Speaking | Phase::Hidden => bars(phase, t).into_any_element(),
-        };
-        let conversing = self.snap.mark == Some(Mark::Conversation);
         let app = self.app.clone();
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(space(1))
-            .rounded(radius::FULL)
-            .bg(surface::overlay().alpha(0.92))
-            .border_1()
-            .border_color(tokens::line::strong().hsla())
+        face(&self.snap, self.snap.since.elapsed().as_secs_f32())
             .cursor_pointer()
-            .when(conversing, |el| el.child(conversation_mark()))
-            .child(content)
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 // The click handler runs inside an update of this window. Closing the window
                 // there fails, so the input runs after the update ends.
@@ -327,11 +294,37 @@ impl Render for PillView {
     }
 }
 
-fn bar(height: Pixels, color: tokens::Color, alpha: f32) -> impl IntoElement {
+/// The pill `t` seconds after its phase started.
+fn face(snap: &Snap, t: f32) -> gpui::Div {
+    let phase = snap.phase;
+    let content = match phase {
+        Phase::Error => error_line(snap.error.as_deref().unwrap_or("Error")).into_any_element(),
+        Phase::Listening => listening(t, snap.mark == Some(Mark::Toggle)).into_any_element(),
+        Phase::Transcribing => dots(t).into_any_element(),
+        Phase::Waiting => waiting().into_any_element(),
+        Phase::Preparing | Phase::Speaking | Phase::Hidden => bars(phase, t).into_any_element(),
+    };
+    let conversing = snap.mark == Some(Mark::Conversation);
+    let colors = current_palette();
     div()
-        .w(space(1))
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(STEP)
+        .rounded(pill::ROUND)
+        .bg(colors.hover.alpha(0.92))
+        .border_1()
+        .border_color(colors.control_border.hsla())
+        .when(conversing, |el| el.child(conversation_mark()))
+        .child(content)
+}
+
+fn bar(height: Pixels, color: Color, alpha: f32) -> impl IntoElement {
+    div()
+        .w(STEP)
         .h(height)
-        .rounded(radius::FULL)
+        .rounded(pill::ROUND)
         .bg(color.alpha(alpha))
 }
 
@@ -341,7 +334,7 @@ fn bars(phase: Phase, t: f32) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(space(1))
+        .gap(STEP)
         .children((0..BARS).map(move |i| {
             let i = i as f32;
             let level = if speaking {
@@ -351,8 +344,8 @@ fn bars(phase: Phase, t: f32) -> impl IntoElement {
                 1.0 + 2.5 * (0.5 + 0.5 * (t * 5.5 + i * 0.8).sin())
             };
             bar(
-                space(1) * level.round(),
-                tokens::accent::base(),
+                STEP * level.round(),
+                current_palette().accent,
                 if speaking { 1.0 } else { 0.6 },
             )
         }))
@@ -364,22 +357,22 @@ fn bars(phase: Phase, t: f32) -> impl IntoElement {
 fn listening(t: f32, toggle: bool) -> impl IntoElement {
     let pulse = 0.55 + 0.45 * (t * 4.0).sin().abs();
     let dot = div()
-        .size(space(3))
-        .rounded(radius::FULL)
-        .bg(status::danger().alpha(pulse));
+        .size(STEP * 3.)
+        .rounded(pill::ROUND)
+        .bg(current_palette().danger.alpha(pulse));
     div()
         .flex()
         .items_center()
-        .gap(space(3))
+        .gap(STEP * 3.)
         .child(if toggle {
             div()
-                .size(space(5))
+                .size(STEP * 5.)
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(radius::FULL)
+                .rounded(pill::ROUND)
                 .border_1()
-                .border_color(status::danger().alpha(0.8))
+                .border_color(current_palette().danger.alpha(0.8))
                 .child(dot)
                 .into_any_element()
         } else {
@@ -389,14 +382,14 @@ fn listening(t: f32, toggle: bool) -> impl IntoElement {
             div()
                 .flex()
                 .items_center()
-                .gap(space(1))
+                .gap(STEP)
                 .children((0..7).map(move |i| {
                     let i = i as f32;
                     let level = 1.0
                         + 4.0
                             * (0.5 + 0.5 * (t * 6.0 + i * 1.3).sin())
                             * (0.6 + 0.4 * (t * 2.3 + i).sin().abs());
-                    bar(space(1) * level.round(), text::primary(), 0.85)
+                    bar(STEP * level.round(), current_palette().text, 0.85)
                 })),
         )
 }
@@ -407,12 +400,14 @@ fn dots(t: f32) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(space(2))
+        .gap(STEP * 2.)
         .children((0..3).map(move |i| {
             div()
-                .size(space(2))
-                .rounded(radius::FULL)
-                .bg(tokens::accent::base().alpha(if i == lit { 1.0 } else { 0.35 }))
+                .size(STEP * 2.)
+                .rounded(pill::ROUND)
+                .bg(current_palette()
+                    .accent
+                    .alpha(if i == lit { 1.0 } else { 0.35 }))
         }))
 }
 
@@ -422,57 +417,104 @@ fn waiting() -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(space(2))
+        .gap(STEP * 2.)
         .children((0..3).map(|_| {
             div()
-                .size(space(2))
-                .rounded(radius::FULL)
-                .bg(tokens::accent::base().alpha(0.5))
+                .size(STEP * 2.)
+                .rounded(pill::ROUND)
+                .bg(current_palette().accent.alpha(0.5))
         }))
 }
 
 /// Conversation mode: a small speech bubble before the phase. The microphone is open or ready.
 fn conversation_mark() -> impl IntoElement {
     div()
-        .w(space(5))
-        .h(space(4))
+        .w(STEP * 5.)
+        .h(STEP * 4.)
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .gap(space(1))
-        .rounded(radius::sm())
+        .gap(STEP)
+        .rounded(pill::BUBBLE)
         .border_1()
-        .border_color(tokens::accent::base().alpha(0.9))
+        .border_color(current_palette().accent.alpha(0.9))
         .children((0..2).map(|_| {
             div()
-                .size(space(1))
-                .rounded(radius::FULL)
-                .bg(tokens::accent::base().alpha(0.9))
+                .size(STEP)
+                .rounded(pill::ROUND)
+                .bg(current_palette().accent.alpha(0.9))
         }))
 }
 
 fn error_line(message: &str) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(space(2))
-        .px(space(4))
-        .child(
-            div()
-                .size(space(2))
-                .flex_none()
-                .rounded(radius::FULL)
-                .bg(status::danger().hsla()),
-        )
-        .child(
-            div()
-                .text_size(size::sm())
-                .font_family(font::UI)
-                .text_color(text::primary().hsla())
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .child(message.to_owned()),
-        )
+    kit::layout::line(Gap::Small)
+        .px(STEP * 4.)
+        .child(kit::Status::word(Work::Failed).text(message.to_owned()))
+}
+
+#[cfg(test)]
+mod shots {
+    use std::sync::Arc;
+
+    use agentsi_ui::appearance::{ColorTheme, Motion};
+    use agentsi_ui::tokens::font;
+    use gpui::HeadlessAppContext;
+    use gpui_renderer_wgpu::CosmicTextSystem;
+
+    use gpui::Size;
+
+    use super::*;
+
+    /// Every phase of the pill, one under the other.
+    struct Phases;
+
+    impl Render for Phases {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let snap = |phase, mark| Snap {
+                phase,
+                mark,
+                error: Some("The microphone does not answer. Look at Dictate and Talk.".into()),
+                since: Instant::now(),
+            };
+            let all = [
+                snap(Phase::Preparing, None),
+                snap(Phase::Speaking, None),
+                snap(Phase::Listening, None),
+                snap(Phase::Listening, Some(Mark::Toggle)),
+                snap(Phase::Transcribing, None),
+                snap(Phase::Waiting, Some(Mark::Conversation)),
+                snap(Phase::Error, None),
+            ];
+            kit::layout::fill().children(all.map(|s| {
+                let size = pill::window(wide(s.phase));
+                kit::layout::panel(Gap::Small)
+                    .child(div().w(size.width).h(size.height).child(face(&s, 0.4)))
+            }))
+        }
+    }
+
+    /// `AGENTSI_SHOTS=<dir>`: images of the pill, light and dark. Its text does not
+    /// follow the text size of the app. No test compares them.
+    #[test]
+    #[ignore = "writes images"]
+    fn shots_of_the_pill() {
+        let dir = std::path::PathBuf::from(std::env::var_os("AGENTSI_SHOTS").unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cx = HeadlessAppContext::with_platform(
+            Arc::new(CosmicTextSystem::new(font::UI)),
+            Arc::new(kit::Assets),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(agentsi_ui::init);
+        cx.update(|cx| Motion::Reduced.apply(cx));
+        for (name, theme) in [("light", ColorTheme::Light), ("dark", ColorTheme::Dark)] {
+            cx.update(|cx| theme.apply(cx));
+            let size = Size::new(Pixels::from(380.), Pixels::from(540.));
+            let window = cx.open_window(size, |_, cx| cx.new(|_| Phases)).unwrap();
+            cx.run_until_parked();
+            let image = cx.capture_screenshot(window.into()).unwrap();
+            image.save(dir.join(format!("pill-{name}.png"))).unwrap();
+        }
+    }
 }

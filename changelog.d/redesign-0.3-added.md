@@ -1,0 +1,26 @@
+Added
+
+- **Chats.** A project has many chats, each with its own agent, model and draft. You can rename, archive, search and delete them, and several can work at the same time. Write `@` for an agent, a file or a ticket, and `/` for a skill, and paste images. A message that you send while the agent works waits in a list, where you can edit it, remove it or send it now. "Stop" ends the work and keeps the session.
+- **An agent can change files from a chat.** The mode of a chat is Read, Ask or Auto-edit, and Read is the default. In Ask and Auto-edit the agent works in a copy of the project. "Changes" shows what it changed, and your folder changes only when you press Apply. A conflict changes nothing and names the files.
+- **Permission cards.** An agent asks before a command, a delete or another action that needs you. The card shows the exact command or change, with Allow, "Allow in this chat" and Deny. A merge, a push and a delete always ask.
+- **Meetings in a chat.** Write `@all` and a question. The answers come one by one, and then a card with a summary, up to 3 decisions and what the agents do not agree on. A claim with no valid source has a mark. When an agent fails, the others go on, and the card says who is missing.
+- **Agents in place of fixed roles.** Make an agent from a template, or from one sentence: AgentSI writes a draft that you edit and try before you save. Each save is a version, and any version can come back. The screen "Agents" has them all, and so does `agentsi agents`.
+- **Agents that start by themselves**: on a schedule, on a commit, on the result of a CI check or when a ticket opens. Such a run only reads. Each trigger is off until you turn it on, and an agent starts at most 6 times a day, a limit that you can change. `agentsi triggers off` stops them all.
+- **What an agent learned** in each project, with the meeting or the decision that it comes from. You can edit or delete an item, or turn the learning off. You also see the share of its decisions that you approved.
+- **OpenAI Codex (Experimental)** can run an agent in place of Claude. It has a limit in tokens, and it reads only the project.
+- **"Needs you"**: one list for all projects, with what is blocked, what failed, the decisions and the work that is ready to review. An item leaves when it has its answer.
+- **A project from one click.** AgentSI finds your repos and suggests them, and you can choose any folder. The brief is optional.
+- **Search finds content**: projects, chats and their messages, meetings, stories, tickets, files and commands, in one field.
+- **Activity**: a record for each project of its commits, branches, agents, tickets, stories, meetings and decisions, with filters by type and agent. It starts at the update. `agentsi activity` shows it too.
+- **CI checks and pull requests** of a GitHub repo, through the `gh` program that you are signed in to. A switch in Settings turns this off.
+- **Local sessions**: a project lists the sessions of Claude Code and Codex that you started in a terminal. Resume opens a copy in a terminal of the app.
+- **Play** on each message and card, with the voice of its agent. The sentence that plays has a mark. The speed goes from 0.75x to 2x. `Escape` stops.
+- **The voice speaks Spanish** when Spanish is your language in Settings, with a voice for each agent. Before, it read Spanish text with an English voice.
+- **ElevenLabs** as another voice, off by default. The text that you play then leaves your machine. The key goes into the keyring of your system, or into a file that only you can read. When ElevenLabs does not answer, the local voice speaks.
+- **Settings for the voice**: the local voice of each agent, the speed, the microphone and the speaker.
+- The screen "Decisions" lists the decisions that wait, makes a new one and restores one from the archive. A verdict can have a reason, and `agentsi decide <id> undo` takes it back.
+- When you move the folder of a project, AgentSI shows where the same repo is now. It changes nothing before you choose.
+- Before a story runs, AgentSI says when the project has no lockfile, with the missing file and the command that makes it.
+- "What's new" opens one time after an update. The search opens it again.
+- `agentsi settings` shows and changes the settings, and `agentsi transcript` prints the text of a Talk session.
+- `agentsi doctor` and Settings, Health check that Claude Code is 2.1.257 or later.

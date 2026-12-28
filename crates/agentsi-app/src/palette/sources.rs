@@ -5,7 +5,7 @@ use agentsi_proto::threads_api::{FoundThread, ThreadView};
 use agentsi_ui::kit::Icon;
 use gpui_kit::*;
 
-use super::{Kind, Mark, Opened, PaletteItem, Run, matches};
+use super::{Kind, Opened, PaletteItem, Run, matches};
 use crate::actions::{self, BINDINGS, ENTRIES, KEY_ACTIONS, OpenSettingsSection};
 use crate::chats;
 use crate::keys;
@@ -40,7 +40,7 @@ fn item(
         detail: None,
         note: note.into(),
         keys: None,
-        icon: Mark::Kit(icon),
+        icon,
         run,
     }
 }
@@ -290,8 +290,7 @@ fn commands(query: &str, cx: &App) -> Vec<PaletteItem> {
         let action = (e.action)();
         let keys = key_of(&*action);
         let (id, run) = (format!("command:{}", e.label), Run::Action(action));
-        let mut i = item(Kind::Commands, id, e.label, "", Icon::Next, run);
-        i.icon = Mark::Command(e.icon.clone());
+        let mut i = item(Kind::Commands, id, e.label, "", e.icon, run);
         i.keys = keys;
         (i, e.keywords)
     });

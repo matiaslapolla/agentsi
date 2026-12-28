@@ -1,9 +1,9 @@
 //! The choices of the Appearance setting: the color theme, the text size and the motion. The
 //! settings of the terminal are here too.
 //!
-//! The text size lives in the gpui global [`Appearance`]. The token functions `size::*` and
-//! `control::*` read it through [`current`], with no `cx`, so a helper that builds an element
-//! needs no extra argument. [`Appearance::apply`] is the only writer. It sets the global and the
+//! The text size lives in the gpui global [`Appearance`]. The type scale of the kit reads
+//! it through [`current`], with no `cx`, so a helper that builds an element needs no extra
+//! argument. [`Appearance::apply`] is the only writer. It sets the global and the
 //! copy that `current` reads in the same call. GPUI draws all views on the main thread, so the
 //! copy is thread-local. Each test thread then has its own.
 use std::cell::{Cell, RefCell};
@@ -134,7 +134,7 @@ impl Motion {
     }
 }
 
-/// The steps of the text offset, in px. Each step adds to each size of `size::xs` to `xl`.
+/// The steps of the text offset, in px. Each step adds to each size of the type scale.
 pub const TEXT_OFFSETS: std::ops::RangeInclusive<i8> = -2..=4;
 
 /// The text offset of a word of the old `text` key: small, medium or large.
@@ -156,11 +156,6 @@ pub struct Appearance {
 
 impl Global for Appearance {}
 
-/// The height of the ink of one line of text, in em: from the top of an ascender to the bottom
-/// of a descender. 1.1 em keeps a margin for the plain letters. The fit tests use it,
-/// because the test platform of GPUI has no real font to measure.
-pub const INK_EM: f32 = 1.1;
-
 thread_local! {
     static CURRENT: Cell<Appearance> = const {
         Cell::new(Appearance { text_offset: 0 })
@@ -172,18 +167,7 @@ pub fn current() -> Appearance {
     CURRENT.with(Cell::get)
 }
 
-/// Sets the look of this thread with no app, for the tests of the tokens.
-#[cfg(test)]
-pub(crate) fn set_for_test(a: Appearance) {
-    CURRENT.with(|c| c.set(a));
-}
-
 impl Appearance {
-    /// Each text size.
-    pub fn all() -> impl Iterator<Item = Appearance> {
-        TEXT_OFFSETS.map(|text_offset| Appearance { text_offset })
-    }
-
     /// The appearance in the global of `cx`.
     pub fn get(cx: &App) -> Appearance {
         cx.try_global::<Appearance>().copied().unwrap_or_default()
@@ -447,7 +431,7 @@ mod tests {
     fn the_terminal_settings_ask_a_frame_only_for_a_change_and_pick_the_palette(
         cx: &mut gpui::TestAppContext,
     ) {
-        use crate::tokens::{Palette, size, terminal};
+        use crate::tokens::{Palette, terminal};
         cx.update(crate::init);
         let seen = Rc::new(Cell::new(0));
         let s = seen.clone();
@@ -469,7 +453,7 @@ mod tests {
         cx.update(|cx| light.clone().apply(cx));
         assert_eq!(seen.get(), 1);
         assert_eq!(terminal::colors(), terminal::Colors::of(Palette::light()));
-        assert_eq!(size::mono(), gpui::px(16.));
+        assert_eq!(terminal::font_size(), gpui::px(16.));
         // Follow the theme: the light color theme gives the light palette.
         cx.update(|cx| TerminalSettings::default().apply(cx));
         cx.update(|cx| ColorTheme::Light.apply(cx));

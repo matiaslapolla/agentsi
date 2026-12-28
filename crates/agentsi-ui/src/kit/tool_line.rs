@@ -21,6 +21,7 @@ pub struct ToolLine {
     why: Option<SharedString>,
     output: Option<SharedString>,
     start_open: bool,
+    follows: bool,
     toggles: Option<(bool, Handler)>,
 }
 
@@ -35,6 +36,7 @@ impl ToolLine {
             why: None,
             output: None,
             start_open: false,
+            follows: false,
             toggles: None,
         }
     }
@@ -62,6 +64,11 @@ impl ToolLine {
         toggle: impl Fn(&mut Window, &mut App) + 'static,
     ) -> ToolLine {
         self.toggles = Some((open, handler(toggle)));
+        self
+    }
+    /// The output still grows: it stays at its end until the owner scrolls up.
+    pub fn follows(mut self) -> ToolLine {
+        self.follows = true;
         self
     }
     /// Open at the first draw.
@@ -152,11 +159,9 @@ impl RenderOnce for ToolLine {
                     .map(|w| under().child(Text::meta(w).color(c.danger))),
             )
             .when_some(self.output.filter(|_| is_open), |el, output| {
-                el.child(under().child(ScrollArea::new(
-                    (self.id, "output"),
-                    self.what,
-                    div().p(Gap::Small.px()).child(Text::mono(output)),
-                )))
+                let output = div().p(Gap::Small.px()).child(Text::mono(output));
+                let area = ScrollArea::new((self.id, "output"), self.what, output);
+                el.child(under().child(area.follows(self.follows)))
             })
     }
 }

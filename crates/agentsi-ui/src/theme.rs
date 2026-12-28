@@ -1,4 +1,5 @@
-//! Applies the tokens to the theme of `gpui-component`.
+//! Gives the look of the kit to the parts of `gpui-component` that the kit and the screens use:
+//! the text input, Markdown, the chart, the dock and the diff.
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -11,10 +12,9 @@ use gpui_kit::base::motion::Easing;
 use serde_json::json;
 
 use crate::appearance::Appearance;
-use crate::palette::current_palette;
-use crate::tokens::{
-    Color, accent, font, ink, line, motion, radius, size, state, status, surface, switch, text,
-};
+use crate::kit::scale::{self, Type, motion, radius};
+use crate::palette::{Color, current_palette};
+use crate::tokens::{CARET_BLINK, CARET_IDLE, font, terminal};
 
 /// The bundled font files (SIL Open Font License 1.1, see `fonts/`).
 const FONTS: [&[u8]; 5] = [
@@ -24,17 +24,6 @@ const FONTS: [&[u8]; 5] = [
     include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../fonts/JetBrainsMono-Bold.ttf"),
 ];
-
-/// The hue of each kind of word of code, in `Palette::hues`.
-const HUE_WORD: usize = 5;
-const HUE_TEXT: usize = 2;
-const HUE_NUMBER: usize = 1;
-const HUE_CALL: usize = 4;
-const HUE_TYPE: usize = 3;
-const HUE_NAME: usize = 6;
-
-/// The toasts that show at once.
-pub const MAX_TOASTS: usize = 3;
 
 /// Registers the bundled fonts with the text system.
 fn load_fonts(cx: &mut App) -> Result<(), String> {
@@ -46,10 +35,10 @@ fn load_fonts(cx: &mut App) -> Result<(), String> {
 /// Sets the sizes of the theme that follow the appearance: the font size and the radii.
 pub(crate) fn apply_metrics(cx: &mut App) {
     Theme::update(cx, |t| {
-        t.font_size = size::base();
-        t.radius = radius::md();
-        t.radius_lg = radius::lg();
-        t.mono_font_size = size::mono();
+        t.font_size = Type::UI.size();
+        t.radius = radius::CONTROL;
+        t.radius_lg = radius::SURFACE;
+        t.mono_font_size = terminal::font_size();
     });
 }
 
@@ -61,13 +50,13 @@ pub(crate) fn apply_fonts(cx: &mut App) {
     });
 }
 
-/// The colors of code, from the palette: one hue for each kind of word. The hues of the palette are
-/// readable on its surfaces.
+/// The colors of code, from the palette: one for each kind of word.
 fn code_colors(mode: ThemeMode) -> Arc<HighlightTheme> {
     let p = current_palette();
     let color = |c: Color| json!({ "color": c.hsla() });
+    let c = &p.code;
     let [words, texts, numbers, calls, types, names] =
-        [HUE_WORD, HUE_TEXT, HUE_NUMBER, HUE_CALL, HUE_TYPE, HUE_NAME].map(|i| color(p.hues[i]));
+        [c.word, c.text, c.number, c.call, c.kind, c.name].map(color);
     let quiet = color(p.text_3);
     let plain = color(p.text);
     let theme = json!({
@@ -87,9 +76,10 @@ fn code_colors(mode: ThemeMode) -> Arc<HighlightTheme> {
     Arc::new(serde_json::from_value(theme).expect("the colors of code"))
 }
 
-/// Sets the theme of `gpui-component` from the tokens in effect.
+/// Sets the theme of `gpui-component` from the palette in effect.
 pub(crate) fn apply(cx: &mut App, mode: ThemeMode) {
     Theme::change(mode, None, cx);
+    let p = current_palette();
     Theme::update(cx, |t| {
         let c = |c: Color| c.hsla();
         t.highlight_theme = code_colors(mode);
@@ -97,110 +87,84 @@ pub(crate) fn apply(cx: &mut App, mode: ThemeMode) {
         t.mono_font_family = font::mono();
         t.shadow = false;
         t.focus_ring = true;
-        t.cursor_blink =
-            CursorBlink::blinking(motion::CARET_BLINK).with_idle_timeout(motion::CARET_IDLE);
+        t.cursor_blink = CursorBlink::blinking(CARET_BLINK).with_idle_timeout(CARET_IDLE);
         t.motion.duration_fast = motion::HOVER;
-        t.motion.duration_normal = motion::PANEL;
-        t.motion.duration_slow = motion::DIALOG;
-        let (x1, y1, x2, y2) = motion::EASE_OUT;
-        let ease_out = Easing::cubic_bezier(x1, y1, x2, y2).expect("a valid ease-out curve");
-        t.motion.easing_enter = ease_out.clone();
-        t.motion.easing_exit = ease_out.clone();
-        t.motion.easing_move = ease_out;
+        t.motion.duration_normal = motion::OVERLAY_IN;
+        t.motion.duration_slow = motion::OVERLAY_IN;
+        let (x1, y1, x2, y2) = motion::EASE;
+        let ease = Easing::cubic_bezier(x1, y1, x2, y2).expect("a valid curve");
+        t.motion.easing_enter = ease.clone();
+        t.motion.easing_exit = ease.clone();
+        t.motion.easing_move = ease;
 
-        t.background = c(surface::panel());
-        t.foreground = c(text::primary());
-        t.muted = c(surface::overlay());
-        t.muted_foreground = c(text::secondary());
-        t.border = c(line::border());
-        t.input = c(line::strong());
-        t.ring = c(line::focus());
-        t.caret = c(accent::base());
-        t.selection = accent::base().alpha(0.32);
-        t.accent = c(surface::overlay());
-        t.accent_foreground = c(text::primary());
-        t.popover = c(surface::raised());
-        t.popover_foreground = c(text::primary());
-        t.overlay = surface::base().alpha(0.6);
-        t.window_border = c(line::border());
+        t.background = c(p.surface);
+        t.foreground = c(p.text);
+        t.muted = c(p.hover);
+        t.muted_foreground = c(p.text_2);
+        t.border = c(p.line);
+        t.input = c(p.control_border);
+        t.ring = c(p.accent);
+        t.caret = c(p.accent);
+        t.selection = p.accent.alpha(scale::SELECTION);
+        t.accent = c(p.hover);
+        t.accent_foreground = c(p.text);
+        t.popover = c(p.raised);
+        t.popover_foreground = c(p.text);
+        t.overlay = p.canvas.alpha(scale::SCRIM);
+        t.window_border = c(p.line);
 
-        t.primary = c(ink::base());
-        t.primary_hover = c(ink::hover());
-        t.primary_active = c(ink::pressed());
-        t.primary_foreground = c(ink::on());
-        t.secondary = c(surface::raised());
-        t.secondary_hover = c(surface::overlay());
-        t.secondary_active = c(state::pressed(surface::overlay()));
-        t.secondary_foreground = c(text::primary());
+        t.primary = c(p.text);
+        t.primary_hover = c(p.surface.over(p.text, scale::INK_HOVER));
+        t.primary_active = c(p.surface.over(p.text, scale::INK_PRESS));
+        t.primary_foreground = c(p.surface);
+        t.secondary = c(p.raised);
+        t.secondary_hover = c(p.hover);
+        t.secondary_active = c(p.text.over(p.hover, scale::PRESS));
+        t.secondary_foreground = c(p.text);
         t.button_primary = t.primary;
         t.button_primary_hover = t.primary_hover;
         t.button_primary_active = t.primary_active;
         t.button_primary_foreground = t.primary_foreground;
-        t.link = c(accent::base());
-        t.link_hover = c(accent::hover());
-        t.link_active = c(accent::pressed());
+        t.link = c(p.accent);
+        t.link_hover = c(p.text.over(p.accent, scale::INK_HOVER));
+        t.link_active = c(p.text.over(p.accent, scale::INK_PRESS));
 
-        t.success = c(status::ok());
-        t.success_hover = c(status::ok());
-        t.success_active = c(status::ok());
-        t.success_foreground = c(surface::base());
-        t.warning = c(status::warn());
-        t.warning_hover = c(status::warn());
-        t.warning_active = c(status::warn());
-        t.warning_foreground = c(surface::base());
-        t.danger = c(status::danger());
-        t.danger_hover = c(status::danger());
-        t.danger_active = c(status::danger());
-        t.danger_foreground = c(surface::base());
-        t.info = c(status::info());
-        t.info_hover = c(status::info());
-        t.info_active = c(status::info());
-        t.info_foreground = c(surface::base());
+        t.success = c(p.ok);
+        t.success_foreground = c(p.canvas);
+        t.warning = c(p.warn);
+        t.warning_foreground = c(p.canvas);
+        t.danger = c(p.danger);
+        t.danger_foreground = c(p.canvas);
+        t.info = c(p.accent);
+        t.info_foreground = c(p.canvas);
 
-        t.sidebar = c(surface::base());
-        t.sidebar_border = c(line::border());
-        t.sidebar_foreground = c(text::primary());
-        t.sidebar_accent = c(surface::overlay());
-        t.sidebar_accent_foreground = c(text::primary());
-        t.sidebar_primary = c(accent::base());
-        t.sidebar_primary_foreground = c(accent::on());
+        t.list_hover = c(p.hover);
+        t.list_active = c(p.selected);
+        t.list_active_border = c(p.accent);
+        t.list_even = c(p.surface);
+        t.list_head = c(p.raised);
+        t.table = c(p.surface);
+        t.table_hover = c(p.hover);
+        t.table_active = c(p.selected);
+        t.table_active_border = c(p.accent);
+        t.table_even = c(p.surface);
+        t.table_head = c(p.raised);
+        t.table_head_foreground = c(p.text_2);
+        t.table_row_border = c(p.line);
 
-        t.list_hover = c(surface::overlay());
-        t.list_active = c(accent::subtle());
-        t.list_active_border = c(accent::base());
-        t.list_even = c(surface::panel());
-        t.list_head = c(surface::raised());
-        t.table = c(surface::panel());
-        t.table_hover = c(surface::overlay());
-        t.table_active = c(accent::subtle());
-        t.table_active_border = c(accent::base());
-        t.table_even = c(surface::panel());
-        t.table_head = c(surface::raised());
-        t.table_head_foreground = c(text::secondary());
-        t.table_row_border = c(line::border());
+        t.tab = c(p.surface);
+        t.tab_active = c(p.raised);
+        t.tab_active_foreground = c(p.text);
+        t.tab_bar = c(p.canvas);
+        t.tab_foreground = c(p.text_2);
+        t.title_bar = c(p.canvas);
+        t.title_bar_border = c(p.line);
 
-        t.tab = c(surface::panel());
-        t.tab_active = c(surface::raised());
-        t.tab_active_foreground = c(text::primary());
-        t.tab_bar = c(surface::base());
-        t.tab_foreground = c(text::secondary());
-        t.title_bar = c(surface::base());
-        t.title_bar_border = c(line::border());
-        t.status_bar = c(surface::base());
-        t.status_bar_border = c(line::border());
-
-        t.scrollbar = surface::panel().alpha(0.0);
-        t.scrollbar_thumb = line::strong().alpha(0.9);
-        t.scrollbar_thumb_hover = c(text::tertiary());
-        t.switch = c(switch::track());
-        t.switch_thumb = c(switch::thumb());
-        t.slider_bar = c(accent::base());
-        t.slider_thumb = c(text::primary());
-        t.progress_bar = c(accent::base());
-        t.notification.max_items = MAX_TOASTS;
-        t.skeleton = c(surface::overlay());
-        t.drag_border = c(accent::base());
-        t.drop_target = accent::base().alpha(0.12);
+        t.scrollbar = p.surface.alpha(0.);
+        t.scrollbar_thumb = c(p.control_border);
+        t.scrollbar_thumb_hover = c(p.text_3);
+        t.drag_border = c(p.accent);
+        t.drop_target = p.accent.alpha(scale::DROP);
     });
 }
 

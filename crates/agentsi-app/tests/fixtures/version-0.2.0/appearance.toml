@@ -1,0 +1,8 @@
+density = "compact"
+corners = "round"
+text_offset = 2
+theme = "light"
+motion = "reduced"
+ui_font = "Inter"
+mono_font = "JetBrains Mono"
+navigation = "top"

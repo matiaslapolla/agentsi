@@ -21,8 +21,8 @@ pub const DAYS: [(Weekday, &str); 7] = [
 ];
 
 pub const ACCESS_READ: &str = "Read: it reads the files of the project. It changes nothing.";
-pub const ACCESS_WORK: &str = "Work: it reads, and it can also write the code of a story that \
-you approved, in a separate copy of the project.";
+pub const ACCESS_WORK: &str = "Work: it reads, and it can also write in a separate copy of the \
+project: in a story that you approved, and in a chat in Ask or Auto-edit.";
 
 pub fn access(a: Access) -> &'static str {
     match a {

@@ -17,6 +17,7 @@ use gpui_kit::*;
 
 use super::detail::{self, Fetch};
 use super::parts::{Flash, first_screen_ready};
+use crate::format::moment;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 use crate::nav::{Nav, ScreenRequest};
@@ -507,10 +508,10 @@ impl TicketScreen {
             s = s.fact("Objective", objective.clone());
         }
         s = s
-            .fact("Created", t.created_at.clone())
-            .fact("Updated", t.updated_at.clone());
+            .fact("Created", moment(&t.created_at))
+            .fact("Updated", moment(&t.updated_at));
         if let Some(closed) = &t.closed_at {
-            s = s.fact("Closed", closed.clone());
+            s = s.fact("Closed", moment(closed));
         }
         s
     }

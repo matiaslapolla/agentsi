@@ -15,11 +15,13 @@ cpal = { workspace = true }
 futures = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
-schemars = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 agentsi-core = { path = "../agentsi-core" }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+gpui = { workspace = true, features = ["test-support"] }
+# The images of the pill, with no display.
+gpui_platform = { workspace = true, features = ["test-support"] }
+gpui_renderer_wgpu = { workspace = true }

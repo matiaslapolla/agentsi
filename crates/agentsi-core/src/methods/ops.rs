@@ -54,6 +54,7 @@ fn status_of(core: &Core) -> Result<CoreStatusResult, RpcError> {
     Ok(CoreStatusResult {
         version: env!("CARGO_PKG_VERSION").into(),
         data_root: root.display().to_string(),
+        updated_data: place.old.is_some() || agentsi_store::upgrade::was_updated(&root),
         old_data_root: place.old.map(|o| o.display().to_string()),
         notices: core.data_notices(),
         database,

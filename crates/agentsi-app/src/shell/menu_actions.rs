@@ -17,8 +17,8 @@ use agentsi_proto::threads_api::{
     ThreadsRename, ThreadsRenameParams, ThreadsRestore,
 };
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
+use agentsi_ui::kit;
 use agentsi_ui::layer::{Layer, layer};
-use agentsi_ui::tokens::{control, space};
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
@@ -149,11 +149,7 @@ impl Shell {
         let m = self.menu.as_ref()?;
         Some(layer(
             Layer::Menu,
-            anchored()
-                .position(m.position)
-                .snap_to_window_with_margin(space(2))
-                .anchor(Anchor::TopLeft)
-                .child(m.popup.clone()),
+            kit::layout::menu_at(m.position, m.popup.clone()),
         ))
     }
 
@@ -175,12 +171,12 @@ impl Shell {
         let position = match detail {
             Some(p) if kind == Kind::File => p.read(cx).files().map(|f| f.read(cx).menu_point()),
             Some(_) => Some(Point::new(
-                size.width - Pixels::from(self.detail.width),
-                control::TOOLBAR_HEIGHT * 2.,
+                size.width - self.detail.width.into(),
+                kit::layout::menu_top(),
             )),
             None => None,
         }
-        .unwrap_or(Point::new(size.width / 3., control::TOOLBAR_HEIGHT * 2.));
+        .unwrap_or(Point::new(size.width / 3., kit::layout::menu_top()));
         match self.palette_target(kind, window, cx) {
             Some(target) => self.open_menu(MenuRequest { target, position }, window, cx),
             None => self.notice("Nothing here has a menu. Choose a row first.", cx),

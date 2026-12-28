@@ -103,9 +103,6 @@ pub fn register(r: Router) -> Router {
             threads::edit_queue(c, &p.thread, p.id, p.message)
         })
     })
-    .add(ThreadsQueueOrder, |ctx, p| {
-        queue(ctx, move |c| threads::order_queue(c, &p.thread, p.ids))
-    })
     .add(ThreadsQueueRemove, |ctx, p| {
         queue(ctx, move |c| threads::remove_queued(c, &p.thread, p.id))
     })

@@ -58,7 +58,7 @@ impl Work {
         }
     }
 
-    fn tint(self) -> Color {
+    pub(super) fn tint(self) -> Color {
         let c = ink();
         match self {
             Work::Running => c.selected,

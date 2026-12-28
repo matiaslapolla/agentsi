@@ -164,16 +164,6 @@ pub fn edit_queue(
     })
 }
 
-pub fn order_queue(core: &Core, id: &str, ids: Vec<i64>) -> Result<Vec<QueuedMessage>, RpcError> {
-    change_queue(core, id, move |c, id| {
-        let known: Vec<i64> = rows::queue(c, id)?.into_iter().map(|q| q.id).collect();
-        // One that left the queue in the meantime changes nothing for the others.
-        let ids: Vec<i64> = ids.into_iter().filter(|i| known.contains(i)).collect();
-        rows::order_queue(c, id, &ids)?;
-        Ok(true)
-    })
-}
-
 pub fn remove_queued(core: &Core, id: &str, queued: i64) -> Result<Vec<QueuedMessage>, RpcError> {
     change_queue(core, id, move |c, id| rows::dequeue(c, id, queued, None))
 }

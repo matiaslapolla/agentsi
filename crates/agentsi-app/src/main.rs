@@ -45,6 +45,7 @@ mod sound;
 mod terminal_settings;
 mod verdicts;
 mod voice;
+mod work;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -53,7 +54,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use agentsi_ui::bench::{Bench, BenchKind};
-use agentsi_ui::tokens::control;
+use agentsi_ui::kit;
 use gpui_kit::*;
 
 use crate::bench::BenchPlan;
@@ -93,7 +94,7 @@ fn main() -> ExitCode {
     let mut line = Some(line);
 
     gpui_kit::application()
-        .with_assets(agentsi_ui::kit::Assets)
+        .with_assets(kit::Assets)
         .run(move |cx| {
             agentsi_ui::init(cx);
             appearance::install(cx, Some(shelf.doc("appearance")));
@@ -126,7 +127,7 @@ fn main() -> ExitCode {
             let opts = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(control::WINDOW_WIDTH, control::WINDOW_HEIGHT),
+                    kit::layout::window_size(),
                     cx,
                 ))),
                 titlebar: Some(TitlebarOptions {

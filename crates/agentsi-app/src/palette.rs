@@ -21,8 +21,6 @@ pub use sources::items;
 use std::collections::BTreeSet;
 
 use agentsi_ui::kit::{self, Line};
-use agentsi_ui::tokens::{control, space, surface};
-use gpui_kit::component::IconName;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
@@ -110,13 +108,6 @@ impl Clone for Run {
     }
 }
 
-/// The icon of a thing, or the one that a command names.
-#[derive(Clone)]
-pub enum Mark {
-    Kit(kit::Icon),
-    Command(IconName),
-}
-
 pub struct PaletteItem {
     /// It names the thing between two searches.
     pub id: SharedString,
@@ -127,7 +118,7 @@ pub struct PaletteItem {
     /// Its project, or its state.
     pub note: SharedString,
     pub keys: Option<SharedString>,
-    pub icon: Mark,
+    pub icon: kit::Icon,
     pub run: Run,
 }
 
@@ -262,11 +253,8 @@ impl Shell {
                         let _ = me.update(cx, |this, cx| this.palette_run(run, query, window, cx));
                     })
                     .id(item.id.clone())
-                    .group(kind.name());
-                row = match item.icon.clone() {
-                    Mark::Kit(icon) => row.icon(icon),
-                    Mark::Command(icon) => row.icon_name(icon),
-                };
+                    .group(kind.name())
+                    .icon(item.icon);
                 if let Some(detail) = item.detail.clone() {
                     row = row.detail(detail);
                 }
@@ -302,21 +290,6 @@ impl Shell {
         for note in palette.remote.notes() {
             view = view.note(note);
         }
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(space(16))
-                .px(space(4))
-                .bg(surface::base().alpha(control::SCRIM_ALPHA))
-                .occlude()
-                .child(view)
-                .into_any_element(),
-        )
+        Some(kit::layout::over().child(view).into_any_element())
     }
 }

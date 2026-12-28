@@ -111,6 +111,7 @@ fn a_first_install_has_its_data_in_the_one_place() {
     let s = c.ok("core.status", json!({}));
     assert_eq!(s["data_root"], w.data().display().to_string());
     assert_eq!(s["old_data_root"], Value::Null);
+    assert_eq!(s["updated_data"], false);
     assert_eq!(s["notices"], json!([]));
     let home = c.ok("product.whoami", json!({"home": true}));
     assert_eq!(home["home"]["from"], "default");
@@ -194,6 +195,40 @@ fn an_update_from_0_2_0_brings_each_kind_of_data_and_changes_no_old_file() {
     let mut c = Framed::connect(&core.socket.path);
     assert_eq!(c.ok("registry.get", json!({}))["owner"]["name"], "Bea");
     assert_eq!((tree(&w.at("checkout")), tree(&w.at("config"))), before);
+}
+
+/// The window reads these values: `the_window_of_0_2_0_opens…` of `agentsi-app` has the same files.
+#[test]
+fn the_settings_files_of_the_window_of_0_2_0_come_with_no_note() {
+    let w = version_0_2();
+    w.put("config/agentsi/alerts.toml", "");
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../agentsi-app/tests/fixtures/version-0.2.0");
+    let mut layout = Value::Null;
+    for f in std::fs::read_dir(from).unwrap() {
+        let f = f.unwrap();
+        let (name, text) = (
+            f.file_name().into_string().unwrap(),
+            std::fs::read_to_string(f.path()).unwrap(),
+        );
+        if name == "layout.json" {
+            layout = serde_json::from_str(&text).unwrap();
+        }
+        w.put(&format!("config/agentsi/{name}"), &text);
+    }
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    let status = c.ok("core.status", json!({}));
+    assert_eq!(status["notices"], json!([]));
+    assert_eq!(status["updated_data"], true);
+    let sections = ["layout", "appearance", "terminal", "keys", "alerts"];
+    let r = c.ok("settings.get", json!({ "sections": sections }));
+    for (key, value) in layout.as_object().unwrap() {
+        assert_eq!(&r["values"][format!("layout.{key}")], value, "{key}");
+    }
+    assert_eq!(r["values"]["appearance.theme"], "light");
+    assert_eq!(r["values"]["terminal.font_size"], 15);
+    assert_eq!(r["values"]["alerts.volume"], 30);
 }
 
 #[test]
