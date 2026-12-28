@@ -7,7 +7,7 @@ use std::path::Path;
 use raw_values::{Rule, find_in};
 
 /// The files that moved, from `src/`. A unit that moves a screen adds its files here.
-const MOVED: &[&str] = &[];
+const MOVED: &[&str] = &["files.rs"];
 
 #[test]
 fn no_screen_on_the_kit_has_a_raw_value() {

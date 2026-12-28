@@ -1,10 +1,12 @@
 use std::rc::Rc;
 
 use gpui_kit::base;
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::cursor::{Cursor, Move};
+use super::field::Line;
 use super::icon::Icon;
 use super::scale::{self, Gap, ink, measure, radius};
 use super::status::{Badge, Status, Work};
@@ -26,6 +28,7 @@ pub struct Row {
     title_tone: Tone,
     depth: usize,
     open: Option<bool>,
+    editing: Option<Line>,
     selected: bool,
     loading: bool,
     disabled: bool,
@@ -47,6 +50,7 @@ impl Row {
             title_tone: Tone::Plain,
             depth: 0,
             open: None,
+            editing: None,
             selected: false,
             loading: false,
             disabled: false,
@@ -97,6 +101,11 @@ impl Row {
     /// The row is a folder of a tree: an arrow shows whether it is open.
     pub fn open(mut self, open: bool) -> Row {
         self.open = Some(open);
+        self
+    }
+    /// The owner writes the name in place of the title. The row takes no press.
+    pub fn editing(mut self, name: &Line) -> Row {
+        self.editing = Some(name.clone());
         self
     }
     pub fn selected(mut self, selected: bool) -> Row {
@@ -153,6 +162,31 @@ impl RenderOnce for Row {
         };
         let in_list = self.in_list;
         let icon_width = scale::icon(false);
+        if let Some(line) = self.editing {
+            // Not a button: a button takes Space and Enter from the text.
+            return bar(Gap::Small)
+                .id(self.id)
+                .w_full()
+                .min_w_0()
+                .min_h(measure::ROW)
+                .pl(Gap::Medium.px() + Gap::Large.px() * self.depth as f32)
+                .pr(Gap::Medium.px())
+                .children(lead.map(|lead| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(icon_width)
+                        .child(lead)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&line).aria_label(self.title)),
+                )
+                .into_any_element();
+        }
         let row = base::Button::new(self.id)
             .debug_selector(probe("control"))
             .accessibility_label(name)
@@ -236,6 +270,7 @@ impl RenderOnce for Row {
         touch
             .dress(row)
             .when(in_list == Some(true), |el| el.child(draw_ring(ring)))
+            .into_any_element()
     }
 }
 

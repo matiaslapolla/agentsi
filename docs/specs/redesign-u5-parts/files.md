@@ -33,3 +33,10 @@
 ## Words
 
 "Pick a project to see its files.", "This project has no folder.", "This folder is empty.", "No file name matches.", badges "changed", "new", "ignored".
+
+## Notes
+
+- The Delete key of a file is not bound: trash stays behind the menu and its confirmation, as before.
+- The `gpui-component` tree is gone from this screen; the rows are kit rows in a virtual list.
+- The git words come from `git_tone` in `files.rs`.
+- Rows indent for 8 levels at most, so a name stays in view at 280 px.

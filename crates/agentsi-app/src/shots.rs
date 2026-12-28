@@ -11,10 +11,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ::gpui::HeadlessAppContext;
 use agentsi_ui::appearance::{Appearance, ColorTheme, Motion};
 use agentsi_ui::kit::Assets;
 use agentsi_ui::tokens::font;
-use ::gpui::HeadlessAppContext;
 use gpui_kit::component::Root;
 use gpui_kit::*;
 use gpui_renderer_wgpu::CosmicTextSystem;
