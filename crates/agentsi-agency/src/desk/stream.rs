@@ -4,6 +4,11 @@
 use super::args::MCP_SERVER;
 use agentsi_proto::desk_session_api::DeskItem;
 use serde_json::Value;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+/// The first Claude Code whose resumed `claude -p` counts on from the saved total.
+const RESTORES_TOTAL: [u32; 3] = [2, 1, 277];
 
 /// What one stream line gives.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,17 +21,72 @@ pub enum Out {
     AuthError,
 }
 
-/// The items of one stream-json line. A line that is not JSON, or of another type, gives none.
-pub fn read_line(line: &str) -> Vec<Out> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
-    };
-    match v["type"].as_str() {
-        Some("stream_event") => delta(&v["event"]).into_iter().collect(),
-        Some("assistant") => assistant(&v),
-        Some("result") => result(&v),
-        _ => Vec::new(),
+/// Reads the lines of one process.
+#[derive(Debug, Default)]
+pub struct Reader {
+    /// The last running total of the process. `result` lines give a total, not a turn cost.
+    total_usd: f64,
+}
+
+impl Reader {
+    /// A reader for a process that is about to start. `claude` is its version, and `config` is
+    /// the configuration folder of Claude Code. Call it before the start.
+    pub fn for_session(claude: Option<[u32; 3]>, config: &Path, session: &str) -> Reader {
+        let total_usd = if claude >= Some(RESTORES_TOTAL) {
+            saved_total(config, session)
+        } else {
+            0.0
+        };
+        Reader { total_usd }
     }
+
+    /// The items of one stream-json line. A line that is not JSON, or of another type, gives
+    /// none.
+    pub fn read(&mut self, line: &str) -> Vec<Out> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return Vec::new();
+        };
+        match v["type"].as_str() {
+            Some("stream_event") => delta(&v["event"]).into_iter().collect(),
+            Some("assistant") => assistant(&v),
+            Some("result") => {
+                let cost = self.turn_cost(v["total_cost_usd"].as_f64().unwrap_or(0.0));
+                result(&v, cost)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The cost since the last total. A failed turn can give a zero total, which says nothing.
+    /// Any other total below the last one means that the count started again at zero.
+    fn turn_cost(&mut self, total: f64) -> f64 {
+        if total <= 0.0 {
+            return 0.0;
+        }
+        let last = std::mem::replace(&mut self.total_usd, total);
+        if total < last { total } else { total - last }
+    }
+}
+
+/// The total that a resume restores: the last `cost-state` entry of the transcript, or zero.
+/// Claude Code writes one when it ends by itself, and none when the core kills it. The format
+/// is internal to Claude Code, so an entry that does not read counts as none.
+fn saved_total(config: &Path, session: &str) -> f64 {
+    let Ok(projects) = std::fs::read_dir(config.join("projects")) else {
+        return 0.0;
+    };
+    let name = format!("{session}.jsonl");
+    projects
+        .flatten()
+        .find_map(|p| std::fs::File::open(p.path().join(&name)).ok())
+        .into_iter()
+        .flat_map(|f| BufReader::new(f).lines().map_while(Result::ok))
+        .filter(|l| l.contains("\"cost-state\""))
+        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+        .filter(|v| v["type"] == "cost-state")
+        .filter_map(|v| v["totalCostUSD"].as_f64())
+        .last()
+        .unwrap_or(0.0)
 }
 
 fn delta(event: &Value) -> Option<Out> {
@@ -69,7 +129,7 @@ fn assistant(v: &Value) -> Vec<Out> {
     out
 }
 
-fn result(v: &Value) -> Vec<Out> {
+fn result(v: &Value, cost_usd: f64) -> Vec<Out> {
     let failed = v["is_error"].as_bool() == Some(true);
     let error = failed.then(|| crate::story::claude::error_text(v));
     let mut out = Vec::new();
@@ -77,7 +137,7 @@ fn result(v: &Value) -> Vec<Out> {
         out.push(Out::AuthError);
     }
     out.push(Out::Item(DeskItem::End {
-        cost_usd: v["total_cost_usd"].as_f64().unwrap_or(0.0).max(0.0),
+        cost_usd,
         duration_ms: v["duration_ms"].as_f64().unwrap_or(0.0).max(0.0).round() as u64,
         error,
     }));
@@ -135,6 +195,63 @@ pub fn is_auth_error(text: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn read_line(line: &str) -> Vec<Out> {
+        Reader::default().read(line)
+    }
+
+    /// The costs that `reader` gives for these running totals.
+    fn costs(mut reader: Reader, totals: &[f64]) -> Vec<f64> {
+        totals
+            .iter()
+            .flat_map(|t| reader.read(&json!({"type": "result", "total_cost_usd": t}).to_string()))
+            .filter_map(|o| match o {
+                Out::Item(DeskItem::End { cost_usd, .. }) => Some(cost_usd),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_costs_the_difference_of_the_totals_and_never_less_than_zero() {
+        assert_eq!(
+            costs(Reader::default(), &[0.25, 0.75, 0.75]),
+            [0.25, 0.5, 0.0]
+        );
+        // A failed turn with a zero total does not lose the last total.
+        assert_eq!(
+            costs(Reader::default(), &[0.25, 0.0, 0.75]),
+            [0.25, 0.0, 0.5]
+        );
+        // The count started again.
+        assert_eq!(
+            costs(Reader::default(), &[0.75, 0.25, 0.5]),
+            [0.75, 0.25, 0.25]
+        );
+    }
+
+    #[test]
+    fn a_resumed_process_counts_from_the_total_that_claude_code_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("projects/-work-alpha");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("s1.jsonl"),
+            "{\"type\":\"cost-state\",\"totalCostUSD\":0.25}\n\
+             {\"type\":\"user\",\"message\":\"\\\"cost-state\\\"\"}\n\
+             {\"type\":\"cost-state\",\"totalCostUSD\":0.5}\n\
+             {\"type\":\"cost-state\"\n",
+        )
+        .unwrap();
+        let reader = |claude, session| Reader::for_session(claude, dir.path(), session);
+        let new = Some([2, 1, 277]);
+        assert_eq!(costs(reader(new, "s1"), &[0.75, 1.0]), [0.25, 0.25]);
+        assert_eq!(costs(reader(new, "s2"), &[0.75, 1.0]), [0.75, 0.25]);
+        // An older `claude -p` starts at zero after a resume.
+        for old in [Some([2, 1, 276]), None] {
+            assert_eq!(costs(reader(old, "s1"), &[0.75, 1.0]), [0.75, 0.25]);
+        }
+    }
 
     #[test]
     fn a_text_delta_streams_and_other_events_do_not() {

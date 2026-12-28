@@ -5,12 +5,13 @@ use super::{
     Cmd, Delivery, Limits, RUNNING, check_auth, mark_sent, set_auth, set_state, store_item,
 };
 use crate::state::{Core, lock};
-use agentsi_agency::desk::args::user_line;
+use agentsi_agency::desk::args::{DeskCall, desk_args, user_line};
 use agentsi_agency::desk::auth::Auth;
 use agentsi_agency::desk::process::{DeskProcess, ProcEvent, first_line};
 use agentsi_agency::desk::session_lost;
-use agentsi_agency::desk::stream::{Out, read_line};
+use agentsi_agency::desk::stream::{Out, Reader};
 use agentsi_proto::desk_session_api::{AuthState, DeskDelta, DeskDeltaParams, DeskItem, DeskState};
+use agentsi_proto::doctor::{claude_version, run_tool};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -22,7 +23,8 @@ const POLL: Duration = Duration::from_millis(50);
 pub(crate) struct Start {
     pub product: String,
     pub generation: u64,
-    pub args: Vec<String>,
+    /// The version of `claude` is not known yet: the actor reads it.
+    pub call: DeskCall,
     pub cwd: PathBuf,
     /// The first owner message, with its desk notes.
     pub first: Delivery,
@@ -50,6 +52,15 @@ pub(crate) fn spawn(core: Arc<Core>, start: Start) {
     if let Err(e) = spawned {
         eprintln!("core: the desk thread did not start: {e}");
     }
+}
+
+/// The configuration folder of Claude Code, as the desk process finds it.
+fn claude_config() -> PathBuf {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    var("CLAUDE_CONFIG_DIR").map_or_else(
+        || PathBuf::from(var("HOME").unwrap_or_default()).join(".claude"),
+        PathBuf::from,
+    )
 }
 
 struct Actor {
@@ -97,9 +108,13 @@ impl Actor {
         });
     }
 
-    fn run(self) {
+    fn run(mut self) {
         let started = super::claude().and_then(|program| {
-            DeskProcess::start(&program, &self.s.args, &self.s.cwd, &[]).map_err(|e| {
+            let call = &mut self.s.call;
+            call.claude = run_tool(&program, &["--version"]).and_then(|v| claude_version(&v));
+            let reader = Reader::for_session(call.claude, &claude_config(), &call.session);
+            let process = DeskProcess::start(&program, &desk_args(call), &self.s.cwd, &[]);
+            process.map(|p| (p, reader)).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     Auth::of(AuthState::Missing)
                 } else {
@@ -111,7 +126,7 @@ impl Actor {
             })
         });
         let end = match started {
-            Ok(process) => self.serve(process),
+            Ok((process, reader)) => self.serve(process, reader),
             Err(auth) => {
                 let message = auth.message.clone().unwrap_or_default();
                 if auth.state == AuthState::Missing {
@@ -158,7 +173,7 @@ impl Actor {
         Ok(())
     }
 
-    fn serve(&self, mut p: DeskProcess) -> End {
+    fn serve(&self, mut p: DeskProcess, mut reader: Reader) -> End {
         if let Err(e) = self.deliver(&mut p, &self.s.first) {
             let message = format!("AgentSI cannot write to claude: {e}");
             self.error(&message);
@@ -178,7 +193,7 @@ impl Actor {
                         started = true;
                         self.state(DeskState::Working, None);
                     }
-                    for out in read_line(&line) {
+                    for out in reader.read(&line) {
                         match out {
                             Out::Delta(text) => {
                                 if self.current() {

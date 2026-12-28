@@ -4,7 +4,7 @@
 use agentsi_agency::desk::args::{DeskCall, desk_args, user_line};
 use agentsi_agency::desk::auth::{AUTH_TIMEOUT, check};
 use agentsi_agency::desk::process::{DeskProcess, ProcEvent};
-use agentsi_agency::desk::stream::{Out, read_line};
+use agentsi_agency::desk::stream::{Out, Reader};
 use agentsi_proto::desk_session_api::{AuthState, DeskItem};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -35,13 +35,13 @@ fn fake(dir: &Path, auth: &str) -> PathBuf {
 }
 
 /// The outputs of one reply, up to its `end` item.
-fn reply(p: &mut DeskProcess) -> Vec<Out> {
+fn reply(p: &mut DeskProcess, reader: &mut Reader) -> Vec<Out> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut out = Vec::new();
     while Instant::now() < deadline {
         match p.next(Duration::from_millis(50)) {
             Some(ProcEvent::Line(l)) => {
-                let items = read_line(&l);
+                let items = reader.read(&l);
                 let end = items
                     .iter()
                     .any(|o| matches!(o, Out::Item(DeskItem::End { .. })));
@@ -103,8 +103,9 @@ fn two_owner_messages_go_to_the_same_process() {
         &[],
     )
     .unwrap();
+    let mut reader = Reader::default();
     p.send(&user_line("one")).unwrap();
-    let first = reply(&mut p);
+    let first = reply(&mut p, &mut reader);
     assert_eq!(first[0], Out::Delta("Hi".into()));
     assert_eq!(
         first[1..],
@@ -121,7 +122,7 @@ fn two_owner_messages_go_to_the_same_process() {
         ]
     );
     p.send(&user_line("two")).unwrap();
-    reply(&mut p);
+    reply(&mut p, &mut reader);
     let pids = std::fs::read_to_string(dir.path().join("pids")).unwrap();
     assert_eq!(pids.lines().collect::<Vec<_>>(), [p.pid().to_string()]);
     let stdin = std::fs::read_to_string(dir.path().join("stdin")).unwrap();

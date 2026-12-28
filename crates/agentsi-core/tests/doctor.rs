@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "core",
     "data root",
     "claude",
@@ -20,6 +20,7 @@ const NAMES: [&str; 10] = [
     "espeak-ng",
     "voice models",
     "audio devices",
+    "claude version",
 ];
 
 fn tool(bin: &Path, name: &str, body: &str) {

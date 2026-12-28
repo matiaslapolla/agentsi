@@ -7,7 +7,7 @@
 mod actor;
 
 use crate::state::{Core, lock};
-use agentsi_agency::desk::args::{DeskCall, DeskContext, desk_args, owner_text, system_prompt};
+use agentsi_agency::desk::args::{DeskCall, DeskContext, owner_text, system_prompt};
 use agentsi_agency::desk::auth::{self, AUTH_TIMEOUT, Auth};
 use agentsi_agency::prompt_inputs::brief_xml;
 use agentsi_agency::registry::Registry;
@@ -400,6 +400,7 @@ fn plan(core: &Core, product: &str) -> Result<Plan, RpcError> {
             socket: socket(core),
             session: String::new(),
             resume: false,
+            claude: None,
         },
         cwd,
         store,
@@ -521,7 +522,7 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
         actor::Start {
             product: product.to_string(),
             generation,
-            args: desk_args(&call),
+            call,
             cwd: plan.cwd,
             first: message,
             inbox,

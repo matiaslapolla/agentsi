@@ -127,7 +127,7 @@ The owner did not answer these questions. Each line takes the recommendation of 
 - [ ] `cargo test -p agentsi-proto --test schema` passes, and `schema/core.openrpc.json` lists `core.doctor` and `decision.archived`.
 - [ ] `cargo test -p agentsi-cli --test golden` passes, and `git diff --stat main -- crates/agentsi-cli/tests/golden` prints nothing.
 - [ ] `cargo test -p agentsi-cli doctor` passes with the moved probe code.
-- [ ] `cargo test -p agentsi-core --test doctor` passes: `core.doctor` returns the 10 rows of `agentsi doctor` in the same order.
+- [ ] `cargo test -p agentsi-core --test doctor` passes: `core.doctor` returns the 11 rows of `agentsi doctor` in the same order.
 - [ ] `cargo test -p agentsi-core --test marks decision_archived` passes: an archived decision is in the list, and a restore removes it.
 - [ ] For each row of "Places of the actions", a test of `agentsi-app` with a fake core uses the control and finds the core call with the expected params.
 - [ ] A test of `agentsi-app` finds that `meeting.ask`, `story.new`, `story.suggest` and `reflect.run` each ask one Confirm before the call.
