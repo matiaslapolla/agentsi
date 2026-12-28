@@ -1309,7 +1309,7 @@ impl Render for MeetingScreen {
             .flex_col()
             .bg(surface::panel())
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                menus::request(cx, Target::Meeting(product.clone()), e.position)
+                menus::request(cx, Target::Product(product.clone()), e.position)
             })
             .child(self.toolbar(run.as_ref(), cx))
             .when(!running, |el| el.child(self.form(&input, cx)));

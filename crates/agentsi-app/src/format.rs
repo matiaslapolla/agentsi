@@ -73,6 +73,49 @@ pub fn date_of(iso: &str) -> String {
     iso.get(..10).unwrap_or_default().to_string()
 }
 
+/// The local clock at `secs`: the year, the day of the year, the month from 0, the day, the hour
+/// and the minute.
+fn local(secs: i64) -> [i32; 6] {
+    let secs = secs as libc::time_t;
+    // SAFETY: `tm` is plain data. `localtime_r` only reads `secs` and writes `tm`.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&secs, &mut tm);
+        tm
+    };
+    [
+        tm.tm_year, tm.tm_yday, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min,
+    ]
+}
+
+/// When a thing happened, for the end of a row: the time today, else the date. It says no "ago",
+/// so it stays right with no redraw.
+pub fn when(iso: &str) -> String {
+    unix_secs(iso).map_or_else(String::new, |at| when_at(at, now_secs()))
+}
+
+/// The time on the local clock now.
+pub fn clock_now() -> String {
+    let [.., hour, minute] = local(now_secs());
+    format!("{hour:02}:{minute:02}")
+}
+
+fn when_at(at: i64, now: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let ([year, day, month, date, hour, minute], today) = (local(at), local(now));
+    if (year, day) == (today[0], today[1]) {
+        return format!("{hour:02}:{minute:02}");
+    }
+    let month = MONTHS.get(month as usize).copied().unwrap_or_default();
+    if year == today[0] {
+        format!("{date} {month}")
+    } else {
+        format!("{month} {}", 1900 + year)
+    }
+}
+
 /// `3 min ago`, `5 h ago` or `12 d ago`, as `agentsi status` writes it.
 pub fn ago(iso: &str, now: i64) -> String {
     let Some(then) = unix_secs(iso) else {
@@ -112,6 +155,16 @@ pub fn usd(n: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_shows_the_time_today_and_the_date_before() {
+        // Noon UTC is the same day in each time zone where this runs.
+        let now = super::unix_secs("2026-12-28T12:00:00Z").unwrap();
+        assert_eq!(super::when_at(now, now).len(), 5);
+        assert_eq!(super::when_at(now - 3 * 86_400, now), "25 Dec");
+        assert_eq!(super::when_at(now - 400 * 86_400, now), "Nov 2025");
+        assert_eq!(super::when("no time"), "");
+    }
 
     #[test]
     fn the_url_encodes_a_space_a_hash_and_a_percent_sign() {

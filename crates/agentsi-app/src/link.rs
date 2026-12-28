@@ -147,6 +147,26 @@ impl Link {
         ))
     }
 
+    /// A link with no core. Each call fails at once with `why`.
+    pub fn off(why: &str) -> Link {
+        let (stream, _) = UnixStream::pair().expect("a socket pair");
+        let routes = Routes {
+            lost: Some(why.into()),
+            ..Routes::default()
+        };
+        Link {
+            writer: Mutex::new(stream),
+            routes: Arc::new(Mutex::new(routes)),
+            next_id: AtomicI64::new(1),
+            core_version: None,
+        }
+    }
+
+    /// The link broke, or it never had a core.
+    pub fn is_off(&self) -> bool {
+        lock(&self.routes).lost.is_some()
+    }
+
     /// A link with no reader, for tests of the views and the model.
     #[cfg(test)]
     pub fn for_tests(stream: UnixStream) -> Link {
@@ -163,6 +183,18 @@ impl Link {
     pub fn take(&self, message: &serde_json::Value) {
         let frame = Frame::message(&message.to_string());
         route(frame, &self.routes, &mpsc::unbounded().0);
+    }
+
+    /// Takes a frame of a terminal as if the core had sent it.
+    #[cfg(test)]
+    pub fn take_frame(&self, frame: Frame) {
+        route(frame, &self.routes, &mpsc::unbounded().0);
+    }
+
+    /// Breaks the link as if the core had stopped.
+    #[cfg(test)]
+    pub fn lose(&self, why: &str, events: &mpsc::UnboundedSender<LinkEvent>) {
+        end(&self.routes, why.into(), events);
     }
 
     /// Sends one frame. A write error ends nothing here: the reader sees the broken socket.
@@ -252,6 +284,11 @@ fn read_loop(
             Err(e) => break format!("the connection to the core failed: {e}"),
         }
     };
+    end(routes, why, events);
+}
+
+/// The link broke: each open call fails, each stream ends, and the window hears it.
+fn end(routes: &Mutex<Routes>, why: String, events: &mpsc::UnboundedSender<LinkEvent>) {
     let mut r = lock(routes);
     r.lost = Some(why.clone());
     for (_, w) in r.waiters.drain() {

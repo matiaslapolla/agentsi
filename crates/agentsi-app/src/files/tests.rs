@@ -67,7 +67,7 @@ fn ui(cx: &mut TestAppContext) -> Ui<'_> {
     });
     let (files, cx) = {
         let core = core.clone();
-        cx.add_window_view(|window, cx| FileTree::new(core, window, cx))
+        cx.add_window_view(|window, cx| FileTree::new(mine(), core, window, cx))
     };
     let mut ui = Ui {
         files,
@@ -333,11 +333,11 @@ fn the_setting_hides_the_ignored_entries_and_a_row_has_the_color_of_its_state(
     assert_eq!(git_color(git("target")), text::tertiary());
     assert_eq!(git_color(git("docs")), status::warn());
     assert_eq!(git_color(Some(FileGit::New)), status::ok());
-    ui.files
-        .update(ui.cx, |f, cx| f.set_show_ignored(false, cx));
+    ui.files.update(ui.cx, |f, cx| f.set_hide_ignored(true, cx));
     ui.draw();
     assert_eq!(ui.names(), ["docs", "README.md"]);
-    ui.files.update(ui.cx, |f, cx| f.set_show_ignored(true, cx));
+    ui.files
+        .update(ui.cx, |f, cx| f.set_hide_ignored(false, cx));
     ui.draw();
     assert_eq!(ui.names(), ["docs", "target", "README.md"]);
 }

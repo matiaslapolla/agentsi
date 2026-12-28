@@ -14,7 +14,7 @@ mod sources;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use recent::{Closed, ClosedTab, Opened, Recent};
+pub use recent::{Closed, ClosedTerminal, Opened, Recent};
 pub use sources::source;
 
 use std::rc::Rc;
@@ -25,10 +25,10 @@ use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{control, radius, shadow, size, space, surface, text};
 use gpui_kit::component::IconName;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use crate::model::ProductRef;
+use crate::needs::Go;
 use crate::shell::Shell;
 
 /// The pause in the typing before the files source asks the core.
@@ -41,18 +41,16 @@ const FIND_LIMIT: usize = 50;
 pub enum Kind {
     Recent,
     Actions,
-    Tabs,
+    /// The conversations and the terminals.
+    Places,
     Settings,
-    /// The feature pages, whatever their toggles.
-    Pages,
     Files,
-    Favorites,
 }
 
 /// Each prefix, the source it limits the palette to, and its word in the footer.
 pub const PREFIXES: [(char, Kind, &str); 4] = [
     ('>', Kind::Actions, "actions"),
-    ('@', Kind::Tabs, "tabs"),
+    ('@', Kind::Places, "chats and terminals"),
     ('#', Kind::Settings, "settings"),
     ('/', Kind::Files, "files"),
 ];
@@ -75,14 +73,7 @@ pub fn kinds(query: &str) -> Vec<Kind> {
     match split(query) {
         (Some(k), _) => vec![k],
         (None, "") => vec![Kind::Recent, Kind::Actions, Kind::Settings],
-        (None, _) => vec![
-            Kind::Recent,
-            Kind::Actions,
-            Kind::Tabs,
-            Kind::Settings,
-            Kind::Pages,
-            Kind::Favorites,
-        ],
+        (None, _) => vec![Kind::Recent, Kind::Actions, Kind::Places, Kind::Settings],
     }
 }
 
@@ -105,10 +96,10 @@ pub enum Run {
     Action(Box<dyn Action>),
     /// A product past the ninth, which has no action.
     Product(ProductRef),
-    Tab(PanelId),
+    /// An archived product.
+    Restore(ProductRef),
+    Go(Go),
     File(ProductRef, String),
-    /// A favorite, by its place in the list.
-    Favorite(usize),
     Recent(Opened),
 }
 
@@ -316,7 +307,7 @@ impl Shell {
         match split(&palette.query) {
             (Some(Kind::Files), "") => "Type a part of a file name.".into(),
             (Some(Kind::Files), _) if f.product.is_none() => {
-                "No active product. Pick one in the sidebar first.".into()
+                "Choose a project in the sidebar first.".into()
             }
             (Some(Kind::Files), _) if f.waiting => "Reading the files…".into(),
             (Some(Kind::Files), _) if f.error.is_some() => {
@@ -365,7 +356,7 @@ impl Shell {
                         Command::new(&state)
                             .items(commands)
                             .filterable(false)
-                            .placeholder("Type a command, a tab, a setting or / and a file")
+                            .placeholder("Type a command, a chat, a setting, or / and a file")
                             .empty(move |_, _, _| {
                                 div()
                                     .p(space(3))
@@ -406,7 +397,7 @@ impl Shell {
     }
 
     /// Runs the item at `row`. `Command` dispatched an action already. True when the item put
-    /// the focus on a tab, which the palette then keeps.
+    /// the focus on a chat or a terminal, which the palette then keeps.
     fn palette_confirmed(
         &mut self,
         items: &Rc<Vec<PaletteItem>>,
@@ -417,16 +408,13 @@ impl Shell {
         let Some(item) = items.get(row) else {
             return false;
         };
-        let focused = matches!(
-            item.run,
-            Run::Product(_) | Run::Tab(_) | Run::Favorite(_) | Run::Recent(_)
-        );
+        let focused = matches!(item.run, Run::Product(_) | Run::Go(_) | Run::Recent(_));
         let run = match &item.run {
             Run::Action(_) => return false,
             Run::Product(p) => Run::Product(p.clone()),
-            Run::Tab(p) => Run::Tab(*p),
+            Run::Restore(p) => Run::Restore(p.clone()),
+            Run::Go(go) => Run::Go(go.clone()),
             Run::File(p, path) => Run::File(p.clone(), path.clone()),
-            Run::Favorite(at) => Run::Favorite(*at),
             Run::Recent(t) => Run::Recent(t.clone()),
         };
         source(item.source).run(run, self, window, cx);
@@ -449,10 +437,7 @@ impl Shell {
     ) {
         match target {
             Opened::File(product, path) => self.open_file(product, path, window, cx),
-            Opened::Saved(f) => match f.screen() {
-                Some(spec) => self.show_screen(spec, window, cx),
-                None => self.open_saved(f, window, cx),
-            },
+            Opened::Screen(spec) => self.show_screen(spec, window, cx),
         }
     }
 }

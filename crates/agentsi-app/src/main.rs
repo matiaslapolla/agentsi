@@ -1,7 +1,8 @@
 //! `agentsi-app`: the window of AgentSI. It is a client of the core of this device.
 //!
-//! The app connects to the core, or starts one. The core owns the terminals, so they
-//! keep running when the window closes. The next start opens the same panes again.
+//! The window opens first. It connects to the core, or starts one, and connects again when the
+//! core comes back. The core owns the terminals, so they keep running when the window closes. The
+//! next start opens the same project, conversation and terminals again.
 
 #![cfg_attr(test, recursion_limit = "256")]
 
@@ -12,36 +13,32 @@ mod alerts_file;
 mod appearance;
 mod atomic;
 mod bench;
+mod chats;
 mod chime;
 mod columns;
+mod connect;
 mod dictation_bind;
-mod favorites;
-mod features;
 mod files;
 mod format;
 mod git_marks;
+mod grid;
 mod guide;
 mod keys;
 mod layout;
 mod link;
-mod look;
 mod menus;
 mod minutes_list;
 mod model;
 mod nav;
+mod needs;
 mod palette;
 mod pane;
-mod panes;
 mod prompt;
 mod screens;
 mod shelf;
 mod shell;
 mod sidebar;
-mod tab_bar;
-mod tabs;
 mod terminal_settings;
-mod top_row;
-mod tree;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -49,13 +46,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use agentsi_proto::client::{connect_or_start, find_core_bin};
-use agentsi_proto::socket::socket_path;
 use agentsi_ui::bench::{Bench, BenchKind};
 use agentsi_ui::tokens::control;
 use gpui_kit::*;
 
 use crate::bench::BenchPlan;
+use crate::connect::{First, Line};
 use crate::link::Link;
 use crate::model::CoreState;
 use crate::screens::meeting::{MeetingFeed, Meetings};
@@ -75,23 +71,10 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let bench = Bench::from_env(main_start);
-    let socket = match socket_path() {
-        Ok(s) => s,
-        Err(e) => return fail(e),
-    };
-    let Some(core_bin) = find_core_bin() else {
-        return fail(
-            "no agentsi-core program: put it next to agentsi-app, on the PATH, or in AGENTSI_CORE_BIN",
-        );
-    };
-    let stream = match connect_or_start(&socket, &core_bin) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("no core: {e}")),
-    };
-    let (link, events) = match Link::start(stream, "agentsi-app") {
-        Ok(l) => l,
-        Err(e) => return fail(format!("the core does not answer: {e}")),
-    };
+    let (link, line) = Line::open(bench.is_some());
+    if let (Some(_), First::Failed(why)) = (&bench, &line.first) {
+        return fail(why);
+    }
     let shelf = Shelf::open(&link);
     let persist = match bench.as_ref().map(Bench::kind) {
         None => Persist::Save(shelf.doc(shelf::LAYOUT)),
@@ -99,9 +82,9 @@ fn main() -> ExitCode {
         _ => Persist::None,
     };
     let plan = bench.as_ref().and_then(|b| BenchPlan::new(b, &args));
-    // The benches run without the names and the colors of the owner, and change no setting.
+    // The benches change no setting.
     let normal = matches!(persist, Persist::Save(_));
-    let mut events = Some(events);
+    let mut line = Some(line);
 
     gpui_kit::application()
         .with_assets(agentsi_ui::kit::Assets)
@@ -111,9 +94,6 @@ fn main() -> ExitCode {
             terminal_settings::install(cx, Some(shelf.doc("terminal")));
             actions::bind_from(cx, Some(shelf.doc("keys")));
             if normal {
-                look::install(cx, Some(shelf.doc("look")));
-                favorites::install(cx, Some(shelf.doc("favorites")));
-                features::install(cx, Some(shelf.doc("features")));
                 // Only the normal run plays tones: a bench or a test never opens the device.
                 alerts_file::install(cx, Some(shelf.doc("alerts")));
                 cx.set_global(chime::ChimeGlobal(Rc::new(RefCell::new(
@@ -146,10 +126,10 @@ fn main() -> ExitCode {
                 app_id: Some("agentsi-app".into()),
                 ..Default::default()
             };
-            let (b, p, e) = (bench.clone(), plan.clone(), events.take());
+            let (b, p, l) = (bench.clone(), plan.clone(), line.take());
             let opened = gpui_kit::open_window(opts, cx, move |window, cx| {
-                let events = e.expect("the window opens once");
-                cx.new(|cx| Shell::new(core, events, open, persist, b, p, window, cx))
+                let line = l.expect("the window opens once");
+                cx.new(|cx| Shell::new(core, line, open, persist, b, p, window, cx))
             });
             let (l, p) = (link.clone(), plan.clone());
             cx.spawn(async move |cx| {

@@ -1,64 +1,46 @@
 //! What the shell does when an alert is raised: the tone, the toast and the system
-//! notification. It also opens the target of an alert. The alert log is the Alerts pane.
+//! notification. It also opens the target of an alert. "Needs you" keeps what waits.
 
-use agentsi_ui::components::ScrollYExt as _;
 use std::time::Instant;
 
-use agentsi_ui::components::{Button, StateMark, Switch, state_icon};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{size, space, text};
+use agentsi_ui::kit;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
-use gpui_kit::component::{Icon, WindowExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Shell, product_names};
+use super::{Centre, Shell};
 use crate::alerts::{Alert, AlertTarget, Alerts};
-use crate::alerts_file::{self, format_time, local_minute};
+use crate::alerts_file::{self, local_minute};
 use crate::chime::{self, ChimeGlobal, Scene};
-use crate::look::LookGlobal;
-use crate::model::CoreState;
-use crate::model::ProductRef;
-use crate::panes::PaneKind;
 use crate::screens::{ScreenKind, ScreenSpec};
 
-/// The id type of the toasts of the alerts. The key is the target.
-struct AlertToast;
 /// The id type of the system notifications of the alerts.
 struct AlertSystem;
 
 impl Shell {
-    /// True when the owner sees `target` now: the window is active and the tab of the target
-    /// is the one that its dock shows.
+    /// True when the owner sees `target` now: the window is active, and the centre or the detail
+    /// shows it.
     pub(super) fn target_visible(&self, target: &AlertTarget, window: &Window, cx: &App) -> bool {
         if !window.is_window_active() {
             return false;
         }
         let screen = |kind: ScreenKind, product: &str, arg: Option<&str>| {
-            self.open
-                .borrow()
-                .screens
-                .iter()
-                .filter_map(WeakEntity::upgrade)
-                .any(|p| {
-                    let in_view = self.in_dock(p.entity_id(), cx);
-                    let p = p.read(cx);
-                    p.shown
-                        && in_view
-                        && p.kind == kind
-                        && (kind == ScreenKind::Settings
-                            || (p.product == product
-                                && arg.is_none_or(|a| p.arg.as_deref() == Some(a))))
-                })
+            let centre = match &self.centre {
+                Centre::Screen(p) => Some(p),
+                _ => None,
+            };
+            centre.into_iter().chain(self.detail_screen()).any(|p| {
+                let p = p.read(cx);
+                p.kind == kind
+                    && (kind == ScreenKind::Settings
+                        || (p.product == product
+                            && arg.is_none_or(|a| p.arg.as_deref() == Some(a))))
+            })
         };
         match target {
             AlertTarget::Pane { id } => self
-                .open
-                .borrow()
-                .terminals
-                .iter()
-                .filter_map(WeakEntity::upgrade)
-                .any(|p| p.read(cx).shown && p.read(cx).is(id) && self.in_dock(p.entity_id(), cx)),
+                .terminal_panel(id, cx)
+                .is_some_and(|p| p.read(cx).shown),
             AlertTarget::Meeting { product } => screen(ScreenKind::Meeting, product, None),
             AlertTarget::Story { product, id } => screen(ScreenKind::Story, product, Some(id)),
             AlertTarget::Decisions { product } => screen(ScreenKind::Desk, product, None),
@@ -74,12 +56,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The log in sight shows the alert at once.
-        if self.panes.is_shown(PaneKind::Alerts)
-            && let Some(center) = Alerts::try_get(cx)
-        {
-            center.update(cx, |c, cx| c.mark_seen(cx));
-        }
         let visible = self.target_visible(&alert.target, window, cx);
         self.play_tone(alert, visible, cx);
         if !Alert::is_alertable(alert.state) {
@@ -92,15 +68,12 @@ impl Shell {
         let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             let _ = shell.update(cx, |this, cx| this.open_alert_target(&target, window, cx));
         };
-        let icon = state_icon(alert.state)
-            .map(|i| Icon::new(i).text_color(Hsla::from(alert.state.color())));
         if !visible {
-            let toast = Notification::new()
-                .id1::<AlertToast>(key.clone())
-                .message(alert.line())
-                .on_click(open.clone())
-                .when_some(icon, |n, i| n.icon(i));
-            window.push_notification(toast, cx);
+            let act = open.clone();
+            let toast = kit::Toast::info(alert.line()).action("Open", move |window, cx| {
+                act(&ClickEvent::default(), window, cx)
+            });
+            self.toasts.update(cx, |t, cx| t.show(toast, cx));
         }
         let quiet = config.is_quiet(local_minute(std::time::SystemTime::now()));
         if !window.is_window_active() && config.system && !quiet {
@@ -132,13 +105,9 @@ impl Shell {
             AlertTarget::Story { product, id } => {
                 self.show_screen(ScreenSpec::story(product, id), window, cx)
             }
-            AlertTarget::Decisions { product } => self.show_screen(
-                ScreenSpec::desk(&ProductRef {
-                    id: product.clone(),
-                }),
-                window,
-                cx,
-            ),
+            AlertTarget::Decisions { product } => {
+                self.show_screen(ScreenSpec::desk(product), window, cx)
+            }
             AlertTarget::Model { .. } => self.show_screen(ScreenSpec::settings(), window, cx),
         }
     }
@@ -159,167 +128,5 @@ impl Shell {
             return;
         }
         chime::close_when_idle(cx);
-    }
-}
-
-/// The owner pressed Open on a row of the log.
-pub struct OpenAlert(pub AlertTarget);
-
-/// The Alerts pane: the alerts of this run, newest first.
-pub struct AlertLog {
-    core: Entity<CoreState>,
-    /// The focused product: the log shows its alerts. `None` shows every alert.
-    focused: Option<ProductRef>,
-    /// The switch "All products": the log shows every alert.
-    all: bool,
-    _observe: Vec<Subscription>,
-}
-
-impl EventEmitter<OpenAlert> for AlertLog {}
-
-impl AlertLog {
-    pub fn new(core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
-        let mut observe: Vec<Subscription> = vec![cx.observe(&core, |_, _, cx| cx.notify())];
-        if let Some(center) = Alerts::try_get(cx) {
-            observe.push(cx.observe(&center, |_, _, cx| cx.notify()));
-        }
-        if let Some(l) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
-            observe.push(cx.observe(&l, |_, _, cx| cx.notify()));
-        }
-        AlertLog {
-            core,
-            focused: None,
-            all: false,
-            _observe: observe,
-        }
-    }
-
-    pub fn set_focused(&mut self, focused: Option<ProductRef>, cx: &mut Context<Self>) {
-        if self.focused != focused {
-            self.focused = focused;
-            cx.notify();
-        }
-    }
-
-    fn set_all(&mut self, all: bool, cx: &mut Context<Self>) {
-        self.all = all;
-        cx.notify();
-    }
-
-    /// The log shows `alert`: "All products" is on, no product is focused, or the alert is of
-    /// the focused product.
-    fn shows(&self, alert: &Alert) -> bool {
-        match (&self.focused, self.all) {
-            (Some(p), false) => alert.product.as_deref() == Some(p.id.as_str()),
-            _ => true,
-        }
-    }
-}
-
-impl Render for AlertLog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows: Vec<Alert> = Alerts::try_get(cx)
-            .map(|c| {
-                c.read(cx)
-                    .log()
-                    .filter(|a| self.shows(a))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let all = self.all;
-        let switch = div()
-            .debug_selector(|| "alerts-all-products".into())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap(space(2))
-            .py(space(2))
-            .text_size(size::sm())
-            .text_color(text::secondary())
-            .child("All products")
-            .child(
-                div().debug_selector(|| "alerts-all-switch".into()).child(
-                    Switch::new("alerts-all")
-                        .checked(all)
-                        .accessibility_label("All products")
-                        .on_click(cx.listener(|this, on: &bool, _, cx| this.set_all(*on, cx))),
-                ),
-            );
-        let empty = if all || self.focused.is_none() {
-            "No alerts in this run."
-        } else {
-            "No alerts of this product in this run."
-        };
-        let products = product_names(&self.core, cx);
-        let name = move |alert: &Alert| -> Option<String> {
-            let id = alert.product.as_deref()?;
-            products
-                .iter()
-                .find(|(p, _)| p.id == id)
-                .map(|(_, n)| n.clone())
-        };
-        div()
-            .id("alert-log")
-            .debug_selector(|| "alert-log".into())
-            .flex()
-            .flex_col()
-            .size_full()
-            .scroll_y()
-            .pad_x(space(3))
-            .child(switch)
-            .when(rows.is_empty(), |el| {
-                el.child(
-                    div()
-                        .py(space(2))
-                        .text_size(size::sm())
-                        .text_color(text::tertiary())
-                        .child(empty),
-                )
-            })
-            .children(rows.iter().enumerate().map(|(i, alert)| {
-                let target = alert.target.clone();
-                let who = [
-                    name(alert),
-                    Some(alert.label.clone()).filter(|l| !l.is_empty()),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" \u{b7} ");
-                div()
-                    .debug_selector(|| format!("alert-row-{i}"))
-                    .flex()
-                    .flex_col()
-                    .gap(space(1))
-                    .py(space(2))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(space(2))
-                            .text_size(size::sm())
-                            .text_color(text::tertiary())
-                            .child(format_time(local_minute(alert.at)))
-                            .child(who),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(space(2))
-                            .child(StateMark::new(alert.state).reason(alert.text.clone()))
-                            .child(
-                                Button::new(("alert-open", i))
-                                    .small()
-                                    .secondary()
-                                    .label("Open")
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(OpenAlert(target.clone()))
-                                    })),
-                            ),
-                    )
-            }))
     }
 }

@@ -1,11 +1,9 @@
-//! How a screen asks the shell to open another screen. A screen is a view inside a
-//! panel, and the shell owns the dock, so the screen sends a request on a channel
-//! that the shell reads.
+//! How a screen asks the shell to open another screen. The shell owns the centre and the detail,
+//! so the screen sends a request on a channel that the shell reads.
 
 use futures::channel::mpsc;
 use gpui_kit::{App, Global};
 
-use crate::model::ProductRef;
 use crate::screens::settings::Section;
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::PaneRef;
@@ -22,11 +20,29 @@ impl ScreenSpec {
         }
     }
 
-    /// The front desk of a product.
-    pub fn desk(product: &ProductRef) -> Self {
+    /// The newest conversation of a product.
+    pub fn desk(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Desk,
-            product: product.id.clone(),
+            product: product.into(),
+            arg: None,
+        }
+    }
+
+    /// One conversation of a product.
+    pub fn chat(product: &str, thread: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Desk,
+            product: product.into(),
+            arg: Some(thread.into()),
+        }
+    }
+
+    /// The file tree of a product.
+    pub fn files(product: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Files,
+            product: product.into(),
             arg: None,
         }
     }
@@ -85,15 +101,6 @@ impl ScreenSpec {
             kind: ScreenKind::Ticket,
             product: product.into(),
             arg: Some(id.into()),
-        }
-    }
-
-    /// The front desk of a product of this device.
-    pub fn front_desk(product: &str) -> Self {
-        ScreenSpec {
-            kind: ScreenKind::Desk,
-            product: product.into(),
-            arg: None,
         }
     }
 
@@ -232,8 +239,7 @@ impl Runs {
     }
 }
 
-/// The sender side of a request to show the tab of a terminal, which the Agents page sends.
-/// A terminal with no tab gets one.
+/// The sender side of a request to show a terminal, which the Agents page sends.
 pub struct Terminals(mpsc::UnboundedSender<PaneRef>);
 
 impl Global for Terminals {}
@@ -244,7 +250,7 @@ impl Terminals {
         (Terminals(tx), rx)
     }
 
-    /// Asks the shell to show the tab of `pane`. Without a shell nothing happens.
+    /// Asks the shell to show the terminal `pane`. Without a shell nothing happens.
     pub fn focus(cx: &App, pane: PaneRef) {
         if let Some(t) = cx.try_global::<Terminals>() {
             let _ = t.0.unbounded_send(pane);
@@ -312,7 +318,7 @@ mod tests {
             (ScreenKind::Agents, "demo", None)
         );
         assert_eq!(ScreenKind::parse("agents"), Some(ScreenKind::Agents));
-        assert_eq!(ScreenKind::Agents.title(None), "Agents");
+        assert_eq!(ScreenKind::Agents.title(None), "Running agents");
     }
 
     #[test]

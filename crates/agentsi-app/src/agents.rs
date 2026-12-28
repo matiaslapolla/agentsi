@@ -18,7 +18,6 @@ use gpui_kit::*;
 
 use crate::alerts_file::{format_time, local_minute};
 use crate::format::compact;
-use crate::look::LookGlobal;
 use crate::model::CoreState;
 use crate::shell::PaneRef;
 
@@ -34,50 +33,6 @@ pub fn work_state(s: ProgramState) -> WorkState {
         ProgramState::Done => WorkState::Done,
         ProgramState::Idle => WorkState::Off,
     }
-}
-
-/// The badge of a terminal with subagents: the count of the working ones, and the worst
-/// state among all of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Badge {
-    pub working: usize,
-    pub state: WorkState,
-}
-
-/// The badge of a tree, or none for a tree with no record.
-pub fn badge(agents: &[AgentRecord]) -> Option<Badge> {
-    let state = agents.iter().map(|a| work_state(a.state)).min()?;
-    let working = agents
-        .iter()
-        .filter(|a| a.state == ProgramState::Working)
-        .count();
-    Some(Badge { working, state })
-}
-
-/// The badge of terminal `id` of `core`, or none when it has no subagent.
-pub fn badge_of(core: &CoreState, id: &str) -> Option<Badge> {
-    badge(core.agents.get(id)?)
-}
-
-/// The pill of a badge: the count in the color of the state.
-pub fn badge_mark(b: Badge, id: &str) -> AnyElement {
-    let selector = format!("agent-badge:{id}:{}", b.state.word().to_lowercase());
-    div()
-        .debug_selector(move || selector)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .h(space(4))
-        .min_w(space(4))
-        .pad_x(space(1))
-        .rounded(radius::FULL)
-        .bg(b.state.tint())
-        .text_size(size::xs())
-        .font_weight(weight::MEDIUM)
-        .text_color(b.state.color())
-        .child(b.working.to_string())
-        .into_any_element()
 }
 
 /// The records of a tree in the order of the pane, each with its depth: a record under its
@@ -145,7 +100,7 @@ struct Tree {
 
 /// The trees of the terminals of `product` on `core` that have subagents, the focused
 /// terminal first, then in the order of the terminal ids.
-fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
+fn trees(core: &CoreState, product: &str) -> Vec<Tree> {
     let focused = core.focused.as_deref();
     let mut out: Vec<Tree> = core
         .agents
@@ -157,7 +112,7 @@ fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
         })
         .map(|(id, agents)| Tree {
             pane: PaneRef { id: id.clone() },
-            title: crate::pane::shown(core, id, cx).title,
+            title: crate::pane::title(core, id),
             rows: ordered(agents)
                 .into_iter()
                 .map(|(depth, a)| (depth, a.clone()))
@@ -269,11 +224,8 @@ pub struct AgentsScreen {
 
 impl AgentsScreen {
     pub fn new(product: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
-        let mut observe = vec![cx.observe(&core, |this, _, cx| this.refresh(cx))];
-        if let Some(l) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
-            observe.push(cx.observe(&l, |this, _, cx| this.refresh(cx)));
-        }
-        let shown = trees(core.read(cx), &product, cx);
+        let observe = vec![cx.observe(&core, |this, _, cx| this.refresh(cx))];
+        let shown = trees(core.read(cx), &product);
         AgentsScreen {
             product,
             core,
@@ -283,7 +235,7 @@ impl AgentsScreen {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let shown = trees(self.core.read(cx), &self.product, cx);
+        let shown = trees(self.core.read(cx), &self.product);
         if shown != self.shown {
             self.shown = shown;
             cx.notify();
@@ -341,38 +293,6 @@ mod tests {
             "task": format!("Task {id}"), "state": state, "started_ms": 1_000,
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn the_agents_badge_counts_the_working_ones_and_takes_the_worst_state() {
-        assert_eq!(badge(&[]), None);
-        let mut tree = vec![record("a", "", "done"), record("b", "", "working")];
-        assert_eq!(
-            badge(&tree),
-            Some(Badge {
-                working: 1,
-                state: WorkState::Working
-            })
-        );
-        tree.push(record("c", "", "error"));
-        tree.push(record("d", "", "working"));
-        assert_eq!(
-            badge(&tree),
-            Some(Badge {
-                working: 2,
-                state: WorkState::Failed
-            })
-        );
-        tree.push(record("e", "", "blocked"));
-        assert_eq!(badge(&tree).unwrap().state, WorkState::Blocked);
-        let done = [record("a", "", "done")];
-        assert_eq!(
-            badge(&done),
-            Some(Badge {
-                working: 0,
-                state: WorkState::Done
-            })
-        );
     }
 
     #[test]

@@ -25,19 +25,7 @@ gpui_kit::actions!(
         NewTerminal,
         /// Opens `claude` in the folder of the active product.
         NewClaude,
-        /// Shows or hides the Alerts pane: the log of the alerts of this run.
-        ShowAlerts,
-        /// Shows or hides the Products pane.
-        ToggleProducts,
-        /// Shows or hides the Files pane.
-        ToggleFiles,
-        /// Hides each open pane, and the next time shows the same panes again.
-        ToggleAllPanes,
-        /// Collapses the left sidebar to a rail, or expands it.
-        CollapseLeftSidebar,
-        /// Collapses the right sidebar to a rail, or expands it.
-        CollapseRightSidebar,
-        /// Opens the front desk of the active product.
+        /// Opens the newest conversation of the active product.
         OpenDesk,
         /// Opens the minutes of the active product.
         OpenMinutes,
@@ -159,53 +147,6 @@ gpui_kit::actions!(
         ArchiveMinutes,
         /// Brings the open minutes back from the archive.
         RestoreMinutes,
-        /// Asks for a label for the active product.
-        LabelProduct,
-        /// Asks for a color for the active product.
-        ColorProduct,
-        /// Asks for the product group of the active product.
-        MoveProductToGroup,
-        /// Asks for a label for the focused pane.
-        RenamePane,
-        /// Asks for a color for the focused pane.
-        ColorPane,
-        /// Closes each tab of the bar of the active tab, except the active tab.
-        CloseOtherTabs,
-        /// Closes each tab of the bar that sits after the active tab.
-        CloseTabsToTheRight,
-        /// Asks for a name and puts the active tab in a new tab group.
-        NewTabGroup,
-        /// Asks for a tab group of the bar and puts the active tab in it.
-        AddTabToGroup,
-        /// Takes the active tab out of its tab group.
-        RemoveTabFromGroup,
-        /// Asks for a new name for the tab group of the active tab.
-        RenameTabGroup,
-        /// Asks for a color for the tab group of the active tab.
-        ColorTabGroup,
-        /// Collapses the tab group of the active tab to its chip, or opens it.
-        ToggleTabGroup,
-        /// Dissolves the tab group of the active tab and keeps its tabs.
-        UngroupTabs,
-        /// Closes each tab of the tab group of the active tab.
-        CloseTabGroup,
-        /// Closes the active tab, behind the Confirm of the tabs.
-        CloseActiveTab,
-        /// Pins the active tab: it sits first in its bar with its icon only.
-        PinTab,
-        /// Unpins the active tab.
-        UnpinTab,
-        /// Saves the active tab as a favorite: its screen, or the command and the folder of
-        /// its terminal.
-        AddTabToFavorites,
-        /// Asks for a product and moves the active terminal tab to its space.
-        MoveTabToProduct,
-        /// Asks for a favorite and opens it.
-        OpenFavorite,
-        /// Asks for a favorite and a new label for it.
-        RenameFavorite,
-        /// Asks for a favorite and removes it, after one Confirm.
-        RemoveFavorite,
         /// Opens the context menu of the focused row of the sidebar, or of the focused pane.
         OpenContextMenu,
         /// Asks for the text of a new story of the active product.
@@ -238,8 +179,6 @@ gpui_kit::actions!(
         CopyTicketId,
         /// Runs the reflection of the active product.
         ReflectProduct,
-        /// Shows or hides the archived products in the sidebar.
-        ToggleArchivedProducts,
         /// Stops the reflection of the active product.
         CancelReflection,
         /// Copies the folder of the active product to the clipboard.
@@ -256,11 +195,6 @@ gpui_kit::actions!(
         SplitPaneDown,
         /// Copies the folder of the focused pane to the clipboard.
         CopyPaneFolder,
-        /// Asks for the name of a new folder of the Products tree that takes the row of the
-        /// focused pane.
-        NewPaneFolder,
-        /// Asks for the folder of the Products tree that takes the row of the focused pane.
-        MovePaneToFolder,
         /// Opens the link under the mouse in the focused pane.
         OpenPaneLink,
         /// Copies the link under the mouse in the focused pane.
@@ -277,14 +211,8 @@ gpui_kit::actions!(
         RejectStory,
         /// Opens a terminal in the worktree of the story session that the owner used last.
         OpenStoryTerminal,
-        /// Asks for a new name for the product group of the active product.
-        RenameGroup,
-        /// Asks for a color for the product group of the active product.
-        ColorGroup,
-        /// Removes the product group of the active product and keeps its products.
-        RemoveGroup,
-        /// Opens the Files pane and puts the focus in the tree.
-        ShowFiles,
+        /// Opens the file tree of the active product.
+        OpenFiles,
         /// Shows the inline name field of a new file in the selected folder of the file tree.
         NewFile,
         /// Shows the inline name field of a new folder in the selected folder of the file tree.
@@ -303,16 +231,36 @@ gpui_kit::actions!(
         CopySelectedFilePath,
         /// Shows the selected entry of the file tree in the file manager.
         RevealSelectedFile,
-        /// Saves the selected folder of the file tree as a favorite.
-        AddSelectedFolderToFavorites,
-        /// Opens the palette at the open tabs of each space.
-        GoToTab,
-        /// Opens the tab that closed last in its space.
-        ReopenClosedTab,
-        /// Shows the space of the next product of the sidebar.
-        NextSpace,
-        /// Shows the space of the previous product of the sidebar.
-        PreviousSpace,
+        /// Opens the palette at the conversations and the terminals.
+        GoTo,
+        /// Opens the terminal that closed last as a new one.
+        ReopenTerminal,
+        /// Opens a new conversation of the active product.
+        NewChat,
+        /// Asks for another title of the conversation in the centre.
+        RenameChat,
+        /// Moves the conversation in the centre to the archive.
+        ArchiveChat,
+        /// Takes the conversation in the centre out of the archive.
+        RestoreChat,
+        /// Asks to delete the conversation in the centre.
+        DeleteChat,
+        /// Shows or hides the archive of the active product in the sidebar.
+        ToggleArchive,
+        /// Opens or closes the sidebar.
+        ToggleSidebar,
+        /// Opens or closes the detail.
+        ToggleDetail,
+        /// Gives the detail the place of the centre, or its own place again.
+        WidenDetail,
+        /// Moves the active product up in the sidebar.
+        MoveProductUp,
+        /// Moves the active product down in the sidebar.
+        MoveProductDown,
+        /// Shows the next product of the sidebar.
+        NextProduct,
+        /// Shows the previous product of the sidebar.
+        PreviousProduct,
         /// Restarts the core of this device after one Confirm. Its terminals end.
         RestartCore,
         /// Reads the settings of the app again.
@@ -386,40 +334,25 @@ macro_rules! key_table {
 }
 
 key_table! {
-    ("palette", "Command palette", "secondary-k", || Box::new(TogglePalette)),
-    ("new-terminal", "New terminal", "secondary-t", || Box::new(NewTerminal)),
+    ("palette", "Search", "secondary-shift-p", || Box::new(TogglePalette)),
+    ("new-terminal", "New terminal", "secondary-shift-n", || Box::new(NewTerminal)),
     ("new-claude", "New Claude session", "secondary-shift-t", || Box::new(NewClaude)),
-    ("desk", "Front desk", "secondary-shift-d", || Box::new(OpenDesk)),
-    ("minutes", "Minutes", "secondary-shift-l", || Box::new(OpenMinutes)),
-    ("roles", "Roles", "secondary-shift-r", || Box::new(OpenRoles)),
-    ("stories", "Stories", "secondary-shift-s", || Box::new(OpenStories)),
-    ("git", "Git", "secondary-shift-b", || Box::new(OpenGit)),
-    ("files", "Files pane with the focus", "secondary-shift-e", || Box::new(ShowFiles)),
-    ("memory", "Memory", "secondary-shift-y", || Box::new(OpenMemory)),
-    ("call", "Call", "secondary-shift-p", || Box::new(OpenCall)),
+    ("sidebar", "Open or close the sidebar", "secondary-shift-b", || Box::new(ToggleSidebar)),
+    ("detail", "Open or close the detail", "secondary-shift-d", || Box::new(ToggleDetail)),
     ("settings", "Settings", "secondary-,", || Box::new(OpenSettings)),
-    ("context-menu", "Context menu", "shift-f10", || Box::new(OpenContextMenu)),
-    ("reopen-tab", "Reopen closed tab", "secondary-alt-t", || Box::new(ReopenClosedTab)),
-    // Literal Ctrl on macOS too: Cmd+Tab belongs to the system.
-    ("next-space", "Next space", "ctrl-tab", || Box::new(NextSpace)),
-    ("previous-space", "Previous space", "ctrl-shift-tab", || Box::new(PreviousSpace)),
-    ("toggle-products", "Toggle Products", "secondary-shift-o", || Box::new(ToggleProducts)),
-    ("toggle-files", "Toggle Files", "secondary-shift-j", || Box::new(ToggleFiles)),
-    ("meetings", "Meetings page", "secondary-shift-g", || Box::new(OpenMinutes)),
-    ("tickets", "Tickets page", "secondary-shift-i", || Box::new(OpenTickets)),
-    ("toggle-alerts", "Show alerts", "secondary-shift-n", || Box::new(ShowAlerts)),
-    ("toggle-panes", "Toggle all panes", "secondary-shift-h", || Box::new(ToggleAllPanes)),
-    ("collapse-left", "Collapse left sidebar", "secondary-alt-b", || Box::new(CollapseLeftSidebar)),
-    ("collapse-right", "Collapse right sidebar", "secondary-alt-shift-b", || Box::new(CollapseRightSidebar)),
-    ("product-1", "Go to product 1", "secondary-1", || Box::new(SelectProduct1)),
-    ("product-2", "Go to product 2", "secondary-2", || Box::new(SelectProduct2)),
-    ("product-3", "Go to product 3", "secondary-3", || Box::new(SelectProduct3)),
-    ("product-4", "Go to product 4", "secondary-4", || Box::new(SelectProduct4)),
-    ("product-5", "Go to product 5", "secondary-5", || Box::new(SelectProduct5)),
-    ("product-6", "Go to product 6", "secondary-6", || Box::new(SelectProduct6)),
-    ("product-7", "Go to product 7", "secondary-7", || Box::new(SelectProduct7)),
-    ("product-8", "Go to product 8", "secondary-8", || Box::new(SelectProduct8)),
-    ("product-9", "Go to product 9", "secondary-9", || Box::new(SelectProduct9)),
+    ("context-menu", "Menu of the row or of the terminal", "shift-f10", || Box::new(OpenContextMenu)),
+    // Literal Ctrl on macOS too: Cmd+Tab belongs to the system. `keys.rs` binds the same key with
+    // Shift to the previous project.
+    ("next-space", "Next project, and with Shift the previous one", "ctrl-tab", || Box::new(NextProduct)),
+    ("product-1", "Go to project 1", "secondary-1", || Box::new(SelectProduct1)),
+    ("product-2", "Go to project 2", "secondary-2", || Box::new(SelectProduct2)),
+    ("product-3", "Go to project 3", "secondary-3", || Box::new(SelectProduct3)),
+    ("product-4", "Go to project 4", "secondary-4", || Box::new(SelectProduct4)),
+    ("product-5", "Go to project 5", "secondary-5", || Box::new(SelectProduct5)),
+    ("product-6", "Go to project 6", "secondary-6", || Box::new(SelectProduct6)),
+    ("product-7", "Go to project 7", "secondary-7", || Box::new(SelectProduct7)),
+    ("product-8", "Go to project 8", "secondary-8", || Box::new(SelectProduct8)),
+    ("product-9", "Go to project 9", "secondary-9", || Box::new(SelectProduct9)),
 }
 
 /// The owner's writes act on the screen in view that the owner used last: the palette closes
@@ -503,10 +436,10 @@ pub struct Entry {
     pub action: MakeAction,
 }
 
-/// The keywords of "Desk: Choose model…": the words, then each id of `DESK_MODELS`.
+/// The keywords of "Chat: Choose the model…": the words, then each id of `DESK_MODELS`.
 const DESK_MODEL_KEYWORDS: [&str; 4 + DESK_MODELS.len()] = {
     let mut k = [""; 4 + DESK_MODELS.len()];
-    let words = ["desk", "model", "claude", "conversation"];
+    let words = ["chat", "model", "claude", "conversation"];
     let mut i = 0;
     while i < k.len() {
         k[i] = if i < words.len() {
@@ -519,10 +452,10 @@ const DESK_MODEL_KEYWORDS: [&str; 4 + DESK_MODELS.len()] = {
     k
 };
 
-/// The keywords of "Desk: Choose effort…": the words, then each level of `DESK_EFFORTS`.
+/// The keywords of "Chat: Choose the effort…": the words, then each level of `DESK_EFFORTS`.
 const DESK_EFFORT_KEYWORDS: [&str; 5 + DESK_EFFORTS.len()] = {
     let mut k = [""; 5 + DESK_EFFORTS.len()];
-    let words = ["desk", "effort", "claude", "thinking", "conversation"];
+    let words = ["chat", "effort", "claude", "thinking", "conversation"];
     let mut i = 0;
     while i < k.len() {
         k[i] = if i < words.len() {
@@ -537,37 +470,103 @@ const DESK_EFFORT_KEYWORDS: [&str; 5 + DESK_EFFORTS.len()] = {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
-        label: "New terminal in the active product",
+        label: "New terminal in the project",
         icon: IconName::SquareTerminal,
         keywords: &["shell", "pane", "tab"],
         action: || Box::new(NewTerminal),
     },
     Entry {
-        label: "New Claude session in the active product",
+        label: "New Claude session in the project",
         icon: IconName::Bot,
         keywords: &["claude", "agent"],
         action: || Box::new(NewClaude),
     },
     Entry {
-        label: "Open the front desk of the active product",
+        label: "New chat in the project",
+        icon: IconName::Plus,
+        keywords: &["conversation", "new", "agent"],
+        action: || Box::new(NewChat),
+    },
+    Entry {
+        label: "Rename the chat",
+        icon: IconName::Replace,
+        keywords: &["conversation", "title"],
+        action: || Box::new(RenameChat),
+    },
+    Entry {
+        label: "Archive the chat",
+        icon: IconName::Folder,
+        keywords: &["conversation"],
+        action: || Box::new(ArchiveChat),
+    },
+    Entry {
+        label: "Restore the chat",
+        icon: IconName::Undo2,
+        keywords: &["conversation", "archive"],
+        action: || Box::new(RestoreChat),
+    },
+    Entry {
+        label: "Delete the chat",
+        icon: IconName::Delete,
+        keywords: &["conversation", "remove"],
+        action: || Box::new(DeleteChat),
+    },
+    Entry {
+        label: "Show or hide the archived chats of the project",
+        icon: IconName::Folder,
+        keywords: &["conversation", "archive"],
+        action: || Box::new(ToggleArchive),
+    },
+    Entry {
+        label: "Open or close the sidebar",
+        icon: IconName::PanelLeft,
+        keywords: &["projects", "fold"],
+        action: || Box::new(ToggleSidebar),
+    },
+    Entry {
+        label: "Open or close the detail",
+        icon: IconName::PanelRight,
+        keywords: &["side", "panel"],
+        action: || Box::new(ToggleDetail),
+    },
+    Entry {
+        label: "Make the detail wide or narrow",
+        icon: IconName::Maximize,
+        keywords: &["side", "panel", "full"],
+        action: || Box::new(WidenDetail),
+    },
+    Entry {
+        label: "Move the project up",
+        icon: IconName::ArrowUp,
+        keywords: &["order", "sidebar"],
+        action: || Box::new(MoveProductUp),
+    },
+    Entry {
+        label: "Move the project down",
+        icon: IconName::ArrowDown,
+        keywords: &["order", "sidebar"],
+        action: || Box::new(MoveProductDown),
+    },
+    Entry {
+        label: "Open the newest chat of the project",
         icon: IconName::LayoutDashboard,
         keywords: &["desk", "product"],
         action: || Box::new(OpenDesk),
     },
     Entry {
-        label: "Open the minutes of the active product",
+        label: "Open the meetings of the project",
         icon: IconName::FileText,
         keywords: &["minutes", "meetings", "list", "meetings page", "start"],
         action: || Box::new(OpenMinutes),
     },
     Entry {
-        label: "Open the agents of the active product",
+        label: "Open the running agents of the project",
         icon: IconName::Bot,
         keywords: &["agents", "subagents", "agent tree", "tasks", "page"],
         action: || Box::new(OpenAgents),
     },
     Entry {
-        label: "Open the roles of the active product",
+        label: "Open the agents of the project",
         icon: IconName::User,
         keywords: &[
             "roles",
@@ -581,7 +580,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenRoles),
     },
     Entry {
-        label: "Roles: New general role",
+        label: "New agent for all projects",
         icon: IconName::Plus,
         keywords: &[
             "roles", "general", "global", "new", "role", "products", "shared",
@@ -589,7 +588,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(NewGeneralRole),
     },
     Entry {
-        label: "Open the stories of the active product",
+        label: "Open the stories of the project",
         icon: IconName::Check,
         keywords: &[
             "stories", "story", "task", "approve", "run", "review", "accept", "reject", "diff",
@@ -597,7 +596,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenStories),
     },
     Entry {
-        label: "Open the tickets of the active product",
+        label: "Open the tickets of the project",
         icon: IconName::Check,
         keywords: &[
             "tickets",
@@ -613,7 +612,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenTickets),
     },
     Entry {
-        label: "Open the git panel of the active product",
+        label: "Open Git of the project",
         icon: IconName::Github,
         keywords: &[
             "git", "branch", "commit", "stage", "unstage", "diff", "status", "history", "config",
@@ -662,7 +661,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(GitNewBranch),
     },
     Entry {
-        label: "Set up a new product",
+        label: "Add a project",
         icon: IconName::Plus,
         keywords: &[
             "setup", "new", "product", "register", "add", "brief", "folder",
@@ -670,7 +669,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(NewProduct),
     },
     Entry {
-        label: "Update the brief of the active product",
+        label: "Update the brief of the project",
         icon: IconName::FileText,
         keywords: &[
             "setup",
@@ -684,13 +683,13 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(UpdateBrief),
     },
     Entry {
-        label: "Open the meeting of the active product",
+        label: "Open the meeting of the project",
         icon: IconName::User,
         keywords: &["meeting", "meet", "roles", "question", "live", "panes"],
         action: || Box::new(OpenMeeting),
     },
     Entry {
-        label: "Open the memory of the active product",
+        label: "Open the memory of the project",
         icon: IconName::BookOpen,
         keywords: &[
             "memory",
@@ -740,7 +739,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenMeetingMinutes),
     },
     Entry {
-        label: "Cancel the meeting of the active product",
+        label: "Cancel the meeting of the project",
         icon: IconName::CircleX,
         keywords: &["meeting", "meet", "stop", "cancel"],
         action: || Box::new(CancelMeeting),
@@ -800,25 +799,25 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(CycleCallSpeed),
     },
     Entry {
-        label: "Reload the open screens from the core",
+        label: "Read the open screens again",
         icon: IconName::RefreshCw,
         keywords: &["refresh", "update", "desk"],
         action: || Box::new(ReloadScreens),
     },
     Entry {
-        label: "Approve the pending decision under the cursor (front desk)",
+        label: "Approve the pending decision under the cursor (chat)",
         icon: IconName::Check,
         keywords: &["decide", "decision", "approve", "yes"],
         action: || Box::new(ApproveDecision),
     },
     Entry {
-        label: "Reject the pending decision under the cursor (front desk)",
+        label: "Reject the pending decision under the cursor (chat)",
         icon: IconName::Close,
         keywords: &["decide", "decision", "reject", "no"],
         action: || Box::new(RejectDecision),
     },
     Entry {
-        label: "Archive the pending decision under the cursor (front desk)",
+        label: "Archive the pending decision under the cursor (chat)",
         icon: IconName::FileText,
         keywords: &["decision", "archive", "hide"],
         action: || Box::new(ArchiveDecision),
@@ -860,152 +859,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(RestoreMinutes),
     },
     Entry {
-        label: "Label the active product",
-        icon: IconName::Replace,
-        keywords: &["label", "name", "tag", "rename", "product", "sidebar"],
-        action: || Box::new(LabelProduct),
-    },
-    Entry {
-        label: "Color the active product",
-        icon: IconName::Palette,
-        keywords: &["color", "colour", "bar", "product", "sidebar"],
-        action: || Box::new(ColorProduct),
-    },
-    Entry {
-        label: "Move the active product to a group",
-        icon: IconName::Folder,
-        keywords: &["group", "folder", "product", "sidebar", "ungroup"],
-        action: || Box::new(MoveProductToGroup),
-    },
-    Entry {
-        label: "Rename the active pane",
-        icon: IconName::Replace,
-        keywords: &["label", "name", "tag", "pane", "tab", "terminal"],
-        action: || Box::new(RenamePane),
-    },
-    Entry {
-        label: "Color the active pane",
-        icon: IconName::Palette,
-        keywords: &["color", "colour", "pane", "tab", "terminal"],
-        action: || Box::new(ColorPane),
-    },
-    Entry {
-        label: "Close the other tabs of the bar",
-        icon: IconName::Close,
-        keywords: &["close", "others", "tabs", "pane", "bar"],
-        action: || Box::new(CloseOtherTabs),
-    },
-    Entry {
-        label: "Close the tabs to the right of the active tab",
-        icon: IconName::Close,
-        keywords: &["close", "right", "tabs", "after", "pane"],
-        action: || Box::new(CloseTabsToTheRight),
-    },
-    Entry {
-        label: "New tab group with the active tab",
-        icon: IconName::Folder,
-        keywords: &["tab", "group", "new", "chip", "name"],
-        action: || Box::new(NewTabGroup),
-    },
-    Entry {
-        label: "Add the active tab to a tab group",
-        icon: IconName::Folder,
-        keywords: &["tab", "group", "add", "move", "chip"],
-        action: || Box::new(AddTabToGroup),
-    },
-    Entry {
-        label: "Remove the active tab from its tab group",
-        icon: IconName::Folder,
-        keywords: &["tab", "group", "remove", "leave", "out"],
-        action: || Box::new(RemoveTabFromGroup),
-    },
-    Entry {
-        label: "Close the active tab",
-        icon: IconName::Close,
-        keywords: &["close", "tab", "screen", "pane"],
-        action: || Box::new(CloseActiveTab),
-    },
-    Entry {
-        label: "Pin the active tab",
-        icon: IconName::Star,
-        keywords: &["pin", "tab", "keep", "first"],
-        action: || Box::new(PinTab),
-    },
-    Entry {
-        label: "Unpin the active tab",
-        icon: IconName::StarOff,
-        keywords: &["unpin", "pin", "tab"],
-        action: || Box::new(UnpinTab),
-    },
-    Entry {
-        label: "Add the active tab to the favorites",
-        icon: IconName::Star,
-        keywords: &[
-            "favorite",
-            "favourite",
-            "save",
-            "bookmark",
-            "tab",
-            "command",
-        ],
-        action: || Box::new(AddTabToFavorites),
-    },
-    Entry {
-        label: "Move the active tab to a product",
-        icon: IconName::ArrowRight,
-        keywords: &["move", "tab", "product", "space"],
-        action: || Box::new(MoveTabToProduct),
-    },
-    Entry {
-        label: "Open a favorite",
-        icon: IconName::Star,
-        keywords: &["favorite", "favourite", "open", "bookmark"],
-        action: || Box::new(OpenFavorite),
-    },
-    Entry {
-        label: "Rename a favorite",
-        icon: IconName::Replace,
-        keywords: &["favorite", "favourite", "rename", "label"],
-        action: || Box::new(RenameFavorite),
-    },
-    Entry {
-        label: "Remove a favorite",
-        icon: IconName::Delete,
-        keywords: &["favorite", "favourite", "remove", "delete"],
-        action: || Box::new(RemoveFavorite),
-    },
-    Entry {
-        label: "Rename the tab group of the active tab",
-        icon: IconName::Replace,
-        keywords: &["tab", "group", "rename", "name", "chip"],
-        action: || Box::new(RenameTabGroup),
-    },
-    Entry {
-        label: "Color the tab group of the active tab",
-        icon: IconName::Palette,
-        keywords: &["tab", "group", "color", "colour", "chip"],
-        action: || Box::new(ColorTabGroup),
-    },
-    Entry {
-        label: "Collapse or open the tab group of the active tab",
-        icon: IconName::ChevronsUpDown,
-        keywords: &["tab", "group", "collapse", "open", "expand", "chip"],
-        action: || Box::new(ToggleTabGroup),
-    },
-    Entry {
-        label: "Ungroup the tab group of the active tab",
-        icon: IconName::Folder,
-        keywords: &["tab", "group", "ungroup", "dissolve", "chip"],
-        action: || Box::new(UngroupTabs),
-    },
-    Entry {
-        label: "Close the tab group of the active tab",
-        icon: IconName::Close,
-        keywords: &["tab", "group", "close", "chip"],
-        action: || Box::new(CloseTabGroup),
-    },
-    Entry {
-        label: "Suggest stories for the active product",
+        label: "Suggest stories for the project",
         icon: IconName::Bot,
         keywords: &["story", "suggest", "pm", "propose"],
         action: || Box::new(SuggestStories),
@@ -1029,13 +883,13 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(RecordStoryMerge),
     },
     Entry {
-        label: "New story in the active product",
+        label: "New story in the project",
         icon: IconName::Check,
         keywords: &["story", "task", "pm", "new", "propose"],
         action: || Box::new(NewStory),
     },
     Entry {
-        label: "New ticket for the active product",
+        label: "New ticket for the project",
         icon: IconName::Plus,
         keywords: &["ticket", "note", "todo", "question", "new", "add"],
         action: || Box::new(NewTicket),
@@ -1089,83 +943,61 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(CopyTicketId),
     },
     Entry {
-        label: "Show the archived products",
-        icon: IconName::Folder,
-        keywords: &["archive", "restore", "products", "sidebar"],
-        action: || Box::new(ToggleArchivedProducts),
-    },
-    Entry {
-        label: "Cancel the reflection of the active product",
+        label: "Cancel the reflection of the project",
         icon: IconName::Close,
         keywords: &["reflect", "cancel", "stop"],
         action: || Box::new(CancelReflection),
     },
     Entry {
-        label: "Reflect on the active product",
+        label: "Reflect on the project",
         icon: IconName::BookOpen,
         keywords: &["reflect", "reflection", "memory", "learn", "cost"],
         action: || Box::new(ReflectProduct),
     },
     Entry {
-        label: "Copy the folder of the active product",
+        label: "Copy the folder of the project",
         icon: IconName::Folder,
         keywords: &["copy", "path", "folder", "product", "clipboard"],
         action: || Box::new(CopyProductPath),
     },
     Entry {
-        label: "Open the folder of the active product",
+        label: "Open the folder of the project",
         icon: IconName::Folder,
         keywords: &["open", "folder", "files", "product", "manager", "system"],
         action: || Box::new(OpenProductFolder),
     },
     Entry {
-        label: "Delete the data of the active product",
+        label: "Delete the data of the project",
         icon: IconName::Delete,
         keywords: &["delete", "clear", "remove", "data", "product"],
         action: || Box::new(DeleteProductData),
     },
     Entry {
-        label: "Archive the active product",
+        label: "Archive the project",
         icon: IconName::FileText,
         keywords: &["archive", "hide", "product", "sidebar"],
         action: || Box::new(ArchiveProduct),
     },
     Entry {
-        label: "Split the focused pane to the right",
+        label: "Split the terminal to the right",
         icon: IconName::SquareTerminal,
         keywords: &["split", "right", "pane", "terminal", "beside"],
         action: || Box::new(SplitPaneRight),
     },
     Entry {
-        label: "Split the focused pane down",
+        label: "Split the terminal down",
         icon: IconName::SquareTerminal,
         keywords: &["split", "down", "below", "pane", "terminal"],
         action: || Box::new(SplitPaneDown),
     },
     Entry {
-        label: "Copy the folder of the focused pane",
+        label: "Copy the folder of the terminal",
         icon: IconName::Folder,
         keywords: &["copy", "folder", "cwd", "pane", "terminal", "clipboard"],
         action: || Box::new(CopyPaneFolder),
     },
     Entry {
-        label: "New sidebar folder with the focused pane",
-        icon: IconName::FolderOpen,
-        keywords: &[
-            "folder", "new", "sidebar", "tree", "pane", "terminal", "row",
-        ],
-        action: || Box::new(NewPaneFolder),
-    },
-    Entry {
-        label: "Move the focused pane to a sidebar folder",
-        icon: IconName::Folder,
-        keywords: &[
-            "folder", "move", "sidebar", "tree", "pane", "terminal", "row",
-        ],
-        action: || Box::new(MovePaneToFolder),
-    },
-    Entry {
-        label: "Open the link under the mouse in the focused pane",
+        label: "Open the link under the mouse in the terminal",
         icon: IconName::ExternalLink,
         keywords: &[
             "open", "link", "url", "browser", "editor", "pane", "terminal",
@@ -1173,13 +1005,13 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenPaneLink),
     },
     Entry {
-        label: "Copy the link under the mouse in the focused pane",
+        label: "Copy the link under the mouse in the terminal",
         icon: IconName::Copy,
         keywords: &["copy", "link", "url", "pane", "terminal", "clipboard"],
         action: || Box::new(CopyPaneLink),
     },
     Entry {
-        label: "Close the focused pane",
+        label: "Close the terminal",
         icon: IconName::Close,
         keywords: &["close", "kill", "pane", "terminal", "tab"],
         action: || Box::new(ClosePane),
@@ -1215,48 +1047,13 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenStoryTerminal),
     },
     Entry {
-        label: "Rename the product group of the active product",
-        icon: IconName::Replace,
-        keywords: &["group", "rename", "name", "product", "sidebar"],
-        action: || Box::new(RenameGroup),
-    },
-    Entry {
-        label: "Color the product group of the active product",
-        icon: IconName::Palette,
-        keywords: &["group", "color", "colour", "product", "sidebar"],
-        action: || Box::new(ColorGroup),
-    },
-    Entry {
-        label: "Remove the product group of the active product",
-        icon: IconName::Folder,
-        keywords: &["group", "remove", "ungroup", "product", "sidebar"],
-        action: || Box::new(RemoveGroup),
-    },
-    Entry {
-        label: "Open the context menu of the focused row or pane",
+        label: "Open the menu of the row or of the terminal",
         icon: IconName::Settings,
         keywords: &["menu", "context", "right", "click", "actions"],
         action: || Box::new(OpenContextMenu),
     },
     Entry {
-        label: "Show alerts",
-        icon: IconName::Bell,
-        keywords: &[
-            "alerts",
-            "notifications",
-            "log",
-            "bell",
-            "blocked",
-            "failed",
-            "pane",
-            "show",
-            "hide",
-            "toggle",
-        ],
-        action: || Box::new(ShowAlerts),
-    },
-    Entry {
-        label: "Talk to this pane",
+        label: "Talk to this terminal",
         icon: IconName::Mic,
         keywords: &[
             "voice",
@@ -1298,7 +1095,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenDataSettings),
     },
     Entry {
-        label: "Open the owner settings",
+        label: "Open your name and language in the settings",
         icon: IconName::Settings,
         keywords: &["owner", "name", "language", "settings", "prompt"],
         action: || Box::new(OpenOwnerSettings),
@@ -1310,37 +1107,37 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(ShowMeetingContext),
     },
     Entry {
-        label: "Ask one role of the active product",
+        label: "Ask one agent of the project",
         icon: IconName::Bot,
         keywords: &["ask", "role", "question", "meeting"],
         action: || Box::new(AskMeetingRole),
     },
     Entry {
-        label: "Update the index of the active product",
+        label: "Update the index of the project",
         icon: IconName::Folder,
         keywords: &["index", "knowledge", "repos", "refresh"],
         action: || Box::new(UpdateIndex),
     },
     Entry {
-        label: "New decision for the active product",
+        label: "New decision for the project",
         icon: IconName::Plus,
         keywords: &["decision", "add", "owner"],
         action: || Box::new(NewDecision),
     },
     Entry {
-        label: "Ask the front desk",
+        label: "Write in the chat",
         icon: IconName::Bot,
         keywords: &["ask", "claude", "conversation", "chat", "desk", "question"],
         action: || Box::new(AskDesk),
     },
     Entry {
-        label: "Desk: Choose model…",
+        label: "Chat: Choose the model…",
         icon: IconName::Bot,
         keywords: &DESK_MODEL_KEYWORDS,
         action: || Box::new(DeskChooseModel),
     },
     Entry {
-        label: "Desk: Choose effort…",
+        label: "Chat: Choose the effort…",
         icon: IconName::Bot,
         keywords: &DESK_EFFORT_KEYWORDS,
         action: || Box::new(DeskChooseEffort),
@@ -1382,40 +1179,10 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(OpenGuideStart),
     },
     Entry {
-        label: "Toggle Products",
-        icon: IconName::LayoutDashboard,
-        keywords: &["pane", "sidebar", "products", "tree", "show", "hide"],
-        action: || Box::new(ToggleProducts),
-    },
-    Entry {
-        label: "Toggle Files",
-        icon: IconName::Folder,
-        keywords: &["pane", "sidebar", "files", "explorer", "show", "hide"],
-        action: || Box::new(ToggleFiles),
-    },
-    Entry {
-        label: "Collapse left sidebar",
-        icon: IconName::PanelLeftClose,
-        keywords: &["sidebar", "rail", "collapse", "expand", "left", "panes"],
-        action: || Box::new(CollapseLeftSidebar),
-    },
-    Entry {
-        label: "Collapse right sidebar",
-        icon: IconName::PanelRightClose,
-        keywords: &["sidebar", "rail", "collapse", "expand", "right", "panes"],
-        action: || Box::new(CollapseRightSidebar),
-    },
-    Entry {
-        label: "Toggle all panes",
-        icon: IconName::Maximize,
-        keywords: &["panes", "sidebar", "hide", "show", "focus", "zen"],
-        action: || Box::new(ToggleAllPanes),
-    },
-    Entry {
-        label: "Show files",
+        label: "Open the files of the project",
         icon: IconName::Folder,
         keywords: &["files", "explorer", "tree", "sidebar", "folder"],
-        action: || Box::new(ShowFiles),
+        action: || Box::new(OpenFiles),
     },
     Entry {
         label: "New file",
@@ -1472,37 +1239,31 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(RevealSelectedFile),
     },
     Entry {
-        label: "Add the selected folder to the favorites",
-        icon: IconName::Star,
-        keywords: &["files", "favorite", "folder", "save"],
-        action: || Box::new(AddSelectedFolderToFavorites),
-    },
-    Entry {
-        label: "Go to tab…",
+        label: "Go to a chat or a terminal…",
         icon: IconName::ArrowRight,
         keywords: &["tab", "tabs", "go", "switch", "find", "open"],
-        action: || Box::new(GoToTab),
+        action: || Box::new(GoTo),
     },
     Entry {
-        label: "Reopen closed tab",
+        label: "Reopen the last closed terminal",
         icon: IconName::Undo2,
         keywords: &["reopen", "closed", "tab", "undo", "restore", "again"],
-        action: || Box::new(ReopenClosedTab),
+        action: || Box::new(ReopenTerminal),
     },
     Entry {
-        label: "Next space",
+        label: "Next project",
         icon: IconName::ChevronRight,
         keywords: &["space", "next", "product", "switch"],
-        action: || Box::new(NextSpace),
+        action: || Box::new(NextProduct),
     },
     Entry {
-        label: "Previous space",
+        label: "Previous project",
         icon: IconName::ChevronLeft,
         keywords: &["space", "previous", "product", "switch"],
-        action: || Box::new(PreviousSpace),
+        action: || Box::new(PreviousProduct),
     },
     Entry {
-        label: "Restart core",
+        label: "Restart the core",
         icon: IconName::RefreshCw,
         keywords: &["restart", "core", "daemon", "server", "reconnect"],
         action: || Box::new(RestartCore),
@@ -1534,116 +1295,13 @@ mod tests {
     use super::{BINDINGS, ENTRIES, KEY_ACTIONS};
 
     #[test]
-    fn each_screen_action_has_a_palette_entry() {
-        for label in [
-            "Open the front desk of the active product",
-            "Open the minutes of the active product",
-            "Open the roles of the active product",
-            "Open the stories of the active product",
-            "Open the tickets of the active product",
-            "Open the agents of the active product",
-            "Open the git panel of the active product",
-            "Git: Fetch",
-            "Git: Pull",
-            "Git: Push",
-            "Git: Switch branch…",
-            "Git: New branch…",
-            "Open the meeting of the active product",
-            "Start the meeting in the question field (meeting)",
-            "Open the minutes of the last meeting",
-            "Cancel the meeting of the active product",
-            "Open the call of the open minutes",
-            "Make the call of the open minutes (minutes)",
-            "Play or pause the call (call)",
-            "Mark the call as listened, or remove the mark (call)",
-            "Render the call with the voices (call)",
-            "Stop the render of the call (call)",
-            "Go to the previous segment of the call (call)",
-            "Go to the next segment of the call (call)",
-            "Change the speed of the call (call)",
-            "Reload the open screens from the core",
-            "Open the settings",
-            "Talk to this pane",
-            "Delete data: open the Data section of the settings",
-            "Show the context of the next meeting",
-            "Ask one role of the active product",
-            "Update the index of the active product",
-            "New decision for the active product",
-            "Ask the front desk",
-            "Show the archived decisions",
-            "Run the action of the approved decision in Claude",
-            "Check the health of the tools",
-            "Back up the data now",
-            "Open the guide: how AgentSI works",
-            "Open the guide: the first steps",
-            "Approve the pending decision under the cursor (front desk)",
-            "Reject the pending decision under the cursor (front desk)",
-            "Archive the pending decision under the cursor (front desk)",
-            "Mark the priority under the cursor accepted (minutes)",
-            "Mark the priority under the cursor changed (minutes)",
-            "Mark the priority under the cursor rejected (minutes)",
-            "Flag the priority under the cursor as new, or clear the flag (minutes)",
-            "Archive the open minutes",
-            "Restore the open minutes from the archive",
-            "Label the active product",
-            "Color the active product",
-            "Move the active product to a group",
-            "Rename the active pane",
-            "Color the active pane",
-            "Close the other tabs of the bar",
-            "Close the tabs to the right of the active tab",
-            "New tab group with the active tab",
-            "Add the active tab to a tab group",
-            "Remove the active tab from its tab group",
-            "Rename the tab group of the active tab",
-            "Color the tab group of the active tab",
-            "Collapse or open the tab group of the active tab",
-            "Ungroup the tab group of the active tab",
-            "Close the tab group of the active tab",
-            "New story in the active product",
-            "Suggest stories for the active product",
-            "Archive the story",
-            "Restore the story",
-            "Record a merge of the story",
-            "New ticket for the active product",
-            "Open the ticket under the cursor (tickets)",
-            "Mark the ticket done (tickets)",
-            "Mark the ticket waiting (tickets)",
-            "Drop the ticket (tickets)",
-            "Reopen the ticket (tickets)",
-            "Promote the ticket to a story (tickets)",
-            "Promote the ticket to a decision (tickets)",
-            "Copy the id of the ticket (tickets)",
-            "Reflect on the active product",
-            "Cancel the reflection of the active product",
-            "Show the archived products",
-            "Copy the folder of the active product",
-            "Open the folder of the active product",
-            "Delete the data of the active product",
-            "Archive the active product",
-            "Split the focused pane to the right",
-            "Split the focused pane down",
-            "Copy the folder of the focused pane",
-            "Open the link under the mouse in the focused pane",
-            "Copy the link under the mouse in the focused pane",
-            "Close the focused pane",
-            "Open the story session",
-            "Review the story session",
-            "Accept the story session",
-            "Reject the story session",
-            "Open a terminal in the worktree of the story session",
-            "Rename the product group of the active product",
-            "Color the product group of the active product",
-            "Remove the product group of the active product",
-            "Open the context menu of the focused row or pane",
-            "Show files",
-            "New file",
-            "New folder",
-        ] {
-            assert!(
-                ENTRIES.iter().any(|e| e.label == label),
-                "no entry: {label}"
-            );
+    fn no_two_palette_entries_have_one_name_or_one_action() {
+        for (i, e) in ENTRIES.iter().enumerate() {
+            assert!(!e.label.is_empty());
+            for other in &ENTRIES[..i] {
+                assert_ne!(e.label, other.label);
+                assert!(!(e.action)().partial_eq(&*(other.action)()), "{}", e.label);
+            }
         }
     }
 
@@ -1702,19 +1360,7 @@ mod tests {
                 );
             }
         }
-        for id in [
-            "reopen-tab",
-            "next-space",
-            "previous-space",
-            "toggle-products",
-            "toggle-files",
-            "meetings",
-            "tickets",
-            "toggle-alerts",
-            "toggle-panes",
-            "collapse-left",
-            "collapse-right",
-        ] {
+        for id in KEY_ACTIONS.iter().map(|a| a.id) {
             let at = KEY_ACTIONS.iter().position(|a| a.id == id).unwrap();
             let ks = parse_key(BINDINGS[at].0, OperatingSystem::Linux).unwrap();
             assert_eq!(check_rules(&ks), Ok(()), "{id}");
@@ -1724,7 +1370,9 @@ mod tests {
     #[test]
     fn no_binding_takes_a_key_of_the_pane_or_of_a_common_program_key() {
         // Copy and paste of the pane, and keys that shells and editors use.
-        const TAKEN: [&str; 8] = [
+        const TAKEN: [&str; 10] = [
+            "secondary-k",
+            "secondary-t",
             "secondary-shift-c",
             "secondary-shift-v",
             "secondary-w",

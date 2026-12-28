@@ -10,9 +10,6 @@ use agentsi_ui::tokens::control;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::*;
-use serde::Deserialize as _;
-
-use crate::panes::clamp_width;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScreenColumn {
@@ -123,22 +120,6 @@ impl ScreenColumns {
     }
 }
 
-/// The field `columns` of the saved layout. A value that is not a number is dropped, and a field
-/// that is not a map reads as empty. An edit by hand costs only the widths, never the layout.
-pub fn read_saved<'de, D>(d: D) -> Result<BTreeMap<String, f32>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<serde_json::Value>::deserialize(d)?;
-    let Some(serde_json::Value::Object(map)) = value else {
-        return Ok(BTreeMap::new());
-    };
-    Ok(map
-        .into_iter()
-        .filter_map(|(k, v)| v.as_f64().map(|w| (k, w as f32)))
-        .collect())
-}
-
 /// The drag of the edge of a screen column of the entity `owner`.
 #[derive(Clone, Copy)]
 pub struct ColumnDrag {
@@ -163,6 +144,13 @@ fn change(cx: &mut App, f: impl FnOnce(&mut ScreenColumns) -> bool) {
 }
 
 /// The shown width of `column`.
+/// The width of a column in a row `row` px wide: between `PANE_COLUMN_MIN` and `PANE_COLUMN_MAX` of
+/// the row. A row too narrow for both gives the half.
+fn clamp_width(width: f32, row: f32) -> f32 {
+    let max = row * control::PANE_COLUMN_MAX;
+    width.max(f32::from(control::PANE_COLUMN_MIN)).min(max)
+}
+
 pub fn width(column: ScreenColumn, cx: &App) -> Pixels {
     cx.try_global::<ScreenColumns>().map_or_else(
         || ScreenColumns::default().width(column),
@@ -235,7 +223,7 @@ mod tests {
 
     use agentsi_ui::tokens::control;
 
-    use super::{ScreenColumn, ScreenColumns, read_saved};
+    use super::{ScreenColumn, ScreenColumns};
 
     fn min() -> f32 {
         f32::from(control::PANE_COLUMN_MIN)
@@ -293,24 +281,6 @@ mod tests {
         let c = ScreenColumns::load(&saved);
         assert_eq!(c.save(), BTreeMap::from([("git-list".to_string(), 300.)]));
         assert_eq!(ScreenColumns::load(&c.save()), c);
-    }
-
-    #[test]
-    fn columns_read_saved_drops_a_value_that_is_not_a_number() {
-        #[derive(serde::Deserialize)]
-        struct F {
-            #[serde(default, deserialize_with = "read_saved")]
-            columns: BTreeMap<String, f32>,
-        }
-        let f: F = serde_json::from_str(r#"{"columns": {"git-list": 300, "git-history": "wide"}}"#)
-            .unwrap();
-        assert_eq!(f.columns, BTreeMap::from([("git-list".to_string(), 300.)]));
-        for bad in ["null", "[300]", "5", "\"wide\""] {
-            let f: F = serde_json::from_str(&format!(r#"{{"columns": {bad}}}"#)).unwrap();
-            assert!(f.columns.is_empty(), "{bad} reads as empty");
-        }
-        let f: F = serde_json::from_str("{}").unwrap();
-        assert!(f.columns.is_empty());
     }
 }
 
@@ -421,7 +391,8 @@ mod screen_tests {
     #[gpui::test]
     fn the_desk_conversation_resizes_and_resets(cx: &mut TestAppContext) {
         let core = core(cx);
-        let (_, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (_, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         drag_and_reset(cx, ScreenColumn::DeskConversation);
     }
 

@@ -1025,7 +1025,7 @@ impl SetupScreen {
         self.applied_id = Some(id.clone());
         self.message = Some(Ok(format!("{id} is set up.")));
         cx.notify();
-        Nav::open(cx, ScreenSpec::front_desk(&id));
+        Nav::open(cx, ScreenSpec::desk(&id));
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
@@ -1712,7 +1712,7 @@ impl SetupScreen {
                         .small()
                         .label("Open the front desk")
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            Nav::open(cx, ScreenSpec::front_desk(&id))
+                            Nav::open(cx, ScreenSpec::desk(&id))
                         })),
                 ),
             )

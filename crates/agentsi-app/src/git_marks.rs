@@ -212,27 +212,6 @@ pub fn meta(s: &GitSummaryInfo) -> String {
     out
 }
 
-/// The tooltip line of a terminal tab, for example `main → origin/main · 3 changed · ↑1`.
-pub fn tooltip(s: &GitSummaryInfo) -> String {
-    let mut out = head(s);
-    match &s.upstream {
-        Some(up) => out.push_str(&format!(" → {up}")),
-        None if s.branch.is_some() => out.push_str(" · no upstream"),
-        None => {}
-    }
-    match s.changed {
-        0 => out.push_str(" · clean"),
-        n => out.push_str(&format!(" · {n} changed")),
-    }
-    let ahead = s.ahead.filter(|a| *a > 0).map(|a| format!("↑{a}"));
-    let behind = s.behind.filter(|b| *b > 0).map(|b| format!("↓{b}"));
-    let sync: Vec<String> = ahead.into_iter().chain(behind).collect();
-    if !sync.is_empty() {
-        out.push_str(&format!(" · {}", sync.join(" ")));
-    }
-    out
-}
-
 /// The branch, or the short head of a detached head.
 fn head(s: &GitSummaryInfo) -> String {
     match (&s.branch, &s.head) {
@@ -272,7 +251,7 @@ mod tests {
     use agentsi_proto::git_api::GitSummaryInfo;
     use gpui_kit::{AppContext as _, Entity};
 
-    use super::{GitMarks, MarkChanged, Source, meta, tooltip};
+    use super::{GitMarks, MarkChanged, Source, meta};
     use crate::link::Link;
     use crate::model::CoreState;
     use crate::model::test_core::received;
@@ -304,27 +283,6 @@ mod tests {
             ..summary(None, 0, None)
         };
         assert_eq!(meta(&empty), "detached");
-    }
-
-    #[test]
-    fn the_tooltip_names_the_upstream_and_says_clean() {
-        let main = Some("main");
-        assert_eq!(
-            tooltip(&summary(main, 0, Some((0, 0)))),
-            "main → origin/main · clean"
-        );
-        assert_eq!(
-            tooltip(&summary(main, 2, Some((1, 3)))),
-            "main → origin/main · 2 changed · ↑1 ↓3"
-        );
-        assert_eq!(
-            tooltip(&summary(main, 0, None)),
-            "main · no upstream · clean"
-        );
-        assert_eq!(
-            tooltip(&summary(None, 1, None)),
-            "detached abc1234 · 1 changed"
-        );
     }
 
     fn terminal(id: &str, product: &str, cwd: &str) -> TerminalInfo {

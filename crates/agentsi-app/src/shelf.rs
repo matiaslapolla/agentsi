@@ -1,7 +1,8 @@
 //! The settings of the window. The core keeps them, and this copy lets each view read and change
 //! one with no wait.
 //!
-//! - A change applies here at once. The thread `settings` sends it to the core, in order.
+//! - A change applies here at once. The thread `settings` sends it to the core, in order. With no
+//!   core the change fails, its section says so, and the next connection reads the settings again.
 //! - The window opens with what the core answers in [`FIRST_WAIT`], else with the copy of the
 //!   last run in the state folder, so it looks right before the core answers. The first run of a
 //!   version with no copy reads the old files, which the core imports at that moment.
@@ -28,16 +29,7 @@ use toml_edit::DocumentMut;
 use crate::link::{CallError, Link};
 
 /// The sections that the window reads.
-const SECTIONS: [&str; 8] = [
-    "appearance",
-    "terminal",
-    "alerts",
-    "features",
-    "keys",
-    "look",
-    "favorites",
-    LAYOUT,
-];
+const SECTIONS: [&str; 5] = ["appearance", "terminal", "alerts", "keys", LAYOUT];
 pub const LAYOUT: &str = "layout";
 /// How long the first window waits for the settings of the core. A core that runs answers in a
 /// few milliseconds. One that moves or updates the data takes longer.
@@ -70,6 +62,8 @@ struct State {
     /// A fetch must run after the pending changes.
     fetch: bool,
     closed: bool,
+    /// The core that takes the changes.
+    link: Option<Arc<Link>>,
 }
 
 struct Inner {
@@ -109,10 +103,20 @@ impl Shelf {
     }
 
     /// The settings of the core behind `link`. When the core does not answer in time, the values
-    /// are the ones of the last run: [`Shelf::is_ready`] is false, and a [`Shelf::fetch`] must
+    /// are the ones of the last run: [`Shelf::is_loaded`] is false, and a [`Shelf::fetch`] must
     /// follow.
     pub fn open(link: &Arc<Link>) -> Shelf {
         let copy = state_dir().map(|d| d.join("window.json"));
+        let last = |copy: Option<PathBuf>| {
+            let values = copy
+                .as_deref()
+                .and_then(read_copy)
+                .unwrap_or_else(|| old_files(crate::layout::dir().as_deref()));
+            Shelf::new(values, copy, false)
+        };
+        if link.is_off() {
+            return last(copy);
+        }
         let (tell, late) = oneshot::channel::<()>();
         std::thread::spawn(move || {
             std::thread::sleep(FIRST_WAIT);
@@ -125,13 +129,7 @@ impl Shelf {
                 shelf.write_copy();
                 shelf
             }
-            _ => {
-                let values = copy
-                    .as_deref()
-                    .and_then(read_copy)
-                    .unwrap_or_else(|| old_files(crate::layout::dir().as_deref()));
-                Shelf::new(values, copy, false)
-            }
+            _ => last(copy),
         }
     }
 
@@ -146,6 +144,7 @@ impl Shelf {
         }
     }
 
+    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         self.lock().ready
     }
@@ -196,7 +195,10 @@ impl Shelf {
             Err(e) => {
                 s.errors
                     .insert(String::new(), format!("The settings were not read: {e}."));
-                Self::set_ready(&mut s);
+                // With no link, the next connection reads them.
+                if matches!(e, CallError::Rpc(_)) {
+                    Self::set_ready(&mut s);
+                }
                 return Vec::new();
             }
         };
@@ -224,13 +226,19 @@ impl Shelf {
         changed.into_iter().collect()
     }
 
+    /// The window has another link: the next change goes there.
+    pub fn use_link(&self, link: Arc<Link>) {
+        self.lock().link = Some(link);
+    }
+
     /// Starts the thread that sends the changes to the core. It sleeps while there is none.
     pub fn send_to(&self, link: Arc<Link>) -> mpsc::UnboundedReceiver<ShelfEvent> {
         let (tell, events) = mpsc::unbounded();
+        self.use_link(link);
         let shelf = self.clone();
         let started = std::thread::Builder::new()
             .name("settings".into())
-            .spawn(move || shelf.send_loop(&link, &tell));
+            .spawn(move || shelf.send_loop(&tell));
         if let Err(e) = started {
             self.lock()
                 .errors
@@ -239,7 +247,7 @@ impl Shelf {
         events
     }
 
-    fn send_loop(&self, link: &Link, tell: &mpsc::UnboundedSender<ShelfEvent>) {
+    fn send_loop(&self, tell: &mpsc::UnboundedSender<ShelfEvent>) {
         let mut s = self.lock();
         loop {
             let Some(changes) = s.pending.front().cloned() else {
@@ -251,6 +259,9 @@ impl Shelf {
             };
             let section = changes.first().map(|c| section_of(&c.key).to_string());
             let section = section.unwrap_or_default();
+            let Some(link) = s.link.clone() else {
+                return;
+            };
             drop(s);
             let sent = block_on(link.call::<SettingsSet>(&SettingsSetParams { changes }));
             let failed = sent.is_err();
@@ -694,18 +705,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_wait_for_the_core_ends_with_an_answer_and_with_an_error() {
-        for answer in [
-            Ok(SettingsValues::default()),
-            Err(CallError::Link("gone".into())),
-        ] {
+    fn the_wait_for_the_core_ends_with_an_answer_and_not_with_a_lost_link() {
+        for lost in [false, true] {
             let shelf = Shelf::new(Values::new(), None, false);
             let ready = shelf.ready();
-            let failed = answer.is_err();
-            shelf.take(answer);
+            if lost {
+                shelf.take(Err(CallError::Link("gone".into())));
+                assert!(shelf.doc("alerts").error().is_some());
+                assert!(!shelf.is_ready(), "the next connection reads them");
+            }
+            shelf.take(Ok(SettingsValues::default()));
             block_on(ready);
             block_on(shelf.ready());
-            assert_eq!(shelf.doc("alerts").error().is_some(), failed);
+            assert!(shelf.doc("alerts").error().is_none());
         }
     }
 }

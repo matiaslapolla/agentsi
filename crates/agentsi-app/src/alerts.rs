@@ -2,10 +2,10 @@
 //!
 //! [`apply`] and its two siblings are pure: they take one input from the core and give the
 //! alerts that it makes. [`AlertCenter`] keeps the active alerts, which make the glow, and
-//! the log. The gpui global [`Alerts`] holds the center. Spec:
+//! says when a new one comes. The gpui global [`Alerts`] holds the center. Spec:
 //! `docs/specs/agentsi-desktop-immersive.md`, "Alert center".
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use agentsi_proto::Event as _;
@@ -19,11 +19,6 @@ use agentsi_ui::tokens::WorkState;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 
 use crate::model::{StorySessionItem, attention_text};
-use crate::screens::ScreenKind;
-use crate::tree::ItemKey;
-
-/// The alerts that the log keeps.
-pub const LOG_MAX: usize = 200;
 
 /// What an alert is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -48,29 +43,6 @@ pub enum AlertTarget {
 }
 
 impl AlertTarget {
-    /// The target that an item row of the tree opens.
-    pub fn of_item(product: &str, key: &ItemKey) -> Option<AlertTarget> {
-        let product = product.to_string();
-        match key {
-            ItemKey::Pane(id) => Some(AlertTarget::Pane { id: id.clone() }),
-            ItemKey::Meeting => Some(AlertTarget::Meeting { product }),
-            ItemKey::Story(id) => Some(AlertTarget::Story {
-                product,
-                id: id.clone(),
-            }),
-            ItemKey::Reflection => None,
-            ItemKey::Screen(kind, arg) => match (kind, arg) {
-                (ScreenKind::Meeting, _) => Some(AlertTarget::Meeting { product }),
-                (ScreenKind::Story, Some(id)) => Some(AlertTarget::Story {
-                    product,
-                    id: id.clone(),
-                }),
-                (ScreenKind::Desk, _) => Some(AlertTarget::Decisions { product }),
-                _ => None,
-            },
-        }
-    }
-
     pub fn product(&self) -> Option<&str> {
         match self {
             AlertTarget::Meeting { product, .. }
@@ -392,15 +364,12 @@ pub fn apply(st: &mut AlertState, n: &Notification) -> Vec<Alert> {
     Vec::new()
 }
 
-/// The center: the active alerts, which make the glow, and the log.
+/// The center: the active alerts, which make the glow.
 #[derive(Default)]
 pub struct AlertCenter {
     state: AlertState,
     /// The alerts whose glow runs: the last alert of each target that the owner did not open.
     active: HashMap<AlertTarget, Alert>,
-    /// The newest alert first.
-    log: VecDeque<Alert>,
-    unseen: usize,
     /// The alert that the owner just opened, for the fade of the tint. The id is the alert id.
     fades: HashMap<AlertTarget, (WorkState, u64)>,
     /// The pane that the microphone or the conversation listens to.
@@ -477,9 +446,6 @@ impl AlertCenter {
             }
             if !silent {
                 self.active.insert(alert.target.clone(), alert.clone());
-                self.log.push_front(alert.clone());
-                self.log.truncate(LOG_MAX);
-                self.unseen += 1;
                 changed = true;
             }
             cx.emit(Raised(alert));
@@ -589,21 +555,6 @@ impl AlertCenter {
         let target = AlertTarget::Pane { id: id.to_string() };
         self.opened(&target, cx);
     }
-
-    pub fn log(&self) -> impl Iterator<Item = &Alert> {
-        self.log.iter()
-    }
-
-    pub fn unseen(&self) -> usize {
-        self.unseen
-    }
-
-    pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
-        if self.unseen != 0 {
-            self.unseen = 0;
-            cx.notify();
-        }
-    }
 }
 
 /// The center of this run.
@@ -621,11 +572,6 @@ impl Alerts {
 
     pub fn try_get(cx: &App) -> Option<Entity<AlertCenter>> {
         cx.try_global::<Alerts>().map(|a| a.0.clone())
-    }
-
-    /// The glow of an alert on `target`, and the id of the alert.
-    pub fn glow_id(cx: &App, target: &AlertTarget) -> Option<(WorkState, u64)> {
-        Self::try_get(cx).and_then(|c| c.read(cx).glow_id(target))
     }
 }
 
@@ -775,42 +721,18 @@ mod tests {
         center.read_with(cx, |c, _| {
             assert_eq!(c.glow_id(&pane).map(|g| g.0), Some(WorkState::Blocked));
             assert_eq!(c.glow_id(&meeting).map(|g| g.0), Some(WorkState::Failed));
-            assert_eq!(c.unseen(), 2);
         });
         center.update(cx, |c, cx| {
             c.focused("t1", cx);
             c.opened(&meeting, cx);
-            c.mark_seen(cx);
         });
         center.read_with(cx, |c, _| {
             assert_eq!(
                 (
                     c.glow_id(&pane).map(|g| g.0),
                     c.glow_id(&meeting).map(|g| g.0),
-                    c.unseen()
                 ),
-                (None, None, 0)
-            );
-            assert_eq!(c.log().count(), 2, "the log keeps both");
-        });
-    }
-
-    #[gpui::test]
-    fn the_log_keeps_200_alerts_newest_first(cx: &mut gpui::TestAppContext) {
-        let center = cx.new(|_| AlertCenter::default());
-        center.update(cx, |c, cx| {
-            for i in 0..LOG_MAX + 5 {
-                c.bell(&format!("t{i}"), &|_| Name::default(), cx);
-            }
-        });
-        center.read_with(cx, |c, _| {
-            assert_eq!(c.log().count(), LOG_MAX);
-            let first = c.log().next().unwrap();
-            assert_eq!(
-                first.target,
-                AlertTarget::Pane {
-                    id: format!("t{}", LOG_MAX + 4)
-                }
+                (None, None)
             );
         });
     }
@@ -952,7 +874,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_done_alert_reaches_no_log_and_no_glow(cx: &mut gpui::TestAppContext) {
+    fn a_done_alert_makes_no_glow(cx: &mut gpui::TestAppContext) {
         let center = cx.new(|_| AlertCenter::default());
         let none = |_: &str| Name::default();
         center.update(cx, |c, cx| {
@@ -965,7 +887,6 @@ mod tests {
             }
         });
         center.read_with(cx, |c, _| {
-            assert_eq!((c.log().count(), c.unseen()), (0, 0));
             assert_eq!(c.glow_id(&AlertTarget::Pane { id: "t1".into() }), None);
         });
     }

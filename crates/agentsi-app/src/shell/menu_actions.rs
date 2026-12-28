@@ -2,41 +2,39 @@
 //! owner picks.
 //!
 //! A menu entry and its palette entry run the same code. The menu knows its target. The palette
-//! entry finds the target first: the active product, the focused pane, the story screen in view,
-//! or the group of the active product (`palette_target`). A command that stops a program, spends
-//! money or hides a product asks one Confirm before it runs (`menus::confirms`).
+//! entry finds the target first (`palette_target`). A command that deletes, stops a program, spends
+//! money or hides a project asks before it runs (`menus::question`).
 
+use agentsi_proto::files_api::NewKind;
 use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams};
 use agentsi_proto::reflect_api::{ReflectRun, ReflectRunParams};
 use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
+use agentsi_proto::threads_api::{
+    ThreadIdParams, ThreadResult, ThreadsArchive, ThreadsDelete, ThreadsRename,
+    ThreadsRenameParams, ThreadsRestore,
+};
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
 use agentsi_ui::layer::{Layer, layer};
-use agentsi_ui::tokens::label::Hue;
 use agentsi_ui::tokens::{control, space};
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
 
-use super::{Ask, PaneRef, Shell, shell_argv};
+use super::{Ask, Centre, Confirmed, PaneRef, Shell, shell_argv};
 use crate::actions;
-use crate::favorites::{Favorite, FavoritesGlobal, Saved};
-use crate::files::{FileRef, NameFor};
-use crate::look::LookGlobal;
+use crate::chats;
+use crate::files::{FileRef, FileTree, NameFor};
+use crate::format::expand_home;
+use crate::link::CallError;
 use crate::menus::{self, Cmd, Facts, Item, Kind, MenuRequest, Target};
 use crate::model::ProductRef;
-use crate::pane::TerminalPanel;
-use crate::prompt::{Choice, Prompt};
+use crate::needs::Need;
+use crate::prompt::Prompt;
 use crate::screens::meeting;
 use crate::screens::ticket::{self, Op};
 use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec};
-use crate::tabs::{GroupId, SpaceId};
-use agentsi_proto::files_api::NewKind;
-
-/// The answer of the Confirm that runs the command.
-const YES: &str = "yes";
-const NO: &str = "no";
 
 /// A menu that is open.
 pub(super) struct OpenMenu {
@@ -45,48 +43,36 @@ pub(super) struct OpenMenu {
     _dismiss: Subscription,
 }
 
-use crate::format::expand_home as expand;
-
 impl Shell {
     /// The facts that decide which entries of the menu of `target` are on.
     pub(super) fn menu_facts(&self, target: &Target, cx: &App) -> Facts {
         let core = self.core.read(cx);
-        let meeting = |p: &ProductRef| {
-            core.meetings
-                .as_ref()
-                .is_some_and(|f| f.read(cx).0.live(&p.id).is_some_and(|m| m.running()))
-        };
         match target {
             Target::Product(p) => Facts {
                 folder: core.product(&p.id).is_some_and(|x| x.path.is_some()),
-                meeting: meeting(p),
+                meeting: core
+                    .meetings
+                    .as_ref()
+                    .is_some_and(|f| f.read(cx).0.live(&p.id).is_some_and(|m| m.running())),
                 reflecting: core.reflecting.contains(&p.id),
-                archived: core.archived_products.iter().any(|x| x.id == p.id),
                 ..Facts::default()
             },
-            Target::Pane(p) => {
-                let Some(t) = core.terminals.get(&p.id) else {
-                    return Facts::default();
-                };
-                let tab = self.pane_panel(p, cx).map(|t| PanelId::from(t.entity_id()));
-                Facts {
+            Target::Chat(_, id) => core.chats.get(id).map_or_else(Facts::default, |t| Facts {
+                running: t.state.is_busy(),
+                archived: t.archived_at.is_some(),
+                ..Facts::default()
+            }),
+            Target::Pane(p) => core
+                .terminals
+                .get(&p.id)
+                .map_or_else(Facts::default, |t| Facts {
                     running: t.running,
                     link: self.menu_link.is_some(),
                     folder: !t.cwd.is_empty(),
-                    tabbed: tab.is_some(),
-                    grouped: tab.is_some_and(|t| self.grouped(t, cx)),
-                    pinned: tab.is_some_and(|t| self.is_pinned(t, cx)),
                     ..Facts::default()
-                }
-            }
-            Target::Tab(tab) => Facts {
-                tabbed: self.space_of_panel(*tab, cx).is_some(),
-                grouped: self.grouped(*tab, cx),
-                pinned: self.is_pinned(*tab, cx),
-                ..Facts::default()
-            },
-            Target::Meeting(p) => Facts {
-                meeting: meeting(p),
+                }),
+            Target::Need(id) => Facts {
+                dismiss: self.need(id, cx).is_some_and(|n| n.can_dismiss()),
                 ..Facts::default()
             },
             Target::Story(p, id) => {
@@ -104,31 +90,13 @@ impl Shell {
                 ticket: Some(*state),
                 ..Facts::default()
             },
-            Target::Reflection(_)
-            | Target::Group(..)
-            | Target::TabGroup(_)
-            | Target::Favorite(_)
-            | Target::File(_) => Facts::default(),
+            Target::File(_) => Facts::default(),
         }
     }
 
-    fn grouped(&self, tab: PanelId, cx: &App) -> bool {
-        self.tabs_of(tab, cx)
-            .is_some_and(|t| t.read(cx).group_of(tab).is_some())
-    }
-
-    /// The menu target of a tab: a terminal tab is its pane, a screen tab is a tab.
-    pub(super) fn tab_target(&self, tab: PanelId, cx: &App) -> Target {
-        let pane = self.open.borrow().terminals.iter().find_map(|t| {
-            let t = t.upgrade()?;
-            (PanelId::from(t.entity_id()) == tab).then(|| PaneRef {
-                id: t.read(cx).id.clone(),
-            })
-        });
-        match pane {
-            Some(p) => Target::Pane(p),
-            None => Target::Tab(tab),
-        }
+    fn need(&self, id: &str, cx: &App) -> Option<Need> {
+        let needs = self.sidebar.read(cx).needs(cx);
+        needs.into_iter().find(|n| n.id == id)
     }
 
     /// Opens the menu of `request.target` at `request.position`.
@@ -140,14 +108,11 @@ impl Shell {
     ) {
         self.menu_link = match &request.target {
             Target::Pane(p) => self
-                .pane_panel(p, cx)
+                .terminal_panel(&p.id, cx)
                 .and_then(|panel| panel.read(cx).link_at_pointer(cx)),
             _ => None,
         };
-        let items = menus::with_features(
-            menus::items(&request.target, &self.menu_facts(&request.target, cx)),
-            crate::features::Features::get(cx),
-        );
+        let items = menus::items(&request.target, &self.menu_facts(&request.target, cx));
         let shell = cx.weak_entity();
         let target = request.target;
         // The focus goes back where it was, unless the entry moves it.
@@ -189,41 +154,37 @@ impl Shell {
         ))
     }
 
-    /// The menu key: the menu of the row under the cursor of the sidebar, else of the pane in view.
+    /// The menu key, when the sidebar does not have the focus: the menu of the ticket or of the
+    /// file with the cursor, else of the terminal or the conversation in view.
     pub(super) fn open_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).has_focus(window, cx)
-            && self
-                .sidebar
-                .update(cx, |s, cx| s.open_menu_at_cursor(window, cx))
-        {
-            return;
+        let detail = self
+            .detail_screen()
+            .filter(|p| p.focus_handle(cx).contains_focused(window, cx));
+        let kind = match (detail.map(|p| p.read(cx).kind), &self.centre) {
+            (Some(ScreenKind::Ticket | ScreenKind::Tickets), _) => Kind::Ticket,
+            (Some(ScreenKind::Files), _) => Kind::File,
+            (Some(ScreenKind::Story), _) => Kind::Story,
+            (_, Centre::Terminals(_)) => Kind::Pane,
+            _ => Kind::Chat,
+        };
+        // Under the start of the header of the place.
+        let size = window.viewport_size();
+        let position = match detail {
+            Some(p) if kind == Kind::File => p.read(cx).files().map(|f| f.read(cx).menu_point()),
+            Some(_) => Some(Point::new(
+                size.width - Pixels::from(self.detail.width),
+                control::TOOLBAR_HEIGHT * 2.,
+            )),
+            None => None,
         }
-        let on_tickets = self.open_screens(cx).iter().any(|s| {
-            let s = s.read(cx);
-            matches!(s.kind, ScreenKind::Ticket | ScreenKind::Tickets)
-                && s.focus_handle(cx).contains_focused(window, cx)
-        });
-        if on_tickets && let Some(target) = self.palette_target(Kind::Ticket, window, cx) {
-            let at = self.dock.read(cx).bounds().origin;
-            let position = Point::new(at.x + space(8), at.y + control::TOOLBAR_HEIGHT);
-            self.open_menu(MenuRequest { target, position }, window, cx);
-            return;
-        }
-        match self.focused_terminal(window, cx) {
-            Some(p) => {
-                let target = Target::Pane(PaneRef {
-                    id: p.read(cx).id.clone(),
-                });
-                // Just under the top left corner of the tab bar.
-                let at = self.dock.read(cx).bounds().origin;
-                let position = Point::new(at.x + space(8), at.y + control::TOOLBAR_HEIGHT);
-                self.open_menu(MenuRequest { target, position }, window, cx);
-            }
-            None => self.notice("No row or pane has the focus. Click one first.", cx),
+        .unwrap_or(Point::new(size.width / 3., control::TOOLBAR_HEIGHT * 2.));
+        match self.palette_target(kind, window, cx) {
+            Some(target) => self.open_menu(MenuRequest { target, position }, window, cx),
+            None => self.notice("Nothing here has a menu. Choose a row first.", cx),
         }
     }
 
-    /// Runs `cmd` on `target`. A command that asks a Confirm asks it first.
+    /// Runs `cmd` on `target`. A command that asks a question asks it first.
     pub fn run_menu(
         &mut self,
         target: Target,
@@ -232,20 +193,33 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let facts = self.menu_facts(&target, cx);
-        let off = menus::items(&target, &facts)
+        // The palette has each command, also one that the menu does not show now.
+        let on = menus::items(&target, &facts)
             .into_iter()
-            .any(|i| matches!(i, Item::Entry(e) if e.cmd == cmd && !e.enabled));
-        if off {
-            self.notice("That action is not available now.", cx);
-        } else if menus::confirms(cmd, &facts) {
-            self.ask(Ask::Confirm(target, cmd), window, cx);
+            .any(|i| matches!(i, Item::Entry(e) if e.cmd == cmd && e.enabled));
+        let name = self.target_name(&target, cx);
+        if !on {
+            self.notice("That is not possible now.", cx);
+        } else if let Some(question) = menus::question(cmd, &name, &facts) {
+            self.ask_yes(question, Confirmed::Menu(target, cmd), cx);
         } else {
             self.perform(target, cmd, window, cx);
         }
     }
 
-    /// The entry of the palette: the target is the active product, the focused pane, the story
-    /// in view or the group of the active product.
+    fn target_name(&self, target: &Target, cx: &App) -> String {
+        let core = self.core.read(cx);
+        match target {
+            Target::Product(p) | Target::Story(p, _) => self.product_name(p, cx),
+            Target::Chat(_, id) => core.chats.get(id).map(chats::title).unwrap_or_default(),
+            Target::Pane(p) => crate::pane::title(core, &p.id),
+            Target::Ticket(_, id, _) | Target::Need(id) => id.clone(),
+            Target::File(f) => f.path.clone(),
+        }
+    }
+
+    /// The entry of the palette: the target is the active project, the conversation of the centre,
+    /// the terminal, or the ticket, the file or the story in view.
     pub(super) fn run_active(
         &mut self,
         kind: Kind,
@@ -262,17 +236,12 @@ impl Shell {
             Some(target) => self.run_menu(target, cmd, window, cx),
             None => self.notice(
                 match kind {
-                    Kind::Pane => "No pane is in view. Open a terminal first.",
-                    Kind::Story => "No story session is open. Open one in the sidebar first.",
-                    Kind::Ticket => "No ticket is in view. Open the tickets of a product first.",
-                    Kind::Group => "The active product is in no group.",
-                    Kind::TabGroup => "The active tab is in no tab group.",
-                    Kind::Tab => "No tab is open. Open a terminal first.",
-                    Kind::Favorite => "No favorite yet. Use \"Add to favorites\" on a tab first.",
-                    Kind::File | Kind::Folder => {
-                        "No file tree: pick a product of this device that has a folder."
-                    }
-                    _ => "No active product. Pick one in the sidebar first.",
+                    Kind::Chat => "No chat is open. Open one in the sidebar first.",
+                    Kind::Pane => "No terminal is in view. Open one first.",
+                    Kind::Story => "No story is open. Open one first.",
+                    Kind::Ticket => "No ticket is in view. Open the tickets first.",
+                    Kind::File | Kind::Folder => "The files are not open. Open them first.",
+                    _ => super::NO_PROJECT,
                 },
                 cx,
             ),
@@ -280,126 +249,104 @@ impl Shell {
     }
 
     fn palette_target(&self, kind: Kind, window: &Window, cx: &App) -> Option<Target> {
-        let active = || self.core.read(cx).active.clone();
         match kind {
-            Kind::Product => active().map(Target::Product),
-            Kind::Meeting => active().map(Target::Meeting),
-            Kind::Reflection => active().map(Target::Reflection),
+            Kind::Product => self.core.read(cx).active.clone().map(Target::Product),
+            Kind::Chat => {
+                let Centre::Screen(p) = &self.centre else {
+                    return None;
+                };
+                let p = p.read(cx);
+                let id = p.arg.clone().filter(|_| p.kind == ScreenKind::Desk)?;
+                let product = ProductRef {
+                    id: p.product.clone(),
+                };
+                Some(Target::Chat(product, id))
+            }
             Kind::Pane => self.focused_terminal(window, cx).map(|p| {
                 Target::Pane(PaneRef {
                     id: p.read(cx).id.clone(),
                 })
             }),
-            Kind::Group => {
-                let p = active()?;
-                let look = LookGlobal::with(cx, crate::look::LookData::clone)?;
-                let name = look.group_of(&p.id)?.to_string();
-                Some(Target::Group(name))
+            Kind::Need => None,
+            Kind::File | Kind::Folder => {
+                let files = self.detail_screen()?.read(cx).files()?;
+                files.read(cx).selected(cx).map(Target::File)
             }
-            Kind::TabGroup => {
-                let tab = self.active_tab(window, cx)?;
-                self.tabs.read(cx).group_of(tab).map(Target::TabGroup)
-            }
-            Kind::Tab => {
-                let tab = self.active_tab(window, cx)?;
-                Some(self.tab_target(tab, cx))
-            }
-            Kind::Favorite => FavoritesGlobal::get(cx)
-                .filter(|f| !f.read(cx).list.is_empty())
-                .map(|_| Target::Favorite(0)),
-            Kind::File | Kind::Folder => self
-                .sidebar
-                .read(cx)
-                .files
-                .read(cx)
-                .selected(cx)
-                .map(Target::File),
             Kind::Ticket => {
-                // The ticket screens: the one with the focus, else the one in view.
-                let screens = self.open_screens(cx);
-                let pick = |focused: bool| {
-                    screens.iter().find_map(|s| {
-                        let s = s.read(cx);
-                        let tickets = matches!(s.kind, ScreenKind::Ticket | ScreenKind::Tickets);
-                        let on = if focused {
-                            s.focus_handle(cx).contains_focused(window, cx)
-                        } else {
-                            s.shown
-                        };
-                        let (id, state) = s.ticket_in_view(cx).filter(|_| tickets && on)?;
-                        let product = ProductRef {
-                            id: s.product.clone(),
-                        };
-                        Some(Target::Ticket(product, id, state))
-                    })
+                let s = self.detail_screen()?.read(cx);
+                let (id, state) = s.ticket_in_view(cx)?;
+                let product = ProductRef {
+                    id: s.product.clone(),
                 };
-                pick(true).or_else(|| pick(false))
+                Some(Target::Ticket(product, id, state))
             }
             Kind::Story => {
-                // The story screen with the focus, else the first session of the active product.
-                let shown = self.open_screens(cx).into_iter().find_map(|s| {
+                // The story in view, else the first session of the active project.
+                let shown = self.detail_screen().and_then(|s| {
                     let s = s.read(cx);
-                    let focused = s.focus_handle(cx).contains_focused(window, cx);
-                    (s.kind == ScreenKind::Story && focused).then(|| {
-                        let product = ProductRef {
-                            id: s.product.clone(),
-                        };
-                        s.arg.clone().map(|id| Target::Story(product, id))
-                    })?
+                    let id = s.arg.clone().filter(|_| s.kind == ScreenKind::Story)?;
+                    let product = ProductRef {
+                        id: s.product.clone(),
+                    };
+                    Some(Target::Story(product, id))
                 });
                 shown.or_else(|| {
-                    let p = active()?;
-                    let id = self.core.read(cx).sessions.get(&p.id)?.first()?.id.clone();
+                    let core = self.core.read(cx);
+                    let p = core.active.clone()?;
+                    let id = core.sessions.get(&p.id)?.first()?.id.clone();
                     Some(Target::Story(p, id))
                 })
             }
         }
     }
 
-    fn perform(&mut self, target: Target, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(cmd, Cmd::NewItemFolder | Cmd::MoveToFolder) {
-            return self.ask_folder(&target, cmd == Cmd::NewItemFolder, window, cx);
-        }
+    pub(super) fn perform(
+        &mut self,
+        target: Target,
+        cmd: Cmd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match target {
             Target::Product(p) => self.product_cmd(p, cmd, window, cx),
+            Target::Chat(p, id) => self.chat_cmd(p, id, cmd, window, cx),
             Target::Pane(p) => self.pane_cmd(p, cmd, window, cx),
-            Target::Meeting(p) => match cmd {
-                Cmd::Open => self.show_screen(ScreenSpec::meeting(&p.id), window, cx),
-                Cmd::CancelMeeting => {
-                    let core = self.core.clone();
-                    meeting::cancel(&p.id, &core, cx);
-                }
-                _ => {}
-            },
-            Target::Reflection(p) => {
-                if cmd == Cmd::Open {
-                    self.show_screen(ScreenSpec::memory(&p.id), window, cx);
+            Target::Need(id) => {
+                let Some(need) = self.need(&id, cx) else {
+                    return;
+                };
+                match cmd {
+                    Cmd::Dismiss => self.sidebar.update(cx, |s, cx| s.dismiss(&need, cx)),
+                    _ => self.go(need.go, window, cx),
                 }
             }
             Target::Story(p, id) => self.story_cmd(p, id, cmd, window, cx),
             Target::Ticket(p, id, _) => self.ticket_cmd(p, id, cmd, window, cx),
-            Target::TabGroup(g) => self.tab_group_cmd(g, cmd, window, cx),
-            Target::Tab(tab) => self.tab_cmd(tab, cmd, window, cx),
-            Target::Favorite(at) => self.favorite_cmd(at, cmd, window, cx),
             Target::File(f) => self.file_cmd(f, cmd, window, cx),
-            Target::Group(name) => match cmd {
-                Cmd::RenameGroup => self.ask(Ask::GroupName(name), window, cx),
-                Cmd::ColorGroup => self.ask(Ask::GroupColor(name), window, cx),
-                Cmd::RemoveGroup => {
-                    if let Some(look) = self.look.clone() {
-                        look.update(cx, |l, cx| l.remove_group(&name, cx));
-                    }
-                }
-                _ => {}
-            },
         }
+    }
+
+    /// The tree that shows `f`, in the detail.
+    fn files(
+        &mut self,
+        f: &FileRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<FileTree>> {
+        let spec = ScreenSpec::files(&f.product.id);
+        if !self.detail_screen().is_some_and(|p| p.read(cx).is(&spec)) {
+            self.show_screen(spec, window, cx);
+        }
+        self.detail_screen()?.read(cx).files()
     }
 
     /// A command on a file or a folder of the file tree.
     fn file_cmd(&mut self, f: FileRef, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        let files = self.sidebar.read(cx).files.clone();
+        let Some(files) = self.files(&f, window, cx) else {
+            return;
+        };
         let Some(abs) = files.read(cx).abs(&f.path) else {
-            self.notice("This product has no folder on this device.", cx);
+            self.notice("This project has no folder on this computer.", cx);
             return;
         };
         let folder_abs = files.read(cx).abs(&f.folder_path()).unwrap_or(abs.clone());
@@ -411,17 +358,15 @@ impl Shell {
                 } else {
                     NewKind::Folder
                 };
-                self.show_files(window, cx);
                 files.update(cx, |t, cx| {
                     t.start_naming(f.folder_path(), NameFor::New(kind), window, cx)
                 });
             }
             Cmd::Rename | Cmd::MoveToTrash if f.path.is_empty() => self.notice(
-                "The folder of the product keeps its name and its place.",
+                "The folder of the project keeps its name and its place.",
                 cx,
             ),
             Cmd::Rename => {
-                self.show_files(window, cx);
                 files.update(cx, |t, cx| {
                     t.start_naming(
                         crate::files::parent(&f.path).to_string(),
@@ -445,9 +390,7 @@ impl Shell {
             }
             Cmd::CopyFilePath => cx.write_to_clipboard(ClipboardItem::new_string(text(&abs))),
             Cmd::Reveal => cx.reveal_path(&abs),
-            Cmd::Open if f.folder => {
-                self.show_files(window, cx);
-            }
+            Cmd::Open if f.folder => {}
             Cmd::Open => cx.open_with_system(&abs),
             Cmd::OpenInEditor => {
                 let editor = std::env::var("EDITOR").ok();
@@ -466,22 +409,6 @@ impl Shell {
                     None => self.notice("$EDITOR is not set, so no editor opens.", cx),
                 }
             }
-            Cmd::AddToFavorites => {
-                let Some(list) = FavoritesGlobal::get(cx) else {
-                    return;
-                };
-                let saved = Saved::Folder(text(&folder_abs));
-                list.update(cx, |l, cx| {
-                    l.add(
-                        Favorite {
-                            label: String::new(),
-                            product: Some(f.product.clone()),
-                            saved,
-                        },
-                        cx,
-                    )
-                });
-            }
             _ => {}
         }
     }
@@ -489,7 +416,7 @@ impl Shell {
     /// The folder of a product, as an absolute path.
     pub(super) fn folder_of(&self, p: &ProductRef, cx: &App) -> Option<String> {
         let core = self.core.read(cx);
-        core.product(&p.id)?.path.as_deref().map(expand)
+        core.product(&p.id)?.path.as_deref().map(expand_home)
     }
 
     fn product_cmd(
@@ -499,19 +426,45 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let spec = match cmd {
+            Cmd::OpenFiles => ScreenSpec::files(&p.id),
+            Cmd::OpenGit => ScreenSpec::git(&p.id),
+            Cmd::OpenTickets => ScreenSpec::tickets(&p.id),
+            Cmd::OpenStories => ScreenSpec::stories(&p.id),
+            Cmd::OpenMeetings => ScreenSpec::minutes(&p.id),
+            Cmd::OpenRunning => ScreenSpec::agents(&p.id),
+            Cmd::OpenAgents => ScreenSpec::roles(&p.id),
+            Cmd::OpenMemory => ScreenSpec::memory(&p.id),
+            Cmd::UpdateBrief => ScreenSpec::setup(&p.id),
+            _ => return self.product_action(p, cmd, window, cx),
+        };
+        self.show_screen(spec, window, cx);
+    }
+
+    fn product_action(
+        &mut self,
+        p: ProductRef,
+        cmd: Cmd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match cmd {
+            Cmd::NewChat => self.new_chat(&p, window, cx),
             Cmd::NewTerminal => {
                 let argv = shell_argv(cx);
                 self.open_terminal_in(Some(p), argv, window, cx)
             }
-            Cmd::OpenDesk => self.open_desk(&p, window, cx),
             Cmd::StartMeeting => {
                 self.show_screen(ScreenSpec::meeting(&p.id), window, cx);
                 self.start_meeting(&p, cx);
             }
+            Cmd::CancelMeeting => {
+                let core = self.core.clone();
+                meeting::cancel(&p.id, &core, cx);
+            }
             Cmd::NewStory | Cmd::Suggest => {
-                self.show_screen(ScreenSpec::stories(&p.id), window, cx);
                 let spec = ScreenSpec::stories(&p.id);
+                self.show_screen(spec.clone(), window, cx);
                 if let Some(panel) = self.story_panel(&spec, cx) {
                     panel.update(cx, |panel, cx| match cmd {
                         Cmd::NewStory => panel.stories_new(cx),
@@ -520,18 +473,24 @@ impl Shell {
                 }
             }
             Cmd::NewTicket => self.ask(Ask::NewTicket(p), window, cx),
-            Cmd::OpenTickets => self.show_screen(ScreenSpec::tickets(&p.id), window, cx),
             Cmd::Reflect => self.reflect(p, cx),
             Cmd::CancelReflect => self.cancel_reflect(p, cx),
-            Cmd::OpenGit => self.show_screen(ScreenSpec::git(&p.id), window, cx),
-            Cmd::UpdateBrief => self.show_screen(ScreenSpec::setup(&p.id), window, cx),
-            Cmd::Label => self.ask(Ask::ProductLabel(p), window, cx),
-            Cmd::Color => self.ask(Ask::ProductColor(p), window, cx),
-            Cmd::MoveToGroup => self.ask(Ask::ProductGroup(p), window, cx),
-            Cmd::CopyPath => match self.folder_of(&p, cx) {
-                Some(path) => cx.write_to_clipboard(ClipboardItem::new_string(path)),
-                None => self.notice("This product has no folder.", cx),
-            },
+            Cmd::ToggleArchive => {
+                if self.core.read(cx).chats.of(&p.id, true).is_empty() {
+                    self.notice("No chat is in the archive.", cx);
+                } else {
+                    self.sidebar.update(cx, |s, cx| s.toggle_archive(&p.id, cx));
+                }
+            }
+            Cmd::MoveUp | Cmd::MoveDown => {
+                let up = cmd == Cmd::MoveUp;
+                self.sidebar.update(cx, |s, cx| s.shift(&p.id, up, cx));
+            }
+            Cmd::CopyPath => {
+                if let Some(path) = self.folder_of(&p, cx) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path))
+                }
+            }
             Cmd::OpenFolder => {
                 if let Some(path) = self.folder_of(&p, cx) {
                     cx.open_url(&crate::format::file_url(std::path::Path::new(&path)))
@@ -539,7 +498,7 @@ impl Shell {
             }
             Cmd::DeleteData => {
                 self.show_screen(ScreenSpec::settings(), window, cx);
-                for panel in self.open_screens(cx) {
+                for panel in self.open_screens() {
                     if panel.read(cx).is(&ScreenSpec::settings()) {
                         let id = Some(p.id.clone());
                         panel.update(cx, |panel, cx| panel.reveal_data(id, cx));
@@ -547,13 +506,102 @@ impl Shell {
                 }
             }
             Cmd::Archive => self.archive(p, cx),
-            Cmd::RestoreProduct => self.restore_product(p, cx),
             _ => {}
         }
     }
 
-    /// `reflect.run` for the product. The tree shows the reflection row while it runs.
+    fn chat_cmd(
+        &mut self,
+        p: ProductRef,
+        id: String,
+        cmd: Cmd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let link = self.core.read(cx).link.clone();
+        let params = ThreadIdParams { thread: id.clone() };
+        match cmd {
+            Cmd::Open => self.show_screen(ScreenSpec::chat(&p.id, &id), window, cx),
+            Cmd::RenameChat => self.ask(Ask::ChatTitle(id), window, cx),
+            Cmd::ArchiveChat => {
+                let call = link.call::<ThreadsArchive>(&params);
+                self.chat_changes("The chat was not archived", call, Some((p, id)), window, cx)
+            }
+            Cmd::RestoreChat => {
+                let call = link.call::<ThreadsRestore>(&params);
+                self.chat_changes("The chat was not restored", call, None, window, cx)
+            }
+            Cmd::DeleteChat => {
+                let call = link.call::<ThreadsDelete>(&params);
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = call.await;
+                    let _ = this.update_in(cx, |this, window, cx| match result {
+                        Ok(_) => {
+                            this.core.update(cx, |s, cx| {
+                                s.chats.remove(&id);
+                                cx.notify();
+                            });
+                            this.leave_chat(&p, &id, window, cx);
+                        }
+                        Err(e) => this.failed("The chat was not deleted", &e.to_string(), cx),
+                    });
+                })
+                .detach();
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the row that the core gives back after a change of a conversation. A conversation of
+    /// `leaves` is no longer in the list, so the centre shows another one.
+    fn chat_changes(
+        &mut self,
+        failure: &'static str,
+        call: impl Future<Output = Result<ThreadResult, CallError>> + 'static,
+        leaves: Option<(ProductRef, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(r) => {
+                    this.core.update(cx, |s, cx| {
+                        s.chats.put(r.thread);
+                        cx.notify();
+                    });
+                    if let Some((p, id)) = leaves {
+                        this.leave_chat(&p, &id, window, cx);
+                    }
+                }
+                Err(e) => this.failed(failure, &e.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The conversation `id` left the list. When the centre shows it, the newest other one of its
+    /// project takes its place.
+    fn leave_chat(
+        &mut self,
+        p: &ProductRef,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spec = ScreenSpec::chat(&p.id, id);
+        self.last
+            .retain(|_, l| *l != super::centre::Last::Chat(id.to_string()));
+        let shown = matches!(&self.centre, Centre::Screen(s) if s.read(cx).is(&spec));
+        if shown {
+            self.open_desk(p, window, cx);
+        }
+        self.screens.retain(|s| !s.read(cx).is(&spec));
+    }
+
+    /// `reflect.run` for the product.
     fn reflect(&mut self, p: ProductRef, cx: &mut Context<Self>) {
+        let name = self.product_name(&p, cx);
         let core = self.core.clone();
         core.update(cx, |s, cx| {
             if s.set_reflecting(&p.id, true) {
@@ -572,9 +620,9 @@ impl Shell {
                 }
             });
             let text = match result {
-                Ok(r) if r.entry.is_some() => format!("Reflected on {}.", p.id),
-                Ok(_) => format!("Nothing to reflect on in {}.", p.id),
-                Err(e) => format!("No reflection of {}: {e}", p.id),
+                Ok(r) if r.entry.is_some() => format!("Reflected on {name}."),
+                Ok(_) => format!("Nothing to reflect on in {name}."),
+                Err(e) => format!("No reflection of {name}: {e}"),
             };
             let _ = this.update(cx, |this, cx| this.notice(&text, cx));
         })
@@ -582,7 +630,8 @@ impl Shell {
     }
 
     /// `archive.restore` for an archived product. The core tells the app when the list changes.
-    fn restore_product(&mut self, p: ProductRef, cx: &mut Context<Self>) {
+    pub(crate) fn restore_product(&mut self, p: ProductRef, cx: &mut Context<Self>) {
+        let name = self.product_name(&p, cx);
         let core = self.core.clone();
         let call = core
             .read(cx)
@@ -594,8 +643,8 @@ impl Shell {
             });
         cx.spawn(async move |this, cx| {
             let text = match call.await {
-                Ok(_) => format!("{} is restored.", p.id),
-                Err(e) => format!("{} was not restored: {e}", p.id),
+                Ok(_) => format!("{name} is restored."),
+                Err(e) => format!("{name} was not restored: {e}"),
             };
             let _ = this.update(cx, |this, cx| this.notice(&text, cx));
         })
@@ -604,6 +653,7 @@ impl Shell {
 
     /// `reflect.cancel` for the product.
     fn cancel_reflect(&mut self, p: ProductRef, cx: &mut Context<Self>) {
+        let name = self.product_name(&p, cx);
         let core = self.core.clone();
         let call = core
             .read(cx)
@@ -615,8 +665,8 @@ impl Shell {
             );
         cx.spawn(async move |this, cx| {
             let text = match call.await {
-                Ok(r) if r.canceled => format!("The reflection of {} stops.", p.id),
-                Ok(_) => format!("No reflection of {} runs.", p.id),
+                Ok(r) if r.canceled => format!("The reflection of {name} stops."),
+                Ok(_) => format!("No reflection of {name} runs."),
                 Err(e) => format!("Could not cancel: {e}"),
             };
             let _ = this.update(cx, |this, cx| this.notice(&text, cx));
@@ -626,6 +676,7 @@ impl Shell {
 
     /// `archive.archive` for the whole product. The core tells the app when the list changes.
     fn archive(&mut self, p: ProductRef, cx: &mut Context<Self>) {
+        let name = self.product_name(&p, cx);
         let core = self.core.clone();
         let call = core.read(cx).link.call::<ArchiveArchive>(&ArchiveParams {
             product: p.id.clone(),
@@ -635,28 +686,18 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             if let Err(e) = call.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.notice(&format!("{} was not archived: {e}", p.id), cx)
+                    this.failed(&format!("{name} was not archived"), &e.to_string(), cx)
                 });
             }
         })
         .detach();
     }
 
-    /// The panel of a pane, when the dock has its tab.
-    fn pane_panel(&self, pane: &PaneRef, cx: &App) -> Option<Entity<TerminalPanel>> {
-        self.open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .find(|p| p.read(cx).is(&pane.id) && self.in_any(p.entity_id(), cx))
-    }
-
     fn pane_cmd(&mut self, pane: PaneRef, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
             Cmd::OpenLink | Cmd::CopyLink => {
                 let Some(link) = self.menu_link.take() else {
-                    self.notice("The mouse is on no link of this pane.", cx);
+                    self.notice("The mouse is on no link of this terminal.", cx);
                     return;
                 };
                 match link {
@@ -676,252 +717,27 @@ impl Shell {
                     ),
                 }
             }
-            Cmd::Rename => self.ask(Ask::PaneLabel(pane), window, cx),
-            Cmd::ColorPane => self.ask(Ask::PaneColor(pane), window, cx),
             Cmd::TalkToPane => {
-                // A pane with no tab opens one first, so the switch of the header has a place.
-                if self.pane_panel(&pane, cx).is_none() {
-                    self.focus_terminal(&pane.id, window, cx);
-                }
-                if let Some(panel) = self.pane_panel(&pane, cx) {
+                self.focus_terminal(&pane.id, window, cx);
+                if let Some(panel) = self.terminal_panel(&pane.id, cx) {
                     panel.update(cx, |p, cx| p.talk(cx));
                 }
             }
             Cmd::SplitRight => self.split(pane, Placement::Right, window, cx),
             Cmd::SplitDown => self.split(pane, Placement::Bottom, window, cx),
             Cmd::CopyFolder => {
-                let cwd = self
-                    .core
-                    .read(cx)
-                    .terminals
-                    .get(&pane.id)
-                    .map(|t| t.cwd.clone());
-                match cwd.filter(|c| !c.is_empty()) {
-                    Some(cwd) => cx.write_to_clipboard(ClipboardItem::new_string(cwd)),
-                    None => self.notice("The folder of this pane is not known.", cx),
+                let core = self.core.read(cx);
+                if let Some(cwd) = core.terminals.get(&pane.id).map(|t| t.cwd.clone()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(cwd))
                 }
             }
-            Cmd::ClosePane | Cmd::CloseTab => self.close_pane(pane, window, cx),
-            Cmd::AddToFavorites => self.favorite_pane(&pane, cx),
-            Cmd::NewTabGroup
-            | Cmd::AddToTabGroup
-            | Cmd::LeaveTabGroup
-            | Cmd::CloseOthers
-            | Cmd::CloseToRight
-            | Cmd::PinTab
-            | Cmd::UnpinTab
-            | Cmd::MoveToProduct => {
-                let Some(tab) = self
-                    .pane_panel(&pane, cx)
-                    .map(|t| PanelId::from(t.entity_id()))
-                else {
-                    self.notice("This pane has no tab. Click its row first.", cx);
-                    return;
-                };
-                if cmd == Cmd::MoveToProduct {
-                    self.ask(Ask::MoveTab(tab), window, cx);
-                } else {
-                    self.tab_cmd(tab, cmd, window, cx);
-                }
-            }
+            Cmd::ClosePane => self.close_pane(pane, window, cx),
             _ => {}
         }
     }
 
-    /// A command on a tab of a space.
-    fn tab_cmd(&mut self, tab: PanelId, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        match cmd {
-            Cmd::PinTab => self.pin_tab(tab, true, window, cx),
-            Cmd::UnpinTab => self.pin_tab(tab, false, window, cx),
-            Cmd::NewTabGroup => self.ask(Ask::NewTabGroup(tab), window, cx),
-            Cmd::AddToTabGroup => self.ask(Ask::AddToTabGroup(tab), window, cx),
-            Cmd::LeaveTabGroup => self.leave_group(tab, window, cx),
-            Cmd::CloseOthers => self.close_others(tab, window, cx),
-            Cmd::CloseToRight => self.close_to_the_right(tab, window, cx),
-            Cmd::CloseTab => self.close_tabs(vec![tab], window, cx),
-            Cmd::SplitRight => self.split_tab(tab, Placement::Right, window, cx),
-            Cmd::SplitDown => self.split_tab(tab, Placement::Bottom, window, cx),
-            Cmd::AddToFavorites => self.favorite_screen(tab, cx),
-            Cmd::MoveToProduct => self.notice(
-                "Only a terminal tab moves to another product. A screen belongs to its product.",
-                cx,
-            ),
-            _ => {}
-        }
-    }
-
-    /// Moves the open thing of `tab` into a new zone at the `placement` side of its zone. A zone
-    /// that shows only this thing has nothing to keep, so it stays.
-    fn split_tab(
-        &mut self,
-        tab: PanelId,
-        placement: Placement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(space) = self.space_of_panel(tab, cx) else {
-            return;
-        };
-        self.show_space(space, window, cx);
-        let Some(bar) = crate::tabs::bar_of(self.dock.read(cx), tab) else {
-            return;
-        };
-        let Some(&other) = bar.panels.iter().find(|p| **p != tab) else {
-            self.notice(
-                "This zone shows only this page: open another thing first.",
-                cx,
-            );
-            return;
-        };
-        self.place_beside(tab, other, placement, window, cx);
-    }
-
-    /// Saves the screen of a tab as a favorite.
-    fn favorite_screen(&mut self, tab: PanelId, cx: &mut Context<Self>) {
-        let spec = self.open_screens(cx).into_iter().find_map(|s| {
-            (PanelId::from(s.entity_id()) == tab).then(|| {
-                let s = s.read(cx);
-                ScreenSpec {
-                    kind: s.kind,
-                    product: s.product.clone(),
-                    arg: s.arg.clone(),
-                }
-            })
-        });
-        let Some(spec) = spec else {
-            return;
-        };
-        let product = SpaceId::of_screen(&spec).product().cloned();
-        self.add_favorite(
-            product,
-            Saved::Screen(spec.kind, spec.arg),
-            String::new(),
-            cx,
-        );
-    }
-
-    /// Saves the command and the folder of a terminal as a favorite.
-    fn favorite_pane(&mut self, pane: &PaneRef, cx: &mut Context<Self>) {
-        let core = self.core.read(cx);
-        let Some(t) = core.terminals.get(&pane.id) else {
-            self.notice("The terminal of this pane is gone.", cx);
-            return;
-        };
-        let product = t.product.clone().map(|id| ProductRef { id });
-        let saved = Saved::Command {
-            argv: t.argv.clone(),
-            folder: t.cwd.clone(),
-        };
-        let label = LookGlobal::with(cx, |l| l.pane(&pane.id).label)
-            .flatten()
-            .unwrap_or_default();
-        self.add_favorite(product, saved, label, cx);
-    }
-
-    fn add_favorite(
-        &mut self,
-        product: Option<ProductRef>,
-        saved: Saved,
-        label: String,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(list) = FavoritesGlobal::get(cx) else {
-            self.notice("This window has no favorites file.", cx);
-            return;
-        };
-        let favorite = Favorite {
-            label,
-            product,
-            saved,
-        };
-        list.update(cx, |l, cx| l.add(favorite, cx));
-        let label = list
-            .read(cx)
-            .list
-            .last()
-            .map(|f| f.label.clone())
-            .unwrap_or_default();
-        self.notice(&format!("Added {label} to the favorites."), cx);
-    }
-
-    fn favorite_cmd(&mut self, at: usize, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(list) = FavoritesGlobal::get(cx) else {
-            return;
-        };
-        match cmd {
-            Cmd::Open => self.open_favorite(at, window, cx),
-            Cmd::RenameFavorite => self.ask(Ask::RenameFavorite(at), window, cx),
-            Cmd::RemoveFavorite => list.update(cx, |l, cx| l.remove(at, cx)),
-            _ => {}
-        }
-    }
-
-    /// Opens the target of a favorite in the space of its product: a screen, a shell in a
-    /// folder, or a terminal with the command in its folder.
-    pub fn open_favorite(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(f) = FavoritesGlobal::get(cx).and_then(|l| l.read(cx).list.get(at).cloned())
-        else {
-            return;
-        };
-        match f.screen() {
-            Some(spec) => self.show_screen(spec, window, cx),
-            None => self.open_saved(f, window, cx),
-        }
-    }
-
-    /// Opens a folder or a command target in a new terminal of its product.
-    pub(crate) fn open_saved(&mut self, f: Favorite, window: &mut Window, cx: &mut Context<Self>) {
-        self.opened(crate::palette::Opened::Saved(f.clone()), cx);
-        let (folder, argv) = match f.saved {
-            Saved::Folder(path) => (path, shell_argv(cx)),
-            Saved::Command { argv, folder } => (folder, argv),
-            Saved::Screen(..) => return,
-        };
-        let product = f.product.map(|p| p.id);
-        self.create_terminal(expand(&folder), argv, product, None, window, cx);
-    }
-
-    /// Moves a terminal tab to the space of `to`. The terminal keeps running: the old tab lets it
-    /// go, and a new tab in the other space attaches to it.
-    fn move_tab(&mut self, tab: PanelId, to: SpaceId, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = self
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .find(|t| PanelId::from(t.entity_id()) == tab);
-        let (Some(panel), Some(dock)) = (panel, self.dock_of(tab, cx)) else {
-            return;
-        };
-        if self.space_of_panel(tab, cx).as_ref() == Some(&to) {
-            return;
-        }
-        let id = panel.read(cx).id.clone();
-        panel.update(cx, |p, _| p.keep_terminal());
-        dock.update(cx, |d, cx| d.remove_panel(panel, window, cx));
-        self.add_terminal_panel_in(to, id, window, cx);
-        // The pin belongs to the terminal, so the new tab takes it.
-        self.sync_pins(window, cx);
-    }
-
-    fn tab_group_cmd(
-        &mut self,
-        group: GroupId,
-        cmd: Cmd,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match cmd {
-            Cmd::TabGroupRename => self.ask(Ask::RenameTabGroup(group), window, cx),
-            Cmd::TabGroupColor => self.ask(Ask::ColorTabGroup(group), window, cx),
-            Cmd::Ungroup => self.ungroup(group, window, cx),
-            Cmd::CloseGroup => self.close_group(group, window, cx),
-            _ => {}
-        }
-    }
-
-    /// A new terminal in the folder of `pane`, in a new tab group at its side.
+    /// A new terminal beside `pane`. When its zone keeps another terminal, that one goes beside it
+    /// and no new one starts.
     fn split(
         &mut self,
         pane: PaneRef,
@@ -929,41 +745,41 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let core = self.core.clone();
-        let Some(t) = core.read(cx).terminals.get(&pane.id).cloned() else {
-            self.notice("The terminal of this pane is gone.", cx);
+        self.focus_terminal(&pane.id, window, cx);
+        let Some(panel) = self.terminal_panel(&pane.id, cx) else {
             return;
         };
-        let beside = self
-            .pane_panel(&pane, cx)
-            .map(|p| (PanelId::from(p.entity_id()), placement));
+        let Some(t) = self.core.read(cx).terminals.get(&pane.id).cloned() else {
+            return;
+        };
+        let beside = Some((PanelId::from(panel.entity_id()), placement));
         let argv = shell_argv(cx);
         self.create_terminal(t.cwd, argv, t.product, beside, window, cx);
     }
 
-    /// Closes the tab of the pane, which kills the terminal, behind the Confirm of the tabs. A
-    /// pane with no tab is killed directly.
+    /// Closes the terminal of `pane`, and its program ends.
     fn close_pane(&mut self, pane: PaneRef, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(panel) = self.pane_panel(&pane, cx) {
-            self.close_tabs(vec![PanelId::from(panel.entity_id())], window, cx);
+        let place = self
+            .terminal_panel(&pane.id, cx)
+            .and_then(|p| Some((self.grid_of(p.entity_id(), cx)?, p)));
+        if let Some((grid, panel)) = place {
+            // The panel ends its terminal when it leaves the dock.
+            let dock = self.grid(&grid, window, cx);
+            dock.update(cx, |d, cx| d.remove_panel(panel, window, cx));
+            self.after_terminals_left(window, cx);
+            self.grids_changed(cx);
             return;
         }
-        let core = self.core.clone();
-        let call = core.read(cx).link.call::<Kill>(&TerminalId {
-            id: pane.id.clone(),
-        });
-        core.update(cx, |s, cx| {
+        let link = self.core.read(cx).link.clone();
+        self.core.update(cx, |s, cx| {
             s.close(&pane.id);
             cx.notify();
         });
-        cx.background_spawn(async move {
-            let _ = call.await;
-        })
-        .detach();
+        drop(link.call::<Kill>(&TerminalId { id: pane.id }));
     }
 
     fn story_panel(&self, spec: &ScreenSpec, cx: &App) -> Option<Entity<ScreenPanel>> {
-        self.open_screens(cx)
+        self.open_screens()
             .into_iter()
             .find(|p| p.read(cx).is(spec))
     }
@@ -1057,6 +873,7 @@ impl Shell {
 
     /// `ticket.add` with the title of the owner. The menu adds a note.
     fn new_ticket(&mut self, p: ProductRef, title: String, cx: &mut Context<Self>) {
+        let name = self.product_name(&p, cx);
         let core = self.core.clone();
         let call = core.read(cx).link.call::<TicketAdd>(&TicketAddParams {
             product: p.id.clone(),
@@ -1071,8 +888,8 @@ impl Shell {
         });
         cx.spawn(async move |this, cx| {
             let text = match call.await {
-                Ok(r) => format!("Added {} to {}.", r.ticket.id, p.id),
-                Err(e) => format!("No ticket for {}: {e}", p.id),
+                Ok(r) => format!("Added {} to {name}.", r.ticket.id),
+                Err(e) => format!("No ticket for {name}: {e}"),
             };
             let _ = this.update(cx, |this, cx| this.notice(&text, cx));
         })
@@ -1125,183 +942,69 @@ impl Shell {
     pub(super) fn menu_prompt(
         &mut self,
         what: &Ask,
-        colors: &[Choice],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Prompt>> {
-        let data = LookGlobal::with(cx, crate::look::LookData::clone).unwrap_or_default();
-        match what {
-            Ask::NewTicket(p) => {
-                let title = format!("New ticket for {}", self.product_name(p, cx));
-                Some(cx.new(|cx| {
-                    Prompt::text(
-                        title,
-                        "Write the title, 120 characters or less. It becomes a note.",
-                        "",
-                        Vec::new(),
-                        window,
-                        cx,
-                    )
-                }))
-            }
-            Ask::TicketWait(_, id) => {
-                let title = format!("{id} waits on");
-                Some(cx.new(|cx| {
-                    Prompt::text(
-                        title,
-                        "Write who or what the ticket waits on.",
-                        "",
-                        Vec::new(),
-                        window,
-                        cx,
-                    )
-                }))
-            }
-            Ask::GroupName(name) => {
-                let now = name.clone();
-                Some(cx.new(|cx| {
-                    Prompt::text(
-                        "Name for this group",
-                        "A name of 40 characters or less.",
-                        &now,
-                        Vec::new(),
-                        window,
-                        cx,
-                    )
-                }))
-            }
-            Ask::GroupColor(name) => {
-                let at = data
-                    .groups
-                    .iter()
-                    .find(|g| g.name == *name)
-                    .and_then(|g| g.hue)
-                    .and_then(|h: Hue| colors.iter().position(|c| c.value == h.key()))
-                    .unwrap_or(0);
-                let colors = colors.to_vec();
-                Some(cx.new(|cx| Prompt::pick("Color for this group", colors, at, window, cx)))
-            }
-            Ask::Confirm(target, cmd) => {
-                let name = match target {
-                    Target::Pane(p) => crate::pane::shown(self.core.read(cx), &p.id, cx).title,
-                    Target::Product(p) | Target::Meeting(p) | Target::Reflection(p) => {
-                        self.product_name(p, cx)
-                    }
-                    Target::Story(p, _) => self.product_name(p, cx),
-                    Target::Ticket(_, id, _) => id.clone(),
-                    Target::Group(name) => name.clone(),
-                    Target::TabGroup(_) => "this tab group".to_string(),
-                    Target::Tab(_) => "this tab".to_string(),
-                    Target::Favorite(at) => FavoritesGlobal::get(cx)
-                        .and_then(|l| l.read(cx).list.get(*at).map(|f| f.label.clone()))
-                        .unwrap_or_default(),
-                    Target::File(f) => f.path.clone(),
-                };
-                let (title, verb) = menus::confirm_text(*cmd, &name);
-                let choices = vec![Choice::new(verb, YES), Choice::new("Keep it as it is", NO)];
-                // Enter keeps: the safe answer is the one under the cursor.
-                Some(cx.new(|cx| Prompt::pick(title, choices, 1, window, cx)))
-            }
-            Ask::MoveTab(tab) => {
-                if !matches!(self.tab_target(*tab, cx), Target::Pane(_)) {
-                    return None;
-                }
-                let mut choices: Vec<Choice> = self
-                    .products(cx)
-                    .into_iter()
-                    .map(|(p, name)| Choice::new(name, p.id.clone()))
-                    .collect();
-                choices.push(Choice::new("Home", crate::layout::HOME));
-                Some(cx.new(|cx| Prompt::pick("Move this tab to", choices, 0, window, cx)))
-            }
-            Ask::RenameFavorite(at) => {
-                let now = FavoritesGlobal::get(cx)
-                    .and_then(|l| l.read(cx).list.get(*at).map(|f| f.label.clone()))
-                    .unwrap_or_default();
-                Some(cx.new(|cx| {
-                    Prompt::text(
-                        "Name for this favorite",
-                        "A name of 40 characters or less.",
-                        &now,
-                        Vec::new(),
-                        window,
-                        cx,
-                    )
-                }))
-            }
-            Ask::PickFavorite(_) => {
-                let choices: Vec<Choice> = FavoritesGlobal::get(cx)?
+        let (title, hint, now) = match what {
+            Ask::ChatTitle(id) => {
+                let now = self
+                    .core
                     .read(cx)
-                    .list
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| Choice::new(f.label.clone(), i.to_string()))
-                    .collect();
-                Some(cx.new(|cx| Prompt::pick("Which favorite?", choices, 0, window, cx)))
+                    .chats
+                    .get(id)
+                    .and_then(|t| t.title.clone());
+                (
+                    "Name of the chat".to_string(),
+                    "One line of 120 characters or less.",
+                    now.unwrap_or_default(),
+                )
             }
-            _ => None,
-        }
+            Ask::NewTicket(p) => (
+                format!("New ticket for {}", self.product_name(p, cx)),
+                "Write the title, 120 characters or less. It becomes a note.",
+                String::new(),
+            ),
+            Ask::TicketWait(_, id) => (
+                format!("{id} waits on"),
+                "Write who or what the ticket waits on.",
+                String::new(),
+            ),
+            _ => return None,
+        };
+        Some(cx.new(|cx| Prompt::text(title, hint, &now, Vec::new(), window, cx)))
     }
 
     /// Runs the answer of a question of the menus. Returns false for another kind of question.
-    pub(super) fn menu_answer(
-        &mut self,
-        what: &Ask,
-        answer: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn menu_answer(&mut self, what: &Ask, answer: &str, cx: &mut Context<Self>) -> bool {
+        let text = answer.trim().to_string();
         match what {
-            Ask::NewTicket(p) => {
-                let title = answer.trim();
-                if !title.is_empty() {
-                    self.new_ticket(p.clone(), title.to_string(), cx);
-                }
-            }
+            Ask::ChatTitle(_) | Ask::NewTicket(_) | Ask::TicketWait(..) if text.is_empty() => {}
+            Ask::ChatTitle(id) => self.rename_chat(id.clone(), text, cx),
+            Ask::NewTicket(p) => self.new_ticket(p.clone(), text, cx),
             Ask::TicketWait(p, id) => {
-                let target = answer.trim();
-                if !target.is_empty() {
-                    let op = Op::Move(TicketState::Waiting, Some(target.to_string()));
-                    self.ticket_op(p.clone(), id.clone(), op, cx);
-                }
-            }
-            Ask::GroupName(name) => {
-                if let Some(look) = self.look.clone() {
-                    let done = look.update(cx, |l, cx| l.rename_group(name, answer, cx));
-                    if !done {
-                        self.notice("The group was not renamed: the name is empty or taken.", cx);
-                    }
-                }
-            }
-            Ask::GroupColor(name) => {
-                if let Some(look) = self.look.clone() {
-                    let hue = Hue::from_key(answer);
-                    look.update(cx, |l, cx| l.set_group_hue(name, hue, cx));
-                }
-            }
-            Ask::Confirm(target, cmd) => {
-                if answer == YES {
-                    self.perform(target.clone(), *cmd, window, cx);
-                }
-            }
-            Ask::MoveTab(tab) => self.move_tab(*tab, SpaceId::from_key(answer), window, cx),
-            Ask::RenameFavorite(at) => {
-                if let Some(list) = FavoritesGlobal::get(cx) {
-                    list.update(cx, |l, cx| l.rename(*at, answer, cx));
-                }
-            }
-            Ask::PickFavorite(cmd) => {
-                if let Ok(at) = answer.parse::<usize>() {
-                    // The answer of this question opens the next one: let this one end first.
-                    let cmd = *cmd;
-                    cx.defer_in(window, move |this, window, cx| {
-                        this.run_menu(Target::Favorite(at), cmd, window, cx)
-                    });
-                }
+                let op = Op::Move(TicketState::Waiting, Some(text));
+                self.ticket_op(p.clone(), id.clone(), op, cx);
             }
             _ => return false,
         }
         true
+    }
+
+    fn rename_chat(&mut self, thread: String, title: String, cx: &mut Context<Self>) {
+        let core = self.core.clone();
+        let params = ThreadsRenameParams { thread, title };
+        let call = core.read(cx).link.call::<ThreadsRename>(&params);
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(r) => core.update(cx, |s, cx| {
+                    s.chats.put(r.thread);
+                    cx.notify();
+                }),
+                Err(e) => this.failed("The chat has its old name", &e.to_string(), cx),
+            });
+        })
+        .detach();
     }
 }
 
@@ -1318,10 +1021,19 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
             r
         }};
     }
-    let root = palette!(
+    palette!(
         root,
+        NewChat => (Product, NewChat),
+        RenameChat => (Chat, RenameChat),
+        ArchiveChat => (Chat, ArchiveChat),
+        RestoreChat => (Chat, RestoreChat),
+        DeleteChat => (Chat, DeleteChat),
+        ToggleArchive => (Product, ToggleArchive),
+        MoveProductUp => (Product, MoveUp),
+        MoveProductDown => (Product, MoveDown),
+        OpenFiles => (Product, OpenFiles),
         StartMeeting => (Product, StartMeeting),
-        CancelMeeting => (Meeting, CancelMeeting),
+        CancelMeeting => (Product, CancelMeeting),
         NewStory => (Product, NewStory),
         SuggestStories => (Product, Suggest),
         ArchiveStorySession => (Story, ArchiveStory),
@@ -1345,8 +1057,6 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
         SplitPaneRight => (Pane, SplitRight),
         SplitPaneDown => (Pane, SplitDown),
         CopyPaneFolder => (Pane, CopyFolder),
-        NewPaneFolder => (Pane, NewItemFolder),
-        MovePaneToFolder => (Pane, MoveToFolder),
         OpenPaneLink => (Pane, OpenLink),
         CopyPaneLink => (Pane, CopyLink),
         ClosePane => (Pane, ClosePane),
@@ -1355,14 +1065,6 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
         AcceptStory => (Story, Accept),
         RejectStory => (Story, Reject),
         OpenStoryTerminal => (Story, StoryTerminal),
-        RenameGroup => (Group, RenameGroup),
-        ColorGroup => (Group, ColorGroup),
-        RemoveGroup => (Group, RemoveGroup),
-        CloseActiveTab => (Tab, CloseTab),
-        PinTab => (Tab, PinTab),
-        UnpinTab => (Tab, UnpinTab),
-        AddTabToFavorites => (Tab, AddToFavorites),
-        MoveTabToProduct => (Tab, MoveToProduct),
         NewFile => (Folder, NewFile),
         NewFolder => (Folder, NewFolder),
         OpenSelectedFile => (File, Open),
@@ -1372,29 +1074,5 @@ pub(super) fn handlers(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful
         TerminalInSelectedFolder => (Folder, TerminalHere),
         CopySelectedFilePath => (File, CopyFilePath),
         RevealSelectedFile => (File, Reveal),
-        AddSelectedFolderToFavorites => (Folder, AddToFavorites),
-    );
-    // A favorite of the palette is picked first.
-    root.on_action(cx.listener(|this, _: &actions::OpenFavorite, window, cx| {
-        this.pick_favorite(Cmd::Open, window, cx)
-    }))
-    .on_action(
-        cx.listener(|this, _: &actions::RenameFavorite, window, cx| {
-            this.pick_favorite(Cmd::RenameFavorite, window, cx)
-        }),
     )
-    .on_action(
-        cx.listener(|this, _: &actions::RemoveFavorite, window, cx| {
-            this.pick_favorite(Cmd::RemoveFavorite, window, cx)
-        }),
-    )
-}
-
-impl Shell {
-    fn pick_favorite(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        match self.palette_target(Kind::Favorite, window, cx) {
-            Some(_) => self.ask(Ask::PickFavorite(cmd), window, cx),
-            None => self.run_active(Kind::Favorite, cmd, window, cx),
-        }
-    }
 }

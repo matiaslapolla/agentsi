@@ -6,7 +6,7 @@
 //! story or spend money only opens the story screen.
 //!
 //! A generic view (table, chart, checklist, page) draws the small data that Claude gave. The
-//! core checked its limits. A check in a checklist calls `desk.check`, which stores a desk note
+//! core checked its limits. A check in a checklist calls `threads.check`, which stores a desk note
 //! and writes no product data. A page is never drawn here: "Open in browser" writes it to a
 //! file with mode 0600 and opens the file.
 //!
@@ -17,14 +17,15 @@ use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
+use agentsi_proto::core_api::Empty;
 use agentsi_proto::desk_api::{MinutesDetail, MinutesGet, MinutesGetParams, PriorityInfo};
-use agentsi_proto::desk_session_api::{
-    ChartKind, DeskCheck, DeskCheckParams, DeskPage, DeskPageParams, DeskPageResult, DeskSeqResult,
-    View,
-};
+use agentsi_proto::desk_session_api::{ChartKind, View};
 use agentsi_proto::marks_api::{Mark, MarkEntry, MarkSet, MarkSetParams, MarkSetResult};
 use agentsi_proto::story_api::{
     StoryGet, StoryGetResult, StoryIdParams, StoryReview, StoryReviewResult,
+};
+use agentsi_proto::threads_api::{
+    ThreadItem, ThreadsCheck, ThreadsCheckParams, ThreadsItem, ThreadsItemParams, ThreadsItemResult,
 };
 use agentsi_proto::ticket_api::{Ticket, TicketGet, TicketGetParams, TicketGetResult};
 use agentsi_ui::components::{Button, Card, neutral_tag};
@@ -417,11 +418,15 @@ impl DeskConversation {
                 shown.checked.sort_unstable();
             }
         }
-        let call = self.core.read(cx).link.call::<DeskCheck>(&DeskCheckParams {
-            product: self.product.clone(),
-            seq,
-            checked: shown.checked.clone(),
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsCheck>(&ThreadsCheckParams {
+                thread: self.thread.clone(),
+                seq,
+                checked: shown.checked.clone(),
+            });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| this.check_done(seq, before, result, cx));
@@ -434,7 +439,7 @@ impl DeskConversation {
         &mut self,
         seq: i64,
         before: Vec<u32>,
-        result: Result<DeskSeqResult, CallError>,
+        result: Result<Empty, CallError>,
         cx: &mut Context<Self>,
     ) {
         if let Err(e) = result {
@@ -452,10 +457,14 @@ impl DeskConversation {
 
     /// "Open in browser": reads the HTML of the page from the core, then writes and opens it.
     pub fn open_page(&mut self, seq: i64, cx: &mut Context<Self>) {
-        let call = self.core.read(cx).link.call::<DeskPage>(&DeskPageParams {
-            product: self.product.clone(),
-            seq,
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsItem>(&ThreadsItemParams {
+                thread: self.thread.clone(),
+                seq,
+            });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| this.page_done(seq, result, cx));
@@ -466,14 +475,21 @@ impl DeskConversation {
     pub(crate) fn page_done(
         &mut self,
         seq: i64,
-        result: Result<DeskPageResult, CallError>,
+        result: Result<ThreadsItemResult, CallError>,
         cx: &mut Context<Self>,
     ) {
-        let written = result.map_err(|e| e.to_string()).and_then(|page| {
+        let written = result.map_err(|e| e.to_string()).and_then(|r| {
+            let ThreadItem::View {
+                view: View::Page { html, .. },
+                ..
+            } = r.entry.item
+            else {
+                return Err("This item is not a page.".to_string());
+            };
             let dir = self.pages.clone().ok_or_else(|| {
                 "XDG_RUNTIME_DIR is not set, so the app has no folder for the page.".to_string()
             })?;
-            write_page(&dir, &self.product, seq, &page.html)
+            write_page(&dir, &self.product, seq, &html)
                 .map_err(|e| format!("The page file was not written: {e}"))
         });
         match written {
@@ -1069,7 +1085,8 @@ mod tests {
     use crate::link::CallError;
     use crate::nav::{Nav, ScreenRequest};
     use crate::screens::parts::Flash;
-    use agentsi_proto::desk_session_api::{DeskPageResult, DeskSeqResult};
+    use agentsi_proto::core_api::Empty;
+    use agentsi_proto::threads_api::ThreadsItemResult;
     use agentsi_ui::tokens::{control, space};
 
     pub(in crate::screens) fn minutes(mark: Option<&str>) -> MinutesDetail {
@@ -1493,7 +1510,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_check_calls_desk_check_with_all_checked_items_and_a_refusal_puts_it_back(
+    fn a_check_calls_threads_check_with_all_checked_items_and_a_refusal_puts_it_back(
         cx: &mut TestAppContext,
     ) {
         let (conv, mut other, cx) = setup(cx);
@@ -1503,14 +1520,12 @@ mod tests {
         assert_eq!(
             methods_sent(&mut other),
             [(
-                "desk.check".to_string(),
-                json!({"product": "demo", "seq": 6, "checked": [0, 2]})
+                "threads.check".to_string(),
+                json!({"thread": "t1", "seq": 6, "checked": [0, 2]})
             )]
         );
         conv.read_with(cx, |c, _| assert_eq!(checked(c, 6), [0, 2]));
-        conv.update(cx, |c, cx| {
-            c.check_done(6, vec![2], Ok(DeskSeqResult { seq: 6 }), cx)
-        });
+        conv.update(cx, |c, cx| c.check_done(6, vec![2], Ok(Empty {}), cx));
         conv.read_with(cx, |c, _| assert_eq!(checked(c, 6), [0, 2]));
 
         conv.update(cx, |c, cx| c.toggle(6, 2, cx));
@@ -1528,6 +1543,19 @@ mod tests {
         assert!(methods_sent(&mut other).is_empty());
     }
 
+    /// The answer of `threads.item` for a page.
+    fn page(html: &str) -> ThreadsItemResult {
+        serde_json::from_value(json!({
+            "entry": {
+                "seq": 7, "turn": null, "at": "2026-11-09T10:00:00.000Z", "by": null,
+                "item": {"kind": "view", "agent": "pm",
+                    "view": {"kind": "page", "title": "Report", "html": html}}
+            },
+            "output": null
+        }))
+        .unwrap()
+    }
+
     #[gpui::test]
     fn open_in_browser_writes_the_page_with_mode_0600_and_opens_the_file(cx: &mut TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1541,21 +1569,12 @@ mod tests {
         assert_eq!(
             methods_sent(&mut other),
             [(
-                "desk.page".to_string(),
-                json!({"product": "demo", "seq": 7})
+                "threads.item".to_string(),
+                json!({"thread": "t1", "seq": 7})
             )]
         );
         let html = "<h1>Report</h1>";
-        conv.update(cx, |c, cx| {
-            c.page_done(
-                7,
-                Ok(DeskPageResult {
-                    title: "Report".into(),
-                    html: html.into(),
-                }),
-                cx,
-            )
-        });
+        conv.update(cx, |c, cx| c.page_done(7, Ok(page(html)), cx));
         let file = pages.join("demo-7.html");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), html);
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
@@ -1567,14 +1586,7 @@ mod tests {
         // With no runtime folder, the page is not written and a line says why.
         conv.update(cx, |c, cx| {
             c.pages = None;
-            c.page_done(
-                7,
-                Ok(DeskPageResult {
-                    title: "Report".into(),
-                    html: html.into(),
-                }),
-                cx,
-            )
+            c.page_done(7, Ok(page(html)), cx)
         });
         conv.read_with(cx, |c, _| {
             assert!(matches!(c.flash, Some(Flash::Failed(_))))

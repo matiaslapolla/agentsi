@@ -35,7 +35,15 @@ fn matches(r: &keys::Row, query: &str) -> bool {
     query.is_empty()
         || r.label.to_lowercase().contains(query)
         || r.id.contains(query)
-        || keys::display(&r.keystroke).to_lowercase().contains(query)
+        || shown(r).to_lowercase().contains(query)
+}
+
+/// The key of a row as the owner reads it.
+fn shown(r: &keys::Row) -> String {
+    match &r.keystroke {
+        Some(ks) => keys::display(ks),
+        None => "No key".into(),
+    }
 }
 
 /// The words of a control that waits for a key.
@@ -185,24 +193,19 @@ impl SettingsScreen {
         });
         let reset = self.press(cx, move |this, _, cx| this.reset_key(id, cx));
         let row = layout::column(Gap::Tight)
-            .child(
-                self.key_line(r.label, waits, Some(keys::display(&r.keystroke)), |el| {
-                    el.child(named(
-                        format!("key-change:{id}"),
-                        kit::Button::secondary(
-                            SharedString::from(format!("change-{id}")),
-                            "Change",
-                        )
+            .child(self.key_line(r.label, waits, Some(shown(r)), |el| {
+                el.child(named(
+                    format!("key-change:{id}"),
+                    kit::Button::secondary(SharedString::from(format!("change-{id}")), "Change")
                         .small()
                         .on_press(change),
-                    ))
-                    .children(r.changed.then(|| {
-                        kit::Button::quiet(SharedString::from(format!("reset-{id}")), "Use default")
-                            .small()
-                            .on_press(reset)
-                    }))
-                }),
-            )
+                ))
+                .children(r.changed.then(|| {
+                    kit::Button::quiet(SharedString::from(format!("reset-{id}")), "Use default")
+                        .small()
+                        .on_press(reset)
+                }))
+            }))
             .children(problem(note))
             .child(layout::separator());
         if waits {
@@ -267,7 +270,7 @@ mod tests {
     #[gpui::test]
     fn a_changed_key_works_at_once_and_the_old_key_does_nothing(cx: &mut TestAppContext) {
         let (t, cx) = setup(cx, None);
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(t.terminals.get(), 1, "the default key runs the action");
 
         change(&t, "new-terminal", cx);
@@ -286,7 +289,7 @@ mod tests {
             file_text(&t)
         );
 
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(t.terminals.get(), 1, "the old key does nothing");
         cx.simulate_keystrokes("ctrl-alt-y");
         assert_eq!(t.terminals.get(), 2, "the new key runs the action");
@@ -308,14 +311,14 @@ mod tests {
                     })
             })
         };
-        assert_eq!(hint(cx).as_deref(), Some("Ctrl+T"));
+        assert_eq!(hint(cx).as_deref(), Some("Ctrl+Shift+N"));
         change(&t, "new-terminal", cx);
         cx.simulate_keystrokes("ctrl-alt-y");
         assert_eq!(hint(cx).as_deref(), Some("Ctrl+Alt+Y"));
         // The settings row and the sidebar hint read the keys in effect.
         let rows = cx.update(|_, cx| keys::with(cx, |k| k.rows()));
         let row = rows.iter().find(|r| r.id == "new-terminal").unwrap();
-        assert_eq!(keys::display(&row.keystroke), "Ctrl+Alt+Y");
+        assert_eq!(super::shown(row), "Ctrl+Alt+Y");
         assert!(row.changed);
         assert_eq!(
             cx.update(|_, cx| keys::text(cx, "new-terminal")),
@@ -333,18 +336,18 @@ mod tests {
         let (t, cx) = setup(
             cx,
             Some(
-                "[app]\nno-such-action = \"ctrl-alt-j\"\nroles = \"ctrl-alt-r\"\nmemory = \"???\"\n",
+                "[app]\nno-such-action = \"ctrl-alt-j\"\nnew-claude = \"ctrl-alt-r\"\ndetail = \"???\"\n",
             ),
         );
         let lines = cx.update(|_, cx| keys::with(cx, |k| k.problems().to_vec()));
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].starts_with("[app] no-such-action"), "{lines:?}");
-        assert!(lines[1].starts_with("[app] memory"), "{lines:?}");
+        assert!(lines[1].starts_with("[app] detail"), "{lines:?}");
         cx.simulate_keystrokes("ctrl-alt-r");
-        assert_eq!(t.roles.get(), 1, "the good entry works");
-        cx.simulate_keystrokes("ctrl-shift-r");
+        assert_eq!(t.claudes.get(), 1, "the good entry works");
+        cx.simulate_keystrokes("ctrl-shift-t");
         assert_eq!(
-            t.roles.get(),
+            t.claudes.get(),
             1,
             "the default key of the changed action is free"
         );
@@ -360,14 +363,14 @@ mod tests {
         for (pressed, reason) in [
             ("y", "needs Ctrl, Alt"),
             ("shift-y", "needs Ctrl, Alt"),
-            ("ctrl-shift-c", "key of the terminal pane"),
-            ("ctrl-shift-v", "key of the terminal pane"),
+            ("ctrl-shift-c", "key of the terminal ("),
+            ("ctrl-shift-v", "key of the terminal ("),
             ("ctrl-c", "key of terminal programs"),
             ("ctrl-d", "key of terminal programs"),
             ("ctrl-w", "key of terminal programs"),
-            ("ctrl-k", "is already the key of \"Command palette\""),
+            ("ctrl-shift-p", "is already the key of \"Search\""),
         ] {
-            change(&t, "roles", cx);
+            change(&t, "new-claude", cx);
             cx.simulate_keystrokes(pressed);
             let line = note(&t, cx).unwrap_or_else(|| panic!("{pressed} was not refused"));
             assert!(line.contains(reason), "{pressed}: {line}");
@@ -375,29 +378,28 @@ mod tests {
         }
         assert_eq!(file_text(&t), "");
         // A function key stands alone.
-        change(&t, "roles", cx);
+        change(&t, "new-claude", cx);
         cx.simulate_keystrokes("f9");
         assert_eq!(note(&t, cx), None);
-        assert!(file_text(&t).contains("roles = \"f9\""));
+        assert!(file_text(&t).contains("new-claude = \"f9\""));
         // The next change clears the line of the last refusal.
-        change(&t, "roles", cx);
+        change(&t, "new-claude", cx);
         assert_eq!(note(&t, cx), None);
     }
 
     #[gpui::test]
-    fn a_capture_ends_when_the_tab_is_hidden_and_the_next_key_reaches_its_action(
+    fn a_capture_ends_when_the_screen_is_hidden_and_the_next_key_reaches_its_action(
         cx: &mut TestAppContext,
     ) {
-        use gpui_kit::component::dock::BasePanel as _;
         let (t, cx) = setup_panel(cx, None, None);
         let panel = t.panel.clone().unwrap();
-        panel.update_in(cx, |p, window, cx| p.set_active(true, window, cx));
-        change(&t, "roles", cx);
+        panel.update(cx, |p, cx| p.set_shown(true, cx));
+        change(&t, "new-claude", cx);
         assert!(waiting(&t, cx));
-        // The owner clicks a terminal tab: the dock hides the settings panel.
-        panel.update_in(cx, |p, window, cx| p.set_active(false, window, cx));
+        // The owner opens a terminal: the shell hides the settings panel.
+        panel.update(cx, |p, cx| p.set_shown(false, cx));
         assert!(!waiting(&t, cx));
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(t.terminals.get(), 1, "the key reaches its action");
         assert_eq!(note(&t, cx), None);
         assert_eq!(file_text(&t), "");
@@ -410,13 +412,13 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        change(&t, "roles", cx);
+        change(&t, "new-claude", cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(waiting(&t, cx));
         cx.update(|window, cx| window.blur(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(!waiting(&t, cx));
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(t.terminals.get(), 1);
         assert_eq!(file_text(&t), "");
     }
@@ -424,7 +426,7 @@ mod tests {
     #[gpui::test]
     fn a_mouse_down_outside_the_row_ends_the_capture(cx: &mut TestAppContext) {
         let (t, cx) = setup(cx, None);
-        change(&t, "roles", cx);
+        change(&t, "new-claude", cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(waiting(&t, cx));
         cx.simulate_mouse_down(
@@ -433,35 +435,35 @@ mod tests {
             gpui::Modifiers::none(),
         );
         assert!(!waiting(&t, cx));
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(t.terminals.get(), 1);
     }
 
     #[gpui::test]
     fn a_key_changed_back_to_its_default_leaves_no_entry_and_no_reset(cx: &mut TestAppContext) {
         let (t, cx) = setup(cx, None);
-        change(&t, "roles", cx);
+        change(&t, "new-claude", cx);
         cx.simulate_keystrokes("alt-y");
         assert!(
-            file_text(&t).contains("roles = \"alt-y\""),
+            file_text(&t).contains("new-claude = \"alt-y\""),
             "{}",
             file_text(&t)
         );
-        change(&t, "roles", cx);
-        cx.simulate_keystrokes("ctrl-shift-r");
+        change(&t, "new-claude", cx);
+        cx.simulate_keystrokes("ctrl-shift-t");
         assert_eq!(note(&t, cx), None);
-        assert!(!file_text(&t).contains("roles"), "{}", file_text(&t));
+        assert!(!file_text(&t).contains("new-claude"), "{}", file_text(&t));
         let rows = cx.update(|_, cx| keys::with(cx, |k| k.rows()));
-        assert!(!rows.iter().find(|r| r.id == "roles").unwrap().changed);
-        cx.simulate_keystrokes("ctrl-shift-r");
-        assert_eq!(t.roles.get(), 1);
+        assert!(!rows.iter().find(|r| r.id == "new-claude").unwrap().changed);
+        cx.simulate_keystrokes("ctrl-shift-t");
+        assert_eq!(t.claudes.get(), 1);
     }
 
     #[gpui::test]
     fn escape_leaves_the_key_as_it_was_and_a_key_press_runs_no_action(cx: &mut TestAppContext) {
         let (t, cx) = setup(cx, None);
-        change(&t, "roles", cx);
-        cx.simulate_keystrokes("ctrl-t");
+        change(&t, "new-claude", cx);
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(
             t.terminals.get(),
             0,
@@ -469,34 +471,34 @@ mod tests {
         );
         assert!(!waiting(&t, cx));
 
-        change(&t, "roles", cx);
+        change(&t, "new-claude", cx);
         cx.simulate_keystrokes("escape");
         assert!(!waiting(&t, cx));
         assert_eq!(note(&t, cx), None);
         assert_eq!(file_text(&t), "");
-        cx.simulate_keystrokes("ctrl-shift-r");
-        assert_eq!(t.roles.get(), 1, "the key is as it was");
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-t");
+        assert_eq!(t.claudes.get(), 1, "the key is as it was");
+        cx.simulate_keystrokes("ctrl-shift-n");
         assert_eq!(t.terminals.get(), 1, "the capture is over");
     }
 
     #[gpui::test]
     fn reset_removes_the_entry_and_the_default_key_is_back(cx: &mut TestAppContext) {
-        let (t, cx) = setup(cx, Some("[app]\nstories = \"ctrl-alt-s\"\n"));
-        change(&t, "roles", cx);
+        let (t, cx) = setup(cx, Some("[app]\nsidebar = \"ctrl-alt-s\"\n"));
+        change(&t, "new-claude", cx);
         cx.simulate_keystrokes("ctrl-alt-r");
-        assert!(file_text(&t).contains("roles = \"ctrl-alt-r\""));
-        cx.simulate_keystrokes("ctrl-shift-r");
-        assert_eq!(t.roles.get(), 0);
+        assert!(file_text(&t).contains("new-claude = \"ctrl-alt-r\""));
+        cx.simulate_keystrokes("ctrl-shift-t");
+        assert_eq!(t.claudes.get(), 0);
 
-        t.screen.update(cx, |s, cx| s.reset_key("roles", cx));
+        t.screen.update(cx, |s, cx| s.reset_key("new-claude", cx));
         let text = file_text(&t);
-        assert!(!text.contains("roles"), "{text}");
-        assert!(text.contains("stories"), "{text}");
+        assert!(!text.contains("new-claude"), "{text}");
+        assert!(text.contains("sidebar"), "{text}");
         cx.simulate_keystrokes("ctrl-alt-r");
-        assert_eq!(t.roles.get(), 0, "the changed key is gone");
-        cx.simulate_keystrokes("ctrl-shift-r");
-        assert_eq!(t.roles.get(), 1, "the default key is back");
+        assert_eq!(t.claudes.get(), 0, "the changed key is gone");
+        cx.simulate_keystrokes("ctrl-shift-t");
+        assert_eq!(t.claudes.get(), 1, "the default key is back");
     }
 
     #[gpui::test]
@@ -517,10 +519,10 @@ mod tests {
             let f = s.keys.filter.clone().unwrap();
             f.update(cx, |i, cx| i.set_value("terminal", window, cx));
         });
-        assert_eq!(count(&t, cx), 1);
+        assert_eq!(count(&t, cx), 2, "the new one and the menu of one");
         t.screen.update_in(cx, |s, window, cx| {
             let f = s.keys.filter.clone().unwrap();
-            f.update(cx, |i, cx| i.set_value("ctrl+k", window, cx));
+            f.update(cx, |i, cx| i.set_value("ctrl+shift+n", window, cx));
         });
         assert_eq!(count(&t, cx), 1);
     }

@@ -1,24 +1,33 @@
-//! The screens of a product, as panels of the dock.
+//! The screens. The shell shows one in the centre or one in the detail ([`Place`]).
 //!
-//! A `ScreenPanel` holds one screen view of one product. To add a screen:
+//! To add a screen:
 //!
-//! 1. Write its view in its own module here. It takes the product id (and an argument,
-//!    for example a minutes id) and the `CoreState` entity, and reads
-//!    the core through `CoreState::link` at each call. A view that opens another screen calls
-//!    `Nav::open`.
-//! 2. Add a `ScreenKind` variant, its `name`, its `title`, its arm in `ScreenView`, and
-//!    an action and a palette entry in `actions.rs` if the owner opens it with a key.
+//! 1. Write its view in its own module here, on `agentsi_ui::kit`. It takes the product id (and
+//!    an argument, for example a minutes id) and the `CoreState` entity. It reads the core through
+//!    `CoreState::link` at each call, because a new connection has a new link. A view that opens
+//!    another screen calls `Nav::open`.
+//! 2. Add a `ScreenKind` variant with its `name`, `title` and `place`, a constructor in `nav.rs`,
+//!    and its arm in `ScreenView::new` and `ScreenView::any`. Give it an arm in `show`, `reload`
+//!    and `focus_handle` when it needs one.
+//! 3. Add an action and a palette entry in `actions.rs`, and an entry in `menus::DETAILS` when the
+//!    owner opens it from its project.
 //!
-//! The shell reloads a view when the data of the core changes.
+//! To replace a screen, change its arm in `ScreenView`. The kind keeps its name, so a saved layout
+//! opens the new screen.
 //!
-//! The layout file saves each screen panel as `{"kind": <name>, "product": <id>}`, with
-//! `"arg"` when the screen has one.
+//! The shell gives the view all the room of its place, with a header over it. It calls `show` when
+//! the screen comes into view or leaves it, and `reload` when the data of the core changes and
+//! after a new connection.
+//!
+//! The layout saves a screen as `{"kind": <name>, "product": <id>}`, with `"arg"` when the screen
+//! has one.
 
 pub mod agent_row;
 pub mod call;
 pub mod desk;
 pub mod desk_conversation;
 pub mod desk_model;
+pub mod desk_thread;
 pub mod desk_tickets;
 pub mod form;
 pub mod git;
@@ -40,23 +49,31 @@ pub mod ticket;
 pub mod ticket_rows;
 pub mod tickets;
 
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::*;
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use agentsi_ui::style;
-use agentsi_ui::tokens::space;
 use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::alerts::{AlertTarget, Alerts};
-use crate::layout::SCREEN_PANEL;
-use crate::look::LookGlobal;
-use crate::model::CoreState;
-use crate::pane::tab_bar;
+use crate::files::FileTree;
+use crate::model::{CoreState, ProductRef};
+
+/// Where a screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// In the middle of the window: a conversation and the pages of the app.
+    Centre,
+    /// Beside the centre: one thing of a project.
+    Detail,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenKind {
+    /// A conversation. Its id is the argument. With no argument, the newest one of the product.
     Desk,
+    /// The file tree of a product.
+    Files,
     /// The list of the minutes of a product.
     Minutes,
     /// One minutes. Its id is the argument of the panel.
@@ -93,6 +110,7 @@ impl ScreenKind {
     pub fn name(self) -> &'static str {
         match self {
             ScreenKind::Desk => "desk",
+            ScreenKind::Files => "files",
             ScreenKind::Minutes => "minutes",
             ScreenKind::Minute => "minute",
             ScreenKind::Roles => "roles",
@@ -114,6 +132,7 @@ impl ScreenKind {
     pub fn parse(name: &str) -> Option<ScreenKind> {
         match name {
             "desk" => Some(ScreenKind::Desk),
+            "files" => Some(ScreenKind::Files),
             "minutes" => Some(ScreenKind::Minutes),
             "minute" => Some(ScreenKind::Minute),
             "roles" => Some(ScreenKind::Roles),
@@ -138,12 +157,23 @@ impl ScreenKind {
         matches!(self, ScreenKind::Settings | ScreenKind::Guide)
     }
 
+    pub fn place(self) -> Place {
+        match self {
+            ScreenKind::Desk | ScreenKind::Settings | ScreenKind::Guide | ScreenKind::Setup => {
+                Place::Centre
+            }
+            _ => Place::Detail,
+        }
+    }
+
+    /// The name in a header and in the palette.
     pub fn title(self, arg: Option<&str>) -> String {
         match self {
-            ScreenKind::Desk => "Front desk".into(),
+            ScreenKind::Desk => "Chat".into(),
+            ScreenKind::Files => "Files".into(),
             ScreenKind::Minutes => "Meetings".into(),
             ScreenKind::Minute => short(arg.unwrap_or("Minutes")),
-            ScreenKind::Roles => "Roles".into(),
+            ScreenKind::Roles => "Agents".into(),
             ScreenKind::Settings => "Settings".into(),
             ScreenKind::Stories => "Stories".into(),
             ScreenKind::Story => arg.unwrap_or("Story").into(),
@@ -154,8 +184,8 @@ impl ScreenKind {
             ScreenKind::Guide => "Guide".into(),
             ScreenKind::Tickets => "Tickets".into(),
             ScreenKind::Ticket => arg.unwrap_or("Ticket").into(),
-            ScreenKind::Setup => "Setup".into(),
-            ScreenKind::Agents => "Agents".into(),
+            ScreenKind::Setup => "Project".into(),
+            ScreenKind::Agents => "Running agents".into(),
         }
     }
 }
@@ -169,42 +199,45 @@ fn short(id: &str) -> String {
     id.chars().take(SHOWN).collect::<String>() + "…"
 }
 
-/// What the layout file keeps of a screen panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Serialize for ScreenKind {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for ScreenKind {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        ScreenKind::parse(&name)
+            .ok_or_else(|| serde::de::Error::custom(format!("\"{name}\" is not a screen")))
+    }
+}
+
+/// Which screen, of which product, as the layout keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenSpec {
     pub kind: ScreenKind,
     pub product: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arg: Option<String>,
 }
 
-/// The kind, the product and the argument of a screen panel in the layout file.
-/// A `minute` panel with no argument is not a screen.
-pub fn screen_of(state: &PanelState) -> Option<ScreenSpec> {
-    if state.panel_name != SCREEN_PANEL {
-        return None;
+impl ScreenSpec {
+    /// False for a screen of one thing with no id, and for one of a product with no product.
+    pub fn is_whole(&self) -> bool {
+        let one = matches!(
+            self.kind,
+            ScreenKind::Minute | ScreenKind::Story | ScreenKind::Call | ScreenKind::Ticket
+        );
+        let product = self.kind.of_no_product() || self.kind == ScreenKind::Setup;
+        (!one || self.arg.is_some()) && (product || !self.product.is_empty())
     }
-    let PanelInfo::Panel(v) = &state.info else {
-        return None;
-    };
-    let kind = ScreenKind::parse(v.get("kind")?.as_str()?)?;
-    let arg = v.get("arg").and_then(Value::as_str).map(String::from);
-    if matches!(
-        kind,
-        ScreenKind::Minute | ScreenKind::Story | ScreenKind::Call | ScreenKind::Ticket
-    ) && arg.is_none()
-    {
-        return None;
-    }
-    Some(ScreenSpec {
-        kind,
-        product: v.get("product")?.as_str()?.to_string(),
-        arg,
-    })
 }
 
 /// The view of a screen, typed so that the shell can reload it.
 enum ScreenView {
     Desk(Entity<desk::DeskScreen>),
+    Files(Entity<FileTree>),
     Minutes(Entity<minutes::MinutesScreen>),
     Minute(Entity<minute::MinuteScreen>),
     Roles(Entity<roles::RolesScreen>),
@@ -226,13 +259,18 @@ impl ScreenView {
     fn new(
         spec: &ScreenSpec,
         core: &Entity<CoreState>,
+        window: &mut Window,
         cx: &mut Context<ScreenPanel>,
     ) -> ScreenView {
         let (product, core) = (spec.product.clone(), core.clone());
         match spec.kind {
             ScreenKind::Desk => {
-                ScreenView::Desk(cx.new(|cx| desk::DeskScreen::new(product, core, cx)))
+                let thread = spec.arg.clone().unwrap_or_default();
+                ScreenView::Desk(cx.new(|cx| desk::DeskScreen::new(product, thread, core, cx)))
             }
+            ScreenKind::Files => ScreenView::Files(
+                cx.new(|cx| FileTree::new(ProductRef { id: product }, core, window, cx)),
+            ),
             ScreenKind::Minutes => {
                 ScreenView::Minutes(cx.new(|cx| minutes::MinutesScreen::new(product, core, cx)))
             }
@@ -284,6 +322,7 @@ impl ScreenView {
     fn any(&self) -> AnyView {
         match self {
             ScreenView::Desk(v) => v.clone().into(),
+            ScreenView::Files(v) => v.clone().into(),
             ScreenView::Minutes(v) => v.clone().into(),
             ScreenView::Minute(v) => v.clone().into(),
             ScreenView::Roles(v) => v.clone().into(),
@@ -302,10 +341,11 @@ impl ScreenView {
         }
     }
 
-    /// The dock shows or hides this screen. A palette write acts only on a screen that the
-    /// owner sees, so it cannot reach the core of a hidden tab.
+    /// The screen comes into view or leaves it. A palette write acts only on a screen that the
+    /// owner sees.
     fn show(&self, shown: bool, cx: &mut App) {
         match self {
+            ScreenView::Files(v) => v.update(cx, |s, cx| s.set_shown(shown, cx)),
             ScreenView::Desk(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Minute(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Memory(v) => v.update(cx, |s, _| s.show(shown)),
@@ -333,6 +373,7 @@ impl ScreenView {
             ScreenView::Setup(v) => v.update(cx, |s, cx| s.reload(cx)),
             // The events keep these screens current.
             ScreenView::Meeting(_) | ScreenView::Agents(_) => {}
+            ScreenView::Files(v) => v.update(cx, |s, cx| s.reload(cx)),
             // The page is in the program.
             ScreenView::Guide(_) => {}
         }
@@ -343,29 +384,29 @@ pub struct ScreenPanel {
     pub kind: ScreenKind,
     pub product: String,
     pub arg: Option<String>,
-    core: Entity<CoreState>,
     view: ScreenView,
     focus: FocusHandle,
-    /// The dock displays this tab.
+    /// The screen is in view.
     pub shown: bool,
-    _observe: Subscription,
     /// A fade of the tint after the owner opened an alert redraws this screen.
     _alerts: Option<Subscription>,
 }
 
 impl ScreenPanel {
-    pub fn new(spec: ScreenSpec, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
-        let view = ScreenView::new(&spec, &core, cx);
-        // The dock reports the tab that it displays.
+    pub fn new(
+        spec: ScreenSpec,
+        core: Entity<CoreState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let view = ScreenView::new(&spec, &core, window, cx);
+        // The shell says when the screen comes into view.
         view.show(false, cx);
         ScreenPanel {
             kind: spec.kind,
-            // The tab title shows the product name, which `CoreState` knows.
-            _observe: cx.observe(&core, |_, _, cx| cx.notify()),
             _alerts: Alerts::try_get(cx).map(|c| cx.observe(&c, |_, _, cx| cx.notify())),
             product: spec.product,
             arg: spec.arg,
-            core,
             view,
             focus: cx.focus_handle(),
             shown: false,
@@ -399,7 +440,32 @@ impl ScreenPanel {
         self.kind == spec.kind && self.product == spec.product && self.arg == spec.arg
     }
 
-    /// The front desk of this panel, for the tests.
+    /// The file tree of this panel, if it is one.
+    pub fn files(&self) -> Option<Entity<FileTree>> {
+        match &self.view {
+            ScreenView::Files(v) => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    /// The screen comes into view or leaves it.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        if shown && let Some(center) = Alerts::try_get(cx) {
+            if let Some(target) = self.alert_target() {
+                center.update(cx, |c, cx| c.opened(&target, cx));
+            }
+            if self.kind == ScreenKind::Settings {
+                center.update(cx, |c, cx| c.opened_models(cx));
+            }
+        }
+        self.view.show(shown, cx);
+    }
+
+    /// The conversation of this panel, for the tests.
     #[cfg(test)]
     pub fn desk(&self) -> Option<Entity<desk::DeskScreen>> {
         match &self.view {
@@ -563,14 +629,13 @@ impl ScreenPanel {
     }
 }
 
-impl EventEmitter<PanelEvent> for ScreenPanel {}
-
 impl Focusable for ScreenPanel {
     /// A list takes the focus as one element, so the panel hands out its handle.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.view {
             ScreenView::Minutes(v) => v.read(cx).focus_handle(cx),
             ScreenView::Desk(v) => v.read(cx).focus_handle(),
+            ScreenView::Files(v) => v.read(cx).focus_handle(),
             ScreenView::Minute(v) => v.read(cx).focus_handle(),
             ScreenView::Stories(v) => v.read(cx).focus_handle(),
             ScreenView::Memory(v) => v.read(cx).focus_handle(),
@@ -583,80 +648,6 @@ impl Focusable for ScreenPanel {
             ScreenView::Ticket(v) => v.read(cx).focus_handle(),
             _ => self.focus.clone(),
         }
-    }
-}
-
-impl BasePanel for ScreenPanel {
-    fn panel_name(&self) -> &'static str {
-        SCREEN_PANEL
-    }
-
-    /// The owner closed the tab: "Reopen closed tab" can open it again. A quit is no close.
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if !crate::pane::QUITTING.load(std::sync::atomic::Ordering::Relaxed) {
-            crate::palette::Closed::push(cx, crate::palette::ClosedTab::Screen(self.spec()));
-        }
-    }
-
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        let active = active && !crate::tabs::hidden(cx.entity_id(), cx);
-        self.shown = active;
-        if active && let Some(center) = Alerts::try_get(cx) {
-            if let Some(target) = self.alert_target() {
-                center.update(cx, |c, cx| c.opened(&target, cx));
-            }
-            if self.kind == ScreenKind::Settings {
-                center.update(cx, |c, cx| c.opened_models(cx));
-            }
-        }
-        self.view.show(active, cx);
-    }
-
-    fn dump(&self, _: &App) -> PanelState {
-        let mut info = json!({"kind": self.kind.name(), "product": self.product});
-        if let Some(arg) = &self.arg {
-            info["arg"] = json!(arg);
-        }
-        PanelState {
-            info: PanelInfo::panel(info),
-            ..PanelState::new(SCREEN_PANEL)
-        }
-    }
-}
-
-impl Panel for ScreenPanel {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.kind.of_no_product() {
-            return div().child(self.kind.title(None));
-        }
-        if self.kind == ScreenKind::Setup && self.product.is_empty() {
-            return div().child("Set up a product");
-        }
-        let name = self
-            .core
-            .read(cx)
-            .product(&self.product)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| self.product.clone());
-        let title = self.kind.title(self.arg.as_deref());
-        let title = format!("{title} · {name}");
-        let hue = LookGlobal::with(cx, |look| look.product(&self.product).hue).flatten();
-        div()
-            .flex()
-            .items_center()
-            .gap(space(2))
-            .min_w_0()
-            .when_some(hue, |el, h| {
-                el.child(tab_bar(
-                    h,
-                    format!("tab-color:{}:{}", self.kind.name(), self.product),
-                ))
-            })
-            .child(div().min_w_0().truncate().child(title))
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
     }
 }
 
@@ -686,84 +677,64 @@ impl Render for ScreenPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCREEN_PANEL, ScreenKind, ScreenSpec, screen_of, short};
-    use gpui_kit::component::dock::{PanelInfo, PanelState};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
-    fn state(info: Value) -> PanelState {
-        PanelState {
-            info: PanelInfo::panel(info),
-            ..PanelState::new(SCREEN_PANEL)
+    use super::{ScreenKind, ScreenSpec, short};
+
+    const KINDS: [ScreenKind; 17] = [
+        ScreenKind::Desk,
+        ScreenKind::Files,
+        ScreenKind::Minutes,
+        ScreenKind::Minute,
+        ScreenKind::Roles,
+        ScreenKind::Settings,
+        ScreenKind::Stories,
+        ScreenKind::Story,
+        ScreenKind::Meeting,
+        ScreenKind::Memory,
+        ScreenKind::Call,
+        ScreenKind::Git,
+        ScreenKind::Guide,
+        ScreenKind::Tickets,
+        ScreenKind::Ticket,
+        ScreenKind::Setup,
+        ScreenKind::Agents,
+    ];
+
+    #[test]
+    fn a_screen_reads_back_as_the_layout_keeps_it() {
+        let one = ScreenSpec::minute("demo", "m1");
+        let saved = serde_json::to_value(&one).unwrap();
+        assert_eq!(
+            saved,
+            json!({"kind": "minute", "product": "demo", "arg": "m1"})
+        );
+        assert_eq!(serde_json::from_value::<ScreenSpec>(saved).unwrap(), one);
+        let git = serde_json::to_value(ScreenSpec::git("demo")).unwrap();
+        assert_eq!(git, json!({"kind": "git", "product": "demo"}));
+        for bad in [
+            json!({"kind": "nope", "product": "a"}),
+            json!({"kind": "git"}),
+        ] {
+            assert!(serde_json::from_value::<ScreenSpec>(bad).is_err());
         }
     }
 
     #[test]
-    fn a_screen_panel_reads_back_its_kind_product_and_argument() {
-        let desk = screen_of(&state(json!({"kind": "desk", "product": "demo"}))).unwrap();
-        assert_eq!(
-            desk,
-            ScreenSpec {
-                kind: ScreenKind::Desk,
-                product: "demo".into(),
-                arg: None
-            }
-        );
-        let one = screen_of(&state(
-            json!({"kind": "minute", "product": "demo", "arg": "m1"}),
-        ))
-        .unwrap();
-        assert_eq!(
-            (one.kind, one.arg.as_deref()),
-            (ScreenKind::Minute, Some("m1"))
-        );
-        let list = screen_of(&state(json!({"kind": "minutes", "product": "demo"}))).unwrap();
-        assert_eq!(list.kind, ScreenKind::Minutes);
-        let guide = screen_of(&state(json!({"kind": "guide", "product": ""}))).unwrap();
-        assert_eq!(guide, ScreenSpec::guide());
-        let settings = screen_of(&state(json!({"kind": "settings", "product": ""}))).unwrap();
-        assert_eq!(
-            (settings.kind, settings.product.as_str()),
-            (ScreenKind::Settings, "")
-        );
+    fn a_screen_of_one_thing_needs_its_id_and_a_screen_of_a_product_its_product() {
+        assert!(ScreenSpec::story("demo", "S1").is_whole());
+        assert!(ScreenSpec::settings().is_whole() && ScreenSpec::setup("").is_whole());
+        let bare = |kind, product: &str| ScreenSpec {
+            kind,
+            product: product.into(),
+            arg: None,
+        };
+        assert!(!bare(ScreenKind::Story, "demo").is_whole());
+        assert!(!bare(ScreenKind::Git, "").is_whole());
     }
 
     #[test]
-    fn a_screen_panel_reads_back_its_product() {
-        let desk = screen_of(&state(json!({"kind": "desk", "product": "demo"}))).unwrap();
-        assert_eq!(desk.product, "demo");
-    }
-
-    #[test]
-    fn a_bad_screen_panel_is_not_a_screen() {
-        // Not a screen panel, an unknown kind, no product, and a minutes with no id.
-        assert!(screen_of(&PanelState::new("other")).is_none());
-        assert!(screen_of(&state(json!({"kind": "nope", "product": "demo"}))).is_none());
-        assert!(screen_of(&state(json!({"kind": "desk"}))).is_none());
-        assert!(screen_of(&state(json!({"kind": "minute", "product": "demo"}))).is_none());
-        assert!(screen_of(&state(json!({"kind": "story", "product": "demo"}))).is_none());
-        assert!(screen_of(&state(json!({"kind": "call", "product": "demo"}))).is_none());
-        assert!(screen_of(&state(json!({"kind": "ticket", "product": "demo"}))).is_none());
-    }
-
-    #[test]
-    fn a_call_panel_reads_back_its_minutes_id() {
-        let call = screen_of(&state(
-            json!({"kind": "call", "product": "demo", "arg": "m1"}),
-        ))
-        .unwrap();
-        assert_eq!(
-            call,
-            ScreenSpec {
-                kind: ScreenKind::Call,
-                product: "demo".into(),
-                arg: Some("m1".into())
-            }
-        );
-        assert_eq!(ScreenSpec::call("demo", "m1").arg.as_deref(), Some("m1"));
-    }
-
-    #[test]
-    fn a_long_minutes_id_is_short_in_a_tab_title() {
+    fn a_long_minutes_id_is_short_in_a_title() {
         assert_eq!(
             short("2026-11-02-1724-review-the-spec"),
             "2026-11-02-1724-review…"
@@ -773,24 +744,7 @@ mod tests {
 
     #[test]
     fn each_kind_has_a_name_that_parses_back() {
-        for k in [
-            ScreenKind::Desk,
-            ScreenKind::Minutes,
-            ScreenKind::Minute,
-            ScreenKind::Roles,
-            ScreenKind::Settings,
-            ScreenKind::Stories,
-            ScreenKind::Story,
-            ScreenKind::Meeting,
-            ScreenKind::Memory,
-            ScreenKind::Call,
-            ScreenKind::Git,
-            ScreenKind::Guide,
-            ScreenKind::Tickets,
-            ScreenKind::Ticket,
-            ScreenKind::Setup,
-            ScreenKind::Agents,
-        ] {
+        for k in KINDS {
             assert_eq!(ScreenKind::parse(k.name()), Some(k));
         }
     }

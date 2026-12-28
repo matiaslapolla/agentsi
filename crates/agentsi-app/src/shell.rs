@@ -1,14 +1,14 @@
-//! The window: the top row, the panes in their columns, the dock of panels, and the floating
-//! layers over them: the menu, the command palette and the prompt.
+//! The window: the sidebar, the centre and one detail, under the lines about the connection and
+//! below the floating layers.
 //!
-//! At start the shell reads the products and the terminals of the core, then
-//! restores the saved layout. It drops each terminal panel whose terminal the core
-//! does not know, and says so in the sidebar. Each change of the dock saves the
-//! layout again.
+//! - The centre shows one conversation, the terminals of one project, or a page of the app
+//!   (`shell/centre.rs`).
+//! - The detail shows one screen of a project (`shell/detail.rs`).
+//! - The window opens with no core, and connects by itself (`shell/link.rs`).
 //!
-//! Each product has its own space: a dock of panels (`shell/spaces.rs`). The window draws the
-//! dock of the shown space. A panel reads the core through its entity, at the
-//! moment that the shell opens it.
+//! At the first connection the shell restores the saved layout. Each change saves it again.
+//! `screens/mod.rs` says how a unit adds a screen, and `needs.rs` how it adds a source to
+//! "Needs you".
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,101 +16,64 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use agentsi_proto::Event as _;
-use agentsi_proto::core_api::{Empty, Subscribe, SubscribeParams, Topic};
-use agentsi_proto::desk_api::ProductList;
-use agentsi_proto::events::Lagged;
 use agentsi_proto::marks_api::Verdict;
-use agentsi_proto::ops_api::CoreStatus;
-use agentsi_proto::settings_api::SettingsChanged;
-use agentsi_proto::terminal_api::{Create, CreateParams, List};
 use agentsi_ui::bench::{Bench, BenchKind};
+use agentsi_ui::kit;
 use agentsi_ui::layer::{Layer, layer};
-use agentsi_ui::tokens::{font, size, space, surface, text};
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::component::Placement;
-use gpui_kit::component::dock::{DockArea, DockPlacement, PanelId, panel_handle, register_panel};
+use gpui_kit::component::dock::{panel_handle, register_panel};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::actions;
-use crate::alerts::{AlertTarget, Alerts, Raised};
-use crate::appearance::Navigation;
+use crate::alerts::{Alerts, Raised};
 use crate::bench::{BenchHandle, BenchPlan};
 use crate::columns::ScreenColumns;
-use crate::files::RunFile;
-use crate::keys;
-use crate::layout::{self, Layout, SCREEN_PANEL, TERMINAL_PANEL};
-use crate::link::{CallError, LinkEvent};
-use crate::look::{Look, LookData, LookGlobal};
-use crate::menus::{self, Cmd, MenuRequest, Target};
-use crate::model::{CoreEvent, CoreState, LinkState, ProductRef, take_event, take_sessions};
+use crate::connect::Line;
+use crate::files::HideIgnored;
+use crate::grid::GridId;
+use crate::layout::{self, CentreSave, Layout, SpaceSave, TERMINAL_PANEL};
+use crate::menus::{self, Cmd, MenuRequest, RunRequest, Target};
+use crate::model::{CoreEvent, CoreState, ProductRef, take_sessions};
 use crate::nav::{Nav, ScreenRequest};
-use crate::palette::{Opened, Palette, PaletteStep, Recent};
+use crate::needs::Go;
+use crate::palette::{Palette, PaletteStep, Recent};
 use crate::pane::{QUITTING, TerminalPanel};
-use crate::panes::{PaneKind, Panes, Side};
-use crate::prompt::{Choice, Prompt, PromptEvent};
+use crate::prompt::{Prompt, PromptEvent};
 use crate::screens::git::{GitScreen, Tab as GitTab};
 use crate::screens::meeting;
 use crate::screens::memory::MemoryScreen;
 use crate::screens::parts::{FIRST_SCREEN_READY, first_screen_ready};
 use crate::screens::settings::{OpenedSection, Section, SettingsFeed, SettingsFeedGlobal};
-use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec, screen_of};
+use crate::screens::{ScreenPanel, ScreenSpec};
 use crate::shelf::{Doc, Shelf};
-use crate::sidebar::{
-    AskRestart, CloseTab, NewProduct, OpenFavorite, OpenItem, SelectProduct, Sidebar, TreeChanged,
-};
-use crate::tabs::{GroupId, SpaceId, TabGroups};
-use crate::tree::ItemKey;
-use agentsi_ui::tokens::label::Hue;
+use crate::sidebar::{Arranged, Pick, Sidebar, arranged};
 
 mod alert_actions;
+mod centre;
+mod detail;
 #[cfg(test)]
-mod alert_tests;
-#[cfg(test)]
-mod feature_tests;
-#[cfg(test)]
-mod focus_tests;
-#[cfg(test)]
-mod folder_tests;
-#[cfg(test)]
-mod layer_tests;
+mod fake;
+mod link;
 mod menu_actions;
-#[cfg(test)]
-mod menu_tests;
-#[cfg(test)]
-mod navigation_tests;
 mod palette_actions;
 #[cfg(test)]
-mod palette_tests;
-mod pane_actions;
-#[cfg(test)]
-mod pane_tests;
-#[cfg(test)]
-mod pinned_tests;
-#[cfg(test)]
-mod roles_tests;
-#[cfg(test)]
-mod space_tests;
-mod spaces;
-mod tab_actions;
+mod shots;
 
+pub use centre::Centre;
 pub use palette_actions::keep_settings;
-#[cfg(test)]
-mod ticket_tests;
 
-/// The time between a change of the dock and the save of the layout.
+/// The time between a change of the layout and its save.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 /// How long the quit waits for the core to take the last settings.
 const QUIT_WAIT: Duration = Duration::from_secs(1);
-/// The version of the dock of a space in the layout file.
+/// The version of the docks in the saved layout.
 const DOCK_VERSION: usize = 1;
 
-/// The panels that the shell opened or restored, to find them again.
+/// The terminal panels that the shell opened or restored, to find them again.
 #[derive(Default)]
 pub struct Open {
-    pub screens: Vec<WeakEntity<ScreenPanel>>,
     pub terminals: Vec<WeakEntity<TerminalPanel>>,
 }
 
@@ -134,47 +97,17 @@ pub struct PaneRef {
 /// What a prompt of the shell asks about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
-    ProductLabel(ProductRef),
-    ProductColor(ProductRef),
-    ProductGroup(ProductRef),
-    PaneLabel(PaneRef),
-    PaneColor(PaneRef),
-    /// A name for a new tab group that starts with this tab.
-    NewTabGroup(PanelId),
-    /// The tab group, among the groups of the bar of this tab, that takes this tab.
-    AddToTabGroup(PanelId),
-    RenameTabGroup(GroupId),
-    ColorTabGroup(GroupId),
-    /// The one Confirm before tabs close while a program runs in some of them, or one is pinned:
-    /// the tabs, the number that run a program, and the number that are pinned.
-    CloseTabs(Vec<PanelId>, usize, usize),
+    /// Another title of this conversation.
+    ChatTitle(String),
     /// The title of a new ticket for this product.
     NewTicket(ProductRef),
     /// What the ticket waits on: the product and the ticket id.
     TicketWait(ProductRef, String),
-    /// A new name for this product group.
-    GroupName(String),
-    GroupColor(String),
-    /// The one Confirm before a menu command that stops a program, spends money or hides a
-    /// product.
-    Confirm(Target, Cmd),
-    /// The product whose space takes this terminal tab.
-    MoveTab(PanelId),
-    /// A new label for the favorite at this place.
-    RenameFavorite(usize),
-    /// The favorite that the palette entry of this command acts on.
-    PickFavorite(Cmd),
     /// The branch that the worktree of this product switches to.
     SwitchBranch(ProductRef),
-    /// The one Confirm before the core of this device restarts.
-    RestartCore,
-    /// The name of a new folder of this product that takes this item row.
-    NewFolder(ProductRef, ItemKey),
-    /// The folder of this product that takes this item row.
-    MoveToFolder(ProductRef, ItemKey),
-    /// The model of the desk conversation on screen.
+    /// The model of the conversation on screen.
     DeskModel,
-    /// The effort of the desk conversation on screen.
+    /// The effort of the conversation on screen.
     DeskEffort,
 }
 
@@ -186,47 +119,50 @@ pub(crate) struct Asking {
     _answer: Subscription,
 }
 
-/// The shown space changed: the focused product is its product, or `None` for Home. Files, Alerts
-/// and the top bar follow it. Each source of a change (the main area, the Products pane, the top
-/// bar, the palette, a pinned terminal) shows a space through `show_space`, which emits it once.
+/// What runs after a yes in the dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FocusedProduct(pub Option<ProductRef>);
+pub enum Confirmed {
+    Menu(Target, Cmd),
+    RestartCore,
+}
 
-impl EventEmitter<FocusedProduct> for Shell {}
+/// The question of the dialog. It stays after the answer, so the dialog can leave with its words.
+#[derive(Clone)]
+pub(crate) struct Confirm {
+    pub question: menus::Question,
+    pub what: Confirmed,
+    pub open: bool,
+}
 
 pub struct Shell {
-    /// The core of this device.
     pub(crate) core: Entity<CoreState>,
-    /// The space of each product with a tab, and Home.
-    spaces: BTreeMap<SpaceId, spaces::Space>,
-    /// The space on screen.
-    shown: SpaceId,
-    /// The dock of the shown space.
-    dock: Entity<DockArea>,
-    /// The tab groups of the shown space.
-    tabs: Entity<TabGroups>,
-    /// The pinned terminals of every space, by terminal id, in pin order.
-    pinned: Vec<String>,
+    /// The terminals of each project that has one open.
+    grids: BTreeMap<GridId, centre::Grid>,
+    centre: Centre,
+    /// What the centre showed last of each project, in this run.
+    last: BTreeMap<ProductRef, centre::Last>,
+    detail: detail::Detail,
+    /// The screens that the owner used last, newest first.
+    screens: Vec<Entity<ScreenPanel>>,
     sidebar: Entity<Sidebar>,
+    /// The owner closed the sidebar of a window that has room for it.
+    sidebar_closed: bool,
+    /// The sidebar of a narrow window is open over the centre.
+    folded_open: bool,
     open: Rc<RefCell<Open>>,
+    connection: link::Connection,
     pub(crate) palette: Option<Palette>,
     /// The targets that the owner opened last, for the palette.
     pub(crate) recent: Recent,
-    /// The labels, the colors and the product groups, when the window has a look file.
-    look: Option<Entity<Look>>,
     pub(crate) asking: Option<Asking>,
-    /// The places, sizes and open state of the panes.
-    panes: Panes,
-    /// The resize or the move of a pane that the pointer does now.
-    gesture: Option<pane_actions::Gesture>,
-    /// Ends a pane move on Escape, while one runs.
-    escape: Option<Subscription>,
-    /// The content of the Alerts pane.
-    alert_log: Entity<alert_actions::AlertLog>,
+    pub(crate) confirm: Option<Confirm>,
     /// The context menu that is open.
     menu: Option<menu_actions::OpenMenu>,
-    /// The link under the pointer when the menu of a pane opened, for Open link and Copy link.
+    /// The link under the pointer when the menu of a terminal opened.
     menu_link: Option<agentsi_term_view::Link>,
+    toasts: Entity<kit::Toasts>,
+    /// The notices about the data that the owner closed.
+    seen_notices: Vec<String>,
     persist: Persist,
     /// false until the restore ended: a save before it would write an empty layout.
     restored: bool,
@@ -237,28 +173,16 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Registers the panel builders of the layout file. Call it once, before the restore.
+/// Registers the panel builder of the saved docks. Call it once, before the restore.
 pub fn register_panels(core: &Entity<CoreState>, open: &Rc<RefCell<Open>>, cx: &mut App) {
-    let (c, o) = (core.clone(), open.clone());
+    let (core, open) = (core.clone(), open.clone());
     register_panel(cx, TERMINAL_PANEL, move |ctx, window, cx| {
         let id = layout::terminal_of(ctx.state())
             .unwrap_or_default()
             .to_string();
-        let core = c.clone();
+        let core = core.clone();
         let panel = cx.new(|cx| TerminalPanel::new(id, core, None, None, window, cx));
-        o.borrow_mut().terminals.push(panel.downgrade());
-        panel_handle(panel)
-    });
-    let (c, o) = (core.clone(), open.clone());
-    register_panel(cx, SCREEN_PANEL, move |ctx, _, cx| {
-        let spec = screen_of(ctx.state()).unwrap_or(ScreenSpec {
-            kind: ScreenKind::Desk,
-            product: String::new(),
-            arg: None,
-        });
-        let core = c.clone();
-        let panel = cx.new(|cx| ScreenPanel::new(spec, core, cx));
-        o.borrow_mut().screens.push(panel.downgrade());
+        open.borrow_mut().terminals.push(panel.downgrade());
         panel_handle(panel)
     });
 }
@@ -267,7 +191,7 @@ impl Shell {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         core: Entity<CoreState>,
-        events: mpsc::UnboundedReceiver<LinkEvent>,
+        line: Line,
         open: Rc<RefCell<Open>>,
         persist: Persist,
         bench: Option<Bench>,
@@ -275,59 +199,30 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let home = spaces::Space::new(&SpaceId::Home, window, cx);
-        let (dock, tabs) = (home.dock.clone(), home.tabs.clone());
         let probe = plan.as_ref().and_then(|p| p.probe.clone());
-        let sidebar = cx.new(|cx| Sidebar::new(core.clone(), probe, window, cx));
+        let sidebar = cx.new(|cx| Sidebar::new(core.clone(), probe, cx));
         let mut subscriptions = vec![
-            cx.subscribe_in(
-                &sidebar,
-                window,
-                |this, _, e: &SelectProduct, window, cx| this.select_product(&e.0, window, cx),
-            ),
-            cx.subscribe_in(
-                &sidebar,
-                window,
-                |this, _, e: &OpenItem, window, cx| match e.tab {
-                    Some(panel) => this.open_tab_row(&e.product, &e.item, panel, window, cx),
-                    None => this.open_item(&e.product, &e.item, window, cx),
-                },
-            ),
-            cx.subscribe_in(&sidebar, window, |this, _, e: &CloseTab, window, cx| {
-                this.close_unpinned(e.0, window, cx)
+            cx.subscribe_in(&sidebar, window, |this, _, pick: &Pick, window, cx| {
+                this.picked(pick.clone(), window, cx)
             }),
-            cx.subscribe_in(&sidebar, window, |this, _, e: &OpenFavorite, window, cx| {
-                this.open_favorite(e.0, window, cx)
+            cx.subscribe(&sidebar, |this, _, _: &Arranged, cx| this.schedule_save(cx)),
+            cx.observe(&core, |this, _, cx| {
+                this.sync_here(cx);
+                cx.notify()
             }),
-            cx.subscribe_in(&sidebar, window, |this, _, _: &NewProduct, window, cx| {
-                this.show_screen(ScreenSpec::setup(""), window, cx)
-            }),
-            cx.subscribe_in(&sidebar, window, |this, _, _: &AskRestart, window, cx| {
-                this.ask(Ask::RestartCore, window, cx)
-            }),
-            cx.subscribe(&sidebar, |this, _, _: &TreeChanged, cx| {
-                this.schedule_save(cx)
-            }),
-            cx.subscribe_in(&sidebar, window, |this, _, e: &RunFile, window, cx| {
-                this.run_menu(e.0.clone(), e.1, window, cx)
-            }),
-            cx.observe(&core, |_, _, cx| cx.notify()),
         ];
-        let look = cx.try_global::<LookGlobal>().map(|g| g.0.clone());
-        if let Some(l) = &look {
-            // A new label or color redraws each tab: the dock draws the title of a tab again
-            // only when its panel or the shell tells it.
-            subscriptions.push(cx.observe(l, |this, _, cx| this.look_changed(cx)));
-        }
         // A write of the core, also one by the CLI, makes the open screens read again.
-        subscriptions.push(cx.subscribe(&core, |this, core, e: &CoreEvent, cx| {
-            if *e == CoreEvent::Products {
-                this.repair_active(cx);
-                Self::read_sessions(core, cx);
-            } else {
-                this.reload_data(cx)
-            }
-        }));
+        subscriptions.push(cx.subscribe_in(
+            &core,
+            window,
+            |this, core, e: &CoreEvent, window, cx| match e {
+                CoreEvent::Products => {
+                    this.repair_active(window, cx);
+                    Self::read_sessions(core.clone(), cx);
+                }
+                CoreEvent::DataChanged => this.reload_data(cx),
+            },
+        ));
         if let Some(center) = Alerts::try_get(cx) {
             subscriptions.push(cx.subscribe_in(
                 &center,
@@ -337,12 +232,18 @@ impl Shell {
         }
         subscriptions.push(cx.observe_global::<OpenedSection>(|this, cx| this.schedule_save(cx)));
         subscriptions.push(cx.observe_global::<ScreenColumns>(|this, cx| this.schedule_save(cx)));
+        subscriptions.push(cx.observe_global::<HideIgnored>(|this, cx| this.schedule_save(cx)));
         let hub = menus::install(cx);
         subscriptions.push(cx.subscribe_in(
             &hub,
             window,
             |this, _, r: &MenuRequest, window, cx| this.open_menu(r.clone(), window, cx),
         ));
+        subscriptions.push(
+            cx.subscribe_in(&hub, window, |this, _, r: &RunRequest, window, cx| {
+                this.run_menu(r.0.clone(), r.1, window, cx)
+            }),
+        );
         let (nav, requests) = Nav::channel();
         cx.set_global(nav);
         let (runs, claude_runs) = crate::nav::Runs::channel();
@@ -357,41 +258,27 @@ impl Shell {
             cx.set_global(BenchHandle(b.clone()));
             b.start(window, cx);
         }
-        let alert_log = cx.new(|cx| alert_actions::AlertLog::new(core.clone(), cx));
-        subscriptions.push(cx.subscribe_in(
-            &alert_log,
-            window,
-            |this, _, e: &alert_actions::OpenAlert, window, cx| {
-                this.open_alert_target(&e.0, window, cx)
-            },
-        ));
-        if let Some(center) = Alerts::try_get(cx) {
-            // The count of the Alerts toggle.
-            subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
-        }
-        // The tooltips of the toggles and the palette hint name the keys in effect.
-        subscriptions.push(cx.observe_global::<keys::Keys>(|_, cx| cx.notify()));
-        subscriptions
-            .push(cx.subscribe_self(|this, e: &FocusedProduct, cx| this.follow_focus(&e.0, cx)));
-        let shell = Shell {
+        let toasts = cx.new(|_| kit::Toasts::default());
+        let mut shell = Shell {
             core,
-            spaces: BTreeMap::from([(SpaceId::Home, home)]),
-            shown: SpaceId::Home,
-            dock,
-            tabs,
-            pinned: Vec::new(),
+            grids: BTreeMap::new(),
+            centre: Centre::Nothing,
+            last: BTreeMap::new(),
+            detail: detail::Detail::default(),
+            screens: Vec::new(),
             sidebar,
+            sidebar_closed: false,
+            folded_open: false,
             open,
+            connection: link::Connection::default(),
             palette: None,
             recent: Recent::default(),
-            look,
             asking: None,
-            panes: Panes::default(),
-            gesture: None,
-            escape: None,
-            alert_log,
+            confirm: None,
             menu: None,
             menu_link: None,
+            toasts,
+            seen_notices: Vec::new(),
             persist,
             restored: false,
             save: None,
@@ -400,55 +287,13 @@ impl Shell {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        shell.pump_events(events, feed, cx);
         shell.pump_requests(requests, window, cx);
         shell.pump_claude_runs(claude_runs, window, cx);
         shell.pump_edits(edit_requests, window, cx);
         shell.pump_terminals(terminal_requests, window, cx);
-        shell.start(window, cx);
+        shell.keep_connected(line, feed, window, cx);
         window.focus(&shell.focus, cx);
         shell
-    }
-
-    fn link(&self, cx: &App) -> std::sync::Arc<crate::link::Link> {
-        self.core.read(cx).link.clone()
-    }
-
-    /// Takes the events of the core of this device into the state.
-    /// A `models.*` event goes to the settings screens only, so no other view draws.
-    fn pump_events(
-        &self,
-        mut events: mpsc::UnboundedReceiver<LinkEvent>,
-        feed: Entity<SettingsFeed>,
-        cx: &mut Context<Self>,
-    ) {
-        let core = self.core.clone();
-        cx.spawn(async move |_, cx| {
-            while let Some(event) = events.next().await {
-                match event {
-                    LinkEvent::Notification(n) => {
-                        if n.method == SettingsChanged::NAME || n.method == Lagged::NAME {
-                            cx.update(|cx| palette_actions::read_settings(&core, cx));
-                        }
-                        let models = n.method.starts_with("models.");
-                        if SettingsFeed::takes(&n) {
-                            feed.update(cx, |_, cx| cx.emit(n.clone()));
-                        }
-                        if models {
-                            crate::model::raise_alerts(&core, &n, cx);
-                        } else {
-                            take_event(&core, &n, cx);
-                        }
-                    }
-                    LinkEvent::Lost(why) => core.update(cx, |s, cx| {
-                        s.link_state = LinkState::Off(format!("{why}. Start the app again."));
-                        s.meetings_lost(cx);
-                        cx.notify();
-                    }),
-                }
-            }
-        })
-        .detach();
     }
 
     /// Opens the screens that a screen asks for.
@@ -466,7 +311,7 @@ impl Shell {
         .detach();
     }
 
-    /// Opens a Claude pane for each "Run in Claude" click of a screen.
+    /// Opens a Claude terminal for each "Run in Claude" click of a screen.
     fn pump_claude_runs(
         &self,
         mut runs: mpsc::UnboundedReceiver<crate::nav::ClaudeRun>,
@@ -506,7 +351,7 @@ impl Shell {
         .detach();
     }
 
-    /// Shows the tab of each terminal that a page asks for.
+    /// Shows each terminal that a page asks for.
     fn pump_terminals(
         &self,
         mut requests: mpsc::UnboundedReceiver<PaneRef>,
@@ -535,14 +380,14 @@ impl Shell {
     ) {
         let core = self.core.clone();
         let Some(t) = core.read(cx).terminals.get(&r.pane).cloned() else {
-            self.notice("The terminal of this pane is gone.", cx);
+            self.notice("This terminal is gone.", cx);
             return;
         };
         let home = std::env::var("HOME").ok();
         let Some(full) = crate::pane::resolve_path(&r.path, &t.cwd, home.as_deref()) else {
             self.notice(
                 &format!(
-                    "The folder of this pane is not known, so {} cannot open.",
+                    "The folder of this terminal is not known, so {} cannot open.",
                     r.path
                 ),
                 cx,
@@ -569,200 +414,126 @@ impl Shell {
         }
     }
 
-    /// Subscribes, reads the products and the terminals, then restores the layout.
-    fn start(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = self.link(cx);
-        let subscribed = link.call::<Subscribe>(&SubscribeParams {
-            topics: vec![
-                Topic::Terminal,
-                Topic::Data,
-                Topic::Models,
-                Topic::Meeting,
-                Topic::Voice,
-                Topic::Desk,
-                Topic::Git,
-                Topic::Files,
-                Topic::Settings,
-            ],
-        });
-        let products = link.call::<ProductList>(&Empty {});
-        let terminals = link.call::<List>(&Empty {});
-        let agents = link.call::<agentsi_proto::terminal_api::Agents>(&Empty {});
-        let status = link.call::<CoreStatus>(&Empty {});
-        // The layout comes with the settings, which a core that moves the data gives late.
-        let ready = cx.try_global::<Shelf>().map(|s| (s.clone(), s.ready()));
-        let core = self.core.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let up = subscribed.await.is_ok();
-            let mut loaded = true;
-            if let Some((shelf, ready)) = ready {
-                ready.await;
-                loaded = shelf.is_loaded();
-            }
-            let products = products.await;
-            let terminals = terminals.await;
-            let agents = agents.await;
-            // What the core found in the data at its start, for example an old file that it could
-            // not read.
-            let found = status.await.map(|s| s.notices).unwrap_or_default();
-            let listed = core.update(cx, |s, cx| {
-                if up && !matches!(s.link_state, LinkState::Off(_)) {
-                    s.link_state = LinkState::Up;
-                }
-                s.notices.extend(found);
-                match products {
-                    Ok(p) => s.products = crate::model::listed(p.products),
-                    // The notices also show with the Products pane out of sight.
-                    Err(e) => {
-                        s.products_error = Some("The products were not read.".into());
-                        s.notices.push(match e {
-                            CallError::Rpc(e) => e.message,
-                            CallError::Link(e) => e,
-                        });
-                    }
-                }
-                let listed = match terminals {
-                    Ok(t) => {
-                        for info in t.terminals {
-                            s.put(info);
-                        }
-                        if let Ok(a) = agents {
-                            s.set_all_agents(a.trees);
-                        }
-                        true
-                    }
-                    Err(e) => {
-                        s.terminals_unread = true;
-                        s.notices.push(format!(
-                            "The terminals of the core were not read ({e}). The saved layout stays as it is, and this window does not save it."
-                        ));
-                        false
-                    }
-                };
-                cx.notify();
-                listed
-            });
-            let _ = this.update_in(cx, |this, window, cx| {
-                Self::read_sessions(this.core.clone(), cx);
-                if !loaded && !matches!(this.persist, Persist::None) {
-                    // A save would write the default layout over the one of the owner.
-                    this.persist = Persist::None;
-                    this.core.update(cx, |s, _| {
-                        s.notices.push("The settings were not read. The saved layout stays as it is, and this window does not save it.".into())
-                    });
-                }
-                if listed {
-                    this.restore(window, cx)
-                } else {
-                    // No restore, so no screen will come: the start bench must not wait.
-                    first_screen_ready();
-                }
-            });
-        })
-        .detach();
-    }
-
     fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(plan) = self.plan.clone() {
             self.restored = true;
             plan.run(self, window, cx);
             return;
         }
-        let from = match &self.persist {
-            Persist::Save(d) | Persist::ReadOnly(d) => d.clone(),
+        let saved = match &self.persist {
+            Persist::Save(d) | Persist::ReadOnly(d) => layout::read(d),
             Persist::None => {
                 self.restored = true;
                 return;
             }
         };
-        match layout::read(&from) {
-            Ok(Some(mut saved)) => {
-                let known: BTreeSet<String> =
-                    self.core.read(cx).terminals.keys().cloned().collect();
-                let known = layout::Known { terminals: known };
-                self.prune_look(&known, cx);
-                let tree = std::mem::take(&mut saved.tree);
-                let hide = saved.hide_ignored;
-                self.recent = Recent::load(&saved.recent);
-                self.sidebar.update(cx, |s, cx| {
-                    s.set_open_state(tree, cx);
-                    s.files.update(cx, |f, _| f.show_ignored = !hide);
-                });
-                let panes = Panes::load(saved.panes.as_ref());
-                let folders = saved
-                    .panes
-                    .as_ref()
-                    .map(|p| p.folders.clone())
-                    .unwrap_or_default();
-                self.sidebar.update(cx, |s, cx| s.set_folders(folders, cx));
-                self.set_panes(panes, window, cx);
-                cx.set_global(ScreenColumns::load(&saved.columns));
-                // Before the dock loads, so a saved settings screen opens at the section.
-                if let Some(s) = saved.settings_section.as_deref().and_then(Section::from_id) {
-                    cx.set_global(OpenedSection(s));
-                }
-                let spaces = std::mem::take(&mut saved.spaces);
-                let active = saved.active_product.map(|id| ProductRef { id });
-                // A product that left the lists since the save gives its place to the first one,
-                // so the keys of the active product work also with panes on the screen.
-                let active = self.core.read(cx).keep_active(active.as_ref());
-                self.core.update(cx, |s, cx| {
-                    s.active = active.clone();
-                    cx.notify();
-                });
-                self.pinned = layout::known_pins(std::mem::take(&mut saved.pinned), &known);
-                let dropped = self.restore_spaces(spaces, &known, window, cx);
-                self.sync_pins(window, cx);
-                if !dropped.is_empty() {
-                    let note = format!(
-                        "Dropped {} pane{} of terminals that this device does not know: {}. A core restart ends its terminals.",
-                        dropped.len(),
-                        if dropped.len() == 1 { "" } else { "s" },
-                        dropped.join(", ")
-                    );
-                    eprintln!("agentsi-app: {note}");
-                    self.core.update(cx, |s, _| s.notices.push(note));
-                }
-                let shown = match saved.shown.as_deref().map(SpaceId::from_key) {
-                    Some(SpaceId::Product(p)) if !self.has_product(&p, cx) => None,
-                    Some(s) => Some(s),
-                    None => active.map(SpaceId::Product),
-                };
-                if let Some(s) = shown {
-                    self.show_space(s, window, cx);
-                }
+        Self::read_sessions(self.core.clone(), cx);
+        let mut saved = saved.unwrap_or_default();
+        self.recent = Recent::load(&saved.recent);
+        self.seen_notices = std::mem::take(&mut saved.seen_notices);
+        self.sidebar_closed = saved.sidebar_closed;
+        let (tree, order) = (
+            std::mem::take(&mut saved.tree),
+            std::mem::take(&mut saved.order),
+        );
+        self.sidebar.update(cx, |s, cx| s.arrange(tree, order, cx));
+        cx.set_global(HideIgnored(saved.hide_ignored));
+        cx.set_global(ScreenColumns::load(&saved.columns));
+        // Before the centre, so a saved settings screen opens at the section.
+        if let Some(s) = saved.settings_section.as_deref().and_then(Section::from_id) {
+            cx.set_global(OpenedSection(s));
+        }
+        self.restore_grids(std::mem::take(&mut saved.spaces), window, cx);
+        if let Some(d) = &saved.detail {
+            self.detail.wide = d.wide;
+            self.detail.width = d.width.unwrap_or(self.detail.width);
+        }
+        // The active project comes first: the detail follows it.
+        let active = saved
+            .active_product
+            .map(|id| ProductRef { id })
+            .filter(|p| self.has_product(p, cx))
+            .or_else(|| self.products(cx).into_iter().next().map(|(p, _)| p));
+        if let Some(p) = &active {
+            self.activate(p, window, cx);
+        }
+        match saved.centre {
+            Some(CentreSave::Terminals { space })
+                if self.grids.contains_key(&GridId::from_key(&space)) =>
+            {
+                self.show(Centre::Terminals(GridId::from_key(&space)), window, cx);
             }
-            Ok(None) => {}
-            Err(e) => {
-                let note = format!(
-                    "The saved layout was not read: {e}. The window starts with the default layout."
-                );
-                eprintln!("agentsi-app: {note}");
-                self.core.update(cx, |s, _| s.notices.push(note));
+            Some(CentreSave::Screen { screen }) if self.can_show(&screen, cx) => {
+                self.show_screen(screen, window, cx)
+            }
+            _ => {
+                if let Some(p) = &active {
+                    self.select_product(p, window, cx);
+                }
             }
         }
-        self.restored = true;
-        // An empty dock shows the front desk of the active product, else of the first product.
-        let first = {
-            let core = self.core.read(cx);
-            core.active.clone().or_else(|| {
-                core.products
-                    .first()
-                    .map(|p| ProductRef { id: p.id.clone() })
-            })
-        };
-        if self.dock.read(cx).is_empty(DockPlacement::Center, cx)
-            && let Some(p) = first
+        if let Some(d) = saved.detail
+            && let Some(spec) = d.screen.filter(|s| self.can_show(s, cx))
         {
-            self.select_product(&p, window, cx);
+            let panel = self.screen(spec, window, cx);
+            if d.open {
+                self.show_detail(panel, cx);
+            } else {
+                self.detail.screen = Some(panel);
+            }
         }
-        self.spaces_changed(cx);
-        // The start bench waits for the first screen. A layout of terminals, and no
-        // product at all, have none.
-        if self.open.borrow().screens.is_empty() {
+        self.focus_centre(window, cx);
+        self.restored = true;
+        self.grids_changed(cx);
+        // The start bench waits for the first screen. A centre of terminals, and no project at
+        // all, have none.
+        if !matches!(self.centre, Centre::Screen(_)) {
             first_screen_ready();
         }
         cx.notify();
+    }
+
+    /// The core still has the project and the conversation of `spec`.
+    fn can_show(&self, spec: &ScreenSpec, cx: &App) -> bool {
+        let core = self.core.read(cx);
+        let there = spec.product.is_empty() || core.product(&spec.product).is_some();
+        let chat = spec.kind != crate::screens::ScreenKind::Desk
+            || spec
+                .arg
+                .as_ref()
+                .is_none_or(|id| core.chats.get(id).is_some());
+        spec.is_whole() && there && chat
+    }
+
+    /// Loads the saved docks. A terminal that the core does not have goes, and the owner hears
+    /// how many did.
+    fn restore_grids(
+        &mut self,
+        saved: BTreeMap<String, SpaceSave>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let known: BTreeSet<String> = self.core.read(cx).terminals.keys().cloned().collect();
+        let mut gone = 0;
+        for (key, mut space) in saved {
+            gone += layout::prune(&mut space.dock, &known).len();
+            if !layout::holds_a_panel(&space.dock.center) {
+                continue;
+            }
+            let dock = self.grid(&GridId::from_key(&key), window, cx);
+            dock.update(cx, |d, cx| {
+                if let Err(e) = d.load(space.dock, window, cx) {
+                    eprintln!("agentsi-app: the terminals of {key} do not load: {e}");
+                }
+            });
+        }
+        if gone > 0 {
+            let s = if gone == 1 { "" } else { "s" };
+            self.notice(
+                &format!("{gone} terminal{s} of the last time ended with the core of AgentSI."),
+                cx,
+            );
+        }
     }
 
     pub(crate) fn schedule_save(&mut self, cx: &mut Context<Self>) {
@@ -780,26 +551,44 @@ impl Shell {
 
     pub fn save_now(&self, to: &Doc, cx: &App) {
         let sidebar = self.sidebar.read(cx);
+        let spaces = self
+            .grids
+            .iter()
+            .map(|(id, g)| {
+                (
+                    id.key(),
+                    SpaceSave {
+                        dock: g.dock.read(cx).dump(cx),
+                    },
+                )
+            })
+            .filter(|(_, s)| layout::holds_a_panel(&s.dock.center))
+            .collect();
+        // Only what the core still says: the list does not grow with each start.
+        let notices = &self.core.read(cx).data_notices;
+        let seen = self.seen_notices.iter();
         let layout = Layout {
             version: layout::VERSION,
             active_product: self.core.read(cx).active.as_ref().map(|p| p.id.clone()),
-            tree: self.sidebar.read(cx).open_state(),
-            shown: Some(self.shown.key()),
-            spaces: self.save_spaces(cx),
+            tree: sidebar.tree().clone(),
+            order: sidebar.order().to_vec(),
+            centre: self.save_centre(cx),
+            spaces,
+            detail: Some(self.detail.save(cx)),
+            sidebar_closed: self.sidebar_closed,
             settings_section: cx
                 .try_global::<OpenedSection>()
                 .map(|s| s.0.id().to_string()),
-            panes: Some(crate::panes::PanesSave {
-                folders: sidebar.folders(),
-                ..self.panes.save()
-            }),
             columns: cx
                 .try_global::<ScreenColumns>()
                 .map(ScreenColumns::save)
                 .unwrap_or_default(),
-            hide_ignored: !sidebar.files.read(cx).show_ignored,
+            hide_ignored: cx.try_global::<HideIgnored>().is_some_and(|h| h.0),
             recent: self.recent.save(),
-            pinned: self.pinned.clone(),
+            seen_notices: seen
+                .filter(|n| notices.is_empty() || notices.contains(n))
+                .cloned()
+                .collect(),
         };
         if let Err(e) = layout::write(to, &layout) {
             eprintln!("agentsi-app: cannot save the layout: {e}");
@@ -816,17 +605,18 @@ impl Shell {
             self.save_now(doc, cx);
         }
         if let Some(shelf) = cx.try_global::<Shelf>() {
-            shelf.close(QUIT_WAIT);
+            // With no core there is nobody to wait for.
+            let wait = if self.core.read(cx).is_up() {
+                QUIT_WAIT
+            } else {
+                Duration::ZERO
+            };
+            shelf.close(wait);
         }
     }
 
     pub fn core(&self) -> &Entity<CoreState> {
         &self.core
-    }
-
-    /// The dock of the shown space.
-    pub fn dock(&self) -> &Entity<DockArea> {
-        &self.dock
     }
 
     pub fn bench(&self) -> Option<&Bench> {
@@ -844,22 +634,105 @@ impl Shell {
         &self.open
     }
 
-    /// The dock of the shown space holds the panel `id`.
-    fn in_dock(&self, id: EntityId, cx: &App) -> bool {
-        self.dock.read(cx).panel(PanelId::from(id)).is_some()
+    /// What the owner chose in the sidebar.
+    fn picked(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        match pick {
+            Pick::Search => {
+                self.folded_open = false;
+                self.toggle_palette(window, cx)
+            }
+            Pick::Settings => self.show_screen(ScreenSpec::settings(), window, cx),
+            Pick::AddProject => self.add_project(window, cx),
+            Pick::Need(need) => self.go(need.go, window, cx),
+            Pick::Project(p) => self.select_product(&p, window, cx),
+            Pick::NewChat(p) => self.new_chat(&p, window, cx),
+            Pick::Chat(p, id) => self.show_screen(ScreenSpec::chat(&p.id, &id), window, cx),
+            Pick::Terminal(id) => self.focus_terminal(&id, window, cx),
+        }
     }
 
-    /// After a change of a product list: an active product that its core no longer lists
-    /// gives its place to the first product. Its screens stay as they are.
-    fn repair_active(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+        match go {
+            Go::Terminal(id) => self.focus_terminal(&id, window, cx),
+            Go::Screen(spec) => self.show_screen(spec, window, cx),
+        }
+    }
+
+    fn add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_screen(ScreenSpec::setup(""), window, cx)
+    }
+
+    /// The sidebar is in view: beside the centre, or over it in a narrow window.
+    fn sidebar_shown(&self, window: &Window) -> bool {
+        if kit::Frame::is_narrow(window) {
+            self.folded_open
+        } else {
+            !self.sidebar_closed
+        }
+    }
+
+    /// Opens or closes the sidebar. The focus goes to its list, and back to the centre.
+    pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = !self.sidebar_shown(window);
+        if kit::Frame::is_narrow(window) {
+            self.folded_open = open;
+        } else {
+            self.sidebar_closed = !open;
+            self.schedule_save(cx);
+        }
+        if open {
+            let list = self.sidebar.read(cx).list_focus();
+            window.focus(&list, cx);
+        } else {
+            self.focus_centre(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// After a change of the product list: an active product that its core no longer lists
+    /// gives its place to the first product. A page about it goes too.
+    fn repair_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.core.read(cx).active.clone();
         let kept = self.core.read(cx).keep_active(active.as_ref());
-        if kept != active {
-            self.core.update(cx, |s, cx| {
-                s.active = kept;
-                cx.notify();
-            });
-            self.schedule_save(cx);
+        if kept == active || !self.restored {
+            return;
+        }
+        self.core.update(cx, |s, cx| {
+            s.active = kept.clone();
+            cx.notify();
+        });
+        let gone = active.map(|p| p.id).unwrap_or_default();
+        let about = |p: &Entity<ScreenPanel>| p.read(cx).product == gone;
+        let centre = match &self.centre {
+            Centre::Screen(p) => about(p),
+            Centre::Terminals(_) | Centre::Nothing => false,
+        };
+        let detail = self.detail_screen().is_some_and(about);
+        if detail {
+            self.close_detail(window, cx);
+        }
+        self.screens.retain(|p| p.read(cx).product != gone);
+        if centre {
+            match kept {
+                Some(p) => self.select_product(&p, window, cx),
+                None => self.show(Centre::Nothing, window, cx),
+            }
+        }
+        self.schedule_save(cx);
+    }
+
+    /// The last terminal of the centre is gone: the centre shows the newest conversation.
+    fn after_terminals_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Centre::Terminals(id) = self.centre.clone() else {
+            return;
+        };
+        if self.terminal_in_view(cx).is_some() {
+            return;
+        }
+        let product = id.product().cloned().or(self.core.read(cx).active.clone());
+        match product.filter(|p| self.has_product(p, cx)) {
+            Some(p) => self.show_screen(ScreenSpec::desk(&p.id), window, cx),
+            None => self.show(Centre::Nothing, window, cx),
         }
     }
 
@@ -867,36 +740,20 @@ impl Shell {
         self.core.read(cx).product(&product.id).is_some()
     }
 
-    /// Makes `product` active and shows its space as the owner left it. A space with no tab
-    /// shows the front desk.
-    pub fn select_product(
-        &mut self,
-        product: &ProductRef,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.has_product(product, cx) {
-            return;
-        }
-        self.show_space(SpaceId::Product(product.clone()), window, cx);
-        if self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
-            self.show_screen(ScreenSpec::desk(product), window, cx);
-        } else {
-            self.focus_shown(window, cx);
-        }
-        self.schedule_save(cx);
-    }
-
-    /// Makes `product` active and shows its front desk.
+    /// Makes `product` active and shows its newest conversation.
     pub fn open_desk(&mut self, product: &ProductRef, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_product(product, cx) {
-            self.show_screen(ScreenSpec::desk(product), window, cx);
+            self.show_screen(ScreenSpec::desk(&product.id), window, cx);
         }
     }
 
     /// Each product in the order of the sidebar, with its name in the palette.
     pub(crate) fn products(&self, cx: &App) -> Vec<(ProductRef, String)> {
-        product_names(&self.core, cx)
+        let products = &self.core.read(cx).products;
+        arranged(products, self.sidebar.read(cx).order())
+            .into_iter()
+            .map(|p| (ProductRef { id: p.id.clone() }, p.name.clone()))
+            .collect()
     }
 
     /// Opens a screen of the active product.
@@ -906,61 +763,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = self.core.read(cx).active.clone() {
-            self.show_screen(spec(&p.id), window, cx);
-        }
-    }
-
-    /// Selects the panel of `spec`, or opens one.
-    pub fn show_screen(
-        &mut self,
-        mut spec: ScreenSpec,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let section = spec.settings_section();
-        if spec.kind == ScreenKind::Settings {
-            spec.arg = None;
-        }
-        let found = self.open.borrow().screens.iter().find_map(|w| {
-            let e = w.upgrade()?;
-            (e.read(cx).is(&spec) && self.in_any(e.entity_id(), cx)).then_some(e)
-        });
-        let panel = match found {
-            Some(p) => {
-                self.select_tab(PanelId::from(p.entity_id()), window, cx);
-                p
-            }
-            None => {
-                let core = self.core.clone();
-                self.show_space(SpaceId::of_screen(&spec), window, cx);
-                let p = cx.new(|cx| ScreenPanel::new(spec, core, cx));
-                self.open.borrow_mut().screens.push(p.downgrade());
-                self.dock.update(cx, |d, cx| {
-                    d.add_panel_view(
-                        panel_handle(p.clone()),
-                        DockPlacement::Center,
-                        None,
-                        window,
-                        cx,
-                    )
-                });
-                p
-            }
-        };
-        if let Some(s) = section {
-            panel.update(cx, |p, cx| p.open_settings_section(s, cx));
-        }
-        window.focus(&panel.focus_handle(cx), cx);
-        if let Some(target) = Opened::screen(&panel.read(cx).spec()) {
-            self.opened(target, cx);
+        match self.core.read(cx).active.clone() {
+            Some(p) => self.show_screen(spec(&p.id), window, cx),
+            None => self.notice(NO_PROJECT, cx),
         }
     }
 
     /// Opens the call of the minutes that the owner used last, or of the last meeting.
     fn open_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let from_minutes = self
-            .open_screens(cx)
+            .open_screens()
             .into_iter()
             .filter_map(|p| {
                 let p = p.read(cx);
@@ -985,11 +797,8 @@ impl Shell {
     fn start_meeting(&self, product: &ProductRef, cx: &mut Context<Self>) {
         let spec = ScreenSpec::meeting(&product.id);
         let panel = self
-            .open
-            .borrow()
-            .screens
-            .iter()
-            .filter_map(WeakEntity::upgrade)
+            .open_screens()
+            .into_iter()
             .find(|p| p.read(cx).is(&spec));
         if let Some(p) = panel {
             p.update(cx, |p, cx| p.start_meeting(cx));
@@ -1007,7 +816,7 @@ impl Shell {
         };
         let spec = ScreenSpec::memory(&product.id);
         let screen = self
-            .open_screens(cx)
+            .open_screens()
             .into_iter()
             .find(|p| p.read(cx).is(&spec))
             .and_then(|p| p.read(cx).memory());
@@ -1028,7 +837,7 @@ impl Shell {
             return;
         };
         let spec = spec(&p.id);
-        for panel in self.open_screens(cx) {
+        for panel in self.open_screens() {
             if panel.read(cx).is(&spec) {
                 panel.update(cx, |p, cx| f(p, window, cx));
             }
@@ -1050,216 +859,24 @@ impl Shell {
         });
     }
 
-    /// The screens of each space.
-    fn open_screens(&self, cx: &App) -> Vec<Entity<ScreenPanel>> {
-        self.open
-            .borrow()
-            .screens
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .filter(|p| self.in_any(p.entity_id(), cx))
-            .collect()
-    }
-
-    /// Reads each open screen from its core again, the settings screen too.
+    /// Reads each open screen from its core again.
     fn reload_screens(&self, cx: &mut Context<Self>) {
-        for p in self.open_screens(cx) {
+        for p in self.open_screens() {
             p.update(cx, |p, cx| p.reload(cx));
         }
     }
 
-    /// Reads the open screens again after a change of the data. The settings screen follows
-    /// its own events, and the guide has no data.
+    /// Reads the open screens again after a change of the data. The settings follow their own
+    /// events, and the guide has no data.
     fn reload_data(&self, cx: &mut Context<Self>) {
-        for p in self.open_screens(cx) {
+        for p in self.open_screens() {
             if !p.read(cx).kind.of_no_product() {
                 p.update(cx, |p, cx| p.reload(cx));
             }
         }
     }
 
-    /// The folder and the product of a new terminal. With no product, or a product whose
-    /// folder is gone, the terminal opens in the home folder.
-    fn terminal_place(&self, active: Option<ProductRef>, cx: &App) -> (String, Option<String>) {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-        let Some(active) = active else {
-            return (home, None);
-        };
-        let dir = self
-            .core
-            .read(cx)
-            .product(&active.id)
-            .and_then(|p| p.path.clone())
-            .filter(|d| std::path::Path::new(d).is_dir())
-            .unwrap_or(home);
-        (dir, Some(active.id))
-    }
-
-    /// `terminal.create` in the folder of the active product, then a panel attached
-    /// to it.
-    pub fn open_terminal(
-        &mut self,
-        argv: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let active = self.core.read(cx).active.clone();
-        self.open_terminal_in(active, argv, window, cx);
-    }
-
-    /// `terminal.create` in the folder of `product`, then a panel attached to it.
-    pub fn open_terminal_in(
-        &mut self,
-        product: Option<ProductRef>,
-        argv: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (cwd, product) = self.terminal_place(product, cx);
-        self.create_terminal(cwd, argv, product, None, window, cx)
-    }
-
-    /// `terminal.create` on `core`, then a panel attached to it. With `beside`, the panel sits
-    /// in a new tab group at that side of the panel `beside.0`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_terminal(
-        &mut self,
-        cwd: String,
-        argv: Vec<String>,
-        product: Option<String>,
-        beside: Option<(PanelId, Placement)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let core = self.core.clone();
-        let created = core.read(cx).link.call::<Create>(&CreateParams {
-            cwd,
-            argv,
-            env: Default::default(),
-            product: product.clone(),
-            cols: None,
-            rows: None,
-            scrollback_bytes: Some(crate::terminal_settings::scrollback_bytes(cx) as u64),
-        });
-        // The tab goes to the space of the pane it sits beside, else of its product.
-        let space = match beside {
-            Some((other, _)) => self.space_of_panel(other, cx),
-            None => None,
-        }
-        .unwrap_or_else(|| SpaceId::of(product.map(|id| ProductRef { id })));
-        cx.spawn_in(window, async move |this, cx| match created.await {
-            Ok(info) => {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    let id = info.id.clone();
-                    core.update(cx, |s, cx| {
-                        s.put(info);
-                        cx.notify();
-                    });
-                    let panel = this.add_terminal_panel_in(space, id, window, cx);
-                    if let Some((other, placement)) = beside {
-                        let new = PanelId::from(panel.entity_id());
-                        this.place_beside(new, other, placement, window, cx);
-                    }
-                });
-            }
-            Err(e) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.notice(&format!("No new terminal: {e}"), cx)
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Moves panel `new` into a new zone at the `placement` side of the zone of `other`. With
-    /// `MAX_ZONES` zones already, `new` stays where it is and a notice says why.
-    pub fn place_beside(
-        &mut self,
-        new: PanelId,
-        other: PanelId,
-        placement: Placement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if crate::tabs::bars(self.dock.read(cx)).len() >= crate::tabs::MAX_ZONES {
-            self.notice("The main area shows four zones at most.", cx);
-            return;
-        }
-        let node = self
-            .dock
-            .read(cx)
-            .layout(DockPlacement::Center)
-            .and_then(|tree| tree.find_panel_node(other));
-        if let Some(node) = node {
-            self.dock
-                .update(cx, |d, cx| d.split_at(node, new, placement, window, cx));
-        }
-    }
-
-    /// Adds a panel for terminal `id` of `core` to the space of the active product, shows it and
-    /// focuses it: a new tab opens in the space of the selected product.
-    #[cfg(test)]
-    pub fn add_terminal_panel(
-        &mut self,
-        id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TerminalPanel> {
-        let space = SpaceId::of(self.core.read(cx).active.clone());
-        self.add_terminal_panel_in(space, id, window, cx)
-    }
-
-    /// Adds a panel for terminal `id` of `core` to the dock of `space`, shows it and focuses it.
-    pub fn add_terminal_panel_in(
-        &mut self,
-        space: SpaceId,
-        id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TerminalPanel> {
-        self.show_space(space, window, cx);
-        let core = self.core.clone();
-        let bench = self.bench.clone().filter(|b| b.kind().pane_records());
-        let probe = self.plan.as_ref().and_then(|p| p.probe.clone());
-        let panel = cx.new(|cx| TerminalPanel::new(id, core, bench, probe, window, cx));
-        self.open.borrow_mut().terminals.push(panel.downgrade());
-        self.dock.update(cx, |d, cx| {
-            d.add_panel_view(
-                panel_handle(panel.clone()),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            )
-        });
-        window.focus(&panel.focus_handle(cx), cx);
-        panel
-    }
-
-    /// The panel with the keyboard focus, else the panel in view that had it last: the palette
-    /// takes the focus while it is open. The focus on a hidden pane would reach no key.
-    fn focused_terminal(&self, window: &Window, cx: &App) -> Option<Entity<TerminalPanel>> {
-        let panels: Vec<Entity<TerminalPanel>> = self
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .filter(|p| self.in_dock(p.entity_id(), cx))
-            .collect();
-        panels
-            .iter()
-            .find(|p| p.focus_handle(cx).contains_focused(window, cx))
-            .or_else(|| {
-                panels
-                    .iter()
-                    .filter(|p| p.read(cx).shown && p.read(cx).last_use > 0)
-                    .max_by_key(|p| p.read(cx).last_use)
-            })
-            .cloned()
-    }
-
-    /// Reads the story sessions of each product of `core`, for the tree.
+    /// Reads the story sessions of each product of `core`.
     fn read_sessions(core: Entity<CoreState>, cx: &mut Context<Self>) {
         let reads = core.update(cx, |s, _| {
             let all: Vec<String> = s.products.iter().map(|p| p.id.clone()).collect();
@@ -1267,112 +884,6 @@ impl Shell {
         });
         cx.spawn(async move |_, cx| take_sessions(&core, reads, cx))
             .detach();
-    }
-
-    /// Drops the pane entries of the look file for terminals that the core no longer knows.
-    fn prune_look(&self, known: &layout::Known, cx: &mut Context<Self>) {
-        if let Some(look) = &self.look {
-            look.update(cx, |l, cx| {
-                l.prune_panes(&known.terminals, cx);
-            });
-        }
-    }
-
-    /// A label, a color or a group changed: each tab and the sidebar draw again.
-    fn look_changed(&mut self, cx: &mut Context<Self>) {
-        let (terminals, screens): (Vec<_>, Vec<_>) = {
-            let open = self.open.borrow();
-            (
-                open.terminals
-                    .iter()
-                    .filter_map(WeakEntity::upgrade)
-                    .collect(),
-                open.screens
-                    .iter()
-                    .filter_map(WeakEntity::upgrade)
-                    .collect(),
-            )
-        };
-        for p in terminals {
-            p.update(cx, |_, cx| cx.notify());
-        }
-        for p in screens {
-            p.update(cx, |_, cx| cx.notify());
-        }
-        cx.notify();
-    }
-
-    /// A click on an item row of the tree: its tab gets the focus, and opens first when it is
-    /// closed.
-    pub fn open_item(
-        &mut self,
-        product: &ProductRef,
-        item: &ItemKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let (Some(center), Some(target)) =
-            (Alerts::try_get(cx), AlertTarget::of_item(&product.id, item))
-        {
-            center.update(cx, |c, cx| c.opened(&target, cx));
-        }
-        match item {
-            ItemKey::Pane(id) => self.focus_terminal(id, window, cx),
-            ItemKey::Meeting => self.show_screen(ScreenSpec::meeting(&product.id), window, cx),
-            ItemKey::Story(id) => self.show_screen(ScreenSpec::story(&product.id, id), window, cx),
-            ItemKey::Reflection => self.show_screen(ScreenSpec::memory(&product.id), window, cx),
-            ItemKey::Screen(kind, arg) => self.show_screen(
-                ScreenSpec {
-                    kind: *kind,
-                    product: product.id.clone(),
-                    arg: arg.clone(),
-                },
-                window,
-                cx,
-            ),
-        }
-    }
-
-    /// A click on the row of an open tab: its space shows and the tab gets the focus.
-    fn open_tab_row(
-        &mut self,
-        product: &ProductRef,
-        item: &ItemKey,
-        panel: PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.space_of_panel(panel, cx).is_none() {
-            return self.open_item(product, item, window, cx);
-        }
-        if let (Some(center), Some(target)) =
-            (Alerts::try_get(cx), AlertTarget::of_item(&product.id, item))
-        {
-            center.update(cx, |c, cx| c.opened(&target, cx));
-        }
-        self.select_tab(panel, window, cx);
-    }
-
-    /// Selects the tab of terminal `id`. A terminal with no tab gets a tab that attaches to it.
-    pub fn focus_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let found = self
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .find(|p| p.read(cx).is(id) && self.in_any(p.entity_id(), cx));
-        if let Some(panel) = found {
-            self.select_tab(PanelId::from(panel.entity_id()), window, cx);
-            return;
-        }
-        let core = self.core.clone();
-        // A pane with no tab opens in the space of its product.
-        let Some(product) = core.read(cx).terminals.get(id).map(|t| t.product.clone()) else {
-            return;
-        };
-        let space = SpaceId::of(product.map(|id| ProductRef { id }));
-        self.add_terminal_panel_in(space, id.to_string(), window, cx);
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1383,7 +894,7 @@ impl Shell {
         }
     }
 
-    /// Closes the palette. The focus goes back to the last pane, else to the shell.
+    /// Closes the palette. The focus goes back to the centre.
     pub(crate) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(palette) = self.palette.take() else {
             return;
@@ -1396,121 +907,16 @@ impl Shell {
             cx.notify();
             return;
         }
-        match self.focused_terminal(window, cx) {
-            Some(p) => window.focus(&p.focus_handle(cx), cx),
-            None => window.focus(&self.focus, cx),
-        }
-        cx.notify();
+        self.refocus(window, cx);
     }
 
-    /// Opens the question for `what`: the palette entries and, later, the menu entries use it.
+    /// Opens the question for `what`.
     pub fn ask(&mut self, what: Ask, window: &mut Window, cx: &mut Context<Self>) {
-        let data = LookGlobal::with(cx, LookData::clone).unwrap_or_default();
-        let name_of = |p: &ProductRef, cx: &App| {
-            self.core
-                .read(cx)
-                .product(&p.id)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| p.id.clone())
-        };
-        let colors = Choice::colors();
-        let current = |hue: Option<Hue>| {
-            hue.and_then(|h| colors.iter().position(|c| c.value == h.key()))
-                .unwrap_or(0)
-        };
-        let prompt = match &what {
-            Ask::ProductLabel(p) => {
-                let now = data.product(&p.id).label;
-                let title = format!("Label for {}", name_of(p, cx));
-                cx.new(|cx| {
-                    Prompt::text(
-                        title,
-                        "A label of 40 characters or less. Enter with no text clears it.",
-                        &now.unwrap_or_default(),
-                        Vec::new(),
-                        window,
-                        cx,
-                    )
-                })
-            }
-            Ask::ProductColor(p) => {
-                let at = current(data.product(&p.id).hue);
-                let title = format!("Color for {}", name_of(p, cx));
-                cx.new(|cx| Prompt::pick(title, colors.clone(), at, window, cx))
-            }
-            Ask::ProductGroup(p) => {
-                let now = data.group_of(&p.id).unwrap_or_default();
-                let mut options = vec![Choice::new("No group", "")];
-                options.extend(
-                    data.group_names()
-                        .into_iter()
-                        .map(|n| Choice::new(n.to_string(), n)),
-                );
-                let title = format!("Group for {}", name_of(p, cx));
-                cx.new(|cx| {
-                    Prompt::text(
-                        title,
-                        "Type a name to make a group. Down picks a group that exists.",
-                        now,
-                        options,
-                        window,
-                        cx,
-                    )
-                })
-            }
-            Ask::PaneLabel(p) => {
-                let now = data.pane(&p.id).label;
-                cx.new(|cx| {
-                    Prompt::text(
-                        "Name for this pane",
-                        "A label of 40 characters or less. Enter with no text clears it.",
-                        &now.unwrap_or_default(),
-                        Vec::new(),
-                        window,
-                        cx,
-                    )
-                })
-            }
-            Ask::PaneColor(p) => {
-                let at = current(data.pane(&p.id).hue);
-                cx.new(|cx| Prompt::pick("Color for this pane", colors.clone(), at, window, cx))
-            }
-            Ask::NewFolder(..) => cx.new(|cx| {
-                Prompt::text(
-                    "Name for the new folder",
-                    "The row goes into the folder.",
-                    "",
-                    Vec::new(),
-                    window,
-                    cx,
-                )
-            }),
-            Ask::MoveToFolder(p, item) => {
-                let (names, now) = {
-                    let s = self.sidebar.read(cx);
-                    (s.folder_names(p), s.folder_of(p, item).unwrap_or_default())
-                };
-                let mut options = vec![Choice::new("No folder", "")];
-                options.extend(names.into_iter().map(|n| Choice::new(n.clone(), n)));
-                cx.new(|cx| {
-                    Prompt::text(
-                        "Folder for this row",
-                        "Type a name to make a folder. Down picks a folder that exists.",
-                        &now,
-                        options,
-                        window,
-                        cx,
-                    )
-                })
-            }
-            other => match self
-                .tab_prompt(other, &colors, window, cx)
-                .or_else(|| self.menu_prompt(other, &colors, window, cx))
-                .or_else(|| self.step_prompt(other, window, cx))
-            {
-                Some(p) => p,
-                None => return,
-            },
+        let Some(prompt) = self
+            .menu_prompt(&what, window, cx)
+            .or_else(|| self.step_prompt(&what, window, cx))
+        else {
+            return;
         };
         let answer = cx.subscribe_in(&prompt, window, |this, _, e: &PromptEvent, window, cx| {
             this.asked(e.clone(), window, cx)
@@ -1524,7 +930,39 @@ impl Shell {
         cx.notify();
     }
 
-    /// The question of the palette for the active product, or a notice when there is none.
+    /// Asks before `what` runs.
+    pub(crate) fn ask_yes(
+        &mut self,
+        question: menus::Question,
+        what: Confirmed,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = Some(Confirm {
+            question,
+            what,
+            open: true,
+        });
+        cx.notify();
+    }
+
+    /// The answer of the dialog.
+    pub(crate) fn answered(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(confirm) = self.confirm.as_mut().filter(|c| c.open) else {
+            return;
+        };
+        confirm.open = false;
+        let what = confirm.what.clone();
+        cx.notify();
+        if !yes {
+            return;
+        }
+        match what {
+            Confirmed::Menu(target, cmd) => self.perform(target, cmd, window, cx),
+            Confirmed::RestartCore => self.restart_core(cx),
+        }
+    }
+
+    /// Runs `ask` with the active product, or says that there is none.
     fn ask_product(
         &mut self,
         make: fn(ProductRef) -> Ask,
@@ -1533,60 +971,20 @@ impl Shell {
     ) {
         match self.core.read(cx).active.clone() {
             Some(p) => self.ask(make(p), window, cx),
-            None => self.notice("No active product. Pick one in the sidebar first.", cx),
+            None => self.notice(NO_PROJECT, cx),
         }
     }
 
-    /// The question of the palette for the focused pane, or a notice when there is none.
-    fn ask_pane(&mut self, make: fn(PaneRef) -> Ask, window: &mut Window, cx: &mut Context<Self>) {
-        match self.focused_terminal(window, cx) {
-            Some(p) => {
-                let pane = PaneRef {
-                    id: p.read(cx).id.clone(),
-                };
-                self.ask(make(pane), window, cx)
-            }
-            None => self.notice("No pane is in view. Open a terminal first.", cx),
-        }
+    /// News for the owner about a thing that is not in view.
+    pub(crate) fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
+        let toast = kit::Toast::info(text.to_string());
+        self.toasts.update(cx, |t, cx| t.show(toast, cx));
     }
 
-    /// The product and the item of the row of `target`, for a folder: a terminal, a story, the
-    /// meeting or the reflection of a product.
-    pub(crate) fn folder_item(&self, target: &Target, cx: &App) -> Option<(ProductRef, ItemKey)> {
-        match target {
-            Target::Pane(p) => {
-                let core = self.core.read(cx);
-                let product = core.terminals.get(&p.id)?.product.clone()?;
-                let owner = ProductRef { id: product };
-                Some((owner, ItemKey::Pane(p.id.clone())))
-            }
-            Target::Story(p, id) => Some((p.clone(), ItemKey::Story(id.clone()))),
-            Target::Meeting(p) => Some((p.clone(), ItemKey::Meeting)),
-            Target::Reflection(p) => Some((p.clone(), ItemKey::Reflection)),
-            _ => None,
-        }
-    }
-
-    /// Asks for the folder of the row of `target`. `new` asks for the name of a new folder.
-    pub(crate) fn ask_folder(
-        &mut self,
-        target: &Target,
-        new: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match self.folder_item(target, cx) {
-            Some((p, item)) if new => self.ask(Ask::NewFolder(p, item), window, cx),
-            Some((p, item)) => self.ask(Ask::MoveToFolder(p, item), window, cx),
-            None => self.notice("This row cannot go in a folder.", cx),
-        }
-    }
-
-    fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.core.update(cx, |s, cx| {
-            s.notices.push(text.to_string());
-            cx.notify();
-        });
+    /// Something failed. It stays until the owner closes it.
+    pub(crate) fn failed(&mut self, what: &str, why: &str, cx: &mut Context<Self>) {
+        let toast = kit::Toast::error(what.to_string(), why.to_string());
+        self.toasts.update(cx, |t, cx| t.show(toast, cx));
     }
 
     /// The owner answered the question, or left it.
@@ -1598,43 +996,16 @@ impl Shell {
             self.open_palette(&step.query, window, cx);
             return;
         }
-        if let PromptEvent::Answer(text) = &event
-            && (self.tab_answer(&asking.what, text, window, cx)
-                || self.menu_answer(&asking.what, text, window, cx)
-                || self.step_answer(&asking.what, text, window, cx))
-        {
-            self.refocus(window, cx);
-            return;
-        }
-        if let (PromptEvent::Answer(text), Ask::NewFolder(p, item) | Ask::MoveToFolder(p, item)) =
-            (&event, &asking.what)
-        {
-            if !text.trim().is_empty() || matches!(asking.what, Ask::MoveToFolder(..)) {
-                self.sidebar
-                    .update(cx, |s, cx| s.move_to_folder(p, item, text, cx));
-            }
-            self.refocus(window, cx);
-            return;
-        }
-        if let (PromptEvent::Answer(text), Some(look)) = (event, self.look.clone()) {
-            look.update(cx, |l, cx| match &asking.what {
-                Ask::ProductLabel(p) => l.set_product_label(&p.id, &text, cx),
-                Ask::ProductColor(p) => l.set_product_hue(&p.id, Hue::from_key(&text), cx),
-                Ask::ProductGroup(p) => l.move_product(&p.id, &text, cx),
-                Ask::PaneLabel(p) => l.set_pane_label(&p.id, &text, cx),
-                Ask::PaneColor(p) => l.set_pane_hue(&p.id, Hue::from_key(&text), cx),
-                _ => {}
-            });
+        if let PromptEvent::Answer(text) = &event {
+            let _ = self.menu_answer(&asking.what, text, cx)
+                || self.step_answer(&asking.what, text, window, cx);
         }
         self.refocus(window, cx);
     }
 
-    /// The focus goes back to the last pane, else to the shell.
+    /// The focus goes back to the centre.
     fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.focused_terminal(window, cx) {
-            Some(p) => window.focus(&p.focus_handle(cx), cx),
-            None => window.focus(&self.focus, cx),
-        }
+        self.focus_centre(window, cx);
         cx.notify();
     }
 
@@ -1643,22 +1014,72 @@ impl Shell {
             self.select_product(&product, window, cx);
         }
     }
+
+    /// The dialog of a question. It stays in the tree when it is closed, so the focus goes back.
+    fn dialog(&self, cx: &mut Context<Self>) -> kit::Dialog {
+        let me = cx.weak_entity();
+        let answer = move |yes: bool| {
+            let me = me.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.answered(yes, window, cx));
+            }
+        };
+        let Some(c) = &self.confirm else {
+            return kit::Dialog::new("confirm", "", false);
+        };
+        let q = &c.question;
+        let yes = if q.danger {
+            kit::Button::danger("confirm-yes", q.yes)
+        } else {
+            kit::Button::primary("confirm-yes", q.yes)
+        };
+        kit::Dialog::new("confirm", q.title.clone(), c.open)
+            .text(q.text.clone())
+            .action(kit::Button::secondary("confirm-no", "Cancel").on_press(answer(false)))
+            .action(yes.on_press(answer(true)))
+            .on_close(answer(false))
+    }
+
+    /// The floating layers, from below: the menu, the palette and the prompt.
+    fn layers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let palette = self.palette_view(cx).map(|p| layer(Layer::Palette, p));
+        let prompt = self
+            .asking
+            .as_ref()
+            .map(|a| layer(Layer::Prompt, a.prompt.clone()));
+        self.menu_layer()
+            .into_iter()
+            .chain(palette)
+            .chain(prompt)
+            .collect()
+    }
+
+    fn centre_view(&self, sidebar_shown: bool, cx: &mut Context<Self>) -> AnyElement {
+        let body = match &self.centre {
+            Centre::Nothing => self.empty_centre(cx),
+            Centre::Screen(p) => p.clone().into_any_element(),
+            Centre::Terminals(_) => match (self.dock(), self.plan.as_ref().and_then(|p| p.size)) {
+                (Some(dock), Some((w, h))) => div()
+                    .w(Pixels::from(w))
+                    .h(Pixels::from(h))
+                    .child(dock)
+                    .into_any_element(),
+                (Some(dock), None) => dock.into_any_element(),
+                (None, _) => div().into_any_element(),
+            },
+        };
+        kit::layout::surface()
+            .debug_selector(|| "centre".into())
+            .size_full()
+            .min_h_0()
+            .children(self.centre_header(sidebar_shown, cx))
+            .child(div().flex_1().min_h_0().w_full().child(body))
+            .into_any_element()
+    }
 }
 
-/// Each product in the order of the sidebar, with its name in the palette.
-pub(crate) fn product_names(core: &Entity<CoreState>, cx: &App) -> Vec<(ProductRef, String)> {
-    let look = LookGlobal::with(cx, LookData::clone).unwrap_or_default();
-    let core = core.read(cx);
-    // The order of the sidebar: the products with no group, then each group.
-    let order = look.arrange(&core.products).flat();
-    order
-        .into_iter()
-        .map(|i| {
-            let p = &core.products[i];
-            (ProductRef { id: p.id.clone() }, p.name.clone())
-        })
-        .collect()
-}
+/// What a command says when the window has no active project.
+const NO_PROJECT: &str = "Choose a project in the sidebar first.";
 
 /// The program of a new shell: the shell of the settings.
 fn shell_argv(cx: &App) -> Vec<String> {
@@ -1670,27 +1091,31 @@ impl Render for Shell {
         if let Some(b) = self.stream_bench() {
             b.frame_start();
         }
-        let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
-        let top_row = self.top_row(window, cx);
-        let left = self.pane_column(Side::Left, window, cx);
-        let right = self.pane_column(Side::Right, window, cx);
-        let drops = self.empty_column_drops();
-        let (terminal_key, palette_key) = (
-            keys::text(cx, "new-terminal"),
-            keys::text(cx, keys::PALETTE),
-        );
-        div()
+        let sidebar_shown = self.sidebar_shown(window);
+        let centre = self.centre_view(sidebar_shown && !kit::Frame::is_narrow(window), cx);
+        let mut frame = kit::Frame::new("frame", centre);
+        if sidebar_shown {
+            let me = cx.weak_entity();
+            // Cached: an event of a screen does not build each row again.
+            let sidebar =
+                AnyView::from(self.sidebar.clone()).cached(StyleRefinement::default().size_full());
+            frame = frame.side(sidebar, move |window, cx| {
+                let _ = me.update(cx, |this, cx| this.toggle_sidebar(window, cx));
+            });
+        }
+        if let Some(detail) = self.detail_view(kit::Frame::has_room(window, sidebar_shown), cx) {
+            let me = cx.weak_entity();
+            let (width, wide) = (self.detail.width, self.detail.wide);
+            frame = frame.detail(detail, width, wide, move |width, _, cx| {
+                let _ = me.update(cx, |this, cx| this.set_detail_width(width, cx));
+            });
+        }
+        kit::layout::surface()
             .id("shell")
             .track_focus(&self.focus)
             .key_context("Shell")
             .size_full()
-            .flex()
-            .flex_col()
             .relative()
-            .bg(surface::panel())
-            .text_color(text::primary())
-            .font_family(font::ui())
-            .text_size(size::base())
             .on_action(cx.listener(|this, _: &actions::TogglePalette, window, cx| {
                 this.toggle_palette(window, cx)
             }))
@@ -1708,32 +1133,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &actions::OpenMinutes, window, cx| {
                 this.show_active(ScreenSpec::minutes, window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &actions::ShowFiles, window, cx| this.show_files(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &actions::ToggleProducts, window, cx| {
-                    this.toggle_pane(PaneKind::Products, window, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &actions::ToggleFiles, window, cx| {
-                this.toggle_pane(PaneKind::Files, window, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &actions::ToggleAllPanes, window, cx| {
-                    this.toggle_all_panes(window, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &actions::CollapseLeftSidebar, window, cx| {
-                    this.toggle_collapsed(Side::Left, window, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &actions::CollapseRightSidebar, window, cx| {
-                    this.toggle_collapsed(Side::Right, window, cx)
-                }),
-            )
             .on_action(cx.listener(|this, _: &actions::OpenRoles, window, cx| {
                 this.show_active(ScreenSpec::roles, window, cx)
             }))
@@ -1781,23 +1180,25 @@ impl Render for Shell {
                     this.ask_desk_pick(Ask::DeskEffort, window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &actions::GoToTab, window, cx| {
-                this.open_palette("@", window, cx)
-            }))
             .on_action(
-                cx.listener(|this, _: &actions::ReopenClosedTab, window, cx| {
-                    this.reopen_closed_tab(window, cx)
+                cx.listener(|this, _: &actions::GoTo, window, cx| {
+                    this.open_palette("@", window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &actions::NextSpace, window, cx| {
-                this.step_space(true, window, cx)
+            .on_action(
+                cx.listener(|this, _: &actions::ReopenTerminal, window, cx| {
+                    this.reopen_terminal(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &actions::NextProduct, window, cx| {
+                this.step_product(true, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &actions::PreviousSpace, window, cx| {
-                this.step_space(false, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &actions::RestartCore, window, cx| {
-                this.ask(Ask::RestartCore, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &actions::PreviousProduct, window, cx| {
+                    this.step_product(false, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &actions::RestartCore, _, cx| this.ask_restart(cx)))
             .on_action(
                 cx.listener(|this, _: &actions::ReloadSettingsFiles, _, cx| {
                     this.reload_settings(cx)
@@ -1878,18 +1279,13 @@ impl Render for Shell {
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &actions::ToggleArchivedProducts, _, cx| {
-                    this.sidebar.update(cx, |s, cx| s.toggle_archived(cx));
-                }),
-            )
-            .on_action(
                 cx.listener(|this, _: &actions::OpenOwnerSettings, window, cx| {
                     this.show_screen(ScreenSpec::settings_at(Section::You), window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::CheckHealth, window, cx| {
                 this.show_screen(ScreenSpec::settings_at(Section::Health), window, cx);
-                for p in this.open_screens(cx) {
+                for p in this.open_screens() {
                     if p.read(cx).is(&ScreenSpec::settings()) {
                         p.update(cx, |p, cx| p.check_health(cx));
                     }
@@ -1897,7 +1293,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &actions::BackUpData, window, cx| {
                 this.show_screen(ScreenSpec::settings(), window, cx);
-                for p in this.open_screens(cx) {
+                for p in this.open_screens() {
                     if p.read(cx).is(&ScreenSpec::settings()) {
                         p.update(cx, |p, cx| p.back_up_now(cx));
                     }
@@ -1909,81 +1305,13 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|this, _: &actions::OpenGuideStart, window, cx| {
                     this.show_screen(ScreenSpec::guide(), window, cx);
-                    for p in this.open_screens(cx) {
+                    for p in this.open_screens() {
                         if p.read(cx).is(&ScreenSpec::guide()) {
                             p.update(cx, |p, cx| p.reveal_section(crate::guide::INSTALL, cx));
                         }
                     }
                 }),
             )
-            .on_action(cx.listener(|this, _: &actions::LabelProduct, window, cx| {
-                this.ask_product(Ask::ProductLabel, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &actions::ColorProduct, window, cx| {
-                this.ask_product(Ask::ProductColor, window, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &actions::MoveProductToGroup, window, cx| {
-                    this.ask_product(Ask::ProductGroup, window, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &actions::RenamePane, window, cx| {
-                this.ask_pane(Ask::PaneLabel, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &actions::ColorPane, window, cx| {
-                this.ask_pane(Ask::PaneColor, window, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &actions::CloseOtherTabs, window, cx| {
-                    this.on_active_tab(window, cx, Self::close_others)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &actions::CloseTabsToTheRight, window, cx| {
-                    this.on_active_tab(window, cx, Self::close_to_the_right)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &actions::NewTabGroup, window, cx| {
-                this.on_active_tab(window, cx, |this, p, window, cx| {
-                    this.ask(Ask::NewTabGroup(p), window, cx)
-                })
-            }))
-            .on_action(cx.listener(|this, _: &actions::AddTabToGroup, window, cx| {
-                this.on_active_tab(window, cx, |this, p, window, cx| {
-                    this.ask(Ask::AddToTabGroup(p), window, cx)
-                })
-            }))
-            .on_action(
-                cx.listener(|this, _: &actions::RemoveTabFromGroup, window, cx| {
-                    this.on_active_tab(window, cx, Self::leave_group)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &actions::RenameTabGroup, window, cx| {
-                    this.on_active_group(window, cx, |this, g, window, cx| {
-                        this.ask(Ask::RenameTabGroup(g), window, cx)
-                    })
-                }),
-            )
-            .on_action(cx.listener(|this, _: &actions::ColorTabGroup, window, cx| {
-                this.on_active_group(window, cx, |this, g, window, cx| {
-                    this.ask(Ask::ColorTabGroup(g), window, cx)
-                })
-            }))
-            .on_action(
-                cx.listener(|this, _: &actions::ToggleTabGroup, window, cx| {
-                    this.on_active_group(window, cx, Self::toggle_group)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &actions::UngroupTabs, window, cx| {
-                this.on_active_group(window, cx, Self::ungroup)
-            }))
-            .on_action(cx.listener(|this, _: &actions::CloseTabGroup, window, cx| {
-                this.on_active_group(window, cx, Self::close_group)
-            }))
-            .on_action(cx.listener(|this, _: &actions::ShowAlerts, window, cx| {
-                this.toggle_pane(PaneKind::Alerts, window, cx)
-            }))
             .on_action(cx.listener(|this, _: &actions::TalkToPane, window, cx| {
                 if let Some(p) = this.focused_terminal(window, cx) {
                     p.update(cx, |p, cx| p.talk(cx));
@@ -1995,6 +1323,13 @@ impl Render for Shell {
                     this.open_context_menu(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &actions::ToggleSidebar, window, cx| {
+                this.toggle_sidebar(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::ToggleDetail, window, cx| {
+                this.toggle_detail(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::WidenDetail, _, cx| this.widen_detail(cx)))
             .on_action(cx.listener(|this, _: &actions::Quit, window, cx| {
                 this.before_quit(cx);
                 window.remove_window();
@@ -2029,1170 +1364,18 @@ impl Render for Shell {
             .when_some(
                 self.bench
                     .as_ref()
-                    // The start bench times the first paint of the front desk: from the
-                    // moment that its first screen has its data.
+                    // The start bench times the first paint of the conversation: from the
+                    // moment that the first screen has its data.
                     .filter(|b| {
                         b.kind() != BenchKind::Start || FIRST_SCREEN_READY.load(Ordering::Relaxed)
                     }),
                 |el, b| el.child(b.marker()),
             )
-            .map(|el| self.pane_listeners(el, cx))
-            .child(top_row)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .children(left)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.dock_area(empty, &terminal_key, &palette_key, drops)),
-                    )
-                    .children(right),
-            )
+            .children(self.bands(cx))
+            .child(div().flex_1().min_h_0().w_full().child(frame))
             .children(self.layers(cx))
+            .child(self.dialog(cx))
+            .child(self.toasts.clone())
             .when_some(self.stream_bench(), |el, b| el.child(b.frame_end()))
-    }
-}
-
-impl Shell {
-    /// The product select, the pinned terminals and the open things, for the top row in top bar
-    /// mode only.
-    pub(super) fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
-        if Navigation::get(cx) != Navigation::Top {
-            return None;
-        }
-        let active = match &self.shown {
-            SpaceId::Product(p) => Some(p.clone()),
-            SpaceId::Home => None,
-        };
-        let shell = cx.entity().downgrade();
-        let on_pick: crate::tab_bar::OnPick = Rc::new(move |product, window, cx| {
-            let _ = shell.update(cx, |s, cx| s.select_product(product, window, cx));
-        });
-        let pinned = self.pinned_tabs(cx);
-        let open = self.top_bar_tabs(window, cx);
-        Some(crate::tab_bar::top_bar(
-            pinned,
-            open,
-            self.products(cx),
-            active,
-            on_pick,
-            self.focus.clone(),
-        ))
-    }
-
-    /// The open things of the shown space, in the order of its zones, for the top bar. A pinned
-    /// tab is in the pinned terminals already.
-    fn top_bar_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let shell = cx.entity().downgrade();
-        let on_click: crate::tab_bar::OnTab = Rc::new(move |panel, window, cx| {
-            let _ = shell.update(cx, |s, cx| s.select_tab(panel, window, cx));
-        });
-        let shell = cx.entity().downgrade();
-        let on_close: crate::tab_bar::OnTab = Rc::new(move |panel, window, cx| {
-            let _ = shell.update(cx, |s, cx| s.close_tabs(vec![panel], window, cx));
-        });
-        let bars = crate::tabs::bars(self.dock.read(cx));
-        let shown: Vec<PanelId> = bars
-            .iter()
-            .filter_map(|b| b.panels.get(b.active).copied())
-            .collect();
-        let pinned = self.tabs.read(cx).pinned();
-        let panels: Vec<_> = bars
-            .into_iter()
-            .flat_map(|b| b.panels)
-            .filter(|p| !pinned.contains(p))
-            .filter_map(|p| self.dock.read(cx).panel(p).cloned())
-            .collect();
-        panels
-            .iter()
-            .map(|panel| {
-                let id = panel.panel_id(cx);
-                crate::tab_bar::open_tab(
-                    panel,
-                    shown.contains(&id),
-                    true,
-                    on_click.clone(),
-                    on_close.clone(),
-                    window,
-                    cx,
-                )
-            })
-            .collect()
-    }
-
-    /// The pinned terminals with a tab, in pin order, for the top bar.
-    fn pinned_tabs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let data = self
-            .look
-            .as_ref()
-            .map(|l| l.read(cx).data.clone())
-            .unwrap_or_default();
-        let shell = cx.entity().downgrade();
-        let on_click: crate::tab_bar::OnPinned = Rc::new(move |id, window, cx| {
-            let _ = shell.update(cx, |s, cx| s.focus_terminal(id, window, cx));
-        });
-        let panels: Vec<Entity<TerminalPanel>> = self
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .filter(|t| self.in_any(t.entity_id(), cx))
-            .collect();
-        let core = self.core.read(cx);
-        self.pinned
-            .iter()
-            .filter_map(|id| {
-                let panel = panels.iter().find(|p| p.read(cx).is(id))?;
-                let product = core.terminals.get(id)?.product.clone().unwrap_or_default();
-                let hue = data.product(&product).hue;
-                Some(crate::tab_bar::pinned_tab(
-                    id,
-                    hue,
-                    panel.read(cx).mark(cx),
-                    on_click.clone(),
-                ))
-            })
-            .collect()
-    }
-
-    /// The floating layers over the panes and the dock, from below: the menu, the palette and
-    /// the prompt. The root of the window draws the toasts under them.
-    fn layers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let palette = self.palette_view(cx).map(|p| layer(Layer::Palette, p));
-        let prompt = self
-            .asking
-            .as_ref()
-            .map(|a| layer(Layer::Prompt, a.prompt.clone()));
-        self.menu_layer()
-            .into_iter()
-            .chain(palette)
-            .chain(prompt)
-            .collect()
-    }
-
-    /// The dock of the shown space, with the hint of an empty dock and the drop lines of an
-    /// empty column. With the Products pane out of sight, the notices of the sidebar show under
-    /// the dock.
-    fn dock_area(
-        &self,
-        empty: bool,
-        terminal_key: &str,
-        palette_key: &str,
-        drops: Vec<Div>,
-    ) -> impl IntoElement {
-        // Not cached: a cached view takes the size of its style, and the notices have none.
-        // Hidden, the sidebar draws only its notices, so the draw costs little.
-        let notices = (!self.panes.is_shown(PaneKind::Products)).then(|| self.sidebar.clone());
-        div()
-            .debug_selector(|| "dock-area".into())
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(match self.plan.as_ref().and_then(|p| p.size) {
-                        Some((w, h)) => div()
-                            .w(Pixels::from(w))
-                            .h(Pixels::from(h))
-                            .child(self.dock.clone())
-                            .into_any_element(),
-                        None => self.dock.clone().into_any_element(),
-                    }),
-            )
-            .children(notices)
-            .when(empty, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(space(2))
-                        .text_color(text::secondary())
-                        .child(format!(
-                            "Pick a product in the Products pane, or press {terminal_key} for a terminal."
-                        ))
-                        .child(
-                            div()
-                                .text_size(size::sm())
-                                .text_color(text::tertiary())
-                                .child(format!("{palette_key} lists each action.")),
-                        ),
-                )
-            })
-            .children(drops)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::collections::BTreeMap;
-    use std::os::unix::net::UnixStream;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
-    use agentsi_proto::Event as _;
-    use agentsi_proto::desk_api::ProductInfo;
-    use agentsi_proto::meeting_api::{MeetingProgress, MeetingProgressParams};
-    use agentsi_proto::rpc::{Notification, V2};
-    use agentsi_proto::terminal_api::TerminalInfo;
-    use agentsi_ui::tokens::label::Hue;
-    use futures::channel::mpsc;
-    use gpui::{Entity, Modifiers, Point, TestAppContext, VisualTestContext};
-    use gpui_kit::AppContext as _;
-    use gpui_kit::component::dock::{PanelInfo, PanelState};
-    use serde_json::json;
-
-    // No glob import: `super` brings `gpui::test` in as `test`, and `#[gpui::test]` then loops.
-    use super::{Open, Persist, Shell, register_panels};
-    use crate::actions;
-    use crate::features::{Feature, Features};
-    use crate::layout;
-    use crate::link::{Link, LinkEvent};
-    use crate::look::{self, Look};
-    use crate::model::{CoreState, ProductRef};
-    use crate::model::{StorySessionItem, test_core::methods};
-    use crate::screens::meeting::{MeetingFeed, Meetings};
-    use crate::screens::{ScreenSpec, screen_of};
-    use crate::shelf::Doc;
-    use crate::tabs;
-    use agentsi_ui::tokens::control;
-    use gpui::{Pixels, WeakEntity};
-
-    pub(super) fn product(id: &str) -> ProductInfo {
-        ProductInfo {
-            id: id.into(),
-            name: id.into(),
-            path: None,
-            archived: false,
-        }
-    }
-
-    pub(super) fn terminal(id: &str, product: &str, title: &str) -> TerminalInfo {
-        serde_json::from_value(json!({
-            "id": id, "argv": ["sh"], "cwd": "/", "product": product, "pid": 1,
-            "cols": 80, "rows": 24, "title": title, "state": "working",
-            "running": true, "code": null,
-        }))
-        .unwrap()
-    }
-
-    pub(super) fn progress(stage: &str, note: Option<&str>) -> Notification {
-        let p = MeetingProgressParams {
-            meeting: "m1".into(),
-            product: "a".into(),
-            stage: stage.into(),
-            phase: "begin".into(),
-            note: note.map(Into::into),
-            ..MeetingProgressParams::default()
-        };
-        Notification {
-            jsonrpc: V2,
-            method: MeetingProgress::NAME.into(),
-            params: serde_json::to_value(p).unwrap(),
-        }
-    }
-
-    pub(super) fn folder(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("agentsi-shell-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    pub(super) struct Fixture {
-        pub(super) shell: Entity<Shell>,
-        pub(super) core: Entity<CoreState>,
-        pub(super) look: Entity<Look>,
-        pub(super) open: Rc<RefCell<Open>>,
-        /// What the core received.
-        pub(super) core_end: UnixStream,
-        pub(super) _events: mpsc::UnboundedSender<LinkEvent>,
-    }
-
-    /// A window with the real shell and sidebar over a fake core. Product `a` has the panes
-    /// `t1-a` and `t2-a`, a running meeting, a story session and a reflection. Product `b`
-    /// has the pane `t3-b`, which has no tab. `t1-a` and `t2-a` have tabs.
-    pub(super) fn fixture<'a>(
-        cx: &'a mut TestAppContext,
-        persist: Persist,
-        look_file: &std::path::Path,
-    ) -> (Fixture, &'a mut VisualTestContext) {
-        cx.update(agentsi_ui::init);
-        cx.update(|cx| {
-            crate::alerts::Alerts::install(cx);
-        });
-        cx.update(crate::actions::bind);
-        let look = cx.update(|cx| look::install(cx, Some(Doc::file(look_file))));
-        let (end, core_end) = UnixStream::pair().unwrap();
-        core_end.set_nonblocking(true).unwrap();
-        let feed = cx.new(|_| MeetingFeed(Meetings::default()));
-        let core = cx.new(|_| CoreState {
-            meetings: Some(feed.clone()),
-            ..CoreState::new(Arc::new(Link::for_tests(end)))
-        });
-        feed.update(cx, |f, _| {
-            f.0.apply(&progress("start", Some("What next?")));
-            f.0.apply(&progress("role", None));
-        });
-        core.update(cx, |s, cx| {
-            s.set_products(vec![product("a"), product("b")], cx);
-            s.put(terminal("t1-a", "a", "claude"));
-            s.put(terminal("t2-a", "a", "zsh"));
-            s.put(terminal("t3-b", "b", "zsh"));
-            s.set_sessions(
-                "a",
-                vec![StorySessionItem {
-                    id: "S1".into(),
-                    title: "Login".into(),
-                    state: "work".into(),
-                    owner_role: "dev".into(),
-                }],
-            );
-            s.set_reflecting("a", true);
-            s.active = Some(ProductRef { id: "a".into() });
-        });
-        let open = Rc::new(RefCell::new(Open::default()));
-        cx.update(|cx| register_panels(&core, &open, cx));
-        let (tx, rx) = mpsc::unbounded();
-        let o = open.clone();
-        // The window has a Root, as the real window has: the toasts need it.
-        let mut built = None;
-        let c = core.clone();
-        let window = cx.add_window(|window, cx| {
-            let shell = cx.new(|cx| Shell::new(c, rx, o, persist, None, None, window, cx));
-            built = Some(shell.clone());
-            gpui_kit::base::Root::new(shell, window, cx)
-        });
-        let shell = built.expect("the window builds the shell");
-        let cx = VisualTestContext::from_window(*std::ops::Deref::deref(&window), cx).into_mut();
-        cx.run_until_parked();
-        cx.simulate_resize(gpui::size(control::WINDOW_WIDTH, control::WINDOW_HEIGHT));
-        (
-            Fixture {
-                shell,
-                core,
-                look,
-                open,
-                core_end,
-                _events: tx,
-            },
-            cx,
-        )
-    }
-
-    pub(super) fn with_tabs(f: &Fixture, cx: &mut VisualTestContext) {
-        for id in ["t1-a", "t2-a"] {
-            f.shell.update_in(cx, |s, window, cx| {
-                s.add_terminal_panel(id.into(), window, cx);
-            });
-        }
-        redraw(cx);
-    }
-
-    /// The owner last used pane `id`. A test window is not active, so a pane gets no focus
-    /// event that would record it.
-    pub(super) fn use_pane(f: &Fixture, id: &str, cx: &mut VisualTestContext) {
-        let panels: Vec<_> = f
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .collect();
-        for p in panels {
-            p.update(cx, |p, _| {
-                if p.id == id {
-                    p.last_use = 1;
-                }
-            });
-        }
-    }
-
-    pub(super) fn redraw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
-    /// Top bar mode: the top row lists the open things of the focused product. The default,
-    /// sidebar mode, lists them in the Products pane.
-    pub(super) fn top_bar_mode(cx: &mut VisualTestContext) {
-        cx.update(|_, cx| crate::appearance::Navigation::Top.apply(cx));
-        redraw(cx);
-    }
-
-    /// Opens the app menu and picks the entry of `kind` with the keys. The panes are the first
-    /// entries, in `PaneKind::ALL` order.
-    pub(super) fn pick_pane(cx: &mut VisualTestContext, kind: crate::panes::PaneKind) {
-        click(cx, "app-menu");
-        let ix = crate::panes::PaneKind::ALL
-            .iter()
-            .position(|k| *k == kind)
-            .expect("a pane kind");
-        let downs = vec!["down"; ix + 1].join(" ");
-        cx.simulate_keystrokes(&format!("{downs} enter"));
-        redraw(cx);
-    }
-
-    pub(super) fn at(cx: &mut VisualTestContext, name: &str) -> Option<gpui::Bounds<Pixels>> {
-        let name: &'static str = Box::leak(name.to_string().into_boxed_str());
-        cx.debug_bounds(name)
-    }
-
-    pub(super) fn click(cx: &mut VisualTestContext, name: &str) {
-        let b = at(cx, name).unwrap_or_else(|| panic!("{name} is drawn"));
-        let center = Point::new(
-            b.origin.x + b.size.width / 2.,
-            b.origin.y + b.size.height / 2.,
-        );
-        cx.simulate_click(center, Modifiers::none());
-        redraw(cx);
-    }
-
-    /// The tab that the dock displays, as `terminal:<id>` or `screen:<kind>[:<arg>]`.
-    pub(super) fn active_tab(f: &Fixture, cx: &mut VisualTestContext) -> String {
-        fn find(node: &PanelState) -> Option<String> {
-            if let PanelInfo::Tabs { active_index } = &node.info {
-                let tab = node.children.get(*active_index)?;
-                if let Some(id) = layout::terminal_of(tab) {
-                    return Some(format!("terminal:{id}"));
-                }
-                let spec = screen_of(tab)?;
-                return Some(match spec.arg {
-                    Some(a) => format!("screen:{}:{a}", spec.kind.name()),
-                    None => format!("screen:{}", spec.kind.name()),
-                });
-            }
-            node.children.iter().find_map(find)
-        }
-        let dump = f.shell.read_with(cx, |s, cx| s.dock.read(cx).dump(cx));
-        find(&dump.center).unwrap_or_default()
-    }
-
-    /// The tabs of the first bar in order: a terminal id, or `screen:<kind>`.
-    pub(super) fn order(f: &Fixture, cx: &mut VisualTestContext) -> Vec<String> {
-        fn find(node: &PanelState) -> Option<Vec<String>> {
-            if let PanelInfo::Tabs { .. } = &node.info {
-                return Some(
-                    node.children
-                        .iter()
-                        .map(|t| {
-                            layout::terminal_of(t)
-                                .map(String::from)
-                                .or_else(|| {
-                                    screen_of(t).map(|s| format!("screen:{}", s.kind.name()))
-                                })
-                                .unwrap_or_default()
-                        })
-                        .collect(),
-                );
-            }
-            node.children.iter().find_map(find)
-        }
-        let dump = f.shell.read_with(cx, |s, cx| s.dock.read(cx).dump(cx));
-        find(&dump.center).unwrap_or_default()
-    }
-
-    pub(super) fn terminal_panel(
-        f: &Fixture,
-        id: &str,
-        cx: &mut VisualTestContext,
-    ) -> gpui::EntityId {
-        let found = f
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .find(|p| p.read_with(cx, |p, _| p.id == id))
-            .unwrap_or_else(|| panic!("{id} has a panel"));
-        found.entity_id()
-    }
-
-    /// The selector of the tab of terminal `id`.
-    pub(super) fn tab_of(f: &Fixture, id: &str, cx: &mut VisualTestContext) -> String {
-        let panel = gpui_kit::component::dock::PanelId::from(terminal_panel(f, id, cx));
-        format!("tab:{}", panel.as_u64())
-    }
-
-    pub(super) fn panel_of(
-        f: &Fixture,
-        id: &str,
-        cx: &mut VisualTestContext,
-    ) -> gpui_kit::component::dock::PanelId {
-        gpui_kit::component::dock::PanelId::from(terminal_panel(f, id, cx))
-    }
-
-    /// Four tabs in one bar: `t1-a`, `t2-a`, `t3-b` and the minutes of product a.
-    pub(super) fn four_tabs(f: &Fixture, cx: &mut VisualTestContext) {
-        with_tabs(f, cx);
-        f.shell.update_in(cx, |s, window, cx| {
-            s.add_terminal_panel("t3-b".into(), window, cx);
-            s.show_screen(ScreenSpec::minutes("a"), window, cx);
-        });
-        redraw(cx);
-    }
-
-    pub(super) fn make_group(f: &Fixture, id: &str, name: &str, cx: &mut VisualTestContext) {
-        let tab = tab_of(f, id, cx);
-        click(cx, &tab);
-        cx.dispatch_action(actions::NewTabGroup);
-        redraw(cx);
-        cx.simulate_input(name);
-        cx.simulate_keystrokes("enter");
-        redraw(cx);
-    }
-
-    /// How many times the core received `method`: waits up to a second for `want` calls, because
-    /// the link writes on its own thread.
-    pub(super) fn calls(core_end: &mut UnixStream, method: &str, want: usize) -> usize {
-        let mut seen = 0;
-        for _ in 0..50 {
-            seen += methods(core_end).iter().filter(|m| *m == method).count();
-            if seen >= want {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        seen
-    }
-
-    pub(super) fn groups(f: &Fixture, cx: &mut VisualTestContext) -> Vec<crate::tabs::Group> {
-        f.shell
-            .read_with(cx, |s, cx| s.tabs.read(cx).groups().to_vec())
-    }
-
-    #[gpui::test]
-    fn the_layout_of_version_1_starts_the_app_with_no_tab_group(cx: &mut TestAppContext) {
-        let dir = folder("v1");
-        let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
-        {
-            let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-            top_bar_mode(cx);
-            with_tabs(&f, cx);
-            f.shell
-                .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
-        }
-        // Make the file the one that the app wrote before tab groups.
-        let text = std::fs::read_to_string(&layout_file).unwrap();
-        std::fs::write(
-            &layout_file,
-            text.replace("\"version\": 2", "\"version\": 1"),
-        )
-        .unwrap();
-        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-        top_bar_mode(cx);
-        f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
-        redraw(cx);
-        assert_eq!(order(&f, cx), ["t1-a", "t2-a"]);
-        assert!(groups(&f, cx).is_empty());
-    }
-
-    #[gpui::test]
-    fn the_tab_actions_of_the_palette_name_rename_color_ungroup_and_close_a_group(
-        cx: &mut TestAppContext,
-    ) {
-        let file = folder("actions").join("look.toml");
-        let (mut f, cx) = fixture(cx, Persist::None, &file);
-        top_bar_mode(cx);
-        four_tabs(&f, cx);
-        // The programs of the terminals ended, so no Confirm comes.
-        f.core.update(cx, |s, _| {
-            for t in s.terminals.values_mut() {
-                t.running = false;
-            }
-        });
-        make_group(&f, "t2-a", "Build", cx);
-        // The second tab joins through the picker of the bar.
-        let tab = tab_of(&f, "t3-b", cx);
-        click(cx, &tab);
-        cx.dispatch_action(actions::AddTabToGroup);
-        redraw(cx);
-        click(cx, "prompt-choice:0");
-        assert_eq!(order(&f, cx), ["t1-a", "t2-a", "t3-b", "screen:minutes"]);
-        assert_eq!(groups(&f, cx)[0].members.len(), 2);
-        cx.dispatch_action(actions::RenameTabGroup);
-        redraw(cx);
-        cx.simulate_input(" Docs");
-        cx.simulate_keystrokes("enter");
-        redraw(cx);
-        assert_eq!(groups(&f, cx)[0].name, "Build Docs");
-        // The tab leaves its group and stays after it.
-        cx.dispatch_action(actions::RemoveTabFromGroup);
-        redraw(cx);
-        assert_eq!(groups(&f, cx)[0].members.len(), 1);
-        assert_eq!(order(&f, cx), ["t1-a", "t2-a", "t3-b", "screen:minutes"]);
-        // Close to the right of t2-a: t3-b and the minutes.
-        let tab = tab_of(&f, "t2-a", cx);
-        click(cx, &tab);
-        let _ = methods(&mut f.core_end);
-        cx.dispatch_action(actions::CloseTabsToTheRight);
-        redraw(cx);
-        assert_eq!(order(&f, cx), ["t1-a", "t2-a"]);
-        assert_eq!(calls(&mut f.core_end, "terminal.kill", 1), 1);
-        // Ungroup keeps the tab. A group that is closed takes its tabs along.
-        cx.dispatch_action(actions::UngroupTabs);
-        redraw(cx);
-        assert!(groups(&f, cx).is_empty());
-        assert_eq!(order(&f, cx), ["t1-a", "t2-a"]);
-        make_group(&f, "t2-a", "Again", cx);
-        cx.dispatch_action(actions::CloseTabGroup);
-        redraw(cx);
-        assert_eq!(order(&f, cx), ["t1-a"]);
-        assert!(
-            groups(&f, cx).is_empty(),
-            "the group went with its last tab"
-        );
-    }
-
-    #[gpui::test]
-    fn closing_tabs_that_run_a_program_asks_one_confirm(cx: &mut TestAppContext) {
-        let file = folder("confirm").join("look.toml");
-        let (mut f, cx) = fixture(cx, Persist::None, &file);
-        top_bar_mode(cx);
-        four_tabs(&f, cx);
-        let tab = tab_of(&f, "t2-a", cx);
-        click(cx, &tab);
-        let _ = methods(&mut f.core_end);
-        // t1-a, t3-b and the minutes close: two terminals run a program, so one Confirm comes.
-        cx.dispatch_action(actions::CloseOtherTabs);
-        redraw(cx);
-        assert!(at(cx, "prompt").is_some(), "the Confirm is open");
-        assert_eq!(order(&f, cx).len(), 4, "nothing closed before the answer");
-        // Keep them.
-        click(cx, "prompt-choice:keep");
-        assert!(at(cx, "prompt").is_none());
-        assert_eq!(order(&f, cx).len(), 4);
-        assert_eq!(calls(&mut f.core_end, "terminal.kill", 0), 0);
-        // Close them: one Confirm, and each program stops.
-        cx.dispatch_action(actions::CloseOtherTabs);
-        redraw(cx);
-        click(cx, "prompt-choice:close");
-        assert!(at(cx, "prompt").is_none());
-        assert_eq!(order(&f, cx), ["t2-a"]);
-        assert_eq!(calls(&mut f.core_end, "terminal.kill", 2), 2);
-    }
-
-    #[gpui::test]
-    fn a_tab_that_closes_or_moves_to_another_bar_leaves_its_group(cx: &mut TestAppContext) {
-        let file = folder("eject").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        top_bar_mode(cx);
-        four_tabs(&f, cx);
-        make_group(&f, "t2-a", "Build", cx);
-        for id in ["t3-b", "t1-a"] {
-            let tab = tab_of(&f, id, cx);
-            click(cx, &tab);
-            cx.dispatch_action(actions::AddTabToGroup);
-            redraw(cx);
-            click(cx, "prompt-choice:0");
-        }
-        assert_eq!(groups(&f, cx)[0].members.len(), 3);
-        // The close button of a tab takes it out of the group, once its running program is confirmed.
-        let close = format!("tab-close:{}", panel_of(&f, "t1-a", cx).as_u64());
-        let tab = tab_of(&f, "t1-a", cx);
-        click(cx, &tab);
-        click(cx, &close);
-        redraw(cx);
-        click(cx, "prompt-choice:close");
-        assert_eq!(groups(&f, cx)[0].members.len(), 2);
-        // A tab that the dock moves to another bar leaves the group at the next change.
-        let moved = panel_of(&f, "t3-b", cx);
-        f.shell.update_in(cx, |s, window, cx| {
-            let node = tabs::bars(s.dock.read(cx))[0].node;
-            s.dock.update(cx, |d, cx| {
-                d.move_panel(
-                    moved,
-                    gpui_kit::component::dock::InsertTarget::Split {
-                        node,
-                        placement: gpui_kit::base::Placement::Right,
-                        size: None,
-                    },
-                    window,
-                    cx,
-                )
-            });
-        });
-        redraw(cx);
-        let bars = f
-            .shell
-            .read_with(cx, |s, cx| tabs::bars(s.dock.read(cx)).len());
-        assert_eq!(bars, 2, "the tab has a bar of its own");
-        let groups = groups(&f, cx);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].members.len(), 1, "t2-a stays alone in the group");
-        assert!(groups[0].members.contains(&panel_of(&f, "t2-a", cx)));
-    }
-
-    #[gpui::test]
-    fn a_click_on_each_item_row_focuses_its_tab_and_a_closed_tab_attaches(cx: &mut TestAppContext) {
-        let look = folder("click").join("look.toml");
-        let (mut f, cx) = fixture(cx, Persist::None, &look);
-        with_tabs(&f, cx);
-        // The last tab that was added shows.
-        assert_eq!(active_tab(&f, cx), "terminal:t2-a");
-        click(cx, "tree-row:product-a-pane-t1-a");
-        assert_eq!(active_tab(&f, cx), "terminal:t1-a");
-        click(cx, "tree-row:product-a-pane-t2-a");
-        assert_eq!(active_tab(&f, cx), "terminal:t2-a");
-        click(cx, "tree-row:product-a-meeting");
-        assert_eq!(active_tab(&f, cx), "screen:meeting");
-        click(cx, "tree-row:product-a-story-S1");
-        assert_eq!(active_tab(&f, cx), "screen:story:S1");
-        click(cx, "tree-row:product-a-reflection");
-        assert_eq!(active_tab(&f, cx), "screen:memory");
-        // The pane of product b has no tab: the click opens one that attaches to the same terminal.
-        let before = f.open.borrow().terminals.len();
-        let _ = methods(&mut f.core_end);
-        click(cx, "tree-row:product-b-pane-t3-b");
-        assert_eq!(active_tab(&f, cx), "terminal:t3-b");
-        assert_eq!(f.open.borrow().terminals.len(), before + 1);
-        assert!(methods(&mut f.core_end).contains(&"terminal.attach".to_string()));
-        // A click on the pane row of a tab that exists opens no second tab.
-        click(cx, "tree-row:product-b-pane-t3-b");
-        assert_eq!(f.open.borrow().terminals.len(), before + 1);
-    }
-
-    #[gpui::test]
-    fn a_label_and_a_color_from_the_palette_show_on_the_tab_the_item_row_and_the_file(
-        cx: &mut TestAppContext,
-    ) {
-        let file = folder("label").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        with_tabs(&f, cx);
-        // Label the active product.
-        cx.dispatch_action(actions::LabelProduct);
-        redraw(cx);
-        assert!(at(cx, "prompt").is_some(), "the question is open");
-        cx.simulate_input("api");
-        cx.simulate_keystrokes("enter");
-        redraw(cx);
-        assert!(at(cx, "prompt").is_none(), "the answer closes the question");
-        assert!(at(cx, "tree-row:product-a:label").is_some());
-        // Color the active product.
-        cx.dispatch_action(actions::ColorProduct);
-        redraw(cx);
-        click(cx, "prompt-choice:teal");
-        assert!(at(cx, "prompt").is_none());
-        assert!(at(cx, "tree-row:product-a:bar").is_some());
-        // The tabs of the product show its color, in the top bar.
-        top_bar_mode(cx);
-        assert!(at(cx, "tab-color:t1-a").is_some());
-        // Rename and color the pane in view (t2-a).
-        use_pane(&f, "t2-a", cx);
-        cx.dispatch_action(actions::RenamePane);
-        redraw(cx);
-        cx.simulate_input("build");
-        cx.simulate_keystrokes("enter");
-        redraw(cx);
-        cx.dispatch_action(actions::ColorPane);
-        redraw(cx);
-        click(cx, "prompt-choice:pink");
-        let shown = f
-            .core
-            .read_with(cx, |c, cx| crate::pane::shown(c, "t2-a", cx));
-        assert_eq!(shown.title, "build");
-        assert_eq!(
-            shown.tooltip.as_deref(),
-            Some("zsh"),
-            "the program title stays in the tooltip"
-        );
-        assert_eq!(shown.hue, Some(Hue::Pink));
-        let other = f
-            .core
-            .read_with(cx, |c, cx| crate::pane::shown(c, "t1-a", cx));
-        assert_eq!(
-            (other.title.as_str(), other.hue),
-            ("claude", Some(Hue::Teal))
-        );
-        assert!(at(cx, "tab-color:t2-a").is_some());
-        // The item row of the pane shows its color, in the sidebar.
-        cx.update(|_, cx| crate::appearance::Navigation::Sidebar.apply(cx));
-        redraw(cx);
-        assert!(at(cx, "tree-row:product-a-pane-t2-a:bar").is_some());
-        let (data, note) = look::read(&crate::shelf::Doc::file(&file));
-        assert_eq!(note, None);
-        assert_eq!(data.product("a").label.as_deref(), Some("api"));
-        assert_eq!(data.product("a").hue, Some(Hue::Teal));
-        assert_eq!(data.pane("t2-a").label.as_deref(), Some("build"));
-        assert_eq!(data.pane("t2-a").hue, Some(Hue::Pink));
-        assert_eq!(f.look.read_with(cx, |l, _| l.data.clone()), data);
-    }
-
-    #[gpui::test]
-    fn the_group_prompt_makes_a_group_and_escape_leaves_every_prompt_unchanged(
-        cx: &mut TestAppContext,
-    ) {
-        let file = folder("group").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        cx.dispatch_action(actions::MoveProductToGroup);
-        redraw(cx);
-        cx.simulate_input("Work");
-        cx.simulate_keystrokes("enter");
-        redraw(cx);
-        assert!(at(cx, "tree-row:group-Work").is_some());
-        assert_eq!(
-            look::read(&crate::shelf::Doc::file(&file)).0.group_of("a"),
-            Some("Work")
-        );
-        // A second question lists the group. Escape changes nothing.
-        cx.dispatch_action(actions::MoveProductToGroup);
-        redraw(cx);
-        assert!(at(cx, "prompt-choice:Work").is_some());
-        cx.simulate_keystrokes("escape");
-        redraw(cx);
-        assert!(at(cx, "prompt").is_none());
-        assert_eq!(
-            look::read(&crate::shelf::Doc::file(&file)).0.group_of("a"),
-            Some("Work")
-        );
-        // "No group" takes the product out.
-        cx.dispatch_action(actions::MoveProductToGroup);
-        redraw(cx);
-        click(cx, "prompt-choice:none");
-        assert_eq!(
-            look::read(&crate::shelf::Doc::file(&file)).0.group_of("a"),
-            None
-        );
-        // With no active product the entry says so and asks nothing.
-        f.core.update(cx, |s, _| s.active = None);
-        cx.dispatch_action(actions::LabelProduct);
-        redraw(cx);
-        assert!(at(cx, "prompt").is_none());
-        assert!(f.core.read_with(cx, |s, _| {
-            s.notices.iter().any(|n| n.contains("No active product"))
-        }));
-    }
-
-    #[gpui::test]
-    fn the_product_numbers_follow_the_order_of_the_sidebar(cx: &mut TestAppContext) {
-        let file = folder("order").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        let ids = |f: &Fixture, cx: &mut VisualTestContext| {
-            f.shell.read_with(cx, |s, cx| {
-                s.products(cx)
-                    .into_iter()
-                    .map(|(p, _)| p.id)
-                    .collect::<Vec<_>>()
-            })
-        };
-        assert_eq!(ids(&f, cx), ["a", "b"]);
-        f.look.update(cx, |l, cx| l.move_product("a", "Work", cx));
-        // The product with no group comes first, then the group, as in the sidebar.
-        assert_eq!(ids(&f, cx), ["b", "a"]);
-    }
-
-    #[gpui::test]
-    fn the_open_state_the_groups_and_the_look_survive_a_restart(cx: &mut TestAppContext) {
-        let dir = folder("restart");
-        let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
-        std::fs::write(
-            &look_file,
-            "mystery = true\n\n[panes.t9-gone]\nlabel = \"old\"\n\n[panes.t1-a]\nlabel = \"keep\"\n",
-        )
-        .unwrap();
-        // First run: close product a, make a group, save.
-        {
-            let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-            with_tabs(&f, cx);
-            f.shell.update(cx, |s, _| s.restored = true);
-            click(cx, "tree-row:product-a:arrow");
-            f.look.update(cx, |l, cx| {
-                l.move_product("b", "Work", cx);
-                l.set_group_hue("Work", Some(Hue::Sky), cx);
-            });
-            // `before_quit` would set the process-wide QUITTING flag, and a terminal tab of a
-            // test that runs at the same time would not kill its terminal.
-            f.shell
-                .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
-            assert!(layout_file.exists());
-        }
-        let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
-        assert_eq!(saved.tree, BTreeMap::from([("a".to_string(), false)]));
-        // Second run: a new window over the same files.
-        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-        f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
-        redraw(cx);
-        assert!(!f.shell.read_with(cx, |s, cx| {
-            s.sidebar.read(cx).is_open(&ProductRef { id: "a".into() })
-        }));
-        assert!(
-            at(cx, "tree-row:product-a-pane-t1-a").is_none(),
-            "product a stays closed"
-        );
-        assert!(at(cx, "running-chip:a").is_some());
-        let header = at(cx, "tree-row:group-Work").expect("the group came back");
-        assert!(at(cx, "tree-row:product-b").unwrap().top() >= header.bottom());
-        // The pane entry of the gone terminal went. The entry of a known one and the unknown entry stay.
-        let text = std::fs::read_to_string(&look_file).unwrap();
-        assert!(text.contains("mystery = true"), "{text}");
-        assert!(!text.contains("t9-gone"), "{text}");
-        assert!(text.contains("label = \"keep\""), "{text}");
-        let _ = &f.look;
-    }
-
-    /// The files as version 0.2.0 wrote them, with an SSH host `studio` in each.
-    #[gpui::test]
-    fn files_of_version_0_2_0_that_name_a_host_load_and_keep_the_local_rows(
-        cx: &mut TestAppContext,
-    ) {
-        let dir = folder("v020-host");
-        let layout_file = dir.join("layout.json");
-        let look_file = dir.join("look.toml");
-        let favorites_file = dir.join("favorites.toml");
-        let features_file = dir.join("features.toml");
-        // The terminal `t2-a` of the host has the id of a local terminal: its panel must not
-        // attach to the local one.
-        std::fs::write(
-            &layout_file,
-            r#"{
-              "version": 4,
-              "active_product": "a",
-              "active_host": "studio",
-              "tree": {"@studio/a": false, "b": false},
-              "shown": "@studio/a",
-              "spaces": {
-                "a": {"dock": {"center": {"panel_name": "TabPanel", "info": {"tabs": {"active_index": 1}},
-                  "children": [
-                    {"panel_name": "terminal", "children": [], "info": {"panel": {"terminal": "t1-a"}}},
-                    {"panel_name": "terminal", "children": [], "info": {"panel": {"terminal": "t2-a", "host": "studio"}}}
-                  ]}}},
-                "@studio/a": {"dock": {"center": {"panel_name": "TabPanel", "info": {"tabs": {"active_index": 0}},
-                  "children": [
-                    {"panel_name": "screen", "children": [], "info": {"panel": {"kind": "desk", "product": "a", "host": "studio"}}}
-                  ]}}}
-              },
-              "settings_section": "hosts",
-              "recent": [
-                {"label": "Git", "product": "@studio/a", "kind": "screen", "target": "git"},
-                {"label": "Git", "product": "b", "kind": "screen", "target": "git"}
-              ],
-              "pinned": ["t1-a"]
-            }"#,
-        )
-        .unwrap();
-        std::fs::write(
-            &look_file,
-            "[products.a]\nlabel = \"api\"\n\n[products.\"@studio/a\"]\nlabel = \"remote\"\n\n\
-             [panes.\"@studio/t2-a\"]\nlabel = \"far\"\n\n\
-             [[groups]]\nhost = \"studio\"\nname = \"Work\"\nproducts = [\"a\"]\n\n\
-             [[groups]]\nname = \"Work\"\nproducts = [\"b\"]\n",
-        )
-        .unwrap();
-        std::fs::write(
-            &favorites_file,
-            "[[favorite]]\nlabel = \"Far\"\nproduct = \"@studio/a\"\nkind = \"screen\"\ntarget = \"desk\"\n\n\
-             [[favorite]]\nlabel = \"Near\"\nproduct = \"a\"\nkind = \"screen\"\ntarget = \"desk\"\n",
-        )
-        .unwrap();
-        std::fs::write(&features_file, "hosts = true\ngit = true\n").unwrap();
-        std::fs::write(dir.join("hosts.toml"), "[[host]]\nname = \"studio\"\n").unwrap();
-
-        cx.update(|cx| crate::features::install(cx, Some(Doc::file(&features_file))));
-        let favorites =
-            cx.update(|cx| crate::favorites::install(cx, Some(Doc::file(&favorites_file))));
-        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-        f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
-        redraw(cx);
-
-        assert!(cx.update(|_, cx| Features::get(cx).on(Feature::Git)));
-        favorites.read_with(cx, |l, _| {
-            assert_eq!(l.note, None);
-            let labels: Vec<_> = l.list.iter().map(|f| f.label.as_str()).collect();
-            assert_eq!(labels, ["Near"]);
-        });
-        f.look.read_with(cx, |l, _| {
-            assert_eq!(l.note, None);
-            assert_eq!(l.data.product("a").label.as_deref(), Some("api"));
-            assert_eq!(l.data.group_names(), ["Work"]);
-            assert_eq!(l.data.group_of("a"), None);
-            assert_eq!(l.data.group_of("b"), Some("Work"));
-        });
-        // Only the local panel came back, in the space of the local product.
-        let terminals: Vec<String> = f
-            .open
-            .borrow()
-            .terminals
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .map(|p| p.read_with(cx, |p, _| p.id.clone()))
-            .collect();
-        assert_eq!(terminals, ["t1-a"]);
-        f.shell.read_with(cx, |s, cx| {
-            assert_eq!(s.pinned, ["t1-a"]);
-            assert_eq!(
-                s.recent
-                    .save()
-                    .iter()
-                    .filter(|r| r.product.as_deref() == Some("@studio/a"))
-                    .count(),
-                0
-            );
-            assert!(!s.sidebar.read(cx).is_open(&ProductRef { id: "b".into() }));
-            assert!(s.sidebar.read(cx).is_open(&ProductRef { id: "a".into() }));
-        });
-        f.core.read_with(cx, |s, _| {
-            assert_eq!(s.notices, Vec::<String>::new());
-            // The active product of the host gave its place to the first local one.
-            assert_eq!(s.active, Some(ProductRef { id: "a".into() }));
-        });
-
-        // A save drops the host data of the layout. A change of the look and of the
-        // favorites keeps the host entries in their files.
-        f.shell
-            .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
-        let text = std::fs::read_to_string(&layout_file).unwrap();
-        assert!(!text.contains("studio"), "{text}");
-        f.look
-            .update(cx, |l, cx| l.set_product_label("a", "new", cx));
-        let text = std::fs::read_to_string(&look_file).unwrap();
-        for kept in [
-            "@studio/a",
-            "label = \"remote\"",
-            "@studio/t2-a",
-            "host = \"studio\"",
-        ] {
-            assert!(text.contains(kept), "{kept} is lost:\n{text}");
-        }
-        favorites.update(cx, |l, cx| l.rename(0, "Here", cx));
-        let text = std::fs::read_to_string(&favorites_file).unwrap();
-        assert!(
-            text.contains("@studio/a") && text.contains("Here"),
-            "{text}"
-        );
-    }
-
-    #[gpui::test]
-    fn a_settings_section_entry_opens_one_settings_screen_at_it_and_a_restart_keeps_it(
-        cx: &mut TestAppContext,
-    ) {
-        use crate::screens::settings::Section;
-        let dir = folder("settings-section");
-        let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
-        {
-            let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-            f.shell.update(cx, |s, _| s.restored = true);
-            let tabs = order(&f, cx).len();
-            cx.dispatch_action(actions::OpenSettingsSection {
-                section: Section::Git,
-            });
-            redraw(cx);
-            assert!(
-                at(cx, "settings-page:git").is_some(),
-                "the Git section shows"
-            );
-            assert!(at(cx, "you-section").is_none(), "and only the Git section");
-            cx.dispatch_action(actions::OpenSettingsSection {
-                section: Section::Data,
-            });
-            redraw(cx);
-            assert!(at(cx, "settings-page:data").is_some());
-            assert_eq!(order(&f, cx).len(), tabs + 1, "one settings tab");
-            f.shell
-                .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
-        }
-        let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
-        assert_eq!(saved.settings_section.as_deref(), Some("data"));
-        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
-        f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
-        cx.dispatch_action(actions::OpenSettings);
-        redraw(cx);
-        assert!(
-            at(cx, "settings-page:data").is_some(),
-            "a new start opens the settings at the last section"
-        );
-    }
-
-    /// The top of the page of the guide screen that the dock shows, if one is open.
-    fn guide_top(f: &Fixture, cx: &mut VisualTestContext) -> Option<usize> {
-        let screens = f.shell.read_with(cx, |s, cx| s.open_screens(cx));
-        screens.iter().find_map(|p| {
-            let guide = p.read_with(cx, |p, _| p.guide())?;
-            Some(guide.read_with(cx, |g, cx| g.top(cx)))
-        })
-    }
-
-    #[gpui::test]
-    fn the_palette_entry_of_the_guide_opens_the_guide_screen_at_the_top(cx: &mut TestAppContext) {
-        let file = folder("guide-top").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        with_tabs(&f, cx);
-        cx.dispatch_action(actions::OpenGuide);
-        redraw(cx);
-        redraw(cx);
-        assert_eq!(active_tab(&f, cx), "screen:guide");
-        assert!(at(cx, "guide-root").is_some(), "the page is drawn");
-        // The guide belongs to no product: it opens in Home, not in the space of the panes.
-        assert_eq!(order(&f, cx), ["screen:guide"]);
-        assert_eq!(
-            f.shell.read_with(cx, |s, _| s.shown_space().clone()),
-            crate::tabs::SpaceId::Home
-        );
-        assert_eq!(guide_top(&f, cx), Some(0));
-        assert_eq!(cx.opened_url(), None, "the browser stays closed");
-        // The page keys reach the page through the shell.
-        cx.simulate_keystrokes("pagedown");
-        redraw(cx);
-        assert!(
-            guide_top(&f, cx).is_some_and(|ix| ix > 0),
-            "Page Down scrolled"
-        );
-        cx.simulate_keystrokes("home");
-        redraw(cx);
-        assert_eq!(guide_top(&f, cx), Some(0), "Home went to the top");
-        // A second entry selects the same tab.
-        cx.dispatch_action(actions::OpenGuide);
-        redraw(cx);
-        assert_eq!(order(&f, cx), ["screen:guide"]);
-    }
-
-    #[gpui::test]
-    fn the_first_steps_entry_opens_the_guide_scrolled_to_install_and_start(
-        cx: &mut TestAppContext,
-    ) {
-        let file = folder("guide-start").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        with_tabs(&f, cx);
-        cx.dispatch_action(actions::OpenGuideStart);
-        for _ in 0..3 {
-            redraw(cx);
-        }
-        assert_eq!(active_tab(&f, cx), "screen:guide");
-        assert!(
-            guide_top(&f, cx).is_some_and(|ix| ix > 0),
-            "the page is past its top"
-        );
-        assert_eq!(cx.opened_url(), None);
-    }
-
-    #[gpui::test]
-    fn a_request_of_the_settings_line_opens_the_guide_screen(cx: &mut TestAppContext) {
-        let file = folder("guide-settings").join("look.toml");
-        let (f, cx) = fixture(cx, Persist::None, &file);
-        with_tabs(&f, cx);
-        cx.update(|_, cx| crate::nav::Nav::open(cx, ScreenSpec::guide()));
-        redraw(cx);
-        redraw(cx);
-        assert_eq!(active_tab(&f, cx), "screen:guide");
     }
 }

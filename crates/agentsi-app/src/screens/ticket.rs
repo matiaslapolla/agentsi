@@ -135,7 +135,7 @@ pub fn link_action(product: &str, link: &Link) -> LinkAction {
             r.split_once('#').map_or(r, |(id, _)| id),
         )),
         LinkType::Ticket => LinkAction::Screen(ScreenRequest::ticket(product, r)),
-        LinkType::Decision => LinkAction::Screen(ScreenRequest::front_desk(product)),
+        LinkType::Decision => LinkAction::Screen(ScreenRequest::desk(product)),
         LinkType::Url => LinkAction::Url(r.to_string()),
         LinkType::Commit | LinkType::Path | LinkType::Issue => LinkAction::Copy(r.to_string()),
     }
@@ -787,7 +787,7 @@ mod tests {
         );
         assert_eq!(
             link_action("demo", &link(LinkType::Decision, "42")),
-            LinkAction::Screen(ScreenRequest::front_desk("demo"))
+            LinkAction::Screen(ScreenRequest::desk("demo"))
         );
         assert_eq!(
             link_action("demo", &link(LinkType::Url, "https://x.dev")),

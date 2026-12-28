@@ -22,7 +22,6 @@ use gpui_kit::*;
 
 use super::parts::Load;
 use crate::columns::{self, ScreenColumn};
-use crate::features::{Feature, Features};
 use crate::link::CallError;
 use crate::model::CoreState;
 
@@ -38,7 +37,6 @@ mod health;
 mod keep;
 mod keys;
 mod models;
-mod old_layout;
 mod sample;
 #[cfg(test)]
 mod shots;
@@ -66,12 +64,11 @@ pub enum Section {
     GitHub,
     Health,
     Data,
-    OldLayout,
 }
 
 impl Section {
     /// The sections in the order of the list.
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 12] = [
         Section::You,
         Section::Appearance,
         Section::Terminal,
@@ -84,7 +81,6 @@ impl Section {
         Section::GitHub,
         Section::Health,
         Section::Data,
-        Section::OldLayout,
     ];
 
     /// The word in the saved layout.
@@ -102,7 +98,6 @@ impl Section {
             Section::GitHub => "github",
             Section::Health => "health",
             Section::Data => "data",
-            Section::OldLayout => "old-layout",
         }
     }
 
@@ -120,7 +115,6 @@ impl Section {
             Section::GitHub => "GitHub",
             Section::Health => "Health",
             Section::Data => "Data",
-            Section::OldLayout => "Old layout",
         }
     }
 
@@ -139,9 +133,6 @@ impl Section {
             Section::GitHub => "What AgentSI asks GitHub.",
             Section::Health => "The programs that AgentSI needs on this machine.",
             Section::Data => "Where your data is, its backups, and how to delete it.",
-            Section::OldLayout => {
-                "Choices of the present layout. They go when the new layout comes."
-            }
         }
     }
 
@@ -155,24 +146,8 @@ impl Section {
                 "fonts" => Some(Section::Appearance),
                 "voice-models" | "voices" => Some(Section::Voice),
                 "vocabulary" | "dictation-key" => Some(Section::Talk),
-                "features" => Some(Section::OldLayout),
                 _ => None,
             })
-    }
-
-    /// The sections that this app shows. A section of a feature page needs its toggle.
-    pub fn shown(cx: &App) -> Vec<Section> {
-        Section::shown_with(None, cx)
-    }
-
-    /// `shown`, and `open` too when only its feature toggle hides it: a section that the
-    /// palette opened, or that was open when its toggle went off, stays.
-    pub fn shown_with(open: Option<Section>, cx: &App) -> Vec<Section> {
-        let features = Features::get(cx);
-        Section::ALL
-            .into_iter()
-            .filter(|s| open == Some(*s) || Feature::of_section(*s).is_none_or(|f| features.on(f)))
-            .collect()
     }
 }
 
@@ -383,11 +358,7 @@ impl SettingsScreen {
             Section::GitHub => self.load_github(cx),
             Section::Health => self.check_health(cx),
             Section::Data => self.load_root(cx),
-            Section::Appearance
-            | Section::Terminal
-            | Section::Alerts
-            | Section::Keys
-            | Section::OldLayout => {}
+            Section::Appearance | Section::Terminal | Section::Alerts | Section::Keys => {}
         }
     }
 
@@ -497,15 +468,13 @@ impl SettingsScreen {
                     .selected(s == self.section)
                     .on_open(self.opener(s, cx))
             }));
-        if Features::get(cx).on(Feature::Guide) {
-            rows = rows.row(
-                kit::Row::new("guide", "Guide")
-                    .icon(kit::Icon::Book)
-                    .on_open(|window, cx| {
-                        window.dispatch_action(Box::new(crate::actions::OpenGuide), cx)
-                    }),
-            );
-        }
+        rows = rows.row(
+            kit::Row::new("guide", "Guide")
+                .icon(kit::Icon::Book)
+                .on_open(|window, cx| {
+                    window.dispatch_action(Box::new(crate::actions::OpenGuide), cx)
+                }),
+        );
         layout::area()
             .debug_selector(|| "settings-nav".into())
             .size_full()
@@ -545,7 +514,6 @@ impl SettingsScreen {
             Section::GitHub => self.github_section(cx),
             Section::Health => self.health_section(cx),
             Section::Data => self.data_section(window, cx),
-            Section::OldLayout => self.old_layout_section(cx),
         }
     }
 
@@ -598,11 +566,10 @@ impl SettingsScreen {
 
 impl Render for SettingsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = Section::shown_with(Some(self.section), cx);
+        let shown = Section::ALL;
         let now = self.section;
         let nav = columns::screen_column(ScreenColumn::SettingsNav, self.nav(&shown, cx), cx);
         let picked = {
-            let shown = shown.clone();
             self.on(cx, move |this, i: usize, _, cx| {
                 this.open_section(shown[i], cx)
             })

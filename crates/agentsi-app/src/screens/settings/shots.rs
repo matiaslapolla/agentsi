@@ -315,7 +315,6 @@ fn all() -> Vec<Shot> {
         shot(Section::Health, "", health),
         shot(Section::Data, "", data),
         shot(Section::Data, "question", data_question),
-        shot(Section::OldLayout, "", nothing),
     ]
 }
 
