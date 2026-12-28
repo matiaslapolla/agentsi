@@ -155,12 +155,6 @@ fn page(f: Feature) -> (IconName, Box<dyn Action>) {
         Feature::Setup => (IconName::Plus, Box::new(actions::NewProduct)),
         Feature::Roles => (IconName::User, Box::new(actions::OpenRoles)),
         Feature::Memory => (IconName::Bot, Box::new(actions::OpenMemory)),
-        Feature::Hosts => (
-            IconName::Settings,
-            Box::new(OpenSettingsSection {
-                section: Section::Hosts,
-            }),
-        ),
         Feature::Guide => (IconName::BookOpen, Box::new(actions::OpenGuide)),
     }
 }
@@ -260,8 +254,8 @@ struct Recents;
 
 impl PaletteSource for Recents {
     fn items(&self, query: &str, shell: &Shell, cx: &App) -> Vec<PaletteItem> {
-        // A target of a product that no core lists now stays in the list for a host that comes
-        // back, and does not show.
+        // A target of a product that the core does not list now stays in the list for the time
+        // it comes back, and does not show.
         let products = shell.products(cx);
         shell
             .recent

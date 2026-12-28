@@ -409,7 +409,7 @@ impl StatesPanel {
                                     div()
                                         .text_size(size::sm())
                                         .text_color(text::secondary().hsla())
-                                        .child("macbook · device off"),
+                                        .child("This device · device off"),
                                 ),
                         )
                         .child(

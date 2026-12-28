@@ -1,5 +1,7 @@
 # AgentSI desktop: design system, performance and screens
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** approved 2026-11-02 · **Source:** `docs/specs/agentsi-desktop.md`, P4 report, `prototypes/ui-kit/`, `apps/web/DESIGN.md`
 
 ## Problem

@@ -1,7 +1,7 @@
 //! The meeting of a product (U22): one live role card for each role.
 //!
 //! Each core has its own `MeetingFeed` entity in `CoreState`, and takes each `meeting.*` event
-//! of that core. So a local product and a product of a host with the same id share nothing. The
+//! of the core. The
 //! feed keeps the last meeting of each product, so a meeting that the CLI started shows
 //! here too, and a screen that opens late shows what the feed already has. A screen
 //! draws only when the feed changes.
@@ -979,7 +979,7 @@ impl MeetingScreen {
                         .small()
                         .label("Open the minutes")
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            Nav::open(cx, &this.core, ScreenRequest::minute(&this.product, &id));
+                            Nav::open(cx, ScreenRequest::minute(&this.product, &id));
                         })),
                 )
                 .when(listen, |el| {
@@ -990,11 +990,7 @@ impl MeetingScreen {
                             .icon(IconName::Play)
                             .label("Listen")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                Nav::open(
-                                    cx,
-                                    &this.core,
-                                    ScreenRequest::call(&this.product, &call_id),
-                                );
+                                Nav::open(cx, ScreenRequest::call(&this.product, &call_id));
                             })),
                     )
                 })
@@ -1303,7 +1299,6 @@ impl Render for MeetingScreen {
             });
         }
         let product = ProductRef {
-            host: self.core.read(cx).remote.clone(),
             id: self.product.clone(),
         };
         let root = div()
@@ -1349,14 +1344,9 @@ impl Render for MeetingScreen {
                 .children(notes.into_iter().map(|n| div().child(n))),
         )
         .child(
-            super::agent_row::row(super::agent_row::meeting_cards(
-                &run,
-                &roster,
-                self.core.read(cx).remote.as_deref(),
-                cx,
-            ))
-            .pad_x(space(4))
-            .pt(space(2)),
+            super::agent_row::row(super::agent_row::meeting_cards(&run, &roster, cx))
+                .pad_x(space(4))
+                .pt(space(2)),
         )
         .child(self.role_cards(&run, cx.entity_id()))
     }
@@ -1652,71 +1642,45 @@ mod tests {
     }
 
     #[gpui::test]
-    fn two_cores_with_the_same_product_id_share_no_meeting(cx: &mut TestAppContext) {
+    fn a_meeting_follows_its_events_and_ends_when_the_link_is_lost(cx: &mut TestAppContext) {
         use crate::model::take_event;
-        use crate::model::two_cores::{methods, two_cores};
+        use crate::model::test_core::{methods, test_core};
         cx.update(agentsi_ui::init);
-        let mut t = two_cores(cx);
-        let local = t.cores.local.clone();
-        let studio = t.cores.of(Some("studio")).unwrap().clone();
-        for core in [&local, &studio] {
-            let feed = cx.new(|_| MeetingFeed(Meetings::default()));
-            core.update(cx, |s, _| s.meetings = Some(feed));
-        }
-        let shown = |core: &Entity<CoreState>, cx: &mut TestAppContext| {
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let shown = |cx: &mut TestAppContext| {
             core.read_with(cx, |s, cx| {
                 let feed = s.meetings.as_ref().unwrap().read(cx);
-                feed.0.live("alpha").map(|r| r.meeting.clone())
+                feed.0
+                    .live("alpha")
+                    .map(|r| (r.meeting.clone(), r.role_cards.len(), r.running()))
             })
         };
         let mut a = cx.to_async();
-        take_event(&studio, &progress("start", "start", |_| {}), &mut a);
-        assert_eq!(shown(&studio, cx).as_deref(), Some("m1"));
-        assert_eq!(shown(&local, cx), None);
+        take_event(&core, &progress("start", "start", |_| {}), &mut a);
+        take_event(&core, &line("dev", "On it"), &mut a);
+        assert_eq!(shown(cx), Some(("m1".into(), 1, true)));
 
-        // A local meeting of the same product and the same name stays on its own feed.
-        take_event(&local, &progress("start", "start", |_| {}), &mut a);
-        take_event(&studio, &line("dev", "On the host"), &mut a);
-        let lines = |core: &Entity<CoreState>, cx: &mut TestAppContext| {
-            core.read_with(cx, |s, cx| {
-                let feed = s.meetings.as_ref().unwrap().read(cx);
-                feed.0.live("alpha").unwrap().role_cards.len()
-            })
-        };
-        assert_eq!(lines(&studio, cx), 1);
-        assert_eq!(lines(&local, cx), 0);
-
-        // A cancel of the host reaches its core only, and a lost host ends only its meeting.
-        cx.update(|cx| cancel("alpha", &studio, cx));
-        assert_eq!(methods(&mut t.studio), ["meeting.cancel"]);
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
-        studio.update(cx, |s, cx| s.meetings_lost(cx));
-        let running = |core: &Entity<CoreState>, cx: &mut TestAppContext| {
-            core.read_with(cx, |s, cx| {
-                let feed = s.meetings.as_ref().unwrap().read(cx);
-                feed.0.live("alpha").unwrap().running()
-            })
-        };
-        assert!(!running(&studio, cx));
-        assert!(running(&local, cx));
+        cx.update(|cx| cancel("alpha", &core, cx));
+        assert_eq!(methods(&mut t.sent), ["meeting.cancel"]);
+        core.update(cx, |s, cx| s.meetings_lost(cx));
+        assert_eq!(shown(cx), Some(("m1".into(), 1, false)));
     }
 
     #[gpui::test]
-    fn a_meeting_screen_of_a_host_starts_its_meeting_on_that_core(cx: &mut TestAppContext) {
-        use crate::model::two_cores::{methods, two_cores};
+    fn a_meeting_screen_starts_its_meeting_on_the_core(cx: &mut TestAppContext) {
+        use crate::model::test_core::{methods, test_core};
         cx.update(agentsi_ui::init);
-        let mut t = two_cores(cx);
-        let studio = t.cores.of(Some("studio")).unwrap().clone();
-        let (screen, cx) =
-            cx.add_window_view(|_, cx| MeetingScreen::new("alpha".into(), studio, cx));
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let (screen, cx) = cx.add_window_view(|_, cx| MeetingScreen::new("alpha".into(), core, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         screen.update_in(cx, |s, window, cx| {
             let input = s.input.clone().unwrap();
             input.update(cx, |i, cx| i.set_value("What next?", window, cx));
             s.start(cx);
         });
-        assert_eq!(methods(&mut t.studio), ["roles.list", "meeting.start"]);
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
+        assert_eq!(methods(&mut t.sent), ["roles.list", "meeting.start"]);
     }
 
     #[gpui::test]

@@ -215,14 +215,13 @@ impl TicketsScreen {
                 .map(|s| ScreenRequest::story(&self.product, &s.id)),
         };
         if let Some(request) = request {
-            Nav::open(cx, &self.core, request);
+            Nav::open(cx, request);
         }
     }
 
-    fn target_of(&self, t: &Ticket, cx: &App) -> Target {
+    fn target_of(&self, t: &Ticket) -> Target {
         Target::Ticket(
             ProductRef {
-                host: self.core.read(cx).remote.clone(),
                 id: self.product.clone(),
             },
             t.id.clone(),
@@ -362,14 +361,14 @@ impl Render for TicketsScreen {
                 let row_at = at;
                 at += 1;
                 let id = t.id.clone();
-                let target = self.target_of(&t, cx);
+                let target = self.target_of(&t);
                 let row = ticket_row(("tickets-row", row_at), &t, now, fit)
                     .selected(self.cursor == row_at)
                     .focused(self.cursor == row_at && focused)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.cursor = row_at;
                         window.focus(&this.focus, cx);
-                        Nav::open(cx, &this.core, ScreenRequest::ticket(&this.product, &id));
+                        Nav::open(cx, ScreenRequest::ticket(&this.product, &id));
                         cx.notify();
                     }));
                 list = list.child(

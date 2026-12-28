@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::Persist;
 use super::tests::{Fixture, active_tab, at, fixture, folder, redraw, with_tabs};
 use crate::actions;
-use crate::model::{ProductRef, take_event, two_cores::received};
+use crate::model::{ProductRef, take_event, test_core::received};
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::tabs::SpaceId;
 
@@ -113,10 +113,7 @@ fn opening_the_tickets_of_a_product_twice_leaves_one_tab_and_another_product_add
     assert_eq!(pages(&f, ScreenKind::Tickets, cx), ["a", "b"]);
     assert_eq!(
         f.shell.read_with(cx, |s, _| s.shown_space().clone()),
-        SpaceId::Product(ProductRef {
-            host: None,
-            id: "b".into()
-        })
+        SpaceId::Product(ProductRef { id: "b".into() })
     );
 }
 

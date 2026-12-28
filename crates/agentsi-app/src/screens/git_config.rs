@@ -526,7 +526,7 @@ mod tests {
 mod editor_tests {
     use super::{GitConfigEditor, Table};
     use crate::link::Link;
-    use crate::model::{CoreState, two_cores::received};
+    use crate::model::{CoreState, test_core::received};
     use agentsi_proto::git_api::GitConfigResult;
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use serde_json::json;

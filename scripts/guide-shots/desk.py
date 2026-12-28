@@ -1,7 +1,6 @@
-"""Drives the core of the guide shots for the desk conversation and the agent cards.
+"""Drives the core of the guide shots for the desk conversation.
 
   desk.py <socket> desk <product>                 one owner question, a streamed reply and a few views
-  desk.py <socket> speak <host> <role> <text...>  a voice.speak of a role, through voice.relay
 """
 import json
 import socket
@@ -44,5 +43,3 @@ if action == "desk":
     ]
     for v in views:
         call("desk.show", {"session": session, "view": v})
-elif action == "speak":
-    call("voice.relay", {"host": sys.argv[3], "terminal": "t1", "role": sys.argv[4], "text": " ".join(sys.argv[5:])})

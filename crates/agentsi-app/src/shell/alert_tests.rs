@@ -19,7 +19,6 @@ fn raise(cx: &mut VisualTestContext, n: Notification) {
         let center = Alerts::try_get(cx).expect("the fixture installs the center");
         center.update(cx, |c, cx| {
             c.take(
-                None,
                 &n,
                 &|_| Name {
                     title: "claude".into(),
@@ -82,10 +81,7 @@ fn the_alerts_entry_of_the_app_menu_opens_the_log_and_open_shows_the_pane_and_en
     let unseen = cx.update(|_, cx| Alerts::try_get(cx).unwrap().read(cx).unseen());
     assert_eq!(unseen, 0, "opening the log counts the alerts as seen");
     assert!(at(cx, "alert-row-0").is_some());
-    let target = AlertTarget::Pane {
-        host: None,
-        id: "t1-a".into(),
-    };
+    let target = AlertTarget::Pane { id: "t1-a".into() };
     let glow = |cx: &mut VisualTestContext| cx.update(|_, cx| Alerts::glow_id(cx, &target));
     assert!(glow(cx).is_some());
     click(cx, "button:alert-open-0");

@@ -8,11 +8,10 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, mpsc as std_mpsc};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use agentsi_proto::Method;
 use agentsi_proto::core_api::{Hello, HelloParams, HelloResult};
@@ -79,29 +78,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// How the frames reach the socket.
-enum Writer {
-    /// A link that never had a socket: see [`Link::lost`].
-    None,
-    /// The core of this device: a frame is on the socket when `send` returns, also at quit.
-    Socket(Mutex<UnixStream>),
-    /// A peer that can stall: a thread writes, so a full socket never blocks the window.
-    Thread(std_mpsc::Sender<Vec<u8>>),
-}
-
-fn write_loop(mut stream: UnixStream, frames: std_mpsc::Receiver<Vec<u8>>) {
-    for bytes in frames {
-        if stream.write_all(&bytes).is_err() {
-            // The reader then ends and reports the loss.
-            let _ = stream.shutdown(Shutdown::Both);
-            return;
-        }
-    }
-}
-
 /// The connection. Clone the `Arc` into each view that calls the core.
 pub struct Link {
-    writer: Writer,
+    /// A frame is on the socket when `send` returns, also at quit.
+    writer: Mutex<UnixStream>,
     routes: Arc<Mutex<Routes>>,
     next_id: AtomicI64,
     /// The version of the core program, from its hello. `None` for a link with no core.
@@ -110,13 +90,10 @@ pub struct Link {
 
 impl Link {
     /// Switches `stream` to framed mode and starts the reader thread. The events
-    /// come out of the returned queue. `hello_timeout` marks a peer that can hang, an SSH
-    /// host: a core that does not answer the hello in time is an error, and a thread
-    /// writes the frames.
+    /// come out of the returned queue.
     pub fn start(
         mut stream: UnixStream,
         client: &str,
-        hello_timeout: Option<Duration>,
     ) -> io::Result<(Arc<Link>, mpsc::UnboundedReceiver<LinkEvent>)> {
         let hello = Request {
             jsonrpc: V2,
@@ -129,10 +106,6 @@ impl Link {
         };
         let mut line = serde_json::to_string(&hello)?;
         line.push('\n');
-        // The timeout is on the socket, so it also covers the write. The reader thread
-        // starts after the reset, so it never sees the timeout.
-        stream.set_read_timeout(hello_timeout)?;
-        stream.set_write_timeout(hello_timeout)?;
         stream.write_all(line.as_bytes())?;
         // The reply is one line, and frames follow it: read it byte by byte.
         let mut reply = Vec::new();
@@ -155,8 +128,6 @@ impl Link {
                 )));
             }
         };
-        stream.set_read_timeout(None)?;
-        stream.set_write_timeout(None)?;
         let routes = Arc::new(Mutex::new(Routes::default()));
         let (events, rx) = mpsc::unbounded();
         let reader = stream.try_clone()?;
@@ -164,15 +135,7 @@ impl Link {
         std::thread::Builder::new()
             .name("core-link".into())
             .spawn(move || read_loop(reader, &r, &events))?;
-        let writer = if hello_timeout.is_some() {
-            let (tx, frames) = std_mpsc::channel();
-            std::thread::Builder::new()
-                .name("core-link-write".into())
-                .spawn(move || write_loop(stream, frames))?;
-            Writer::Thread(tx)
-        } else {
-            Writer::Socket(Mutex::new(stream))
-        };
+        let writer = Mutex::new(stream);
         Ok((
             Arc::new(Link {
                 writer,
@@ -184,25 +147,11 @@ impl Link {
         ))
     }
 
-    /// A link that fails each call at once with `why`. A host that has not connected yet
-    /// holds one, so a screen of that host can never reach another core.
-    pub fn lost(why: &str) -> Arc<Link> {
-        Arc::new(Link {
-            writer: Writer::None,
-            routes: Arc::new(Mutex::new(Routes {
-                lost: Some(why.to_string()),
-                ..Routes::default()
-            })),
-            next_id: AtomicI64::new(1),
-            core_version: None,
-        })
-    }
-
     /// A link with no reader, for tests of the views and the model.
     #[cfg(test)]
     pub fn for_tests(stream: UnixStream) -> Link {
         Link {
-            writer: Writer::Socket(Mutex::new(stream)),
+            writer: Mutex::new(stream),
             routes: Arc::default(),
             next_id: AtomicI64::new(1),
             core_version: None,
@@ -211,15 +160,7 @@ impl Link {
 
     /// Sends one frame. A write error ends nothing here: the reader sees the broken socket.
     pub fn send(&self, frame: &Frame) {
-        match &self.writer {
-            Writer::None => {}
-            Writer::Socket(s) => {
-                let _ = lock(s).write_all(&frame.encode());
-            }
-            Writer::Thread(tx) => {
-                let _ = tx.send(frame.encode());
-            }
-        }
+        let _ = lock(&self.writer).write_all(&frame.encode());
     }
 
     /// Calls method `M` and waits for the reply in a future.
@@ -436,7 +377,7 @@ pub(crate) mod tests {
             core.hello();
             core
         });
-        let (link, events) = Link::start(a, "test", None).unwrap();
+        let (link, events) = Link::start(a, "test").unwrap();
         (link, events, t.join().unwrap())
     }
 
@@ -499,42 +440,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_host_that_reads_nothing_never_blocks_the_sender_and_the_frames_keep_their_order() {
-        let (a, b) = UnixStream::pair().unwrap();
-        let mut core = FakeCore(b);
-        let t = std::thread::spawn(move || {
-            core.hello();
-            core
-        });
-        let (link, _events) = Link::start(a, "test", Some(Duration::from_secs(5))).unwrap();
-        let mut core = t.join().unwrap();
-        // Far more than a socket buffer holds, and the core does not read yet.
-        let start = Instant::now();
-        for n in 0..64u8 {
-            link.send(&Frame::new(1, Kind::DATA, vec![n; 256 * 1024]));
-        }
-        assert!(start.elapsed() < Duration::from_secs(2));
-        for n in 0..64u8 {
-            let f = read_frame(&mut core.0).unwrap().unwrap();
-            assert_eq!(f.payload[0], n);
-        }
-    }
-
-    #[test]
-    fn a_lost_link_fails_each_call_and_each_attach_with_its_reason() {
-        let link = Link::lost("not connected yet");
-        link.send(&Frame::message("{}"));
-        match block_on(link.call::<List>(&Empty {})) {
-            Err(CallError::Link(why)) => assert_eq!(why, "not connected yet"),
-            other => panic!("{other:?}"),
-        }
-        assert!(matches!(
-            block_on(link.attach("t1-a")),
-            Err(CallError::Link(_))
-        ));
-    }
-
-    #[test]
     fn a_bad_reply_fails_only_its_call_and_the_link_stays_up() {
         let (link, _events, mut core) = pair();
         let bad = link.call::<List>(&Empty {});
@@ -547,23 +452,6 @@ pub(crate) mod tests {
         let req = core.request();
         core.reply(&req["id"], json!({"terminals": []}));
         assert!(block_on(good).is_ok());
-    }
-
-    #[test]
-    fn a_core_that_does_not_answer_the_hello_is_an_error_after_the_limit() {
-        let (a, _b) = UnixStream::pair().unwrap();
-        let t = Instant::now();
-        let e = Link::start(a, "test", Some(Duration::from_millis(200)))
-            .err()
-            .expect("no hello reply");
-        assert!(
-            matches!(
-                e.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-            ),
-            "{e:?}"
-        );
-        assert!(t.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

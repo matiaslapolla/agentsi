@@ -353,7 +353,7 @@ impl DeskScreen {
         self.touch(cx);
         let action = self.run.borrow().clone();
         if let Some(text) = action {
-            crate::nav::Runs::run(cx, &self.core, &self.product, &text);
+            crate::nav::Runs::run(cx, &self.product, &text);
         }
     }
 
@@ -439,7 +439,7 @@ impl DeskScreen {
                         None => None,
                     };
                     if let Some(m) = minutes {
-                        Nav::open(cx, &self.core, ScreenRequest::minute(&self.product, &m));
+                        Nav::open(cx, ScreenRequest::minute(&self.product, &m));
                     }
                 }
                 _ => return,
@@ -492,10 +492,6 @@ impl DeskScreen {
 impl Writes for DeskScreen {
     fn state(&mut self) -> (&mut bool, &mut Option<Flash>) {
         (&mut self.busy, &mut self.flash)
-    }
-
-    fn core(&self) -> &Entity<CoreState> {
-        &self.core
     }
 }
 
@@ -634,8 +630,8 @@ fn decision_card(
             .small()
             .icon(IconName::ArrowRight)
             .label(format!("Open {m}"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                Nav::open(cx, &this.core, ScreenRequest::minute(&product, &m));
+            .on_click(cx.listener(move |_, _, _, cx| {
+                Nav::open(cx, ScreenRequest::minute(&product, &m));
             }))
     });
     let id = d.id;
@@ -693,8 +689,8 @@ fn minutes_row(i: usize, m: &MinutesRow, product: &str, cx: &mut Context<DeskScr
     ListRow::new(("desk-minutes", i), m.question.clone())
         .meta(minutes_meta(m))
         .trailing(minutes_status(m.status.as_deref()))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            Nav::open(cx, &this.core, ScreenRequest::minute(&product, &id));
+        .on_click(cx.listener(move |_, _, _, cx| {
+            Nav::open(cx, ScreenRequest::minute(&product, &id));
         }))
 }
 
@@ -1047,8 +1043,8 @@ impl DeskScreen {
                             .secondary()
                             .small()
                             .label("All minutes")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                Nav::open(cx, &this.core, ScreenRequest::minutes(&product));
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                Nav::open(cx, ScreenRequest::minutes(&product));
                             }))
                     }),
             )
@@ -1086,7 +1082,7 @@ impl DeskScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeskResult, DeskScreen, Live, Load, ScreenRequest};
+    use super::{DeskResult, DeskScreen, Load};
     use crate::link::Link;
     use crate::model::CoreState;
     use gpui::{TestAppContext, VisualTestContext};
@@ -1187,7 +1183,7 @@ mod tests {
 
     /// The methods that the core received, without the read of the tickets part.
     fn methods(socket: &mut std::os::unix::net::UnixStream) -> Vec<String> {
-        crate::model::two_cores::methods(socket)
+        crate::model::test_core::methods(socket)
             .into_iter()
             .filter(|m| !is_part_read(m))
             .collect()
@@ -1292,77 +1288,21 @@ mod tests {
         assert_eq!(line.to_string(), "Decision 8 rejected: no proposal.");
     }
 
-    /// The front desks of product `demo` on this device and on `studio`, with their data.
-    fn desks_of_the_same_id(
-        cx: &mut TestAppContext,
-    ) -> (
-        crate::model::two_cores::TwoCores,
-        Entity<DeskScreen>,
-        Entity<DeskScreen>,
-        &mut VisualTestContext,
-    ) {
-        use crate::model::two_cores::two_cores;
-        cx.update(agentsi_ui::init);
-        cx.update(crate::actions::bind);
-        let mut t = two_cores(cx);
-        let (local, studio) = (
-            t.cores.of(None).unwrap().clone(),
-            t.cores.of(Some("studio")).unwrap().clone(),
-        );
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), local, cx));
-        let remote = cx.update(|_, cx| cx.new(|cx| DeskScreen::new("demo".into(), studio, cx)));
-        for s in [&screen, &remote] {
-            s.update(cx, |s, cx| {
-                load(s, serde_json::from_str(DESK).unwrap());
-                cx.notify();
-            });
-        }
-        assert_eq!(methods(&mut t.local), ["product.desk"]);
-        assert_eq!(methods(&mut t.studio), ["product.desk"]);
-        (t, screen, remote, cx)
-    }
-
-    #[gpui::test]
-    fn a_decision_lands_on_the_core_of_the_screen_when_two_cores_have_the_same_product(
-        cx: &mut TestAppContext,
-    ) {
-        use crate::model::two_cores::received;
-        let (mut t, local, remote, cx) = desks_of_the_same_id(cx);
-        // The remote desk is the newest, so the palette action acts on it.
-        cx.dispatch_action(crate::actions::ApproveDecision);
-        let sent = received(&mut t.studio);
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert_eq!(sent[0]["method"], "decision.decide");
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
-
-        // The owner uses the local desk: now the same action reaches only the local core.
-        local.update(cx, |s, cx| s.stamp = Live::tick(cx));
-        remote.update(cx, |s, _| s.busy = false);
-        cx.dispatch_action(crate::actions::RejectDecision);
-        assert_eq!(methods(&mut t.local), ["decision.decide"]);
-        assert_eq!(methods(&mut t.studio), Vec::<String>::new());
-    }
-
     #[gpui::test]
     fn a_palette_action_follows_the_tab_that_the_owner_selected(cx: &mut TestAppContext) {
-        use crate::model::two_cores::two_cores;
+        use crate::model::test_core::test_core;
         use crate::screens::{ScreenPanel, ScreenSpec};
         use gpui_kit::component::dock::BasePanel as _;
         cx.update(agentsi_ui::init);
         cx.update(crate::actions::bind);
-        let mut t = two_cores(cx);
-        let product = |host: Option<&str>| crate::model::ProductRef {
-            host: host.map(String::from),
-            id: "demo".into(),
-        };
-        let (local, studio) = (
-            t.cores.of(None).unwrap().clone(),
-            t.cores.of(Some("studio")).unwrap().clone(),
-        );
-        let spec = ScreenSpec::desk(&product(None));
-        let (first, cx) = cx.add_window_view(|_, cx| ScreenPanel::new(spec, local, cx));
-        let spec = ScreenSpec::desk(&product(Some("studio")));
-        let second = cx.update(|_, cx| cx.new(|cx| ScreenPanel::new(spec, studio, cx)));
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let spec = |id: &str| ScreenSpec::desk(&crate::model::ProductRef { id: id.into() });
+        let demo = spec("demo");
+        let c = core.clone();
+        let (first, cx) = cx.add_window_view(|_, cx| ScreenPanel::new(demo, c, cx));
+        let other = spec("other");
+        let second = cx.update(|_, cx| cx.new(|cx| ScreenPanel::new(other, core, cx)));
         let desks: Vec<Entity<DeskScreen>> = [&first, &second]
             .iter()
             .map(|p| p.read_with(cx, |p, _| p.desk().unwrap()))
@@ -1370,55 +1310,31 @@ mod tests {
         for d in &desks {
             d.update(cx, |s, _| load(s, serde_json::from_str(DESK).unwrap()));
         }
-        methods(&mut t.local);
-        methods(&mut t.studio);
-        // The owner uses the remote desk, then selects a tab that is no desk: no desk is in
-        // view, so a palette write reaches no core.
+        methods(&mut t.sent);
+        // The owner uses the second desk, then selects a tab that is no desk: no desk is in
+        // view, so a palette write does nothing.
         second.update_in(cx, |p, window, cx| p.set_active(true, window, cx));
         second.update_in(cx, |p, window, cx| p.set_active(false, window, cx));
         cx.dispatch_action(crate::actions::ApproveDecision);
-        assert_eq!(methods(&mut t.studio), Vec::<String>::new());
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
-        // The remote desk was used last, but the local desk is the one in view.
+        assert_eq!(methods(&mut t.sent), Vec::<String>::new());
+        // The second desk was used last, but the first one is the one in view.
         first.update_in(cx, |p, window, cx| p.set_active(true, window, cx));
         cx.dispatch_action(crate::actions::ApproveDecision);
-        assert_eq!(methods(&mut t.local), ["decision.decide"]);
-        assert_eq!(methods(&mut t.studio), Vec::<String>::new());
+        assert_eq!(methods(&mut t.sent), ["decision.decide"]);
+        assert!(desks[0].read_with(cx, |s, _| s.busy));
+        assert!(!desks[1].read_with(cx, |s, _| s.busy));
     }
 
     #[gpui::test]
-    fn a_reload_after_a_write_stays_on_the_core_of_the_write(cx: &mut TestAppContext) {
-        let (mut t, _local, _remote, cx) = desks_of_the_same_id(cx);
-        let studio = t.cores.of(Some("studio")).unwrap().clone();
-        cx.update(|_, cx| Live::reload_core(&studio, cx));
-        assert_eq!(methods(&mut t.studio), ["product.desk"]);
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
-    }
-
-    #[gpui::test]
-    fn a_screen_of_a_host_opens_its_minutes_on_the_same_host(cx: &mut TestAppContext) {
-        let (t, _local, remote, cx) = desks_of_the_same_id(cx);
-        let (nav, mut requests) = crate::nav::Nav::channel();
-        cx.update(|_, cx| cx.set_global(nav));
-        remote.update(cx, |s, cx| {
-            crate::nav::Nav::open(cx, &s.core, ScreenRequest::minutes("demo"))
-        });
-        let spec = requests.try_recv().unwrap();
-        assert_eq!(spec.host.as_deref(), Some("studio"));
-        let panel = cx.update(|_, cx| {
-            let core = t.cores.of(spec.host.as_deref()).unwrap().clone();
-            cx.new(|cx| crate::screens::ScreenPanel::new(spec.clone(), core, cx))
-        });
-        let (same, other_host) = panel.read_with(cx, |p, _| {
-            (p.is(&spec), p.is(&ScreenRequest::minutes("demo")))
-        });
-        assert!(same);
-        assert!(
-            !other_host,
-            "the local screen of the same id is another panel"
-        );
-        assert!(panel.read_with(cx, |p, _| p.follows(Some("studio"))));
-        assert!(!panel.read_with(cx, |p, _| p.follows(None)));
+    fn a_reload_after_a_write_reads_the_desk_again(cx: &mut TestAppContext) {
+        use crate::model::test_core::test_core;
+        cx.update(agentsi_ui::init);
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let (_screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        assert_eq!(methods(&mut t.sent), ["product.desk"]);
+        cx.update(|_, cx| crate::screens::parts::Live::reload_all(cx));
+        assert_eq!(methods(&mut t.sent), ["product.desk"]);
     }
 
     #[gpui::test]
