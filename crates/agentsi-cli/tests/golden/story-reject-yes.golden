@@ -33,10 +33,3 @@ exit: 1
 --- stderr
 agentsi story: Story S006 has no story session.
 
-## story run S005
-exit: 1
---- stdout
-
---- stderr
-agentsi story: .worktrees/ is not gitignored in <WORK>/repos/beta. Add it to the product's .gitignore before a story session.
-

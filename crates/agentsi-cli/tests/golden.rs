@@ -87,6 +87,7 @@ fn agentsi(work: &Path, socket: &Path, p: &Programs, cwd: &str) -> Command {
         .env("PATH", support::path_of(work))
         .env("HOME", work.join("home"))
         .env("XDG_CONFIG_HOME", work.join("config"))
+        .env("XDG_STATE_HOME", work.join("state"))
         .env("TZ", "UTC")
         .env("AGENTSI_HOME", work.join("root"))
         .env("AGENTSI_CORE_SOCKET", socket)

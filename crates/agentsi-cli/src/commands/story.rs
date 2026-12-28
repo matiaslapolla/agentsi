@@ -6,6 +6,7 @@ use crate::args::{self, Args, Kind};
 use crate::core::Core;
 use crate::json;
 use agentsi_proto::story_api::*;
+use agentsi_proto::work_api::{WorkCheck, WorkCheckParams};
 use serde_json::{Map, Value, json};
 
 pub const USAGE: &str = "agentsi story list [--json] [--show-archived] [--product <id>]
@@ -319,6 +320,14 @@ fn id_params(ctx: &Ctx, argv: &[String], usage: &str) -> Result<StoryIdParams, F
 
 fn run_story(ctx: &mut Ctx, argv: &[String]) -> Result<i32, Fail> {
     let p = id_params(ctx, argv, "agentsi story run <id> [--product <id>]")?;
+    // Before the run, because the tests of the session can need these files.
+    let folder = ctx.core.call::<WorkCheck>(&WorkCheckParams {
+        product: ctx.product.clone(),
+        stories: true,
+    })?;
+    for m in &folder.missing_lockfiles {
+        eprintln!("agentsi story: {}", m.message);
+    }
     let story = ctx.core.call::<StoryRun>(&p)?.story;
     let branch = story
         .session

@@ -244,6 +244,9 @@ impl Core {
         }
         let (opened, notes) =
             open_data(chosen.as_deref()).inspect_err(|e| *lock(&self.blocked) = e.blocked())?;
+        if let Err(e) = crate::threads::end_lost(&opened) {
+            eprintln!("core: the old permission requests were not ended: {e}");
+        }
         for note in &notes {
             eprintln!("core: {note}");
         }

@@ -26,6 +26,7 @@ mod ops;
 mod reflect;
 mod registry;
 mod roles;
+mod sessions;
 mod settings;
 mod setup;
 mod speech;
@@ -59,6 +60,7 @@ pub fn router() -> Router {
         .group(desk::register)
         .group(desk_session::register)
         .group(threads::register)
+        .group(sessions::register)
         .group(agency::register)
         .group(marks::register)
         .group(knowledge::register)

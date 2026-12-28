@@ -466,6 +466,35 @@ fn the_commits_of_a_story_of_the_agent_start_nothing() {
 }
 
 #[test]
+fn the_apply_of_the_work_of_an_agent_starts_nothing_for_that_agent() {
+    let (_dir, c) = db();
+    let (keep, repo) = repo();
+    git(&repo, &["config", "user.name", "Ada"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    let now = crate::clock::now_ms();
+    watching(&c, "dev", &[Trigger::Commit { branch: None }], now);
+    watching(&c, "reviewer", &[Trigger::Commit { branch: None }], now);
+    looked(&c, &repo, true, now);
+
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().canonicalize().unwrap().join("copy");
+    let open = crate::worktrees::Repo::open(keep.path()).unwrap();
+    let mut copy =
+        crate::worktrees::Copy::create(open, path.clone(), "agentsi/one".into()).unwrap();
+    std::fs::write(path.join("new"), "work").unwrap();
+    let version = copy.changes().unwrap().version;
+    copy.apply(&version, "main", "Add a file", "dev").unwrap();
+    looked(&c, &repo, true, now);
+
+    let found = waiting(&c);
+    assert!(
+        found.iter().all(|f| f.starts_with("reviewer ")),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 2, "the work and its merge: {found:?}");
+}
+
+#[test]
 fn a_commit_from_while_the_core_was_off_counts_for_12_hours() {
     let (_dir, c) = db();
     let (_keep, repo) = repo();
