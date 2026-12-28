@@ -105,9 +105,14 @@ impl World {
     }
 
     fn start(&self) -> (CoreProc, Framed) {
+        self.start_with_places("6")
+    }
+
+    fn start_with_places(&self, places: &str) -> (CoreProc, Framed) {
         let path = format!("{}:/usr/bin:/bin", self.bin.display());
         let user = self.dir.0.join("user");
-        let env: [(&str, &Path); 4] = [
+        let env: [(&str, &Path); 5] = [
+            ("AGENTSI_THREADS_MAX", Path::new(places)),
             ("AGENTSI_HOME", self.home.as_path()),
             ("HOME", user.as_path()),
             ("PATH", Path::new(&path)),
@@ -475,6 +480,29 @@ fn a_stop_keeps_what_came_and_writes_no_card() {
     send(&mut c, &id, "And now?");
     until(&mut c, &id, "idle");
     assert!(w.read("chat").contains("View of dev."));
+}
+
+#[test]
+fn the_end_of_a_meeting_gives_its_place_to_the_next_one() {
+    let w = World::new(true);
+    let (_core, mut c) = w.start_with_places("1");
+    let id = new_thread(&mut c);
+    for stop in [false, true] {
+        w.put("hold-pm");
+        send(&mut c, &id, "@all What next?");
+        until(&mut c, &id, "working");
+        let next = new_thread(&mut c);
+        send(&mut c, &next, "hello");
+        assert_eq!(get(&mut c, &next)["thread"]["state"], "waiting");
+        if stop {
+            c.ok("threads.stop", json!({"thread": id}));
+        } else {
+            w.take("hold-pm");
+        }
+        within("the next one has an answer", || {
+            all(&get(&mut c, &next), "reply").len() == 1
+        });
+    }
 }
 
 #[test]

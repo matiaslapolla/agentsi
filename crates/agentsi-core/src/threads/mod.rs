@@ -176,7 +176,8 @@ impl Slot {
 #[derive(Default)]
 struct Inner {
     slots: HashMap<String, Slot>,
-    /// The conversations that wait for a place, the first one first.
+    /// The conversations that wait for a place, the first one first. One whose turn came
+    /// (`sending`) stays until it has its place, so nobody passes it.
     waiting: VecDeque<String>,
     generations: u64,
     /// The core stops, so nothing starts any more.
@@ -195,6 +196,62 @@ impl Inner {
         if let Some(commands) = self.slots.get_mut(id).and_then(|s| s.commands.take()) {
             commands.end();
         }
+    }
+
+    /// The processes that live, with those that end.
+    fn alive(&self) -> usize {
+        self.slots.values().map(|s| s.actors).sum()
+    }
+
+    /// True while a process ends. Its place comes before the one of a conversation at rest.
+    fn ending(&self) -> bool {
+        self.alive() != self.slots.values().filter(|s| s.commands.is_some()).count()
+    }
+
+    /// The conversations with a process that does nothing.
+    fn at_rest(&self) -> impl Iterator<Item = (&String, &Slot)> {
+        self.slots
+            .iter()
+            .filter(|(_, s)| s.commands.is_some() && !s.is_busy())
+    }
+
+    /// True when `id` is in the line, and how many free places the others before it need. In the
+    /// line, only those whose turn came have one.
+    fn ahead_of(&self, id: &str) -> (bool, usize) {
+        match self.waiting.iter().position(|w| w == id) {
+            Some(at) => {
+                let before = self.waiting.iter().take(at);
+                let called = before.filter(|w| self.slots.get(*w).is_some_and(|s| s.sending));
+                (true, called.count())
+            }
+            None => (false, self.waiting.len()),
+        }
+    }
+
+    /// Gives the turn to the first conversation that waits, when there is a place for it.
+    /// `None`: each place that is missing here calls again when it is free.
+    fn next_turn(&mut self, places: usize) -> Option<String> {
+        let Inner { slots, waiting, .. } = self;
+        waiting.retain(|id| {
+            slots
+                .get(id)
+                .is_some_and(|s| s.state == ThreadState::Waiting)
+        });
+        let called = self.waiting.iter().filter(|w| self.slots[*w].sending);
+        let taken = self.alive() + called.count();
+        if taken >= places && (self.ending() || taken - self.at_rest().count() >= places) {
+            return None;
+        }
+        // The end of its own old process calls again.
+        let mut free = self.waiting.iter().filter(|w| {
+            let slot = &self.slots[*w];
+            !slot.sending && slot.actors == 0
+        });
+        let id = free.next()?.clone();
+        let slot = self.slots.get_mut(&id)?;
+        slot.sending = true;
+        slot.stop_asked = false;
+        Some(id)
     }
 }
 
@@ -259,6 +316,7 @@ impl Threads {
             .filter(|(_, s)| product.is_none_or(|p| s.product == p))
             .map(|(id, _)| id.clone())
             .collect();
+        inner.waiting.retain(|w| !gone.contains(w));
         for id in gone {
             inner.end(&id);
             match inner.slots.get_mut(&id) {

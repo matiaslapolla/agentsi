@@ -1061,6 +1061,309 @@ fn a_message_right_after_a_run_is_not_lost_when_others_wait() {
     }
 }
 
+/// A core with `places` places and four conversations that wrote nothing. The first message of
+/// the second one takes until [`World::release`] to prepare, when a test holds it: it has a work
+/// copy, and this `git` waits.
+fn four(places: &str) -> (World, CoreProc, Framed, [String; 4]) {
+    let w = World::new();
+    let git = w.bin.join("git");
+    let fake = r#"#!/bin/sh
+dir="$(dirname "$0")"
+case " $* " in *" --show-prefix "*)
+  if mv "$dir/hold" "$dir/held" 2>/dev/null; then while [ -e "$dir/held" ]; do sleep 0.02; done; fi;;
+esac
+exit 1
+"#;
+    std::fs::write(&git, fake).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let made = {
+        let (_core, mut c) = w.start(&[]);
+        [
+            ("alpha", "pm"),
+            ("alpha", "dev"),
+            ("beta", "pm"),
+            ("beta", "dev"),
+        ]
+        .map(|(product, agent)| new_thread(&mut c, product, agent))
+    };
+    w.sql(&format!(
+        "insert into thread_work values ('{}', '/gone', 'b', 'c', 0, 't');",
+        made[1]
+    ));
+    let (core, c) = w.start(&[("AGENTSI_THREADS_MAX", places)]);
+    (w, core, c, made)
+}
+
+impl World {
+    /// The turn of the second conversation of [`four`] stops before it has a place.
+    fn hold(&self) {
+        std::fs::write(self.bin.join("hold"), "").unwrap();
+    }
+
+    fn is_held(&self) {
+        wait_until("its turn came", || self.bin.join("held").exists());
+    }
+
+    fn release(&self) {
+        std::fs::remove_file(self.bin.join("held")).unwrap();
+    }
+}
+
+/// Starts an answer that ends only with a stop.
+fn works(c: &mut Framed, id: &str) {
+    send(c, id, "stream");
+    until(c, id, "working");
+}
+
+/// Sends a message to a conversation that must wait for a place.
+fn waits(c: &mut Framed, id: &str, text: &str) {
+    send(c, id, text);
+    assert_eq!(state(c, id), "waiting");
+}
+
+fn stop(c: &mut Framed, id: &str) {
+    c.ok("threads.stop", json!({"thread": id}));
+}
+
+/// Waits until a conversation has `n` answers.
+fn answers(c: &mut Framed, id: &str, n: usize) {
+    wait_within(
+        &format!("{id} has {n} answers"),
+        Duration::from_secs(15),
+        || texts(&get(c, id), "reply").len() == n,
+    );
+}
+
+#[test]
+fn a_new_message_takes_no_place_before_those_that_wait() {
+    let (w, _core, mut c, [a, b, d, _]) = four("1");
+    works(&mut c, &a);
+    waits(&mut c, &b, "from b");
+    waits(&mut c, &d, "from d");
+    w.hold();
+    stop(&mut c, &a);
+    // The place is free, and `b` prepares to take it.
+    w.is_held();
+    until(&mut c, &a, "idle");
+    waits(&mut c, &a, "again");
+    w.release();
+    answers(&mut c, &a, 2);
+    let got: Vec<String> = (2..=4).map(|run| w.last_message(run)).collect();
+    assert_eq!(got, ["from b", "from d", "again"]);
+}
+
+/// Holds the end of a program: after its SIGKILL, its parent waits for it until [`Held::go`].
+#[cfg(target_os = "linux")]
+struct Held(i32);
+
+#[cfg(target_os = "linux")]
+impl Held {
+    fn new(pid: i32) -> Held {
+        let none = std::ptr::null_mut::<libc::c_void>();
+        // SAFETY: a program of this test. Only this thread traces it.
+        let r = unsafe { libc::ptrace(libc::PTRACE_SEIZE, pid, none, none) };
+        assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+        Held(pid)
+    }
+
+    fn go(self) {
+        // SAFETY: takes the end of the program that this thread traces.
+        let r = unsafe { libc::waitpid(self.0, std::ptr::null_mut(), libc::__WALL) };
+        assert_eq!(r, self.0, "{}", std::io::Error::last_os_error());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_message_does_not_wait_for_the_end_of_a_process_that_others_wait_for() {
+    let (w, _core, mut c, [a, b, _, _]) = four("1");
+    works(&mut c, &a);
+    waits(&mut c, &b, "from b");
+    let end = Held::new(w.pid(1));
+    stop(&mut c, &a);
+    until(&mut c, &a, "idle");
+    let asked = Instant::now();
+    waits(&mut c, &a, "again");
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "it is in the line at once"
+    );
+    end.go();
+    answers(&mut c, &a, 2);
+    assert_eq!(w.last_message(2), "from b");
+    assert_eq!(w.last_message(3), "again");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_that_does_not_end_in_time_still_gives_its_place_later() {
+    let (w, _core, mut c, [a, b, d, _]) = four("1");
+    say(&mut c, &a, "hello");
+    let end = Held::new(w.pid(1));
+    // It takes the place of `a`, and gives up after `END_WAIT`.
+    waits(&mut c, &b, "from b");
+    waits(&mut c, &d, "from d");
+    assert_eq!(w.starts(), 1);
+    end.go();
+    answers(&mut c, &d, 1);
+    assert_eq!(w.last_message(2), "from b");
+    assert_eq!(w.last_message(3), "from d");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_message_after_a_crash_keeps_its_turn_when_the_process_is_gone() {
+    let (w, _core, mut c, [a, b, d, _]) = four("2");
+    works(&mut c, &a);
+    works(&mut c, &d);
+    waits(&mut c, &b, "from b");
+    w.hold();
+    stop(&mut c, &a);
+    w.is_held();
+    stop(&mut c, &d);
+    until(&mut c, &d, "idle");
+    let end = Held::new(w.pid(2));
+    // SAFETY: the program that this test started.
+    unsafe { libc::kill(w.pid(2), libc::SIGKILL) };
+    wait_until("the core sees the crash", || {
+        kinds(&get(&mut c, &d)).contains(&"error".into())
+    });
+    waits(&mut c, &d, "again");
+    end.go();
+    answers(&mut c, &d, 2);
+    w.release();
+    answers(&mut c, &b, 1);
+}
+
+#[test]
+fn each_end_of_a_process_gives_the_place_to_the_next_one() {
+    let (w, _core, mut c, [a, b, d, e]) = four("1");
+    works(&mut c, &a);
+    waits(&mut c, &b, "stream");
+    waits(&mut c, &d, "stream");
+    waits(&mut c, &e, "hello");
+    stop(&mut c, &a);
+    until(&mut c, &b, "working");
+    c.ok("threads.delete", json!({"thread": b}));
+    until(&mut c, &d, "working");
+    // SAFETY: the program that this test started.
+    unsafe { libc::kill(w.pid(3), libc::SIGKILL) };
+    answers(&mut c, &e, 1);
+    assert_eq!(state(&mut c, &d), "failed");
+}
+
+#[test]
+fn a_turn_that_the_owner_takes_back_goes_to_the_next_one() {
+    for method in ["threads.stop", "threads.delete"] {
+        let (w, _core, mut c, [a, b, d, _]) = four("1");
+        works(&mut c, &a);
+        waits(&mut c, &b, "from b");
+        waits(&mut c, &d, "from d");
+        w.hold();
+        stop(&mut c, &a);
+        w.is_held();
+        c.ok(method, json!({"thread": b}));
+        w.release();
+        answers(&mut c, &d, 1);
+        assert_eq!(w.starts(), 2, "{method}");
+        if method == "threads.stop" {
+            let b = get(&mut c, &b);
+            assert_eq!(b["thread"]["state"], "idle");
+            assert_eq!(queue(&b), ["from b"]);
+        }
+    }
+}
+
+#[test]
+fn a_turn_with_nothing_to_send_goes_to_the_next_one() {
+    let (w, _core, mut c, [a, b, d, _]) = four("1");
+    works(&mut c, &a);
+    waits(&mut c, &b, "from b");
+    waits(&mut c, &d, "from d");
+    c.ok("threads.queue_clear", json!({"thread": b}));
+    stop(&mut c, &a);
+    answers(&mut c, &d, 1);
+    assert_eq!(state(&mut c, &b), "idle");
+
+    // A meeting that asks for the brief first starts no program.
+    works(&mut c, &a);
+    let first = send(&mut c, &b, "from b")["queued"].clone();
+    send(&mut c, &b, "@all What next?");
+    c.ok("threads.queue_remove", json!({"thread": b, "id": first}));
+    waits(&mut c, &d, "again");
+    stop(&mut c, &a);
+    answers(&mut c, &d, 2);
+    let b = get(&mut c, &b);
+    assert_eq!(b["thread"]["state"], "idle");
+    assert!(kinds(&b).contains(&"brief".into()), "{b}");
+    assert_eq!(w.starts(), 4);
+}
+
+#[test]
+fn a_queue_that_needs_another_process_goes_behind_those_that_wait() {
+    let (w, _core, mut c, [a, b, _, _]) = four("1");
+    works(&mut c, &a);
+    waits(&mut c, &b, "from b");
+    let r = send(&mut c, &a, "again");
+    c.ok("threads.configure", json!({"thread": a, "model": "haiku"}));
+    c.ok("threads.queue_run", json!({"thread": a, "id": r["queued"]}));
+    answers(&mut c, &a, 2);
+    assert_eq!(w.last_message(2), "from b");
+    assert_eq!(w.last_message(3), "again");
+    assert_eq!(arg(&w.file(3, "args"), "--model"), "haiku");
+}
+
+#[test]
+fn a_turn_that_takes_long_to_prepare_holds_one_place_and_no_other() {
+    let (w, _core, mut c, [a, b, d, e]) = four("2");
+    works(&mut c, &a);
+    works(&mut c, &d);
+    waits(&mut c, &b, "from b");
+    w.hold();
+    stop(&mut c, &a);
+    w.is_held();
+    stop(&mut c, &d);
+    until(&mut c, &d, "idle");
+    // Its own process is at rest, so it needs no turn.
+    send(&mut c, &d, "more");
+    answers(&mut c, &d, 2);
+    assert_eq!(w.starts(), 2);
+    // A new one takes the place of the process at rest, and not the one that `b` has.
+    works(&mut c, &e);
+    waits(&mut c, &d, "last");
+    assert_eq!(state(&mut c, &b), "waiting");
+    w.release();
+    answers(&mut c, &d, 3);
+    assert_eq!(w.last_message(4), "from b");
+    assert_eq!(w.last_message(5), "last");
+}
+
+#[test]
+fn a_core_that_stops_starts_none_of_those_that_wait() {
+    let (w, mut core, mut c, [a, b, d, e]) = four("2");
+    works(&mut c, &a);
+    works(&mut c, &e);
+    waits(&mut c, &b, "from b");
+    waits(&mut c, &d, "from d");
+    w.hold();
+    stop(&mut c, &a);
+    w.is_held();
+    // SAFETY: the core that this test started.
+    unsafe { libc::kill(core.pid(), libc::SIGTERM) };
+    // The core ends each process when it stops, and `b` is still in its turn.
+    wait_until("the core stops", || !common::alive(w.pid(2)));
+    w.release();
+    let child = core.child.as_mut().unwrap();
+    wait_within("the core is gone", Duration::from_secs(15), || {
+        child.try_wait().unwrap().is_some()
+    });
+    drop(core);
+    assert_eq!(w.starts(), 2);
+    let (_core, mut c) = w.start(&[]);
+    assert_eq!(queue(&get(&mut c, &b)), ["from b"]);
+    assert_eq!(queue(&get(&mut c, &d)), ["from d"]);
+}
+
 #[test]
 fn a_conversation_that_cannot_run_gives_its_turn_to_the_next_one() {
     let w = World::new();
