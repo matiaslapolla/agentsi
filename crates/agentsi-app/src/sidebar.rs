@@ -181,7 +181,7 @@ impl Sidebar {
     }
 
     pub fn dismiss(&mut self, need: &Need, cx: &mut Context<Self>) {
-        self.dismissed.add(need);
+        self.dismissed.add(self.core.read(cx), need);
         cx.notify();
     }
 

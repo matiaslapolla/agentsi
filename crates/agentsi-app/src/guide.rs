@@ -256,9 +256,12 @@ mod tests {
             (3, "Steps", "steps"),
             (3, "The Claude Code plugin", "the-claude-code-plugin"),
             (2, "The window", "the-window"),
-            (3, "The sidebar tree", "the-sidebar-tree"),
+            (3, "The sidebar", "the-sidebar"),
+            (3, "Chats", "chats"),
+            (3, "Terminals", "terminals"),
+            (3, "The detail", "the-detail"),
+            (3, "The connection", "the-connection"),
             (3, "The Tickets page", "the-tickets-page"),
-            (3, "Zones", "zones"),
             (3, "Context menus", "context-menus"),
             (3, "The command palette", "the-command-palette"),
             (3, "The screens", "the-screens"),
@@ -340,7 +343,7 @@ mod tests {
             .into_iter()
             .filter(|(_, target)| target.starts_with("img/"))
             .collect();
-        assert_eq!(images.len(), 18);
+        assert_eq!(images.len(), 17);
         let mut seen = std::collections::BTreeSet::new();
         for (alt, target) in &images {
             assert!(seen.insert(target.clone()), "{target} is twice in the page");

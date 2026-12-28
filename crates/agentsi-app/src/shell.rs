@@ -32,7 +32,7 @@ use crate::bench::{BenchHandle, BenchPlan};
 use crate::columns::ScreenColumns;
 use crate::connect::Line;
 use crate::files::HideIgnored;
-use crate::grid::GridId;
+use crate::grid::{self, GridId};
 use crate::layout::{self, CentreSave, Layout, SpaceSave, TERMINAL_PANEL};
 use crate::menus::{self, Cmd, MenuRequest, RunRequest, Target};
 use crate::model::{CoreEvent, CoreState, ProductRef, take_sessions};
@@ -523,6 +523,14 @@ impl Shell {
                 continue;
             }
             let dock = self.grid(&GridId::from_key(&key), window, cx);
+            // The owner opened a terminal here before the restore. A load would remove its
+            // panel, and a removal ends the program.
+            if grid::zones(dock.read(cx))
+                .iter()
+                .any(|z| !z.panels.is_empty())
+            {
+                continue;
+            }
             dock.update(cx, |d, cx| {
                 if let Err(e) = d.load(space.dock, window, cx) {
                     eprintln!("agentsi-app: the terminals of {key} do not load: {e}");

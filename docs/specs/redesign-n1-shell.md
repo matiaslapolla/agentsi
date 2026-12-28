@@ -37,7 +37,7 @@ One list at the left, one thing in the middle, at most one detail at the right. 
 
 ### The layout
 
-The layout is version 5. `layout::read` takes each field alone, so a value that it does not know costs only that field. A layout of version 1 to 4 gives its projects, its order of zones and its terminals. Screens that were tabs go, and the terminals stay. A terminal that no layout names is in the sidebar.
+The layout is version 5. `layout::read` takes each field alone, so a value that it does not know costs only that field. A layout of version 3 or 4 gives its projects, its order of zones and its terminals. The docks of version 1 and 2 are not read, as in 0.2.0, and their terminals stay in the sidebar. Screens that were tabs go, and the terminals stay. A terminal that no layout names is in the sidebar.
 
 The settings `look.*`, `features.*`, `favorites.*` and `appearance.navigation` are gone from the list of settings. Their rows stay in the database and nothing reads them.
 
@@ -47,6 +47,8 @@ The settings `look.*`, `features.*`, `favorites.*` and `appearance.navigation` a
 - After a break it tries after 0.2 s, 1 s, 3 s and 6 s. The last of these tries starts a core. After that it looks each 10 s and starts nothing, so a core that the owner stopped stays stopped. "Try again" starts one.
 - A call with no core fails at once. The views keep their data. The rows get the look of old data, and a line says since when.
 - After a new connection each terminal attaches again, or leaves when it ended, and the screens read again.
+- A core that refuses the subscription (another version) restores nothing and saves nothing. The centre says why, and the line with "Restart the core" shows.
+- With no connection, a terminal does not close: the kill would not reach the core.
 - `core.status` gives the notices about the data. A notice that the owner closes goes into the layout and does not come back.
 
 ### The sidebar
