@@ -44,9 +44,18 @@
 
 ## Acceptance criteria
 
-- [ ] Each function above stays.
-- [ ] The five screens are on the kit. All but `ticket_rows.rs` are in `MOVED`; that file keeps the old rows that the front desk draws, until the desk moves.
-- [ ] Approve and Reject of a story proposal take one press, wait 5 s with Undo, and apply when the app closes. Reject is the former Discard.
-- [ ] Merge, delete of worktree and branch, and each cost keep a confirmation.
-- [ ] Loading, empty, error, stale and long content each have their state.
-- [ ] All of it works with the keyboard, at 280, 520 and 880 px and at 200% text.
+- [x] Each function above stays.
+- [x] The five screens are on the kit. All but `ticket_rows.rs` are in `MOVED`; that file keeps the old rows that the front desk draws, until the desk moves.
+- [x] Approve and Reject of a story proposal take one press, wait 5 s with Undo, and apply when the app closes. Reject is the former Discard.
+- [x] Merge, delete of worktree and branch, and each cost keep a confirmation.
+- [x] Loading, empty, error, stale and long content each have their state.
+- [x] All of it works with the keyboard, at 280, 520 and 880 px and at 200% text.
+
+## Notes
+
+- Words for the guide: "Reject" is the former "Discard" of a proposal, and a rejected story shows "rejected". "Story session" stays. "Suggest" and "New story" ask a dialog before the model call.
+- The filters stay buttons that step through their values.
+- The story diff keeps its first 400 lines; a copy button takes the whole diff.
+- At 280 px with 200% text, a long button label ends with "…" (the kit's one line button).
+- The stories list has no scrollbar thumb.
+- Images: `AGENTSI_SHOTS=<dir> cargo test -p agentsi-app --bin agentsi-app -- --ignored shots_of_work --test-threads 1`.

@@ -138,8 +138,8 @@ impl RenderOnce for Notice {
                     .child(
                         stack(Gap::Tight)
                             .when(!inline, |el| el.w_full())
-                            // With less room than this, the buttons go to the next line.
-                            .when(inline, |el| el.flex_1().min_w(measure::LABEL))
+                            // Beside its button while there is room for words, else above it.
+                            .when(inline, |el| el.flex_1().min_w(measure::MENU_MIN))
                             .child(
                                 bar(Gap::Small)
                                     .items_start()

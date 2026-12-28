@@ -13,6 +13,10 @@ const MOVED: &[&str] = &[
     "screens/detail.rs",
     "screens/minute.rs",
     "screens/minutes.rs",
+    "screens/stories.rs",
+    "screens/story.rs",
+    "screens/ticket.rs",
+    "screens/tickets.rs",
 ];
 
 #[test]

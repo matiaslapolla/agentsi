@@ -2,25 +2,22 @@
 //! section with the stories that are not implemented. Dropped shows only with its filter. The
 //! list takes focus as one element: the arrow keys move a cursor over the tickets and the
 //! stories, and `Enter` opens the Ticket or the Story screen of the cursor. An add field at the
-//! top makes a ticket.
+//! top makes a ticket. The whole page is one column that scrolls, so it works in a narrow panel.
 
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
 use agentsi_proto::ticket_api::{
     Author, AuthorBy, Ticket, TicketAdd, TicketAddParams, TicketKind, TicketList, TicketListParams,
     TicketState,
 };
-use agentsi_ui::components::Button;
-use agentsi_ui::components::ScrollYExt as _;
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, size, space, surface, text, weight};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{Button, Choice, Field, Gap, Header, Line, Row, Section, Text, Tone, layout};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
+use super::detail::{self, Fetch};
 use super::minutes::cursor_after;
-use super::parts::{Flash, Load, first_screen_ready, flash_line, notice};
-use super::ticket::owner;
-use super::ticket_rows::{Filters, RowWidth, StateFilter, story_row, ticket_row, visible};
+use super::parts::{Flash, first_screen_ready};
+use super::ticket::{flash_note, owner};
+use super::ticket_rows::{Filters, StateFilter, meta, story_meta, story_state, visible};
 use crate::format;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
@@ -67,7 +64,7 @@ fn group_name(s: TicketState) -> &'static str {
 /// A row of the page, in the order that the cursor walks: an index into the tickets or the
 /// stories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row {
+enum Item {
     Ticket(usize),
     Story(usize),
 }
@@ -75,16 +72,17 @@ enum Row {
 pub struct TicketsScreen {
     product: String,
     core: Entity<CoreState>,
-    data: Load<Vec<Ticket>>,
-    stories: Load<Vec<Story>>,
+    data: Fetch<Vec<Ticket>>,
+    stories: Fetch<Vec<Story>>,
     filters: Filters,
     cursor: usize,
     add_kind: TicketKind,
-    input: Option<Entity<InputState>>,
+    input: Option<Line>,
     busy: bool,
     flash: Option<Flash>,
     scroll: ScrollHandle,
-    rows: RowWidth,
+    /// The cursor moved with a key: the next draw brings its row into view.
+    follow: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -94,8 +92,8 @@ impl TicketsScreen {
         let mut screen = TicketsScreen {
             product,
             core,
-            data: Load::Loading,
-            stories: Load::Loading,
+            data: Fetch::default(),
+            stories: Fetch::default(),
             filters: Filters::default(),
             cursor: 0,
             add_kind: TicketKind::Note,
@@ -103,7 +101,7 @@ impl TicketsScreen {
             busy: false,
             flash: None,
             scroll: ScrollHandle::new(),
-            rows: RowWidth::default(),
+            follow: false,
             focus: cx.focus_handle().tab_stop(true),
             _subscriptions: Vec::new(),
         };
@@ -157,10 +155,7 @@ impl TicketsScreen {
     }
 
     fn stories(&self) -> &[Story] {
-        match &self.stories {
-            Load::Ready(rows) => rows,
-            _ => &[],
-        }
+        self.stories.value().map_or(&[], Vec::as_slice)
     }
 
     /// The stories of the Planning section: not implemented and not archived.
@@ -174,10 +169,7 @@ impl TicketsScreen {
     }
 
     fn tickets(&self) -> &[Ticket] {
-        match &self.data {
-            Load::Ready(rows) => rows,
-            _ => &[],
-        }
+        self.data.value().map_or(&[], Vec::as_slice)
     }
 
     fn groups(&self) -> Vec<(TicketState, Vec<usize>)> {
@@ -185,31 +177,31 @@ impl TicketsScreen {
     }
 
     /// The rows in the order that the cursor walks: the tickets, then the Planning stories.
-    fn walk(&self) -> Vec<Row> {
+    fn walk(&self) -> Vec<Item> {
         self.groups()
             .into_iter()
             .flat_map(|(_, rows)| rows)
-            .map(Row::Ticket)
-            .chain(self.planning().into_iter().map(Row::Story))
+            .map(Item::Ticket)
+            .chain(self.planning().into_iter().map(Item::Story))
             .collect()
     }
 
     /// The ticket under the cursor.
     pub fn cursor_ticket(&self) -> Option<&Ticket> {
         match self.walk().get(self.cursor)? {
-            Row::Ticket(at) => self.tickets().get(*at),
-            Row::Story(_) => None,
+            Item::Ticket(at) => self.tickets().get(*at),
+            Item::Story(_) => None,
         }
     }
 
     /// Opens the Ticket or the Story screen of `row`.
-    fn open_row(&self, row: Row, cx: &App) {
+    fn open_row(&self, row: Item, cx: &App) {
         let request = match row {
-            Row::Ticket(i) => self
+            Item::Ticket(i) => self
                 .tickets()
                 .get(i)
                 .map(|t| ScreenRequest::ticket(&self.product, &t.id)),
-            Row::Story(i) => self
+            Item::Story(i) => self
                 .stories()
                 .get(i)
                 .map(|s| ScreenRequest::story(&self.product, &s.id)),
@@ -229,11 +221,11 @@ impl TicketsScreen {
         )
     }
 
-    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Line {
         if let Some(input) = &self.input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("A new ticket…"));
+        let input = agentsi_ui::kit::line("A new ticket…", window, cx);
         self._subscriptions.push(cx.subscribe_in(
             &input,
             window,
@@ -246,6 +238,15 @@ impl TicketsScreen {
         ));
         self.input = Some(input.clone());
         input
+    }
+
+    fn add_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self
+            .input
+            .as_ref()
+            .map(|i| i.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        self.add(title, window, cx);
     }
 
     pub fn add(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -304,6 +305,7 @@ impl TicketsScreen {
             cx.stop_propagation();
         } else if let Some(to) = cursor_after(&k.key, self.cursor, walk.len()) {
             self.cursor = to;
+            self.follow = true;
             cx.stop_propagation();
             cx.notify();
         }
@@ -317,156 +319,58 @@ impl TicketsScreen {
         cx: &mut Context<Self>,
         change: impl Fn(&mut Filters) + 'static,
     ) -> Button {
-        let b = Button::new(id).small().label(label);
-        let b = if on { b.primary() } else { b.ghost() };
-        b.on_click(cx.listener(move |this, _, _, cx| {
-            change(&mut this.filters);
-            this.cursor = 0;
-            cx.notify();
-        }))
-    }
-}
-
-impl Render for TicketsScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let input = self.input(window, cx);
-        let now = format::now_secs();
-        let groups = self.groups();
-        let focused = self.focus.is_focused(window);
-        let f = self.filters.clone();
-        let total = self.tickets().iter().filter(|t| t.state.is_open()).count();
-        let fit = self.rows.fit();
-        let mut at = 0usize;
-        let mut list = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(space(1))
-            .p(space(1))
-            .child(self.rows.probe(cx.entity_id()));
-        for (state, rows) in groups {
-            list = list.child(
-                div()
-                    .pad_x(space(3))
-                    .pt(space(3))
-                    .text_size(size::sm())
-                    .font_weight(weight::SEMIBOLD)
-                    .text_color(text::tertiary())
-                    .child(format!("{} · {}", group_name(state), rows.len())),
-            );
-            for i in rows {
-                let Some(t) = self.tickets().get(i).cloned() else {
-                    continue;
-                };
-                let row_at = at;
-                at += 1;
-                let id = t.id.clone();
-                let target = self.target_of(&t);
-                let row = ticket_row(("tickets-row", row_at), &t, now, fit)
-                    .selected(self.cursor == row_at)
-                    .focused(self.cursor == row_at && focused)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.cursor = row_at;
-                        window.focus(&this.focus, cx);
-                        Nav::open(cx, ScreenRequest::ticket(&this.product, &id));
-                        cx.notify();
-                    }));
-                list = list.child(
-                    div()
-                        .pad_x(space(1))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                this.cursor = row_at;
-                                window.focus(&this.focus, cx);
-                                menus::request(cx, target.clone(), e.position);
-                                cx.notify();
-                            }),
-                        )
-                        .child(row),
-                );
-            }
-        }
-        let planning = self.planning();
-        list = list.child(
-            div()
-                .debug_selector(|| "tickets-planning".into())
-                .pad_x(space(3))
-                .pt(space(3))
-                .text_size(size::sm())
-                .font_weight(weight::SEMIBOLD)
-                .text_color(text::tertiary())
-                .child(format!("Planning · {}", planning.len())),
-        );
-        let quiet = match &self.stories {
-            Load::Loading => Some("Reading the stories…".to_string()),
-            Load::Failed(e) => Some(e.clone()),
-            Load::Ready(_) if planning.is_empty() => Some("No open stories.".to_string()),
-            Load::Ready(_) => None,
+        let entity = cx.entity();
+        let b = if on {
+            Button::secondary(id, label)
+        } else {
+            Button::quiet(id, label)
         };
-        list = list.children(quiet.map(|line| {
-            div()
-                .pad_x(space(3))
-                .py(space(1))
-                .text_size(size::sm())
-                .text_color(text::tertiary())
-                .child(line)
-        }));
-        for i in planning {
-            let Some(story) = self.stories().get(i) else {
-                continue;
-            };
-            let row_at = at;
-            at += 1;
-            let row = story_row(("tickets-story", i), story, fit)
-                .selected(self.cursor == row_at)
-                .focused(self.cursor == row_at && focused)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.cursor = row_at;
-                    window.focus(&this.focus, cx);
-                    this.open_row(Row::Story(i), cx);
-                    cx.notify();
-                }));
-            list = list.child(div().pad_x(space(1)).child(row));
-        }
-        let body = match &self.data {
-            Load::Loading => notice("Reading the tickets…", None).into_any_element(),
-            Load::Failed(e) => notice(e.clone(), None).into_any_element(),
-            Load::Ready(_) if at == 0 => notice(
-                "No tickets here.",
-                Some("Write one in the field above, or ask a Claude pane to add one.".into()),
-            )
-            .into_any_element(),
-            Load::Ready(_) => div()
-                .id("tickets-scroll")
-                .size_full()
-                .scroll_y_with(&self.scroll)
-                .child(list)
-                .into_any_element(),
-        };
-        let kinds: Vec<_> = TicketKind::ALL
-            .into_iter()
-            .enumerate()
-            .map(|(i, k)| {
-                let b = Button::new(("tickets-add-kind", i))
-                    .small()
-                    .label(k.as_str());
-                let b = if self.add_kind == k {
-                    b.primary()
-                } else {
-                    b.ghost()
-                };
-                b.on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_kind = k;
-                    cx.notify();
-                }))
+        b.small().on_press(move |_, cx| {
+            entity.update(cx, |this, cx| {
+                change(&mut this.filters);
+                this.cursor = 0;
+                cx.notify();
             })
-            .collect();
-        let filter_row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(space(2))
+        })
+    }
+
+    fn add_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let input = self.input(window, cx);
+        let chosen = TicketKind::ALL
+            .iter()
+            .position(|k| *k == self.add_kind)
+            .unwrap_or(0);
+        let (kinds, add) = (cx.entity(), cx.entity());
+        layout::column(Gap::Small)
+            .child(Field::line("tickets-add-title", "New ticket", &input))
+            .child(Choice::one_of(
+                "tickets-add-kind",
+                "Kind",
+                TicketKind::ALL.map(TicketKind::as_str),
+                chosen,
+                move |i, _, cx| {
+                    kinds.update(cx, |this, cx| {
+                        if let Some(k) = TicketKind::ALL.get(i) {
+                            this.add_kind = *k;
+                        }
+                        cx.notify();
+                    })
+                },
+            ))
+            .child(
+                layout::line(Gap::Small).child(
+                    Button::primary("tickets-add", "Add")
+                        .disabled(self.busy)
+                        .on_press(move |window, cx| {
+                            add.update(cx, |this, cx| this.add_typed(window, cx))
+                        }),
+                ),
+            )
+    }
+
+    fn filters_line(&self, cx: &mut Context<Self>) -> Div {
+        let f = &self.filters;
+        layout::line(Gap::Tight)
             .child(self.filter_button(
                 "tickets-f-kind",
                 format!("Kind: {}", f.kind.map_or("any", TicketKind::as_str)),
@@ -494,77 +398,194 @@ impl Render for TicketsScreen {
                 f.author.is_some(),
                 cx,
                 |f| f.author = next_author(f.author),
-            ));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(surface::panel())
+            ))
+    }
+
+    /// The row of the ticket `i`, the row `at` of the walk.
+    fn ticket_item(&self, i: usize, at: usize, shows: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let t = self.tickets().get(i)?;
+        let mut line = meta(t, format::now_secs());
+        // The state is the group of the row. Only the target of a wait adds to it.
+        if let Some(w) = t
+            .waiting_on
+            .as_ref()
+            .filter(|_| t.state == TicketState::Waiting)
+        {
+            line = format!("waiting on {w} · {line}");
+        }
+        let entity = cx.entity();
+        let id = t.id.clone();
+        let target = self.target_of(t);
+        let row = Row::new(("tickets-row", at), t.title.clone())
+            .detail(line)
+            .badge(t.kind.as_str(), Tone::Quiet)
+            .selected(self.cursor == at)
+            .cursor(shows)
+            .on_open(move |window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.cursor = at;
+                    window.focus(&this.focus, cx);
+                    Nav::open(cx, ScreenRequest::ticket(&this.product, &id));
+                    cx.notify();
+                })
+            });
+        let selector = format!("tickets-ticket-{at}");
+        Some(
+            div()
+                .debug_selector(move || selector)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        this.cursor = at;
+                        window.focus(&this.focus, cx);
+                        menus::request(cx, target.clone(), e.position);
+                        cx.notify();
+                    }),
+                )
+                .child(row),
+        )
+    }
+
+    fn story_item(&self, i: usize, at: usize, shows: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let story = self.stories().get(i)?;
+        let entity = cx.entity();
+        let row = Row::new(("tickets-story", i), story.title.clone())
+            .detail(format!("{} · {}", story_state(story), story_meta(story)))
+            .selected(self.cursor == at)
+            .cursor(shows)
+            .on_open(move |window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.cursor = at;
+                    window.focus(&this.focus, cx);
+                    this.open_row(Item::Story(i), cx);
+                    cx.notify();
+                })
+            });
+        let selector = format!("tickets-planning-{i}");
+        Some(div().debug_selector(move || selector).child(row))
+    }
+
+    /// The list, one child for each line, and the place of the row of the cursor in it.
+    fn list(&self, shown: bool, cx: &mut Context<Self>) -> (Vec<AnyElement>, Option<usize>) {
+        let mut out: Vec<AnyElement> = Vec::new();
+        let mut cursor_at = None;
+        let mut at = 0usize;
+        for (state, rows) in self.groups() {
+            out.push(
+                layout::inset()
+                    .child(Section::new(group_name(state)).count(rows.len()))
+                    .into_any_element(),
+            );
+            for i in rows {
+                if self.cursor == at {
+                    cursor_at = Some(out.len());
+                }
+                out.extend(
+                    self.ticket_item(i, at, shown && self.cursor == at, cx)
+                        .map(IntoElement::into_any_element),
+                );
+                at += 1;
+            }
+        }
+        if at == 0 {
+            let filtered = self.filters != Filters::default();
+            let entity = cx.entity();
+            let button = if filtered {
+                Button::secondary("tickets-all", "Show all").on_press(move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.filters = Filters::default();
+                        cx.notify();
+                    })
+                })
+            } else {
+                Button::secondary("tickets-write", "Write a ticket").on_press(move |window, cx| {
+                    entity.update(cx, |this, cx| {
+                        let focus = this.input(window, cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    })
+                })
+            };
+            out.push(detail::empty("No tickets here.", button).into_any_element());
+        }
+        let planning = self.planning();
+        out.push(
+            layout::inset()
+                .debug_selector(|| "tickets-planning".into())
+                .child(Section::new("Planning").count(planning.len()))
+                .into_any_element(),
+        );
+        let quiet = match (self.stories.value(), self.stories.error()) {
+            (_, Some(e)) => Some(e.to_string()),
+            (None, None) => Some("Reading the stories…".to_string()),
+            (Some(_), None) if planning.is_empty() => Some("No open stories.".to_string()),
+            _ => None,
+        };
+        out.extend(quiet.map(|line| layout::inset().child(Text::meta(line)).into_any_element()));
+        for i in planning {
+            if self.cursor == at {
+                cursor_at = Some(out.len());
+            }
+            out.extend(
+                self.story_item(i, at, shown && self.cursor == at, cx)
+                    .map(IntoElement::into_any_element),
+            );
+            at += 1;
+        }
+        if self.tickets().len() >= LIMIT as usize {
+            out.push(
+                layout::inset()
+                    .child(Text::meta(format!("Only the first {LIMIT} tickets show.")))
+                    .into_any_element(),
+            );
+        }
+        (out, cursor_at)
+    }
+}
+
+impl Render for TicketsScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.tickets().iter().filter(|t| t.state.is_open()).count();
+        let header = Header::new("Tickets");
+        let header = if self.data.value().is_some() {
+            header.meta(format!("{total} open"))
+        } else {
+            header
+        };
+        let entity = cx.entity();
+        let retry =
+            move |_: &mut Window, cx: &mut App| entity.update(cx, |this, cx| this.reload(cx));
+        let root = detail::frame().child(header);
+        if self.data.value().is_none() {
+            return root.child(detail::not_loaded(&self.data, "the tickets", retry));
+        }
+        let stale = detail::stale(&self.data, &self.core, cx, retry);
+        let form = self.add_form(window, cx);
+        let filters = self.filters_line(cx);
+        let shown = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let (list, cursor_at) = self.list(shown, cx);
+        let above = 2 + usize::from(self.flash.is_some());
+        if std::mem::take(&mut self.follow)
+            && let Some(row) = cursor_at
+        {
+            self.scroll.scroll_to_item(above + row);
+        }
+        let body = layout::panel(Gap::Tight)
+            .id("tickets-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(form)
+            .child(filters)
+            .children(self.flash.as_ref().map(flash_note))
+            .children(list);
+        root.children(stale.map(|n| layout::inset().child(n)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(3))
-                    .h(control::TOOLBAR_HEIGHT)
-                    .flex_none()
-                    .pad_x(space(4))
-                    .child(
-                        div()
-                            .text_size(size::md())
-                            .font_weight(weight::SEMIBOLD)
-                            .text_color(text::primary())
-                            .child("Tickets"),
-                    )
-                    .child(
-                        div()
-                            .text_size(size::sm())
-                            .text_color(text::tertiary())
-                            .child(format!("{total} open")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .gap(space(2))
-                    .p(space(4))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(space(2))
-                            .child(div().flex_1().min_w_0().child(Input::new(&input)))
-                            .children(kinds)
-                            .child(
-                                Button::new("tickets-add")
-                                    .small()
-                                    .primary()
-                                    .label("Add")
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let title = this
-                                            .input
-                                            .as_ref()
-                                            .map(|i| i.read(cx).value().trim().to_string())
-                                            .unwrap_or_default();
-                                        this.add(title, window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(filter_row)
-                    .when_some(self.flash.as_ref(), |el, f| el.child(flash_line(f))),
-            )
-            .child(
-                div()
+                layout::rest()
                     .id("tickets-body")
                     .track_focus(&self.focus)
                     .key_context("TicketsList")
                     .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
                     .child(body),
             )
     }
@@ -574,7 +595,7 @@ impl Render for TicketsScreen {
 mod tests {
     use super::TicketKind;
     use crate::link::Link;
-    use crate::screens::parts::Load;
+    use crate::screens::detail::Fetch;
     use crate::screens::ticket_rows::tests::all;
     use gpui::TestAppContext;
     use gpui_kit::AppContext as _;
@@ -599,14 +620,17 @@ mod tests {
         let stories = sent(&mut other).unwrap();
         assert_eq!(stories["method"], "story.list");
         assert_eq!(stories["params"]["product"], "demo");
-        for data in [
-            Load::Loading,
-            Load::Failed("no core".into()),
-            Load::Ready(vec![]),
-            Load::Ready(all()),
+        for result in [
+            None,
+            Some(Err("no core".to_string())),
+            Some(Ok(vec![])),
+            Some(Ok(all())),
+            Some(Err("no core".to_string())),
         ] {
             screen.update(cx, |s, cx| {
-                s.data = data;
+                if let Some(result) = result {
+                    s.data.settle(result);
+                }
                 cx.notify();
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -661,18 +685,19 @@ mod tests {
             .unwrap()
         };
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(vec![ticket]);
-            s.stories = Load::Ready(vec![
+            s.data = Fetch::default();
+            s.data.settle(Ok(vec![ticket]));
+            s.stories.settle(Ok(vec![
                 story("S1", "implemented"),
                 story("S2", "not_implemented"),
-            ]);
+            ]));
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("tickets-planning").is_some());
-        assert!(cx.debug_bounds("list-row:tickets-story-1").is_some());
+        assert!(cx.debug_bounds("tickets-planning-1").is_some());
         assert!(
-            cx.debug_bounds("list-row:tickets-story-0").is_none(),
+            cx.debug_bounds("tickets-planning-0").is_none(),
             "the implemented story is not in Planning"
         );
         screen.update_in(cx, |s, window, cx| window.focus(&s.focus, cx));
@@ -690,5 +715,40 @@ mod tests {
             screen.read_with(cx, |s, _| s.cursor_ticket().is_none()),
             "a story row has no ticket"
         );
+    }
+
+    #[test]
+    #[ignore = "writes images"]
+    fn shots_of_work_tickets() {
+        fn view(
+            data: Vec<Result<Vec<super::Ticket>, String>>,
+            cx: &mut gpui_kit::App,
+        ) -> (gpui_kit::AnyView, std::os::unix::net::UnixStream) {
+            let (core, end) = crate::shots::core(cx);
+            let screen = cx.new(|cx| super::TicketsScreen::new("demo".into(), core, cx));
+            screen.update(cx, |s, _| {
+                for d in data {
+                    s.data.settle(d);
+                }
+                s.stories.settle(Ok(Vec::new()));
+            });
+            (screen.into(), end)
+        }
+        let long = || {
+            let mut t = all();
+            t[0].title = "A very long title of a ticket that goes on and on, and more".repeat(3);
+            t[1].waiting_on = Some("an answer from the owner about the release".into());
+            t[1].assignee = Some("claude".into());
+            t
+        };
+        crate::shots::take("tickets", |_, cx| view(vec![Ok(long())], cx));
+        crate::shots::take("tickets-loading", |_, cx| view(vec![], cx));
+        crate::shots::take("tickets-empty", |_, cx| view(vec![Ok(vec![])], cx));
+        crate::shots::take("tickets-error", |_, cx| {
+            view(vec![Err("The core did not answer.".into())], cx)
+        });
+        crate::shots::take("tickets-stale", |_, cx| {
+            view(vec![Ok(all()), Err("The core did not answer.".into())], cx)
+        });
     }
 }

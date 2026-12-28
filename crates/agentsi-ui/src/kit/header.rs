@@ -44,6 +44,7 @@ impl RenderOnce for Header {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         bar(Gap::Medium)
             .flex_wrap()
+            .flex_none()
             .w_full()
             .min_h(measure::HEADER)
             .pl(Gap::Large.px())
@@ -54,6 +55,7 @@ impl RenderOnce for Header {
             .border_color(ink().line)
             .child(
                 bar(Gap::Small)
+                    .flex_wrap()
                     .flex_1()
                     // In a narrow panel the actions go below the title.
                     .min_w(measure::LABEL)

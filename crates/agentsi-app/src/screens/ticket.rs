@@ -6,18 +6,17 @@ use agentsi_proto::ticket_api::{
     TicketMove, TicketMoveParams, TicketPromote, TicketPromoteParams, TicketState, TicketUpdate,
     TicketUpdateParams,
 };
-use agentsi_ui::components::Button;
-use agentsi_ui::components::ScrollYExt as _;
-use agentsi_ui::tokens::{radius, shadow, size, space, surface, text, weight};
+use agentsi_ui::kit::{
+    Badge, Button, Choice, Dialog, Field, Gap, Header, Line, Section, Text, Tone, layout,
+};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 
-use super::parts::{Flash, Load, column, first_screen_ready, flash_line, mono, notice, section};
-use super::ticket_rows::{kind_tag, state_tag};
+use super::detail::{self, Fetch};
+use super::parts::{Flash, first_screen_ready};
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 use crate::nav::{Nav, ScreenRequest};
@@ -143,7 +142,7 @@ pub fn link_action(product: &str, link: &Link) -> LinkAction {
 
 /// The owner edits these fields.
 struct Edit {
-    title: Entity<InputState>,
+    title: Line,
     body: Entity<TextareaState>,
     kind: TicketKind,
     assignee: Option<String>,
@@ -153,15 +152,14 @@ pub struct TicketScreen {
     product: String,
     id: String,
     core: Entity<CoreState>,
-    data: Load<Ticket>,
+    data: Fetch<Ticket>,
     page: Option<Entity<TextViewState>>,
     edit: Option<Edit>,
     /// The line "Waiting on" after a click on Wait.
-    waiting: Option<Entity<InputState>>,
+    waiting: Option<Line>,
     confirm_story: bool,
     busy: bool,
     flash: Option<Flash>,
-    scroll: ScrollHandle,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -177,15 +175,14 @@ impl TicketScreen {
             product,
             id,
             core,
-            data: Load::Loading,
+            data: Fetch::default(),
             page: None,
             edit: None,
             waiting: None,
             confirm_story: false,
             busy: false,
             flash: None,
-            scroll: ScrollHandle::new(),
-            focus: cx.focus_handle().tab_stop(true),
+            focus: cx.focus_handle(),
             _subscriptions: Vec::new(),
         };
         screen.reload(cx);
@@ -197,10 +194,7 @@ impl TicketScreen {
     }
 
     pub fn ticket(&self) -> Option<&Ticket> {
-        match &self.data {
-            Load::Ready(t) => Some(t),
-            _ => None,
-        }
+        self.data.value()
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -286,7 +280,7 @@ impl TicketScreen {
                 cx.notify();
             }
             Act::Wait => {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Waiting on…"));
+                let input = agentsi_ui::kit::line("A person or a thing", window, cx);
                 self._subscriptions.push(cx.subscribe(
                     &input,
                     |this, input, e: &InputEvent, cx| {
@@ -409,29 +403,33 @@ fn act_label(act: Act) -> &'static str {
     }
 }
 
-fn field(name: &str, value: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .gap(space(3))
-        .text_size(size::sm())
-        .child(
-            div()
-                .w(space(24))
-                .flex_none()
-                .text_color(text::tertiary())
-                .child(name.to_string()),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .text_color(text::secondary())
-                .child(value.into()),
-        )
+/// The line that says what the last write did.
+pub fn flash_note(flash: &Flash) -> Text {
+    match flash {
+        Flash::Done(m) => Text::ui(m.clone()).tone(Tone::Ok),
+        Flash::Failed(m) => Text::ui(m.clone()).tone(Tone::Danger),
+    }
+}
+
+fn state_word(t: &Ticket) -> String {
+    match (&t.state, &t.waiting_on) {
+        (TicketState::Waiting, Some(w)) => format!("waiting on {w}"),
+        (state, _) => state.as_str().into(),
+    }
+}
+
+fn state_tone(state: TicketState) -> Tone {
+    match state {
+        TicketState::Waiting => Tone::Warn,
+        TicketState::Done => Tone::Ok,
+        TicketState::Open | TicketState::Dropped => Tone::Quiet,
+    }
 }
 
 impl TicketScreen {
     fn actions(&self, t: &Ticket, cx: &mut Context<Self>) -> Div {
         let busy = self.busy;
+        let entity = cx.entity();
         let buttons = [
             Act::Done,
             Act::Wait,
@@ -440,169 +438,239 @@ impl TicketScreen {
             Act::PromoteStory,
             Act::PromoteDecision,
         ];
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(space(2))
+        layout::line(Gap::Small)
             .children(
                 buttons
                     .into_iter()
                     .filter(|a| allowed(t.state, *a))
                     .map(|a| {
-                        let b = Button::new(("ticket-act", a as usize))
-                            .small()
-                            .label(act_label(a));
+                        let id = ("ticket-act", a as usize);
                         let b = match a {
-                            Act::Done => b.primary(),
-                            Act::Drop => b.danger(),
-                            _ => b.secondary(),
+                            Act::Done => Button::primary(id, act_label(a)),
+                            Act::Drop => Button::danger(id, act_label(a)),
+                            _ => Button::secondary(id, act_label(a)),
                         };
-                        b.disabled(busy).on_click(
-                            cx.listener(move |this, _, window, cx| this.act(a, window, cx)),
-                        )
+                        let entity = entity.clone();
+                        b.disabled(busy).on_press(move |window, cx| {
+                            entity.update(cx, |this, cx| this.act(a, window, cx))
+                        })
                     }),
             )
             .child(
-                Button::new("ticket-edit")
-                    .small()
-                    .secondary()
-                    .label("Edit")
+                Button::secondary("ticket-edit", "Edit")
                     .disabled(busy || self.edit.is_some())
-                    .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
+                    .on_press(move |window, cx| {
+                        entity.update(cx, |this, cx| this.start_edit(window, cx))
+                    }),
             )
     }
 
-    fn links(&self, t: &Ticket, cx: &mut Context<Self>) -> Option<Div> {
+    fn wait_line(&self, input: &Line, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let (go, cancel, value) = (entity.clone(), entity, input.clone());
+        layout::column(Gap::Small)
+            .child(
+                Field::line("ticket-wait", "Waiting on", input).on_cancel(move |_, cx| {
+                    cancel.update(cx, |this, cx| {
+                        this.waiting = None;
+                        cx.notify();
+                    })
+                }),
+            )
+            .child(layout::line(Gap::Small).child(
+                Button::primary("ticket-wait-go", "Wait").on_press(move |_, cx| {
+                    let target = value.read(cx).value().trim().to_string();
+                    go.update(cx, |this, cx| this.wait_on(target, cx));
+                }),
+            ))
+    }
+
+    fn details(&self, t: &Ticket) -> Section {
+        let mut s = Section::new("Details")
+            .fact(
+                "Assignee",
+                t.assignee.clone().unwrap_or_else(|| "none".into()),
+            )
+            .fact("Author", who(&t.author))
+            .fact("Last write", who(&t.updated_by));
+        if let Some(on) = t
+            .waiting_on
+            .as_ref()
+            .filter(|_| t.state == TicketState::Waiting)
+        {
+            s = s.fact("Waiting on", on.clone());
+        }
+        if let Some(scope) = &t.scope {
+            s = s.fact("Scope", scope.clone());
+        }
+        if let Some(objective) = &t.objective {
+            s = s.fact("Objective", objective.clone());
+        }
+        s = s
+            .fact("Created", t.created_at.clone())
+            .fact("Updated", t.updated_at.clone());
+        if let Some(closed) = &t.closed_at {
+            s = s.fact("Closed", closed.clone());
+        }
+        s
+    }
+
+    fn links(&self, t: &Ticket, cx: &mut Context<Self>) -> Option<Section> {
         if t.links.is_empty() {
             return None;
         }
+        let entity = cx.entity();
         Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(space(2))
-                .children(t.links.iter().enumerate().map(|(i, l)| {
-                    let link = l.clone();
-                    Button::new(("ticket-link", i))
-                        .small()
-                        .ghost()
-                        .label(format!("{} {}", l.kind.as_str(), l.reference))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_link(&link, cx)))
-                })),
+            Section::new("Links")
+                .count(t.links.len())
+                .child(
+                    layout::line(Gap::Small).children(t.links.iter().enumerate().map(|(i, l)| {
+                        let (link, entity) = (l.clone(), entity.clone());
+                        Button::quiet(
+                            ("ticket-link", i),
+                            format!("{} {}", l.kind.as_str(), l.reference),
+                        )
+                        .on_press(move |_, cx| {
+                            entity.update(cx, |this, cx| this.open_link(&link, cx))
+                        })
+                    })),
+                ),
         )
     }
 
     fn edit_form(&self, e: &Edit, cx: &mut Context<Self>) -> Div {
-        let kinds = TicketKind::ALL.into_iter().enumerate().map(|(i, k)| {
-            let b = Button::new(("ticket-edit-kind", i))
-                .small()
-                .label(k.as_str());
-            let b = if e.kind == k {
-                b.primary()
-            } else {
-                b.secondary()
-            };
-            b.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(e) = &mut this.edit {
-                    e.kind = k;
-                }
-                cx.notify();
-            }))
-        });
-        let who = [
-            ("Unassigned", None),
-            ("owner", Some("owner")),
-            ("claude", Some("claude")),
-        ];
-        let assignees = who.into_iter().enumerate().map(|(i, (label, a))| {
-            let a = a.map(String::from);
-            let b = Button::new(("ticket-edit-who", i)).small().label(label);
-            let b = if e.assignee == a {
-                b.primary()
-            } else {
-                b.secondary()
-            };
-            b.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(e) = &mut this.edit {
-                    e.assignee = a.clone();
-                }
-                cx.notify();
-            }))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .p(space(4))
-            .rounded(radius::lg())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .child(Input::new(&e.title))
-            .child(Textarea::new(&e.body).h(space(40)))
-            .child(div().flex().gap(space(2)).children(kinds))
-            .child(div().flex().gap(space(2)).children(assignees))
+        let entity = cx.entity();
+        let kinds = TicketKind::ALL;
+        let chosen = kinds.iter().position(|k| *k == e.kind).unwrap_or(0);
+        let who = [None, Some("owner"), Some("claude")];
+        let assigned = who
+            .iter()
+            .position(|a| *a == e.assignee.as_deref())
+            .unwrap_or(0);
+        let (kind, assignee, save, cancel, escape) = (
+            entity.clone(),
+            entity.clone(),
+            entity.clone(),
+            entity.clone(),
+            entity,
+        );
+        let drop_edit = |entity: Entity<Self>| {
+            move |_: &mut Window, cx: &mut App| {
+                entity.update(cx, |this, cx| {
+                    this.edit = None;
+                    cx.notify();
+                })
+            }
+        };
+        layout::column(Gap::Medium)
+            .child(Field::line("ticket-edit-title", "Title", &e.title).on_cancel(drop_edit(escape)))
+            .child(Field::area("ticket-edit-body", "Text", &e.body))
+            .child(Choice::one_of(
+                "ticket-edit-kind",
+                "Kind",
+                kinds.map(|k| k.as_str()),
+                chosen,
+                move |i, _, cx| {
+                    kind.update(cx, |this, cx| {
+                        if let (Some(e), Some(k)) = (&mut this.edit, kinds.get(i)) {
+                            e.kind = *k;
+                        }
+                        cx.notify();
+                    })
+                },
+            ))
+            .child(Choice::one_of(
+                "ticket-edit-who",
+                "Assignee",
+                ["Unassigned", "owner", "claude"],
+                assigned,
+                move |i, _, cx| {
+                    assignee.update(cx, |this, cx| {
+                        if let (Some(e), Some(a)) = (&mut this.edit, who.get(i)) {
+                            e.assignee = a.map(String::from);
+                        }
+                        cx.notify();
+                    })
+                },
+            ))
             .child(
-                div()
-                    .flex()
-                    .gap(space(2))
+                layout::line(Gap::Small)
                     .child(
-                        Button::new("ticket-save")
-                            .small()
-                            .primary()
-                            .label("Save")
+                        Button::primary("ticket-save", "Save")
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                            .on_press(move |_, cx| save.update(cx, |this, cx| this.save_edit(cx))),
                     )
                     .child(
-                        Button::new("ticket-edit-cancel")
-                            .small()
-                            .secondary()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.edit = None;
-                                cx.notify();
-                            })),
+                        Button::secondary("ticket-edit-cancel", "Cancel")
+                            .on_press(drop_edit(cancel)),
                     ),
             )
     }
 
-    fn story_confirm(&self, t: &Ticket, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .p(space(4))
-            .rounded(radius::lg())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .child(section(&format!("Promote {} to a story", t.id), None))
-            .child(mono(
-                "The PM shapes a story from the title and the text, which costs money. The ticket becomes done.",
-            ))
+    /// Promote to story costs money, so it asks first.
+    fn story_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+        let entity = cx.entity();
+        let (go, cancel, close) = (entity.clone(), entity.clone(), entity);
+        let stop = |entity: Entity<Self>| {
+            move |_: &mut Window, cx: &mut App| {
+                entity.update(cx, |this, cx| {
+                    this.confirm_story = false;
+                    cx.notify();
+                })
+            }
+        };
+        Dialog::new(
+            "ticket-story",
+            format!("Promote {} to a story", self.id),
+            self.confirm_story,
+        )
+        .text(
+            "The PM shapes a story from the title and the text, which costs money. \
+             The ticket becomes done.",
+        )
+        .action(Button::secondary("ticket-story-cancel", "Cancel").on_press(stop(cancel)))
+        .action(
+            Button::primary("ticket-story-confirm", "Promote").on_press(move |_, cx| {
+                go.update(cx, |this, cx| this.apply(Op::Promote(PromoteTo::Story), cx))
+            }),
+        )
+        .on_close(stop(close))
+    }
+
+    fn page(&self, t: &Ticket, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let body = match &self.page {
+            _ if self.edit.is_some() => None,
+            _ if t.body.trim().is_empty() => Some(
+                detail::empty(
+                    "This ticket has no text.",
+                    Button::secondary("ticket-write", "Write the text").on_press(
+                        move |window, cx| entity.update(cx, |this, cx| this.start_edit(window, cx)),
+                    ),
+                )
+                .into_any_element(),
+            ),
+            Some(page) => Some(detail::markdown(page).into_any_element()),
+            None => None,
+        };
+        layout::column(Gap::Wide)
             .child(
-                div()
-                    .flex()
-                    .gap(space(2))
+                layout::column(Gap::Small)
+                    .child(Text::title(t.title.clone()))
                     .child(
-                        Button::new("ticket-story-confirm")
-                            .small()
-                            .danger()
-                            .label("Confirm")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.apply(Op::Promote(PromoteTo::Story), cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("ticket-story-cancel")
-                            .small()
-                            .secondary()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_story = false;
-                                cx.notify();
-                            })),
+                        layout::line(Gap::Small)
+                            .child(Text::mono(t.id.clone()))
+                            .child(Badge::new(t.kind.as_str()))
+                            .child(Badge::new(state_word(t)).tone(state_tone(t.state))),
                     ),
             )
+            .child(self.actions(t, cx))
+            .children(self.waiting.as_ref().map(|input| self.wait_line(input, cx)))
+            .children(self.flash.as_ref().map(flash_note))
+            .children(self.edit.as_ref().map(|e| self.edit_form(e, cx)))
+            .child(self.details(t))
+            .children(self.links(t, cx))
+            .children(body.map(|body| Section::new("Text").child(body)))
     }
 }
 
@@ -617,8 +685,10 @@ impl Render for TicketScreen {
                 t.state,
             )
         });
-        let root = div()
-            .id("ticket-screen")
+        let entity = cx.entity();
+        let retry =
+            move |_: &mut Window, cx: &mut App| entity.update(cx, |this, cx| this.reload(cx));
+        let root = detail::frame()
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Right,
@@ -628,110 +698,15 @@ impl Render for TicketScreen {
                     }
                 }),
             )
-            .size_full()
-            .bg(surface::panel());
-        let t = match &self.data {
-            Load::Loading => return root.child(notice("Reading the ticket…", None)),
-            Load::Failed(e) => {
-                return root.child(notice(
-                    e.clone(),
-                    Some("The ticket may be gone. Open the tickets of the product.".into()),
-                ));
-            }
-            Load::Ready(t) => t.clone(),
+            .child(Header::new(format!("Ticket {}", self.id)));
+        let Some(t) = self.data.value() else {
+            return root.child(detail::not_loaded(&self.data, "the ticket", retry));
         };
-        let waiting = self.waiting.clone();
-        let body = if let Some(page) = &self.page
-            && self.edit.is_none()
-        {
-            Some(TextView::new(page).selectable(true).into_any_element())
-        } else {
-            None
-        };
-        let edit = self.edit.as_ref().map(|e| self.edit_form(e, cx));
-        root.child(
-            div()
-                .id("ticket-scroll")
-                .size_full()
-                .scroll_y_with(&self.scroll)
-                .child(
-                    column()
-                        .py(space(8))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(space(2))
-                                .child(
-                                    div()
-                                        .text_size(size::xl())
-                                        .font_weight(weight::SEMIBOLD)
-                                        .text_color(text::primary())
-                                        .child(t.title.clone()),
-                                )
-                                .child(mono(t.id.clone()))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap(space(2))
-                                        .child(kind_tag(t.kind))
-                                        .child(state_tag(&t)),
-                                ),
-                        )
-                        .child(self.actions(&t, cx))
-                        .when_some(waiting, |el, input| {
-                            el.child(
-                                div()
-                                    .flex()
-                                    .gap(space(2))
-                                    .child(div().flex_1().child(Input::new(&input)))
-                                    .child(
-                                        Button::new("ticket-wait-go")
-                                            .small()
-                                            .primary()
-                                            .label("Wait")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let target =
-                                                    input.read(cx).value().trim().to_string();
-                                                this.wait_on(target, cx);
-                                            })),
-                                    ),
-                            )
-                        })
-                        .when(self.confirm_story, |el| {
-                            el.child(self.story_confirm(&t, cx))
-                        })
-                        .when_some(self.flash.as_ref(), |el, f| el.child(flash_line(f)))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(space(1))
-                                .child(field(
-                                    "Assignee",
-                                    t.assignee.clone().unwrap_or_else(|| "none".into()),
-                                ))
-                                .child(field("Author", who(&t.author)))
-                                .child(field("Last write", who(&t.updated_by)))
-                                .when_some(t.scope.clone(), |el, s| el.child(field("Scope", s)))
-                                .when_some(t.objective.clone(), |el, o| {
-                                    el.child(field("Objective", o))
-                                })
-                                .child(field("Created", t.created_at.clone()))
-                                .child(field("Updated", t.updated_at.clone()))
-                                .when_some(t.closed_at.clone(), |el, c| {
-                                    el.child(field("Closed", c))
-                                }),
-                        )
-                        .when_some(self.links(&t, cx), |el, links| {
-                            el.child(section("Links", Some(t.links.len()))).child(links)
-                        })
-                        .when_some(edit, |el, form| el.child(form))
-                        .when_some(body, |el, body| {
-                            el.child(section("Text", None)).child(div().child(body))
-                        }),
-                ),
-        )
+        let stale = detail::stale(&self.data, &self.core, cx, retry);
+        let page = self.page(t, cx);
+        root.children(stale.map(|n| layout::inset().child(n)))
+            .child(detail::body("ticket-scroll", "Ticket", page))
+            .child(self.story_dialog(cx))
     }
 }
 
@@ -810,7 +785,7 @@ mod tests {
     }
 
     use crate::link::Link as CoreLink;
-    use crate::screens::parts::Load;
+    use crate::screens::detail::Fetch;
     use agentsi_proto::ticket_api::Ticket;
     use gpui::TestAppContext;
     use gpui_kit::AppContext as _;
@@ -848,20 +823,27 @@ mod tests {
         let read = sent(&mut other).unwrap();
         assert_eq!(read["method"], "ticket.get");
         assert_eq!(read["params"]["id"], "C001");
-        for data in [
-            Load::Loading,
-            Load::Failed("gone".into()),
-            Load::Ready(ticket("open")),
-            Load::Ready(ticket("waiting")),
-            Load::Ready(ticket("done")),
+        for result in [
+            None,
+            Some(Err("gone".to_string())),
+            Some(Ok(ticket("open"))),
+            Some(Ok(ticket("waiting"))),
+            Some(Ok(ticket("done"))),
+            Some(Err("gone".to_string())),
         ] {
             screen.update(cx, |s, cx| {
-                s.data = data;
+                if let Some(result) = result {
+                    s.data.settle(result);
+                }
                 cx.notify();
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
-        screen.update(cx, |s, _| s.data = Load::Ready(ticket("open")));
+        assert!(
+            screen.read_with(cx, |s, _| s.ticket().is_some()),
+            "a failed reload keeps the old ticket"
+        );
+        screen.update(cx, |s, _| s.data.settle(Ok(ticket("open"))));
         // Promote to story spends money: it asks and sends nothing before the Confirm.
         screen.update_in(cx, |s, window, cx| s.act(Act::PromoteStory, window, cx));
         assert!(sent(&mut other).is_none());
@@ -873,7 +855,8 @@ mod tests {
         // Drop is not on for a done ticket: the action sends nothing.
         screen.update(cx, |s, _| {
             s.busy = false;
-            s.data = Load::Ready(ticket("done"));
+            s.data = Fetch::default();
+            s.data.settle(Ok(ticket("done")));
         });
         screen.update_in(cx, |s, window, cx| s.act(Act::Drop, window, cx));
         assert!(sent(&mut other).is_none());
@@ -881,5 +864,81 @@ mod tests {
         let reopen = sent(&mut other).expect("a request");
         assert_eq!(reopen["method"], "ticket.move");
         assert_eq!(reopen["params"]["state"], "open");
+    }
+
+    #[test]
+    #[ignore = "writes images"]
+    fn shots_of_work_ticket() {
+        fn view(
+            data: Vec<Result<Ticket, String>>,
+            then: impl FnOnce(
+                &mut super::TicketScreen,
+                &mut gpui_kit::Window,
+                &mut gpui_kit::Context<super::TicketScreen>,
+            ),
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::App,
+        ) -> (gpui_kit::AnyView, std::os::unix::net::UnixStream) {
+            let (core, end) = crate::shots::core(cx);
+            let screen =
+                cx.new(|cx| super::TicketScreen::new("demo".into(), "C001".into(), core, cx));
+            screen.update(cx, |s, cx| {
+                for d in data {
+                    if let Ok(t) = &d {
+                        let body = t.body.clone();
+                        s.page = Some(cx.new(|cx| {
+                            gpui_kit::component::text::TextViewState::markdown(&body, cx)
+                        }));
+                    }
+                    s.data.settle(d);
+                }
+                then(s, window, cx);
+            });
+            (screen.into(), end)
+        }
+        let long = || {
+            let mut t = ticket("waiting");
+            t.title = "Install the bundle on each machine of the team before the release".into();
+            t.waiting_on = Some("an answer from the owner".into());
+            t.body = "Steps to take:\n\n- one\n- two\n\n```sh\nmake install && make check --all-of-the-targets\n```\n\n"
+                .to_string()
+                + &"A long paragraph that wraps in a narrow panel. ".repeat(20);
+            t
+        };
+        crate::shots::take("ticket", |w, cx| {
+            view(vec![Ok(long())], |_, _, _| {}, w, cx)
+        });
+        crate::shots::take("ticket-empty", |w, cx| {
+            let mut t = ticket("open");
+            t.body = String::new();
+            view(vec![Ok(t)], |_, _, _| {}, w, cx)
+        });
+        crate::shots::take("ticket-error", |w, cx| {
+            view(vec![Err("No ticket C001.".into())], |_, _, _| {}, w, cx)
+        });
+        crate::shots::take("ticket-stale", |w, cx| {
+            view(
+                vec![Ok(ticket("done")), Err("The core did not answer.".into())],
+                |_, _, _| {},
+                w,
+                cx,
+            )
+        });
+        crate::shots::take("ticket-edit", |w, cx| {
+            view(
+                vec![Ok(ticket("open"))],
+                |s, w, cx| s.start_edit(w, cx),
+                w,
+                cx,
+            )
+        });
+        crate::shots::take("ticket-confirm", |w, cx| {
+            view(
+                vec![Ok(ticket("open"))],
+                |s, w, cx| s.act(Act::PromoteStory, w, cx),
+                w,
+                cx,
+            )
+        });
     }
 }

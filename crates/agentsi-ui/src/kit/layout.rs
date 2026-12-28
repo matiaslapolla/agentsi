@@ -49,6 +49,16 @@ pub fn rest() -> Div {
     div().flex().flex_col().flex_1().min_w_0().min_h_0()
 }
 
+/// A part that starts at the same edge as the text of a row.
+pub fn inset() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .pl(Gap::Medium.px())
+        .pr(Gap::Medium.px())
+}
+
 /// The column of a page: at most 880 px, in the middle.
 pub fn page() -> Div {
     stack(Gap::Page)

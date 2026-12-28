@@ -179,6 +179,7 @@ impl RenderOnce for DecisionBlock {
             })
             .child(
                 bar(Gap::Medium)
+                    .flex_wrap()
                     .child(Text::meta(about).one_line())
                     .child(div().flex_none().child(status)),
             )
