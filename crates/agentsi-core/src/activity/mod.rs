@@ -496,7 +496,7 @@ pub(crate) fn scan(core: &Core, product: &str, repo: &Path) {
     if last.as_ref() == Some(&found.seen) {
         return;
     }
-    let pushed = found.pushed;
+    let pushed = found.pushed.clone();
     let (p, r) = (product.to_string(), repo.to_path_buf());
     match db.write(move |tx| git::record(tx, &p, &r, &found, now)) {
         Ok(entries) => published(core, product, entries),
@@ -504,8 +504,8 @@ pub(crate) fn scan(core: &Core, product: &str, repo: &Path) {
     }
     // The head may be another one, and the line shows its checks.
     core.activity.send(Msg::Line(product.to_string()));
-    if pushed && core.has_subscriber(Topic::Activity) {
-        core.activity.github.pushed(product, repo);
+    if !pushed.is_empty() && core.has_subscriber(Topic::Activity) {
+        core.activity.github.pushed(product, repo, pushed);
     }
 }
 

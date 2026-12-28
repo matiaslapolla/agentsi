@@ -18,14 +18,17 @@ use std::time::{Duration, Instant};
 const EVERY: Duration = Duration::from_secs(60);
 /// An open of a project that was read this short ago asks nothing.
 const FRESH: Duration = Duration::from_secs(10);
+/// A check with no news for this long is not one that runs: GitHub cancels a queued job after
+/// a day.
+const STUCK_MS: i64 = 24 * 60 * 60 * 1000;
 /// The reads of a running check that may fail to reach GitHub before the core stops asking.
 const OFFLINE_TRIES: u32 = 3;
 
 pub enum Msg {
     /// A project opened.
     Open(String),
-    /// A push moved a remote branch of a repo.
-    Push(String, PathBuf),
+    /// A push moved remote branches of a repo to these commits.
+    Push(String, PathBuf, Vec<String>),
     /// The owner set the switch.
     Switch(bool),
     Stop,
@@ -57,8 +60,8 @@ impl Handle {
         }
     }
 
-    pub(crate) fn pushed(&self, product: &str, repo: &Path) {
-        self.send(Msg::Push(product.to_string(), repo.to_path_buf()));
+    pub(crate) fn pushed(&self, product: &str, repo: &Path, heads: Vec<String>) {
+        self.send(Msg::Push(product.to_string(), repo.to_path_buf(), heads));
     }
 
     pub(crate) fn state(&self, product: &str) -> GithubState {
@@ -105,9 +108,10 @@ struct Poll {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Why {
+enum Why<'a> {
     Open,
-    Push,
+    /// The pushed commits.
+    Push(&'a [String]),
     Poll,
 }
 
@@ -171,7 +175,9 @@ impl Worker {
                         }
                     }
                 }
-                Some(Msg::Push(product, repo)) => self.fetch(&core, &product, &repo, Why::Push),
+                Some(Msg::Push(product, repo, heads)) => {
+                    self.fetch(&core, &product, &repo, Why::Push(&heads))
+                }
                 Some(Msg::Switch(on)) => self.switch(&core, on),
                 None => {}
             }
@@ -221,13 +227,14 @@ impl Worker {
             set_state(core, product, repo, GithubState::Off);
             return;
         }
-        let answer = github::read(repo, github::LIMIT);
         // The owner can turn the switch off while `gh` runs.
+        let answer = github::read(repo, github::LIMIT, &on);
         if !on() {
             return;
         }
         let report = match answer {
-            Ok(report) => report,
+            Ok(Some(report)) => report,
+            Ok(None) => return,
             Err(state) => {
                 set_state(core, product, repo, state);
                 let failed = before.map_or(0, |p| p.failed) + 1;
@@ -244,12 +251,14 @@ impl Worker {
             .ok()
             .flatten()
             .and_then(|seen| seen.head);
-        let pending = report.checks.iter().any(|c| c.pending);
+        let now = clock::now_ms();
+        let pending = report
+            .checks
+            .iter()
+            .any(|c| c.running && now - c.updated_ms < STUCK_MS);
         // GitHub can take a moment to start the checks of a push: ask one time more.
-        let not_yet = why == Why::Push
-            && head
-                .as_ref()
-                .is_some_and(|h| report.checks.iter().all(|c| c.sha != *h));
+        let not_yet = matches!(why, Why::Push(heads)
+            if heads.iter().any(|h| report.checks.iter().all(|c| c.sha != *h)));
         let (p, r) = (product.to_string(), repo.to_path_buf());
         let written = db
             .write(move |tx| github::record(tx, &p, &r, &report, head.as_deref(), clock::now_ms()));

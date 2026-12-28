@@ -14,6 +14,7 @@ use agentsi_store::activity as store;
 use agentsi_store::{Result, read};
 use rusqlite::Connection;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The most characters of the text of an entry.
 const TEXT_MAX: usize = 200;
@@ -127,15 +128,54 @@ pub fn sync(
 ) -> Result<Vec<ActivityEntry>> {
     let first = since(c, product, "since", started_ms)?;
     let cutoff = first.max(floor(c, product)? + 1);
-    let mut items = tickets(c, product, owner, cutoff)?;
-    items.extend(stories(c, product, owner, cutoff)?);
+    let base = baseline(c, product, first)?;
+    let mut items = tickets(c, product, owner, &base, cutoff)?;
+    items.extend(stories(c, product, owner, &base, cutoff)?);
     items.extend(meetings(c, product, cutoff)?);
     add(c, product, &items)
 }
 
-/// The state of the newest entry of `open`.
-fn last_state(c: &Connection, product: &str, open: &ActivityRef) -> Result<Option<Option<String>>> {
-    Ok(store::latest_of(c, product, &reference(open))?.map(|e| e.state))
+/// Where each ticket and story stood at the first read, by its reference. Kept once.
+fn baseline(c: &Connection, product: &str, first: i64) -> Result<BTreeMap<String, String>> {
+    if let Some(kept) = store::state(c, product, "base")? {
+        return Ok(serde_json::from_str(&kept).unwrap_or_default());
+    }
+    let mut base = BTreeMap::new();
+    let mut stmt =
+        c.prepare("select id, state from tickets where product = ?1 and updated_at < ?2")?;
+    let rows = stmt.query_map(rusqlite::params![product, clock::iso(first)], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, state) = row?;
+        base.insert(reference(&ActivityRef::Ticket { id }), state);
+    }
+    for story in read::stories(c, product)? {
+        let updated = story["updated_at"].as_str().and_then(clock::parse_iso_ms);
+        if let Some(id) = story["id"].as_str()
+            && updated.is_some_and(|ms| ms < first)
+        {
+            let open = ActivityRef::Story { id: id.to_string() };
+            base.insert(reference(&open), phase(&story).to_string());
+        }
+    }
+    let kept = serde_json::to_string(&base).unwrap_or_default();
+    store::set_state(c, product, "base", &kept)?;
+    Ok(base)
+}
+
+/// The state that the record knows of `open`: of its newest entry, else of the first read.
+fn last_state(
+    c: &Connection,
+    product: &str,
+    base: &BTreeMap<String, String>,
+    open: &ActivityRef,
+) -> Result<Option<String>> {
+    let open = reference(open);
+    Ok(match store::latest_of(c, product, &open)? {
+        Some(entry) => entry.state,
+        None => base.get(&open).cloned(),
+    })
 }
 
 fn person(name: &str) -> Actor {
@@ -152,7 +192,13 @@ fn agent(name: &str) -> Actor {
     }
 }
 
-fn tickets(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Vec<Item>> {
+fn tickets(
+    c: &Connection,
+    product: &str,
+    owner: &str,
+    base: &BTreeMap<String, String>,
+    cutoff: i64,
+) -> Result<Vec<Item>> {
     let mut stmt = c.prepare(
         "select id, title, state, created_at, updated_at, updated_by from tickets \
          where product = ?1 and updated_at >= ?2 order by updated_at",
@@ -172,10 +218,10 @@ fn tickets(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Ve
     let mut items = Vec::new();
     for [id, title, state, created, updated, by] in rows {
         let open = ActivityRef::Ticket { id: id.clone() };
-        let last = last_state(c, product, &open)?;
+        let last = last_state(c, product, base, &open)?;
         let new = clock::parse_iso_ms(&created).is_some_and(|ms| ms >= cutoff);
         let verb = match &last {
-            Some(Some(s)) if *s == state => continue,
+            Some(s) if *s == state => continue,
             // An edit of an open ticket from before the record is no news.
             None if !new && state == "open" => continue,
             None if new && state == "open" => "added",
@@ -222,7 +268,13 @@ fn phase(story: &Value) -> &str {
     }
 }
 
-fn stories(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Vec<Item>> {
+fn stories(
+    c: &Connection,
+    product: &str,
+    owner: &str,
+    base: &BTreeMap<String, String>,
+    cutoff: i64,
+) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     for story in read::stories(c, product)? {
         let (Some(id), Some(updated)) = (story["id"].as_str(), story["updated_at"].as_str()) else {
@@ -233,7 +285,7 @@ fn stories(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Ve
         };
         let phase = phase(&story);
         let open = ActivityRef::Story { id: id.to_string() };
-        if last_state(c, product, &open)?.is_some_and(|s| s.as_deref() == Some(phase)) {
+        if last_state(c, product, base, &open)?.as_deref() == Some(phase) {
             continue;
         }
         let role = story["owner_role"].as_str().filter(|r| !r.is_empty());

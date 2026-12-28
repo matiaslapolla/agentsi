@@ -41,10 +41,10 @@ const PULLS: [&str; 8] = [
 pub struct Check {
     pub sha: String,
     pub branch: String,
-    /// Failed when one check failed, else pending while one runs.
+    /// Failed when one check failed, else pending while one has no result.
     pub state: CiState,
-    /// A check still runs.
-    pub pending: bool,
+    /// A check runs or waits in the queue, so its result comes by itself.
+    pub running: bool,
     pub title: String,
     pub url: String,
     pub updated_ms: i64,
@@ -117,14 +117,24 @@ fn gh(repo: &Path, args: &[&str], limit: Duration) -> std::result::Result<Value,
 }
 
 /// Asks GitHub for the last runs and pull requests of the repo. It blocks for as long as two
-/// `gh` calls take.
-pub fn read(repo: &Path, limit: Duration) -> std::result::Result<Report, GithubState> {
+/// `gh` calls take. `on` is asked before each call: `None` when it says no.
+pub fn read(
+    repo: &Path,
+    limit: Duration,
+    on: &dyn Fn() -> bool,
+) -> std::result::Result<Option<Report>, GithubState> {
     if !has_remote(repo) {
         return Err(GithubState::NoRemote);
     }
+    if !on() {
+        return Ok(None);
+    }
     let runs = gh(repo, &RUNS, limit)?;
+    if !on() {
+        return Ok(None);
+    }
     let pulls = gh(repo, &PULLS, limit)?;
-    Ok(parse(&runs, &pulls))
+    Ok(Some(parse(&runs, &pulls)))
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -135,46 +145,76 @@ fn time(v: &Value) -> i64 {
     clock::parse_iso_ms(str_of(v, "updatedAt")).unwrap_or(0)
 }
 
-/// One run or status: it runs, it failed, or neither.
-fn verdict(v: &Value) -> (bool, bool) {
+/// What one run or status says.
+#[derive(Clone, Copy, PartialEq)]
+enum Verdict {
+    /// It runs or waits in the queue.
+    Running,
+    /// It waits for a person or for a report that may never come.
+    Waiting,
+    Passed,
+    Failed,
+    /// Canceled, or replaced by another run.
+    Stopped,
+}
+
+fn verdict(v: &Value) -> Verdict {
     // A check run has `status` and `conclusion`, a commit status has `state`.
     let word = |key: &str| str_of(v, key).to_ascii_lowercase();
     let (status, state) = (word("status"), word("state"));
-    let pending = (!status.is_empty() && status != "completed")
-        || matches!(state.as_str(), "pending" | "expected");
-    let failed = matches!(
+    if matches!(status.as_str(), "waiting") || state == "expected" {
+        Verdict::Waiting
+    } else if (!status.is_empty() && status != "completed") || state == "pending" {
+        Verdict::Running
+    } else if matches!(
         word("conclusion").as_str(),
         "failure" | "timed_out" | "startup_failure" | "action_required"
-    ) || matches!(state.as_str(), "failure" | "error");
-    (pending, failed)
+    ) || matches!(state.as_str(), "failure" | "error")
+    {
+        Verdict::Failed
+    } else if matches!(word("conclusion").as_str(), "cancelled" | "stale") {
+        Verdict::Stopped
+    } else {
+        Verdict::Passed
+    }
 }
 
 struct Sum {
     check: Check,
-    failed: bool,
+    seen: Vec<Verdict>,
 }
 
-fn take(sums: &mut BTreeMap<String, Sum>, v: &Value, of: &Check) {
-    let (pending, failed) = verdict(v);
+impl Sum {
+    fn state(&self) -> CiState {
+        let has = |v| self.seen.contains(&v);
+        if has(Verdict::Failed) {
+            CiState::Failed
+        } else if has(Verdict::Running) || has(Verdict::Waiting) {
+            CiState::Pending
+        } else if has(Verdict::Passed) {
+            CiState::Passed
+        } else {
+            // Each one was canceled: nothing passed.
+            CiState::Failed
+        }
+    }
+}
+
+/// `follow` is false for a closed pull request: nothing waits for its checks.
+fn take(sums: &mut BTreeMap<String, Sum>, v: &Value, of: &Check, follow: bool) {
+    let verdict = verdict(v);
     let sum = sums.entry(of.sha.clone()).or_insert_with(|| Sum {
         check: of.clone(),
-        failed: false,
+        seen: Vec::new(),
     });
-    sum.failed |= failed;
-    sum.check.pending |= pending;
+    sum.seen.push(verdict);
+    sum.check.running |= follow && verdict == Verdict::Running;
     sum.check.updated_ms = sum.check.updated_ms.max(of.updated_ms);
     // The entry opens the check that failed, when one did.
-    if failed {
+    if verdict == Verdict::Failed {
         sum.check.title.clone_from(&of.title);
         sum.check.url.clone_from(&of.url);
     }
-    sum.check.state = if sum.failed {
-        CiState::Failed
-    } else if sum.check.pending {
-        CiState::Pending
-    } else {
-        CiState::Passed
-    };
 }
 
 fn list(v: &Value) -> impl Iterator<Item = &Value> {
@@ -187,7 +227,7 @@ pub fn parse(runs: &Value, pulls: &Value) -> Report {
         sha: sha.into(),
         branch: branch.into(),
         state: CiState::Passed,
-        pending: false,
+        running: false,
         title: title.into(),
         url: url.into(),
         updated_ms,
@@ -201,7 +241,7 @@ pub fn parse(runs: &Value, pulls: &Value) -> Report {
             str_of(run, "url"),
             time(run),
         );
-        take(&mut sums, run, &of);
+        take(&mut sums, run, &of, true);
     }
     let mut report = Report::default();
     for pr in list(pulls) {
@@ -213,8 +253,9 @@ pub fn parse(runs: &Value, pulls: &Value) -> Report {
             str_of(pr, "url"),
             time(pr),
         );
+        let follow = str_of(pr, "state") == "OPEN";
         for check in list(&pr["statusCheckRollup"]) {
-            take(&mut sums, check, &of);
+            take(&mut sums, check, &of, follow);
         }
         let state = match str_of(pr, "state") {
             "MERGED" => "merged",
@@ -241,7 +282,10 @@ pub fn parse(runs: &Value, pulls: &Value) -> Report {
     }
     report.checks = sums
         .into_values()
-        .map(|s| s.check)
+        .map(|s| Check {
+            state: s.state(),
+            ..s.check
+        })
         .filter(|c| !c.sha.is_empty())
         .collect();
     report
@@ -268,7 +312,7 @@ pub fn record(
     let mut items = Vec::new();
     for check in &report.checks {
         let key = check_key(&check.sha);
-        let current = check.pending || head == Some(check.sha.as_str());
+        let current = check.running || head == Some(check.sha.as_str());
         let news = check.updated_ms >= first || current;
         if store::by_key(c, product, &key)?.is_none() && (!news || check.updated_ms <= dropped) {
             continue;

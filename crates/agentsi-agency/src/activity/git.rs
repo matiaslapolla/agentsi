@@ -57,8 +57,8 @@ pub struct Found {
     pub seen: Seen,
     pub commits: Vec<Commit>,
     pub branches: Vec<Branch>,
-    /// A push of this repo moved a remote branch since the last read.
-    pub pushed: bool,
+    /// The new commits of the remote branches that a push of this repo moved.
+    pub pushed: Vec<String>,
 }
 
 fn run(repo: &Path, args: &[&str]) -> Option<String> {
@@ -194,7 +194,9 @@ pub fn read(repo: &Path, last: Option<&Seen>, now_ms: i64) -> Option<Found> {
     let pushed = seen
         .remotes
         .iter()
-        .any(|(name, sha)| last.remotes.get(name) != Some(sha) && was_push(repo, name));
+        .filter(|(name, sha)| last.remotes.get(*name) != Some(sha) && was_push(repo, name))
+        .map(|(_, sha)| sha.clone())
+        .collect();
     Some(Found {
         seen,
         commits,
@@ -295,10 +297,10 @@ pub fn record(
             },
         });
     }
-    let entries = add(c, product, &items)?;
+    let mut entries = add(c, product, &items)?;
     // A commit that was rewritten keeps its entry, which now opens the new commit.
     for (key, reference) in rewritten {
-        store::set_ref(c, product, &key, &reference)?;
+        entries.extend(store::set_ref(c, product, &key, &reference)?.and_then(super::entry));
     }
     let seen = serde_json::to_string(&found.seen).unwrap_or_default();
     store::set_state(c, product, &seen_key(repo), &seen)?;

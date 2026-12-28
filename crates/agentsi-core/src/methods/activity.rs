@@ -48,15 +48,8 @@ fn check_product(registry: &Registry, id: &str) -> Result<(), RpcError> {
     })
 }
 
-/// The store, made when the database file does not exist yet. The watcher then reads each
-/// repo, which is its first read.
 fn database(core: &Core) -> Result<Arc<Store>, RpcError> {
-    if let Some(db) = core.store().map_err(unavailable)? {
-        return Ok(db);
-    }
-    let db = core.store_or_create().map_err(unavailable)?;
-    core.git_watch.reload();
-    Ok(db)
+    core.store_or_create().map_err(unavailable)
 }
 
 async fn run<T: Send + 'static>(

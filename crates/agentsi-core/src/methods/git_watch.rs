@@ -100,12 +100,13 @@ pub fn start(core: &Arc<Core>) {
     }
 }
 
-/// What the watcher watches besides the repos: the folder of the registry, and the folder of
-/// a product that is not a repo yet.
+/// What the watcher watches besides the repos: the registry file, and each path of a product
+/// that is no repo that git can read yet. A path that does not exist is watched from its
+/// nearest folder that does.
 #[derive(Default)]
 struct Around {
     registry: Option<PathBuf>,
-    waiting: HashSet<PathBuf>,
+    waiting: Vec<PathBuf>,
 }
 
 impl Around {
@@ -115,12 +116,21 @@ impl Around {
             return false;
         }
         e.paths.iter().any(|path| {
-            let in_data_root = path.parent() == self.registry.as_deref()
-                && path.file_name().is_some_and(|n| n == registry::FILE);
-            let new_repo = path.file_name().is_some_and(|n| n == ".git")
-                && path.parent().is_some_and(|p| self.waiting.contains(p));
-            in_data_root || new_repo
+            // The file, or a folder on the way to it.
+            let registry = self.registry.as_ref().is_some_and(|f| f.starts_with(path));
+            let repo = self.waiting.iter().any(|root| {
+                let git = root.join(".git");
+                root.starts_with(path) || *path == git || *path == git.join("HEAD")
+            });
+            registry || repo
         })
+    }
+}
+
+/// Watches the nearest folder of `path` that exists.
+fn watch_nearest(w: &mut RecommendedWatcher, path: &Path) {
+    if let Some(folder) = path.ancestors().find(|a| a.is_dir()) {
+        let _ = w.watch(folder, RecursiveMode::NonRecursive);
     }
 }
 
@@ -143,16 +153,24 @@ fn run(core: Weak<Core>, send: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>) {
     loop {
         if reload {
             reload = false;
-            list(watcher.as_mut(), &mut products, &mut around);
+            // Once more at most: a repo that git finished while the watches were added.
+            if list(watcher.as_mut(), &mut products, &mut around) {
+                list(watcher.as_mut(), &mut products, &mut around);
+            }
             for p in &mut products {
                 p.refs_dirty.insert(p.root.clone());
                 p.refs_dirty.extend(p.others.iter().map(|o| o.root.clone()));
             }
         }
-        let Some(listening) = core.upgrade().map(|c| c.has_subscriber(Topic::Git)) else {
+        let Some((listening, recording)) = core.upgrade().map(|c| {
+            (
+                c.has_subscriber(Topic::Git),
+                c.has_subscriber(Topic::Activity),
+            )
+        }) else {
             return;
         };
-        let first = match next_read(&products, listening) {
+        let first = match next_read(&products, listening, recording) {
             None => match inbox.recv() {
                 Ok(msg) => Some(msg),
                 Err(_) => return,
@@ -191,6 +209,14 @@ fn run(core: Weak<Core>, send: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>) {
         let Some(core) = core.upgrade() else {
             return;
         };
+        // A polled product has no watch that would tell of its refs.
+        if core.has_subscriber(Topic::Activity) {
+            for p in products.iter_mut().filter(|p| p.poll) {
+                if p.scanned_at.is_none_or(|t| t.elapsed() >= POLL) {
+                    p.refs_dirty.insert(p.root.clone());
+                }
+            }
+        }
         for p in products.iter_mut() {
             if !p.refs_dirty.is_empty() && p.scanned_at.is_none_or(|t| t.elapsed() >= GAP) {
                 p.scanned_at = Some(Instant::now());
@@ -222,17 +248,17 @@ fn run(core: Weak<Core>, send: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>) {
                 core.publish::<GitChanged>(&GitChangedParams {
                     product: p.id.clone(),
                 });
-                // A polled product has no watch that would tell of its refs.
-                if p.poll {
-                    p.refs_dirty.insert(p.root.clone());
-                }
             }
         }
     }
 }
 
 /// The time until the first read that waits, or `None` when only an event gives work.
-fn next_read(products: &[Product], listening: bool) -> Option<Duration> {
+fn next_read(products: &[Product], listening: bool, recording: bool) -> Option<Duration> {
+    let polled = products.iter().filter(|p| recording && p.poll).map(|p| {
+        p.scanned_at
+            .map_or(Duration::ZERO, |t| POLL.saturating_sub(t.elapsed()))
+    });
     let summaries = products.iter().filter(|_| listening).filter_map(|p| {
         let gap = p.dirty.then(|| GAP.saturating_sub(p.read_at.elapsed()));
         let poll = p.poll.then(|| POLL.saturating_sub(p.read_at.elapsed()));
@@ -245,7 +271,7 @@ fn next_read(products: &[Product], listening: bool) -> Option<Duration> {
             p.scanned_at
                 .map_or(Duration::ZERO, |t| GAP.saturating_sub(t.elapsed()))
         });
-    summaries.chain(refs).min()
+    summaries.chain(refs).chain(polled).min()
 }
 
 /// The id, the first path and the other paths of each product of the registry.
@@ -271,31 +297,45 @@ fn wanted() -> Vec<(String, PathBuf, Vec<PathBuf>)> {
         .collect()
 }
 
-/// Reads the registry again, and adds the watches around the repos.
+/// Reads the registry again, and adds the watches around the repos. True when a repo became
+/// readable in the meantime, so the list is old already.
 fn list(
     mut watcher: Option<&mut RecommendedWatcher>,
     products: &mut Vec<Product>,
     around: &mut Around,
-) {
+) -> bool {
     let wanted = wanted();
-    let not_repos: Vec<PathBuf> = wanted
+    let paths: Vec<PathBuf> = wanted
         .iter()
-        .map(|(_, root, _)| root.clone())
-        .filter(|root| root.is_dir() && !root.join(".git").exists())
+        .flat_map(|(_, root, others)| std::iter::once(root).chain(others))
+        .cloned()
         .collect();
     reconcile(watcher.as_deref_mut(), products, wanted);
     let Some(w) = watcher else {
-        return;
+        return false;
     };
-    around.registry = agentsi_store::paths::data_root(None)
-        .ok()
-        .map(|d| d.canonicalize().unwrap_or(d))
-        .filter(|d| w.watch(d, RecursiveMode::NonRecursive).is_ok());
-    around.waiting = not_repos
+    around.registry = agentsi_store::paths::data_root(None).ok().map(|d| {
+        let d = d.canonicalize().unwrap_or(d);
+        watch_nearest(w, &d);
+        d.join(registry::FILE)
+    });
+    around.waiting = paths
         .into_iter()
-        .filter(|root| !products.iter().any(|p| p.root == *root))
-        .filter(|root| w.watch(root, RecursiveMode::NonRecursive).is_ok())
+        .filter(|path| {
+            !products
+                .iter()
+                .any(|p| p.root == *path || p.others.iter().any(|o| o.root == *path))
+        })
         .collect();
+    for root in &around.waiting {
+        // `git init` makes `.git` before `HEAD`.
+        let git = root.join(".git");
+        watch_nearest(w, if git.is_dir() { &git } else { root });
+    }
+    around
+        .waiting
+        .iter()
+        .any(|root| root.join(".git").exists() && gitpanel::git_dirs(root).is_ok())
 }
 
 fn reconcile(
@@ -623,14 +663,18 @@ mod tests {
             .add_path("/w/a/x.txt".into());
         mark(&mut ps, &read);
         assert!(!ps[0].dirty);
-        assert_eq!(next_read(&ps, true), None);
+        assert_eq!(next_read(&ps, true, true), None);
         let write = Event::new(EventKind::Modify(notify::event::ModifyKind::Any))
             .add_path("/w/a/x.txt".into());
         mark(&mut ps, &write);
         assert!(ps[0].dirty);
         // The product was read just now, so the next read waits for most of the gap.
-        assert!(next_read(&ps, true).unwrap() > GAP / 2);
-        assert_eq!(next_read(&ps, false), None, "with no client nothing waits");
+        assert!(next_read(&ps, true, true).unwrap() > GAP / 2);
+        assert_eq!(
+            next_read(&ps, false, true),
+            None,
+            "with no client nothing waits"
+        );
     }
 
     fn repo() -> (tempfile::TempDir, PathBuf) {

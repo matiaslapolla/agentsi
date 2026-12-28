@@ -20,8 +20,10 @@ const GH_MS: u64 = 300;
 
 const GH: &str = r#"#!/bin/sh
 dir=$(dirname "$0")/../gh
+mode=$(cat "$dir/mode")
+# The line comes after the mode is read, so a test can change the mode once it sees it.
 echo "$1 $2" >> "$dir/calls"
-case "$(cat "$dir/mode")" in
+case "$mode" in
   nologin) echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4 ;;
   offline) echo "error connecting to api.github.com" >&2; exit 1 ;;
   slow) exec sleep 8 ;;
@@ -117,7 +119,8 @@ impl World {
     fn gh_run(&self, status: &str, conclusion: &str) {
         let runs = json!([{"headSha": git(&self.repo, &["rev-parse", "HEAD"]), "headBranch": "main",
             "status": status, "conclusion": conclusion, "displayTitle": "Retry",
-            "url": "https://github.com/o/r/actions/runs/1", "updatedAt": "2026-10-02T00:00:00Z"}]);
+            "url": "https://github.com/o/r/actions/runs/1",
+            "updatedAt": agentsi_agency::clock::iso(agentsi_agency::clock::now_ms())}]);
         std::fs::write(self.gh().join("runs.json"), runs.to_string()).unwrap();
     }
 
@@ -467,4 +470,35 @@ fn a_core_at_rest_wakes_for_nothing() {
         woke.is_empty(),
         "threads that woke in 4 s at rest: {woke:?}"
     );
+}
+
+#[test]
+fn a_folder_that_becomes_a_repo_later_is_recorded() {
+    let w = World::new();
+    let later = w.dir.0.canonicalize().unwrap().join("work/later");
+    let registry = json!({"products": [
+        {"id": "p", "name": "P", "paths": [w.repo], "status": "active", "roles": ["pm"]},
+        {"id": "q", "name": "Q", "paths": [later], "status": "active", "roles": ["pm"]}]});
+    std::fs::write(w.root.join("agentsi.config.json"), registry.to_string()).unwrap();
+    let (_core, mut client) = w.start();
+    std::fs::create_dir_all(&later).unwrap();
+    git(&later, &["init", "-q", "-b", "main"]);
+    git(&later, &["config", "commit.gpgsign", "false"]);
+    let db = w.root.join("agentsi.db");
+    wait_within("the first read of the new repo", WAIT, || {
+        rusqlite::Connection::open(&db)
+            .and_then(|c| {
+                c.query_row(
+                    "select count(*) from activity_state where product = 'q' and key like 'git:%'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+            })
+            .is_ok_and(|n| n == 1)
+    });
+    git(
+        &later,
+        &["commit", "-q", "--allow-empty", "-m", "First of Q"],
+    );
+    assert_eq!(entry(&mut client, "commit")["text"], "First of Q");
 }

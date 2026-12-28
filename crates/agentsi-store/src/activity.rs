@@ -97,13 +97,15 @@ pub fn put(c: &Connection, product: &str, new: &New) -> Result<Option<Entry>> {
     )
 }
 
-/// Points the entry of `key` at another place, for a commit that a rebase rewrote.
-pub fn set_ref(c: &Connection, product: &str, key: &str, reference: &str) -> Result<()> {
-    c.execute(
-        "update activity set ref = ?3 where product = ?1 and key = ?2",
-        params![product, key, reference],
-    )?;
-    Ok(())
+/// Points the entry of `key` at another place, for a commit that a rebase rewrote. Gives the
+/// entry when that changed it.
+pub fn set_ref(c: &Connection, product: &str, key: &str, reference: &str) -> Result<Option<Entry>> {
+    let sql = format!(
+        "update activity set ref = ?3 where product = ?1 and key = ?2 and ref <> ?3 \
+         returning {COLUMNS}"
+    );
+    Ok(c.query_row(&sql, params![product, key, reference], entry)
+        .optional()?)
 }
 
 /// A page of the record, newest first. `kinds` empty means each type. `agent` keeps the

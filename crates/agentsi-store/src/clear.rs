@@ -17,7 +17,7 @@ use std::time::SystemTime;
 pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backups"];
 
 /// Each table, children first.
-pub const TABLES: [&str; 22] = [
+pub const TABLES: [&str; 20] = [
     "priorities",
     "usage",
     "documents",
@@ -37,8 +37,6 @@ pub const TABLES: [&str; 22] = [
     "tickets",
     "desk_items",
     "desk_sessions",
-    "activity",
-    "activity_state",
     "products",
 ];
 
@@ -365,15 +363,13 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "desk_sessions",
                     "delete from desk_sessions where product = ?1",
                 ),
-                ("activity", "delete from activity where product = ?1"),
-                (
-                    "activity_state",
-                    "delete from activity_state where product = ?1",
-                ),
                 ("products", "delete from products where id = ?1"),
             ] {
                 del(tx, t, table, sql, [product])?;
             }
+            // The activity record grows by itself, so a plan does not count it.
+            tx.execute("delete from activity where product = ?1", [product])?;
+            tx.execute("delete from activity_state where product = ?1", [product])?;
             files.extend(sized(root, format!("workspace/{product}")));
         }
         Kind::Meetings => {
@@ -449,6 +445,10 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 "delete from minutes where product = ?1 and id in (select value from json_each(?2))",
                 params![product, json],
             )?;
+            tx.execute(
+                "delete from activity where product = ?1 and type = 'meeting' and json_extract(ref, '$.minutes') in (select value from json_each(?2))",
+                params![product, json],
+            )?;
             files.extend(audio_dirs(root, product, Some(&ids)));
         }
         Kind::Stories => {
@@ -478,6 +478,10 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 t,
                 "archive_records",
                 "delete from archive_records where product = ?1 and kind = 'story' and ref in (select value from json_each(?2))",
+                params![product, json],
+            )?;
+            tx.execute(
+                "delete from activity where product = ?1 and type = 'story' and json_extract(ref, '$.id') in (select value from json_each(?2))",
                 params![product, json],
             )?;
         }
@@ -524,20 +528,11 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
         Kind::Backups => files.extend(old_backups(root)?),
         Kind::Everything => {
             for table in TABLES {
-                // The values of the whole machine are settings: they stay.
-                let kept = if table == "activity_state" {
-                    " where product <> ''"
-                } else {
-                    ""
-                };
-                del(
-                    tx,
-                    &mut tables,
-                    table,
-                    &format!("delete from {table}{kept}"),
-                    [],
-                )?;
+                del(tx, &mut tables, table, &format!("delete from {table}"), [])?;
             }
+            // The values of the whole machine are settings: they stay.
+            tx.execute("delete from activity", [])?;
+            tx.execute("delete from activity_state where product <> ''", [])?;
             for p in names(&root.join("workspace")) {
                 files.extend(sized(root, format!("workspace/{p}")));
             }
@@ -733,7 +728,10 @@ mod tests {
                values ('{p}', 'C001', 'note', 'open', 't', '{{}}', '{{}}', 'x', 'x');
              insert into desk_sessions (product, session, created_at) values ('{p}', 'u-{p}', 'x');
              insert into desk_items (product, seq, kind, body, at) values ('{p}', 1, 'owner', '{{}}', 'x');
-             insert into activity (product, at, type, key, text, ref) values ('{p}', 'x', 'commit', 'k', 't', '{{}}');
+             insert into activity (product, at, type, key, text, ref) values
+               ('{p}', 'x', 'meeting', 'meeting:{m1}', 't', '{{\"minutes\":\"{m1}\"}}'),
+               ('{p}', 'x', 'story', 's1', 't', '{{\"id\":\"S001\"}}'),
+               ('{p}', 'x', 'commit', 'k', 't', '{{}}');
              insert into activity_state values ('{p}', 'since', '1');"
         ))
         .unwrap();
@@ -832,6 +830,37 @@ mod tests {
             *out.entry(*t).or_insert(0) += n;
         }
         out
+    }
+
+    #[test]
+    fn the_activity_record_follows_what_is_deleted_and_the_switch_stays() {
+        let mut w = world();
+        w.conn
+            .execute(
+                "insert into activity_state values ('', 'github', 'off')",
+                [],
+            )
+            .unwrap();
+        let left = |c: &Connection| {
+            strings(
+                c,
+                "select product || ' ' || type from activity order by 1",
+                [],
+            )
+            .unwrap()
+        };
+        do_clear(&mut w, &[item(Kind::Meetings, Some("a"), None)]);
+        do_clear(&mut w, &[item(Kind::Stories, Some("a"), None)]);
+        assert_eq!(
+            left(&w.conn),
+            ["a commit", "b commit", "b meeting", "b story"]
+        );
+        do_clear(&mut w, &[item(Kind::Product, Some("b"), None)]);
+        assert_eq!(left(&w.conn), ["a commit"]);
+        do_clear(&mut w, &[item(Kind::Everything, None, None)]);
+        assert!(left(&w.conn).is_empty());
+        let kept = strings(&w.conn, "select key from activity_state", []).unwrap();
+        assert_eq!(kept, ["github"]);
     }
 
     #[test]

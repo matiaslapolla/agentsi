@@ -78,7 +78,7 @@ impl World {
         let last = self.db.read(|c| git::last(c, "p", &path)).unwrap();
         let now = clock::now_ms();
         let found = git::read(repo, last.as_ref(), now).unwrap();
-        let pushed = found.pushed;
+        let pushed = !found.pushed.is_empty();
         let entries = self
             .db
             .write(move |tx| git::record(tx, "p", &path, &found, now))
@@ -316,6 +316,9 @@ fn tickets_stories_and_meetings_are_recorded_once_for_each_change() {
         ]
     );
     assert!(w.sync(started).is_empty());
+    // An edit of what was there at the first read says nothing.
+    w.sql("update tickets set title = 'Older', updated_at = '2026-10-02T00:00:00.000Z' where id = 'C001';");
+    assert!(w.sync(started).is_empty());
     // An edit says nothing, and a move and a session do.
     w.sql(
         r#"update tickets set title = 'Fix it now', updated_at = '2026-10-03T00:00:00.000Z' where id = 'C002';
@@ -326,7 +329,7 @@ fn tickets_stories_and_meetings_are_recorded_once_for_each_change() {
     );
     let mut second = w.sync(started);
     second.sort();
-    assert_eq!(second, ["C001 done: Old and open", "S001 running: Retry"]);
+    assert_eq!(second, ["C001 done: Older", "S001 running: Retry"]);
     let by = |id: &str| {
         w.all()
             .into_iter()
@@ -371,7 +374,7 @@ fn a_check_and_a_pull_request_keep_one_entry_that_follows_their_state() {
             .unwrap()
     };
     let running = report("in_progress", "", "OPEN");
-    assert!(running.checks.iter().any(|c| c.sha == "abc" && c.pending));
+    assert!(running.checks.iter().any(|c| c.sha == "abc" && c.running));
     let first = record(running);
     let texts: Vec<&str> = first.iter().map(|e| e.text.as_str()).collect();
     assert_eq!(texts, ["CI runs on main: Retry", "PR #7 open: Retry"]);
@@ -393,4 +396,19 @@ fn a_check_and_a_pull_request_keep_one_entry_that_follows_their_state() {
 fn a_text_is_one_short_line() {
     assert_eq!(short("\n  one \ntwo"), "one");
     assert_eq!(short(&"é".repeat(300)).chars().count(), 201);
+}
+
+#[test]
+fn a_canceled_or_waiting_check_is_not_passed_and_not_followed() {
+    let of = |runs: serde_json::Value| {
+        let report = github::parse(&runs, &serde_json::json!([]));
+        (report.checks[0].state.as_str(), report.checks[0].running)
+    };
+    let run = |status: &str, conclusion: &str| serde_json::json!({"headSha": "a", "status": status, "conclusion": conclusion});
+    let one = |r| serde_json::json!([r]);
+    assert_eq!(of(one(run("completed", "cancelled"))), ("failed", false));
+    let both = serde_json::json!([run("completed", "cancelled"), run("completed", "success")]);
+    assert_eq!(of(both), ("passed", false));
+    assert_eq!(of(one(run("waiting", ""))), ("pending", false));
+    assert_eq!(of(one(run("queued", ""))), ("pending", true));
 }

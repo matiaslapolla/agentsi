@@ -23,7 +23,8 @@ Each entry has a time, a type, the agent or the person when known, a short text,
 - The key of a commit is its author address, author time and subject. A rebase or a cherry-pick keeps them, so it adds nothing, and the entry opens the new commit.
 - A commit counts only when its author time is at or after the first read of its repo. So a first read, a new remote or a fetch of old branches adds no history. A commit that a teammate made before the first read and that arrives later is left out too.
 - One read takes at most the newest 200 new commits.
-- Tickets, stories and meetings count when their time is at or after the first read of the project.
+- Tickets, stories and meetings count when their time is at or after the first read of the project. At that read the core keeps the state of each older ticket and story, so a later edit of one adds nothing.
+- A cancelled check counts as failed only when nothing else passed on the commit.
 - A first read of GitHub keeps the open pull requests, the checks that run and the checks of the head commit.
 
 ## Limit
@@ -44,7 +45,7 @@ The line shows one fact, by rank: an agent needs the owner, CI failed on the hea
 
 ## GitHub
 
-The core runs `gh` when a project opens, after a push, and every 60 s while a check runs. A push is a remote-tracking ref whose last log line is `update by push`. When the pushed head has no check yet, the core asks one time more. Without a client of the topic it does not ask. One stored switch, on until the owner turns it off, stops each call.
+The core runs `gh` when a project opens, after a push, and every 60 s while a check runs. A push is a remote-tracking ref whose last log line is `update by push`. When a pushed commit has no check yet, the core asks one time more. A check runs when GitHub says queued or running, on a branch or an open pull request, with news in the last 24 hours. Without a client of the topic it does not ask. One stored switch, on until the owner turns it off, stops each call.
 
 | State | Meaning |
 |---|---|
@@ -65,9 +66,13 @@ The threads of the record, of the git watcher and of the file watcher wait for a
 
 A slow `gh` runs on a thread of its own. A slow git read of the record runs on the watcher thread. No request waits for either.
 
+## CLI
+
+`agentsi activity [--product <id>] [--type <type>]... [--agent <name>] [--limit <n>] [--json]` shows the record. `agentsi activity lines` shows the line of each project. `agentsi activity github [on|off]` reads or sets the switch.
+
 ## Storage
 
-Migration 5 adds `activity` (unique on product and key) and `activity_state` (kept refs, first reads, the limit, the switch). A delete of a product removes both. A delete of everything keeps the switch.
+Migration 5 adds `activity` (unique on product and key) and `activity_state` (kept refs, first reads, the limit, the switch). A delete of a product removes both, and a delete of meetings or stories removes their entries. A delete of everything keeps the switch. A delete plan does not count these rows, because the record grows by itself.
 
 ## Not in this unit
 

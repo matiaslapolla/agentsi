@@ -230,8 +230,13 @@ impl Core {
                 )));
             }
         }
+        let made = !path.exists();
         let opened =
             Arc::new(Store::open(&path).inspect_err(|e| *lock(&self.blocked) = e.blocked())?);
+        if made {
+            // The git watcher makes its first read of each repo now.
+            self.git_watch.reload();
+        }
         *store = Some(opened.clone());
         Ok(Some(opened))
     }
