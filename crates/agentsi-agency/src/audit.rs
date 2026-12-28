@@ -321,7 +321,7 @@ fn ready_for_proposal(
 }
 
 fn rate(n: usize, of: usize) -> Option<f64> {
-    (of > 0).then(|| n as f64 / of as f64)
+    (of > 0).then_some(n as f64 / of as f64)
 }
 
 fn agent_stats(window: &[&LogEntry], agent: &str) -> AgentMeetingStats {
