@@ -72,6 +72,8 @@ table_tests!(
     tickets,
     desk_sessions,
     desk_items,
+    activity,
+    activity_state,
 );
 
 #[test]
@@ -132,6 +134,7 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
         "meeting_log_product_idx",
         "reflections_product_idx",
         "tickets_product_state_idx",
+        "activity_product_at_idx",
     ]
     .into_iter()
     .map(String::from)
@@ -201,7 +204,7 @@ fn the_store_sets_wal_foreign_keys_and_the_migration_number() {
             ))
         })
         .unwrap();
-    assert_eq!((mode.as_str(), version, fk), ("wal", 4, 1));
+    assert_eq!((mode.as_str(), version, fk), ("wal", 5, 1));
     drop(store);
     // A second open applies nothing and keeps the rows.
     let again = Store::open(&dir.path().join("agentsi.db")).unwrap();
@@ -209,7 +212,7 @@ fn the_store_sets_wal_foreign_keys_and_the_migration_number() {
         again
             .read(|c| Ok(c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?))
             .unwrap(),
-        4
+        5
     );
 }
 
@@ -236,7 +239,7 @@ fn a_database_of_the_first_migration_opens_with_the_later_migrations() {
             ))
         })
         .unwrap();
-    assert_eq!((version, tickets, desk, products), (4, 0, 0, 1));
+    assert_eq!((version, tickets, desk, products), (5, 0, 0, 1));
 }
 
 #[test]
