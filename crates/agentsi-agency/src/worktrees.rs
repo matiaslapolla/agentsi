@@ -163,6 +163,9 @@ fn git_in(cwd: &Path, project: &Path, env: &[(&str, &Path)], args: &[&str]) -> O
     }
 }
 
+/// The line of a commit of an apply that names the agent whose work it is.
+pub const AGENT_TRAILER: &str = "AgentSI-Agent";
+
 /// The repo of a project folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
@@ -615,7 +618,13 @@ impl Copy {
 
     /// Merges the changes into the branch `into` of the project folder. The merge is made
     /// apart from the folder, so a conflict never reaches it.
-    pub fn apply(&mut self, version: &str, into: &str, title: &str) -> Result<Applied> {
+    pub fn apply(
+        &mut self,
+        version: &str,
+        into: &str,
+        title: &str,
+        agent: &str,
+    ) -> Result<Applied> {
         let repo = &self.repo;
         if repo.branch().as_deref() != Some(into) {
             return Err(Error::Changed(format!(
@@ -641,6 +650,8 @@ impl Copy {
                 "The work copy has another git repository in it, and AgentSI does not merge that.",
             ));
         }
+        // The commit triggers of this agent do not count these commits.
+        let signed = |subject: &str| format!("{subject}\n\n{AGENT_TRAILER}: {agent}");
         let make = |tree: &str, parents: &[&str], message: &str| {
             let mut args = vec!["commit-tree", tree, "-m", message];
             args.extend(parents.iter().flat_map(|p| ["-p", p]));
@@ -656,7 +667,7 @@ impl Copy {
         let work = if self.tree_of(parent)? == tree && parent != self.base {
             parent.to_string()
         } else {
-            make(&tree, &[parent], title)?
+            make(&tree, &[parent], &signed(title))?
         };
         self.move_branch(&work)?;
         // The index of the copy says what its files are now.
@@ -687,7 +698,7 @@ impl Copy {
                 merged.ok("AgentSI cannot merge. It needs git 2.38 or later")?;
             }
         }
-        let message = format!("Merge {}: {title}", self.branch);
+        let message = signed(&format!("Merge {}: {title}", self.branch));
         let commit = make(&merged_tree, &[&ours, &work], &message)?;
         let forward = repo.git(&[
             "merge",
