@@ -1,5 +1,5 @@
-//! What the app knows about the core: the products, the terminals with their program state,
-//! and voice mode. One `CoreState` entity holds it, and each screen and pane reads it.
+//! What the app knows about the core: the products, and the terminals with their
+//! program state. One `CoreState` entity holds it, and each screen and pane reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
