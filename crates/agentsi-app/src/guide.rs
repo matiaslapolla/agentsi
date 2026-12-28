@@ -26,18 +26,21 @@ macro_rules! images {
     };
 }
 
-const IMAGES: [(&str, &[u8]); 11] = images![
-    "git",
+const IMAGES: [(&str, &[u8]); 14] = images![
+    "activity",
+    "changes",
+    "elevenlabs",
+    "health",
+    "keys",
     "meeting",
-    "minute",
-    "palette",
-    "settings-data",
-    "settings-dictation",
-    "settings-keys",
-    "settings-voice",
-    "settings",
-    "stories",
+    "needs-you",
+    "permission",
+    "search",
     "story",
+    "terminals",
+    "tickets",
+    "triggers",
+    "window",
 ];
 
 /// The embedded image of the link `uri`, or none. The same link gives the same `Image`, so
@@ -240,111 +243,48 @@ mod tests {
     }
 
     #[test]
-    fn the_page_holds_each_section_heading_of_the_old_page_with_its_anchor() {
+    fn the_page_holds_its_sections_in_the_order_of_the_first_day() {
         let found = headings(PAGE);
-        let expected = [
-            (2, "What AgentSI is", "what-agentsi-is"),
-            (3, "The pieces", "the-pieces"),
-            (2, "Install and start", "install-and-start"),
-            (3, "What you need", "what-you-need"),
-            (3, "Steps", "steps"),
-            (3, "The Claude Code plugin", "the-claude-code-plugin"),
-            (2, "The window", "the-window"),
-            (3, "The sidebar", "the-sidebar"),
-            (3, "Chats", "chats"),
-            (3, "Write in a chat", "write-in-a-chat"),
-            (3, "What an agent may do", "what-an-agent-may-do"),
-            (3, "What an agent shows", "what-an-agent-shows"),
-            (3, "Terminals", "terminals"),
-            (3, "The detail", "the-detail"),
-            (3, "The connection", "the-connection"),
-            (3, "The Tickets page", "the-tickets-page"),
-            (3, "Context menus", "context-menus"),
-            (3, "The command palette", "the-command-palette"),
-            (3, "The screens", "the-screens"),
-            (3, "The activity", "the-activity"),
-            (3, "Local sessions", "local-sessions"),
-            (3, "Settings and the look", "settings-and-the-look"),
-            (3, "The Git screen", "the-git-screen"),
-            (2, "Products", "products"),
-            (3, "The registry", "the-registry"),
-            (
-                3,
-                "Find the product of a folder",
-                "find-the-product-of-a-folder",
-            ),
-            (3, "Add a product", "add-a-product"),
-            (
-                3,
-                "What AgentSI touches in your repo",
-                "what-agentsi-touches-in-your-repo",
-            ),
-            (2, "Meetings", "meetings"),
-            (3, "Start a meeting", "start-a-meeting"),
-            (3, "The Meetings page", "the-meetings-page"),
-            (3, "Read the minutes", "read-the-minutes"),
-            (3, "Listen", "listen"),
-            (2, "Decisions and priorities", "decisions-and-priorities"),
-            (3, "Decide", "decide"),
-            (3, "Read the priorities", "read-the-priorities"),
-            (3, "From the terminal", "from-the-terminal"),
-            (3, "Archive", "archive"),
-            (2, "Stories", "stories"),
-            (3, "The steps", "the-steps"),
-            (2, "Roles learn", "roles-learn"),
-            (3, "Reflect", "reflect"),
-            (3, "Learning", "learning"),
-            (3, "Agents", "agents"),
-            (4, "On the screen", "on-the-screen"),
-            (4, "From the terminal", "from-the-terminal-1"),
-            (3, "Brief, roster and audit", "brief-roster-and-audit"),
-            (2, "Voice", "voice"),
-            (3, "Download the models", "download-the-models"),
-            (
-                3,
-                "Memory of the voice models",
-                "memory-of-the-voice-models",
-            ),
-            (3, "Dictation", "dictation"),
-            (3, "Talk", "talk"),
-            (
-                3,
-                "The language and the voices",
-                "the-language-and-the-voices",
-            ),
-            (3, "ElevenLabs", "elevenlabs"),
-            (3, "The vocabulary", "the-vocabulary"),
-            (2, "Keys", "keys"),
-            (3, "The dictation key", "the-dictation-key"),
-            (2, "Data", "data"),
-            (3, "Data from version 0.2.0", "data-from-version-020"),
-            (3, "Backups", "backups"),
-            (3, "Old data in Postgres", "old-data-in-postgres"),
-            (3, "Clear data", "clear-data"),
-            (
-                2,
-                "The CLI and the Claude Code plugin",
-                "the-cli-and-the-claude-code-plugin",
-            ),
-            (3, "The CLI", "the-cli"),
-            (3, "The Claude Code plugin", "the-claude-code-plugin-1"),
-        ];
-        let got: Vec<(usize, &str, &str)> = found
+        let sections: Vec<&str> = found
             .iter()
-            .filter(|h| h.level > 1)
-            .map(|h| (h.level, h.title.as_str(), h.anchor.as_str()))
+            .filter(|h| h.level == 2)
+            .map(|h| h.title.as_str())
             .collect();
-        assert_eq!(got, expected);
+        assert_eq!(
+            sections,
+            [
+                "What AgentSI is",
+                "Install and start",
+                "The first project",
+                "The window",
+                "Chats and permissions",
+                "Terminals",
+                "Agents and triggers",
+                "Meetings and decisions",
+                "Tickets and stories",
+                "Activity and GitHub",
+                "Voice",
+                "Settings",
+                "Keys",
+                "Data and backups",
+                "Go back to 0.2.0",
+                "The CLI and the Claude Code plugin",
+            ]
+        );
         assert_eq!(found.iter().filter(|h| h.level == 1).count(), 1);
+        let mut anchors: Vec<&str> = found.iter().map(|h| h.anchor.as_str()).collect();
+        anchors.sort_unstable();
+        anchors.dedup();
+        assert_eq!(anchors.len(), found.len(), "two headings have one name");
     }
 
     #[test]
-    fn the_page_holds_each_image_of_the_old_page_with_its_alt_text() {
+    fn each_image_has_an_alt_text_and_no_image_file_is_unused() {
         let images: Vec<(String, String)> = targets(PAGE)
             .into_iter()
             .filter(|(_, target)| target.starts_with("img/"))
             .collect();
-        assert_eq!(images.len(), 11);
+        assert!((10..=14).contains(&images.len()), "{}", images.len());
         let mut seen = std::collections::BTreeSet::new();
         for (alt, target) in &images {
             assert!(seen.insert(target.clone()), "{target} is twice in the page");
@@ -355,16 +295,81 @@ mod tests {
             assert!(alt.len() > 40, "{target} has a short alt text");
             assert!(guide_dir().join(target).is_file(), "{target} is no file");
         }
-        // Each PNG file of the folder is in the page or in the README of the repo.
-        let readme = std::fs::read_to_string(guide_dir().join("../../README.md")).unwrap();
         for file in std::fs::read_dir(guide_dir().join("img")).unwrap() {
             let name = file.unwrap().file_name().into_string().unwrap();
             assert!(
-                PAGE.contains(&format!("(img/{name})"))
-                    || readme.contains(&format!("docs/guide/img/{name}")),
-                "img/{name} is in no page"
+                seen.contains(&format!("img/{name}")),
+                "img/{name} is not in the page"
             );
         }
+        for (link, _) in IMAGES {
+            assert!(
+                seen.contains(link),
+                "{link} is embedded and not in the page"
+            );
+        }
+    }
+
+    #[test]
+    fn the_images_of_the_repo_readme_exist() {
+        let readme = std::fs::read_to_string(guide_dir().join("../../README.md")).unwrap();
+        for part in readme.split("docs/guide/img/").skip(1) {
+            let name = part.split(['"', ')']).next().unwrap();
+            assert!(
+                guide_dir().join("img").join(name).is_file(),
+                "README.md: no img/{name}"
+            );
+        }
+    }
+
+    /// The rows of the table of the section "Keys": the key and the action.
+    fn key_rows() -> Vec<(&'static str, &'static str)> {
+        let section = PAGE
+            .split("\n## ")
+            .find(|s| s.starts_with("Keys\n"))
+            .unwrap();
+        section
+            .split("\n\n")
+            .find(|block| block.starts_with("| Key | Action |"))
+            .unwrap()
+            .lines()
+            .skip(2)
+            .map(|line| {
+                let (keys, action) = line.trim_matches('|').split_once('|').unwrap();
+                (keys.trim(), action.trim())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_keys_of_the_page_are_the_keys_of_the_app() {
+        use crate::actions::{BINDINGS, KEY_ACTIONS};
+        use crate::keys::{OperatingSystem, display, parse_key};
+
+        let key = |at: usize| {
+            let ks = parse_key(BINDINGS[at].0, OperatingSystem::Linux).unwrap();
+            format!("`{}`", display(&ks))
+        };
+        let mut expected = Vec::new();
+        let mut projects = Vec::new();
+        for (at, action) in KEY_ACTIONS.iter().enumerate() {
+            if action.id.starts_with("product-") {
+                projects.push(key(at));
+            } else {
+                expected.push((key(at), action.label.to_string()));
+            }
+        }
+        expected.push((
+            format!("{} to {}", projects[0], projects[projects.len() - 1]),
+            "Go to a project".to_string(),
+        ));
+        let found: Vec<(String, String)> = key_rows()
+            .into_iter()
+            .map(|(k, a)| (k.to_string(), a.to_string()))
+            .collect();
+        assert_eq!(found, expected);
+        let count = format!("The window has {} keys.", BINDINGS.len());
+        assert!(PAGE.contains(&count), "{count}");
     }
 
     #[test]
@@ -406,14 +411,9 @@ mod tests {
 
     #[test]
     fn the_contents_list_links_each_section() {
-        let sections: Vec<Heading> = headings(PAGE)
-            .into_iter()
-            .filter(|h| h.level == 2)
-            .collect();
-        assert_eq!(sections.len(), 12);
-        for section in sections {
+        for section in headings(PAGE).into_iter().filter(|h| h.level == 2) {
             assert!(
-                PAGE.contains(&format!("]({}{})", "#", section.anchor)),
+                PAGE.contains(&format!("- [{}](#{})", section.title, section.anchor)),
                 "no link to {}",
                 section.anchor
             );
@@ -421,13 +421,9 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_english_and_names_no_web_screen_or_make_dev_and_postgres_only_for_old_data() {
+    fn the_page_is_english_and_names_nothing_that_is_gone() {
         assert!(!PAGE.contains("<html"), "the page is Markdown");
-        // One section tells an owner with old data which version still imports it.
-        let start = PAGE.find("### Old data in Postgres\n").unwrap();
-        let end = start + PAGE[start..].find("\n### Clear data\n").unwrap();
-        assert!(PAGE[start..end].contains("0.2.0 is the last version that imports it"));
-        let page = [&PAGE[..start], &PAGE[end..]].concat().to_lowercase();
+        let page = PAGE.to_lowercase();
         for banned in [
             "postgres",
             "make dev",
@@ -435,15 +431,15 @@ mod tests {
             "3361",
             "127.0.0.1",
             "como-funciona",
-            "pnpm dev",
+            "pnpm",
             "web ui",
-            "web app",
             "localhost",
+            "pane",
+            "setup wizard",
+            "ssh host",
+            "front desk",
         ] {
-            // The registry example says "a web app" as a kind of product.
-            let hits = page.matches(banned).count();
-            let allowed = usize::from(banned == "web app");
-            assert!(hits <= allowed, "the guide says \"{banned}\"");
+            assert!(!page.contains(banned), "the guide says \"{banned}\"");
         }
     }
 

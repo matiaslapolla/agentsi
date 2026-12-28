@@ -279,7 +279,7 @@ mod tests {
     fn a_section_requested_after_the_parse_shows_at_once(cx: &mut TestAppContext) {
         let (screen, cx) = open(cx);
         settle(cx);
-        screen.update(cx, |s, cx| s.reveal("data", cx));
+        screen.update(cx, |s, cx| s.reveal("data-and-backups", cx));
         settle(cx);
         let data = top(&screen, cx).item_ix;
         screen.update(cx, |s, cx| s.reveal(guide::INSTALL, cx));

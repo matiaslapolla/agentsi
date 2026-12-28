@@ -58,7 +58,7 @@ install: release ## Install this build for your user. It asks first. YES=1 does 
 guide: ## Open the usage guide (docs/guide/README.md) with the default program
 	xdg-open docs/guide/README.md >/dev/null 2>&1 || true
 
-guide-shots: ## Take the screenshots of the guide again, in a nested Hyprland
+guide-shots: ## Write the images of the guide again, from the tests that draw the screens
 	scripts/guide-shots.sh
 
 clean: ## Delete the build folders (target/ and the worker folders)

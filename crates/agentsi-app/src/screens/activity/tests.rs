@@ -462,6 +462,19 @@ fn shots_of_activity() {
         s.github_loaded(Ok(vec![]), cx)
     };
     crate::shots::take("activity", |_, cx| view(None, record, cx));
+    // The image of the guide: the record with no title that tries to be markup.
+    crate::shots::take("activity-guide", |_, cx| {
+        view(
+            None,
+            |s, cx| {
+                let plain = some()
+                    .into_iter()
+                    .filter(|e| !format!("{e:?}").contains("<script>"));
+                s.loaded(Ok(page(plain.collect(), None)), cx)
+            },
+            cx,
+        )
+    });
     crate::shots::take("activity-new", |_, cx| {
         view(
             None,
