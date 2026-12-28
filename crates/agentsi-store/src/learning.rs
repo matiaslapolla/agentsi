@@ -201,7 +201,7 @@ fn words(text: &str) -> Vec<String> {
 
 impl Removed {
     /// True when `text` is this text again. From the same source, other words for it count too:
-    /// three or more, and most, of the longer words are the same.
+    /// most of the longer words are the same.
     pub fn is_again(&self, text: &str, sources: &[String]) -> bool {
         let (old, new) = (words(&self.text), words(text));
         if old == new {
@@ -214,9 +214,11 @@ impl Removed {
             all.into_iter().filter(|w| w.chars().count() > 3).collect()
         };
         let (old, new) = (long(old), long(new));
-        let (smaller, same) = (old.len().min(new.len()), old.intersection(&new).count());
-        // Two or fewer words in common say nothing about two lessons, unless they are all of both.
-        (same > 0 && old == new) || (same >= 3 && same * 5 >= smaller * 3)
+        let same = old.intersection(&new).count();
+        let (smaller, larger) = (old.len().min(new.len()), old.len().max(new.len()));
+        // Few words in common say something only when they are most of both texts.
+        let of = if same >= 3 { smaller } else { larger };
+        same > 0 && same * 5 >= of * 3
     }
 }
 
@@ -242,6 +244,11 @@ mod tests {
         };
         assert!(short.is_again("The tests: run all", &from("m1")));
         assert!(!short.is_again("Name the tests after the bug they catch", &from("m1")));
+        let three = Removed {
+            text: "Always run cargo tests".into(),
+            ..removed.clone()
+        };
+        assert!(three.is_again("Run cargo tests first", &from("m1")));
         assert!(!removed.is_again(
             "Always cite the file of the test, never its folder",
             &from("m9")

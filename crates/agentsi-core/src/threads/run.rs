@@ -373,6 +373,10 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
                 };
                 let message = serde_json::from_str(&first.body)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
+                if meeting::is_for_all(&store, &row, &message)? {
+                    // The owner changed the queue since the look for a meeting.
+                    continue;
+                }
                 (message, Some(first))
             }
         };

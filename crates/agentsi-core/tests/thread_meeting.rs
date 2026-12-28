@@ -825,3 +825,51 @@ fn the_daily_backup_holds_the_meeting_the_verdicts_and_the_learning() {
         assert_eq!(n, want, "{sql}");
     }
 }
+
+#[test]
+fn an_archive_of_a_decision_in_its_delay_sends_the_card_again() {
+    let w = World::new(true);
+    let (core, mut c) = w.start();
+    let id = new_thread(&mut c);
+    send(&mut c, &id, "@all What now?");
+    until(&mut c, &id, "idle");
+    c.ok(
+        "decision.decide",
+        json!({"decision": 1, "status": "approved", "delay_ms": 60_000}),
+    );
+    let mut waits = |want: bool| loop {
+        let entry = c.next_event("threads.item")["entry"].clone();
+        let card = &entry["item"]["card"];
+        if card.is_object() && card["decisions"][0]["waiting"].is_object() == want {
+            return;
+        }
+    };
+    waits(true);
+    let mut other = Framed::connect(&core.socket.path);
+    other.ok(
+        "archive.archive",
+        json!({"product": "alpha", "kind": "decision", "id": "1"}),
+    );
+    waits(false);
+}
+
+#[test]
+fn a_note_of_a_newer_conversation_reaches_the_agent_also_with_a_meeting_between() {
+    let w = World::new(true);
+    let (_core, mut c) = w.start();
+    let id = new_thread(&mut c);
+    send(&mut c, &id, "@all What now?");
+    until(&mut c, &id, "idle");
+    // The note of a verdict goes to the newest conversation.
+    new_thread(&mut c);
+    c.ok(
+        "decision.decide",
+        json!({"decision": 1, "status": "approved"}),
+    );
+    send(&mut c, &id, "@all And then?");
+    until(&mut c, &id, "idle");
+    send(&mut c, &id, "Go on");
+    until(&mut c, &id, "idle");
+    let chat = w.read("chat");
+    assert!(chat.contains("The owner approved decision 1."), "{chat}");
+}

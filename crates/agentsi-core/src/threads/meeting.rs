@@ -69,6 +69,11 @@ pub(super) fn mentioned(
     Ok((agents, found))
 }
 
+/// True when a message asks for a meeting.
+pub(super) fn is_for_all(store: &Store, row: &Thread, m: &Message) -> Result<bool, RpcError> {
+    Ok(mentioned(store, row, m)?.1.contains(&Mention::All))
+}
+
 /// What the agents get.
 #[derive(Clone)]
 struct Asked {
@@ -156,7 +161,7 @@ pub(super) fn first(
         let (Origin::New(message) | Origin::Queue(message, _)) = &origin else {
             return Ok(None);
         };
-        if !mentioned(store, row, message)?.1.contains(&Mention::All) {
+        if !is_for_all(store, row, message)? {
             return Ok(None);
         }
         let asked = asked(core, store, row, message)?;
@@ -265,7 +270,11 @@ fn begin(
         return Err(gone(id));
     }
     if slot.stop_asked {
-        return park(core, &mut inner, row, &origin).map(Some);
+        let parked = park(core, &mut inner, row, &origin)?;
+        drop(inner);
+        // This one took a turn and no place, so the next one that waits can have it.
+        next_waiting(core);
+        return Ok(Some(parked));
     }
     let run = MeetingRun {
         meeting: name.clone(),
@@ -407,6 +416,11 @@ impl Start {
                 .ok_or_else(|| gone(id))
         };
         let mut seqs = Vec::new();
+        let is_brief = matches!(self.origin, Origin::Brief(..));
+        if !is_brief {
+            // Before the message, because a later look takes only the notes after it.
+            seqs.extend(rows::gather_notes(tx, id).map_err(rpc_store)?);
+        }
         let turn = match self.origin {
             Origin::Brief(seq, answers) => {
                 seqs.push(seq);
@@ -423,7 +437,7 @@ impl Start {
                 add(&owner(message), None)?
             }
         };
-        if seqs.is_empty() {
+        if !is_brief {
             seqs.push(turn);
             let title = compose::title(&Message {
                 text: self.run.question.clone(),
@@ -739,10 +753,11 @@ impl Meeting {
     fn finish(&self, mut end: End) {
         let core = &self.core;
         let id = self.at.thread.as_str();
-        let mut deleted = false;
         {
             let mut inner = lock(&core.threads.inner);
-            if self.holds(&inner) {
+            // Also during a delete: it waits for this end, and the store can still refuse it.
+            let mine = |s: &super::Slot| s.generation == self.generation;
+            if inner.slots.get(id).is_some_and(mine) {
                 let (at, spent, ms) = (
                     self.at.clone(),
                     *lock(&self.spent),
@@ -777,7 +792,6 @@ impl Meeting {
             }
             if let Some(slot) = inner.slots.get_mut(id) {
                 slot.actors -= 1;
-                deleted = slot.deleted;
                 if slot.generation == self.generation {
                     slot.commands = None;
                 }
@@ -792,17 +806,15 @@ impl Meeting {
                 });
             }
         }
-        if !deleted {
-            let failed = match end.state {
-                MeetingState::Failed => end.message,
-                _ => None,
-            };
-            turn_over(core, id, end.state == MeetingState::Done, failed);
-            if let Some(slot) = lock(&core.threads.inner).slots.get_mut(id)
-                && slot.generation == self.generation
-            {
-                slot.meeting = false;
-            }
+        let failed = match end.state {
+            MeetingState::Failed => end.message,
+            _ => None,
+        };
+        turn_over(core, id, end.state == MeetingState::Done, failed);
+        if let Some(slot) = lock(&core.threads.inner).slots.get_mut(id)
+            && slot.generation == self.generation
+        {
+            slot.meeting = false;
         }
         next_waiting(core);
     }
