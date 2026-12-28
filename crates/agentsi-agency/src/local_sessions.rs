@@ -31,6 +31,8 @@ pub struct Session {
     /// Unix milliseconds of the last change.
     pub at: i64,
     pub folder: Option<PathBuf>,
+    /// The git branch where it last ran, or where Codex started it.
+    pub branch: Option<String>,
     /// Why nobody can read or resume it.
     pub problem: Option<String>,
 }
@@ -290,13 +292,14 @@ enum Outcome {
 }
 
 fn read(file: &File, folders: &[PathBuf]) -> Outcome {
-    let session = |title, folder: Option<PathBuf>, problem| {
+    let session = |title, folder: Option<PathBuf>, branch, problem| {
         Outcome::Session(Session {
             provider: file.provider,
             id: file.id.clone(),
             title,
             at: file.at,
             folder,
+            branch,
             problem,
         })
     };
@@ -315,10 +318,10 @@ fn read(file: &File, folders: &[PathBuf]) -> Outcome {
                     found.folder.display()
                 )
             });
-            session(found.title, Some(found.folder), problem)
+            session(found.title, Some(found.folder), found.branch, problem)
         }
         Ok(None) => Outcome::Other,
-        Err(why) if file.ours => session(None, None, Some(why)),
+        Err(why) if file.ours => session(None, None, None, Some(why)),
         // A folder with a longer name can be of another project.
         Err(_) if file.provider.is_claude() => Outcome::Other,
         Err(why) => Outcome::Lost(why),
@@ -328,6 +331,7 @@ fn read(file: &File, folders: &[PathBuf]) -> Outcome {
 struct Found {
     title: Option<String>,
     folder: PathBuf,
+    branch: Option<String>,
 }
 
 const NO_PERMISSION: &str = "AgentSI has no permission to read its file.";
@@ -395,9 +399,14 @@ fn claude(path: &Path) -> Result<Option<Found>, String> {
         }
     }
     let title = own.or(made).or(summary).or(first);
+    // Each message has the branch of its moment.
+    let branch = tail
+        .rfind("\"gitBranch\":\"")
+        .and_then(|at| field(&tail[at..], "gitBranch"));
     Ok(Some(Found {
         title: title.and_then(|t| line_of(&t)),
         folder,
+        branch: branch.and_then(|b| branch_of(&b)),
     }))
 }
 
@@ -430,9 +439,15 @@ fn codex(path: &Path, folders: &[PathBuf]) -> Result<Option<Found>, String> {
                 .and_then(plain)
                 .or_else(|| said(&p["content"]))
         });
+    // The first line ends with it, after the long instructions.
+    let first = head.lines().next().map(serde_json::from_str::<Value>);
+    let branch = first
+        .and_then(Result::ok)
+        .and_then(|v| branch_of(v["payload"]["git"]["branch"].as_str()?));
     Ok(Some(Found {
         title: title.and_then(|t| line_of(&t)),
         folder,
+        branch,
     }))
 }
 
@@ -462,6 +477,11 @@ fn plain(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty() && !text.starts_with('<') && !text.starts_with("# AGENTS.md"))
         .then(|| text.to_string())
+}
+
+/// `HEAD` is no branch: git was on a commit.
+fn branch_of(name: &str) -> Option<String> {
+    line_of(name).filter(|b| b != "HEAD")
 }
 
 fn line_of(text: &str) -> Option<String> {
@@ -531,12 +551,13 @@ mod tests {
             meta["base_instructions"] = json!("x".repeat(20_000));
             // In the order of the program, with the long text last.
             let text = format!(
-                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":{},\"cwd\":{},\"originator\":{},\"source\":{},\"base_instructions\":{}}}}}\n{}",
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":{},\"cwd\":{},\"originator\":{},\"source\":{},\"base_instructions\":{},\"git\":{}}}}}\n{}",
                 meta["id"],
                 meta["cwd"],
                 meta["originator"],
                 meta["source"],
                 meta["base_instructions"],
+                meta["git"],
                 lines.iter().map(|l| format!("{l}\n")).collect::<String>()
             );
             self.put(self.rollout(n, "jsonl"), &text, at);
@@ -631,6 +652,38 @@ mod tests {
         );
         assert!(page.sessions.iter().all(|s| s.problem.is_none()));
         assert_eq!((page.next, page.problems), (None, vec![]));
+    }
+
+    #[test]
+    fn a_session_has_the_branch_where_it_last_ran() {
+        let w = World::new();
+        let p = &w.project;
+        let on = |branch: &str, text: &str| {
+            let mut line = user(p, text);
+            line["gitBranch"] = branch.into();
+            line
+        };
+        w.claude(
+            p,
+            1,
+            &[
+                on("main", "a"),
+                on("fix/retry", "it says \"gitBranch\":\"other\""),
+            ],
+            30,
+        );
+        w.claude(p, 2, &[on("HEAD", "a")], 20);
+        w.codex(
+            p,
+            3,
+            json!({"git": {"branch": "feat/x"}}),
+            &[codex_user("a")],
+            10,
+        );
+        w.codex(p, 4, json!({}), &[codex_user("a")], 5);
+        let page = w.page(None, 50);
+        let branches: Vec<_> = page.sessions.iter().map(|s| s.branch.as_deref()).collect();
+        assert_eq!(branches, [Some("fix/retry"), None, Some("feat/x"), None]);
     }
 
     #[test]

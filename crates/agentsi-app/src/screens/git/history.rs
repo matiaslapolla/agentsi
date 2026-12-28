@@ -14,6 +14,8 @@ use gpui_kit::*;
 pub(super) struct History {
     /// The id of the selected commit.
     commit: Option<String>,
+    /// Its repo, when it is not the one of the list.
+    repo: Option<String>,
     show: Option<Fetch<GitShowResult>>,
     /// The selected file of the commit.
     pub(super) file: usize,
@@ -45,16 +47,27 @@ pub fn file_patch(patch: &str, file: &GitShowFile) -> Option<String> {
 impl GitScreen {
     /// Reads the files and the patch of a commit.
     pub fn select_commit(&mut self, id: String, cx: &mut Context<Self>) {
+        self.select_commit_of(None, id, cx);
+    }
+
+    /// Reads a commit of a repo of the project. With no repo, it is the one of the list.
+    pub(super) fn select_commit_of(
+        &mut self,
+        repo: Option<String>,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.history.commit.as_deref() == Some(id.as_str()) {
             return;
         }
+        self.history.repo = repo.clone();
         self.history.commit = Some(id.clone());
         self.history.show = Some(Fetch::default());
         self.history.view = None;
         self.history.file = 0;
         let call = self.core.read(cx).link.call::<GitShow>(&GitShowParams {
             product: self.product.clone(),
-            repo: None,
+            repo,
             commit: id.clone(),
         });
         cx.spawn(async move |this, cx| {
@@ -136,7 +149,7 @@ impl GitScreen {
     /// Reads the selected commit again, after a failed read.
     fn retry_commit(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.history.commit.take() {
-            self.select_commit(id, cx);
+            self.select_commit_of(self.history.repo.clone(), id, cx);
         }
     }
 

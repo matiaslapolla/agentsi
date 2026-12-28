@@ -437,8 +437,10 @@ impl Shell {
             Cmd::OpenMeetings => ScreenSpec::minutes(&p.id),
             Cmd::OpenRunning => ScreenSpec::agents(&p.id),
             Cmd::OpenAgents => ScreenSpec::agent_list(&p.id),
+            Cmd::OpenProject => ScreenSpec::project(&p.id),
+            Cmd::OpenActivity => ScreenSpec::activity(&p.id),
+            Cmd::OpenSessions => ScreenSpec::sessions(&p.id),
             Cmd::OpenDecisions => ScreenSpec::decisions(&p.id),
-            Cmd::UpdateBrief => ScreenSpec::setup(&p.id),
             _ => return self.product_action(p, cmd, window, cx),
         };
         self.show_screen(spec, window, cx);

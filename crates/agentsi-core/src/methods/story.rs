@@ -6,7 +6,8 @@
 use super::{Ctx, Router};
 use crate::state::Core;
 use agentsi_agency::Error as AgencyError;
-use agentsi_agency::registry::{Product, Registry};
+use agentsi_agency::registry::{self, Product, Registry};
+use agentsi_agency::roles::apply::stories_problems;
 use agentsi_agency::story::config::story_config;
 use agentsi_agency::story::lifecycle;
 use agentsi_agency::story::propose::{self, ProposeCtx};
@@ -15,6 +16,7 @@ use agentsi_agency::story::run::{self, RunCtx};
 use agentsi_agency::story::store::{self, read_with};
 use agentsi_agency::story::{Error as StoryError, Result as StoryResult};
 use agentsi_proto::RpcError;
+use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::story_api::*;
@@ -24,6 +26,7 @@ use std::sync::Arc;
 
 pub fn register(r: Router) -> Router {
     r.add(StoryConfigGet, config)
+        .add(StoryConfigure, configure)
         .add(StoryList, list)
         .add(StoryGet, get)
         .add(StoryNew, new)
@@ -160,6 +163,27 @@ async fn config(ctx: Ctx, p: StoryConfigParams) -> Result<StoryConfig, RpcError>
             w.refuse_archived()?;
         }
         w.config()
+    })
+    .await
+}
+
+async fn configure(ctx: Ctx, p: StoryConfigureParams) -> Result<Empty, RpcError> {
+    blocking(&ctx, p.product, move |w| {
+        let block = p
+            .stories
+            .map(|s| serde_json::to_value(s).unwrap_or_default());
+        if let Some(block) = &block {
+            let problems = stories_problems(&w.product, block);
+            if !problems.is_empty() {
+                return Err(StoryError::invalid(problems.join(" ")));
+            }
+        }
+        let id = w.product.id.clone();
+        w.store
+            .write(move |tx| registry::set_stories(tx, &id, block.as_ref()))
+            .map_err(|e| StoryError::Agency(e.into()))?;
+        w.changed();
+        Ok(Empty {})
     })
     .await
 }

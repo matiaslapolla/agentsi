@@ -73,7 +73,7 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
    ```
 
 2. Open AgentSI from the launcher, or run `agentsi-app`.
-3. Add your first product on the Setup screen. See [Products](#products).
+3. Add your first project: one click on its folder. See [Products](#products).
 4. Run `agentsi doctor`. It checks each tool and names the feature that a missing tool blocks.
 
 The command installs the programs in `~/.local/bin`, the systemd user services, the desktop entry and the Claude Code plugin. It changes nothing outside your home folder, and it never replaces a file that AgentSI did not write.
@@ -93,7 +93,7 @@ The window has a sidebar at the left, one thing in the middle, and at most one d
 
 ### The sidebar
 
-- **Search** opens the command palette.
+- **Search** finds your chats, meetings, stories, tickets, files and commands.
 - **Needs you** lists what waits for you in all projects: first what is blocked, then what failed, then the decisions, then the work that is ready to review. A click opens the place where you answer. An item leaves when it has its answer, also when you answer it in a terminal. With nothing that waits, the list is not there. You can put aside something that failed, with "Dismiss" in its menu.
 - **Projects** lists each project with one line about what happens in it now. Under a project are its chats, the newest first, then its terminals and its archived chats.
 - **Settings** is at the bottom.
@@ -197,7 +197,7 @@ A right click on an object opens a menu with its actions. Each action also has a
 
 ### The command palette
 
-Press `Ctrl+Shift+P`. The palette lists every action of the app. Type a few letters and press `Enter`. `@` limits it to the chats and the terminals, `#` to the settings, and `/` to the files of the project.
+Press `Ctrl+Shift+P`, or click Search. Type some words, and press `Enter` on the result. The groups are always in this order: projects, chats, terminals, meetings, stories, tickets, files and commands. A chat is also found by the words in its messages, and a chat in the archive too. The files are the ones of the open project, without what git ignores. A group shows five results, and "Show more" shows the others.
 
 ![The command palette with the letters "meet" typed. It lists the actions that open the minutes, open or start a meeting and cancel it, each with its key.](img/palette.png)
 
@@ -218,8 +218,21 @@ Press `Ctrl+Shift+P`. The palette lists every action of the app. Type a few lett
 | Running agents | Detail | The agents that the terminals of the project started |
 | Memory | Detail | What each agent learned, and the reflections |
 | Agents | Detail | The agents of the project, and what is special to each |
-| Setup | "Add a project" | A new project, or a change of its brief |
+| Activity | Detail | What happened in the project, and its checks and pull requests |
+| Local sessions | Detail | The sessions of Claude Code and Codex that you started in a terminal |
+| Name, folders and brief | Detail | The name, the folders, the brief and the stories of the project |
+| Add a project | The centre | The repos of this computer |
 | Settings | `Ctrl+,` | Your name, look, voice, keys, health of the tools, backup and data |
+
+### The activity
+
+"Activity" in "Details" is the record of a project: commits, branches, agents, tickets, stories, meetings, decisions, checks and pull requests, the newest first. Choose a type or an agent to see only those. An entry opens what it names. New entries come in above, and what you read stays in its place.
+
+"GitHub" shows the open pull requests and the checks. AgentSI reads them with the program `gh` and your account. When it cannot, the page says why. The switch is in the section "GitHub" of the Settings.
+
+### Local sessions
+
+"Local sessions" in "Details" lists the sessions of Claude Code and Codex (Experimental) that ran in the folders of the project, with their time and their branch. "Resume a copy" opens a copy in a terminal of the app, and the session stays as it is. "Go on in the same session" continues the session itself: close it in its own terminal first. A session that cannot be resumed says why.
 
 ### Settings and the look
 
@@ -305,18 +318,20 @@ Run `agentsi whoami` in any folder. It prints the product that owns the folder. 
 
 In the app:
 
-1. Click "New product" at the end of the product list. The Setup screen opens.
-2. Type the absolute path of the repo, or click "Browse…". Click "Read the folder".
-3. Optional: click "Draft with Claude". The button shows the cap of 0.50 USD. Click it again to confirm. Claude reads up to 15 files and fills the forms.
-4. Check the five forms: Product, Objectives, Roster, Models and Stories mode. A field with the mark "no data" is empty because the files do not answer it.
-5. Click "Review". The screen shows the plan. Nothing is written yet.
-6. Click "Confirm". The app registers the product, writes the brief and the roster, and opens a chat.
+1. Click "Add a project" in the sidebar.
+2. Click a repo in the list, or "Choose a folder" for any other folder.
 
-The Setup screen writes nothing into your repo. In the Claude Code plugin, `/agentsi setup` does the same by interview.
+That is all: the project is in the sidebar, and its first chat opens. AgentSI writes nothing in the folder. The list has the repos of the usual places in your home folder, such as `code`, `src`, `projects` and `Documents`, and the folders beside your present projects. The repo that changed last is first.
 
-To change a product later, open the product menu and click "Update the brief". You can also edit the owner name and language in the section "You" of the Settings.
+"Name, folders and brief", in the menu of a project and in "Details", has the rest, and all of it is optional:
 
-You can also add the product in Claude Code: open a session in the repo and run `/agentsi setup`. The PM interviews you and writes the brief and the roster. Then run `agentsi whoami` in the repo to check the match.
+- The name, and more folders.
+- The brief: what the project is, for whom, and one to three goals. The agents get it with each question.
+- Stories, with your test command and your checks. See [Stories](#stories).
+
+When a folder moved, "Needs you" says so. The page of the project then shows where the same repo is now. Click the right place. AgentSI changes nothing before that.
+
+In the Claude Code plugin, `/agentsi setup` writes the brief and the agents of a project by interview. Run `agentsi whoami` in the repo to check the match.
 
 ### What AgentSI touches in your repo
 
@@ -435,7 +450,7 @@ Archive hides a minutes, a decision, a story or a product from the lists and cou
 
 ## Stories
 
-A story is one unit of work with 2 to 5 criteria. After you approve it, a story session builds it in a separate branch. Stories mode is off until a product has a `stories` block in the registry.
+A story is one unit of work with 2 to 5 criteria. After you approve it, a story session builds it in a separate branch. Stories are off until you turn them on in "Name, folders and brief" of the project.
 
 ```json
 "stories": { "test": "node --test {files}", "gate": ["pnpm typecheck", "pnpm lint"] }
@@ -548,7 +563,7 @@ The permission is Read or Work. Read: the agent reads the files of the project a
 ### Brief, roster and audit
 
 - `/agentsi setup` in Claude Code interviews you and writes the brief and the roster of a product.
-- "Update the brief" in the menu of a project opens the Setup screen.
+- "Name, folders and brief" in the menu of a project opens its page. There you edit the brief.
 - `agentsi agents` prints the agents. `agentsi reset <agent>` archives the agent of the product, so the agent for all products works there again.
 - [Agents](#agents) says how to make and change one.
 - `agentsi audit` checks the config, the meetings, the decisions and the memory. It makes no model call.

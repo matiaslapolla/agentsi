@@ -1,5 +1,7 @@
 # AgentSI desktop: more actions in the palette
 
+**Update (0.3.0):** the prefixes and the sources are gone. `redesign-u3-project.md` has the search that replaces them. The second step stays.
+
 **Status:** approved 2026-11-21 · **Source:** owner request of 2026-11-21 ("más acciones por el menú de Ctrl + K")
 
 ## Problem

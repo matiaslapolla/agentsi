@@ -49,6 +49,8 @@ struct State {
     selected: Option<usize>,
     /// The search text when the list was last drawn.
     query: SharedString,
+    /// The owner moved the cursor since the search text changed.
+    moved: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -127,6 +129,7 @@ impl Cursor {
                 chosen: None,
                 selected: None,
                 query: SharedString::default(),
+                moved: false,
                 focus: cx.focus_handle().tab_stop(true),
                 scroll: ScrollHandle::new(),
             }),
@@ -140,8 +143,24 @@ impl Cursor {
             if s.query != query {
                 s.at = s.selected.filter(|_| query.is_empty()).unwrap_or(0);
                 s.query = query;
+                s.moved = false;
                 s.scroll.scroll_to_item(s.at);
             }
+        });
+    }
+
+    /// The cursor of a search whose results come one after the other. It stays on the first one
+    /// until the owner moves it, and then on its row.
+    pub(super) fn follow(&self, rows: &[ElementId], cx: &mut App) {
+        self.0.update(cx, |s, _| {
+            if !s.moved {
+                s.at = 0;
+            } else if let Some(here) = &s.here
+                && let Some(at) = rows.iter().position(|r| r == here)
+            {
+                s.at = at;
+            }
+            s.here = rows.get(s.at).cloned();
         });
     }
 
@@ -182,6 +201,7 @@ impl Cursor {
         self.0.update(cx, |s, cx| {
             if s.at != at {
                 s.at = at;
+                s.moved = true;
                 s.here = None;
                 cx.notify();
             }

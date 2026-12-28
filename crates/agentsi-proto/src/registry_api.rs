@@ -1,6 +1,7 @@
 //! The `registry` namespace: the owner, the products and their folders. The data is in
 //! `agentsi.db`. A folder that moved is found again with `registry.candidates`, and
-//! `registry.relink` gives it to the product. Nothing relinks a folder alone.
+//! `registry.relink` gives it to the product. Nothing relinks a folder alone. A new product needs
+//! one folder: `registry.suggest` finds repos, and `registry.add` takes any folder.
 
 use crate::agency_api::Owner;
 use crate::method::{Catalog, Method};
@@ -12,7 +13,9 @@ pub fn register(c: &mut Catalog) {
     c.method::<RegistryGet>()
         .method::<RegistryUpdate>()
         .method::<RegistryCandidates>()
-        .method::<RegistryRelink>();
+        .method::<RegistryRelink>()
+        .method::<RegistrySuggest>()
+        .method::<RegistryAdd>();
 }
 
 /// A product of the registry. The roster and the stories block have their own methods.
@@ -165,4 +168,59 @@ impl Method for RegistryRelink {
     ];
     type Params = RelinkParams;
     type Result = RegistryResult;
+}
+
+/// A repo that no product has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuggestedFolder {
+    /// The absolute folder.
+    pub path: String,
+    /// The name of the folder.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuggestResult {
+    /// The repo that changed last comes first. At most 50.
+    pub folders: Vec<SuggestedFolder>,
+    /// False when the search stopped at a limit, so a repo can be missing.
+    pub complete: bool,
+}
+
+pub struct RegistrySuggest;
+
+impl Method for RegistrySuggest {
+    const NAME: &'static str = "registry.suggest";
+    const DESCRIPTION: &'static str = "Finds the git repos in the usual places of the home folder \
+        that no product has. It looks at most 3 folders deep and 2 seconds long, follows no link \
+        below a place and starts no program. It only reads.";
+    const ERRORS: &'static [ErrorKind] = &[ErrorKind::Unavailable];
+    type Params = crate::core_api::Empty;
+    type Result = SuggestResult;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AddParams {
+    /// An existing absolute folder. It does not need to be a repo.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AddResult {
+    /// The id of the product of the folder.
+    pub product: String,
+    /// False: a product had the folder already. It comes out of the archive when it was there.
+    pub added: bool,
+}
+
+pub struct RegistryAdd;
+
+impl Method for RegistryAdd {
+    const NAME: &'static str = "registry.add";
+    const DESCRIPTION: &'static str = "Makes a product from one folder, with the agents pm, dev \
+        and qa and with no brief. It writes nothing in the folder. It sends `data.changed` of \
+        kind `product`.";
+    const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid, ErrorKind::Unavailable];
+    type Params = AddParams;
+    type Result = AddResult;
 }

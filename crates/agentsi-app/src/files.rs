@@ -1100,7 +1100,7 @@ impl FileTree {
         if self.root.is_none() {
             let id = self.product.id.clone();
             let edit = Button::secondary("files-edit-project", "Edit project")
-                .on_press(move |_, cx| Nav::open(cx, ScreenRequest::setup(&id)));
+                .on_press(move |_, cx| Nav::open(cx, ScreenRequest::project(&id)));
             return Some(Notice::empty(
                 "files-no-folder",
                 "This project has no folder.",

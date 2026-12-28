@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub fn register(c: &mut Catalog) {
     c.method::<StoryConfigGet>()
+        .method::<StoryConfigure>()
         .method::<StoryList>()
         .method::<StoryGet>()
         .method::<StoryNew>()
@@ -223,6 +224,43 @@ impl Method for StoryConfigGet {
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = StoryConfigParams;
     type Result = StoryConfig;
+}
+
+/// What a story session of a product needs. The answer of `story.config` has the defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StorySetup {
+    /// The test command, with `{files}` for the test files.
+    pub test: String,
+    /// The commands that must pass before a review, one at least.
+    pub gate: Vec<String>,
+    /// The folder of the repo. Null: the main folder of the product.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// The most USD of one session. Null: 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StoryConfigureParams {
+    pub product: String,
+    /// Null turns stories off. The stories stay.
+    pub stories: Option<StorySetup>,
+}
+
+pub struct StoryConfigure;
+
+impl Method for StoryConfigure {
+    const NAME: &'static str = "story.configure";
+    const DESCRIPTION: &'static str = "Turns stories on for a product, with its commands and its \
+        limit, or off. It sends `data.changed` of kind `stories`.";
+    const ERRORS: &'static [ErrorKind] = &[
+        ErrorKind::NotFound,
+        ErrorKind::Invalid,
+        ErrorKind::Unavailable,
+    ];
+    type Params = StoryConfigureParams;
+    type Result = crate::core_api::Empty;
 }
 
 pub struct StoryList;

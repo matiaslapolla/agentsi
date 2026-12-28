@@ -46,6 +46,16 @@ pub enum CallError {
     Link(String),
 }
 
+impl CallError {
+    /// What failed, for the owner. The kind and the hint of the core are for a program.
+    pub fn said(&self) -> String {
+        match self {
+            CallError::Rpc(e) => e.message.clone(),
+            CallError::Link(e) => e.clone(),
+        }
+    }
+}
+
 impl std::fmt::Display for CallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

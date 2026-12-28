@@ -4,13 +4,15 @@ use super::{Ctx, Router};
 use agentsi_agency::Error as AgencyError;
 use agentsi_agency::registry::{self, Registry};
 use agentsi_agency::relink;
+use agentsi_agency::{projects, roles};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::registry_api::{
-    CandidatesResult, FolderParams, FolderState, OwnerChange, ProductChange, RegistryCandidates,
-    RegistryFolder, RegistryGet, RegistryProduct, RegistryRelink, RegistryResult, RegistryUpdate,
-    RegistryUpdateParams, RelinkParams,
+    AddParams, AddResult, CandidatesResult, FolderParams, FolderState, OwnerChange, ProductChange,
+    RegistryAdd, RegistryCandidates, RegistryFolder, RegistryGet, RegistryProduct, RegistryRelink,
+    RegistryResult, RegistrySuggest, RegistryUpdate, RegistryUpdateParams, RelinkParams,
+    SuggestResult, SuggestedFolder,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::{Store, folders, settings};
@@ -20,12 +22,16 @@ use std::time::Duration;
 
 /// The longest search for a folder that moved.
 const SEARCH: Duration = Duration::from_secs(10);
+/// The longest search for repos to add. The owner waits for this one.
+const SUGGEST: Duration = Duration::from_secs(2);
 
 pub fn register(r: Router) -> Router {
     r.add(RegistryGet, get)
         .add(RegistryUpdate, update)
         .add(RegistryCandidates, candidates)
         .add(RegistryRelink, relink)
+        .add(RegistrySuggest, suggest)
+        .add(RegistryAdd, add)
 }
 
 fn agency(e: AgencyError) -> RpcError {
@@ -135,18 +141,8 @@ fn checked(
     let product = match p.product {
         None => None,
         Some(c) => {
-            if let Some(paths) = &c.paths {
-                if paths.is_empty() {
-                    return Err(invalid("A product keeps one path at least."));
-                }
-                for path in paths {
-                    let at = Path::new(path);
-                    if !at.is_absolute() || !at.is_dir() {
-                        return Err(invalid(format!(
-                            "\"{path}\" is not an existing absolute folder."
-                        )));
-                    }
-                }
+            if c.paths.as_ref().is_some_and(Vec::is_empty) {
+                return Err(invalid("A product keeps one path at least."));
             }
             Some(ProductChange {
                 name: text("product.name", &c.name)?,
@@ -171,7 +167,16 @@ fn edit(
     }
     if let Some(p) = product {
         let known = Registry::load(c).map_err(internal)?;
-        known.product(&p.id).map_err(agency)?;
+        let had = &known.product(&p.id).map_err(agency)?.paths;
+        // A folder that the product has can be away, and the others can still change.
+        for path in p.paths.iter().flatten().filter(|p| !had.contains(p)) {
+            let at = Path::new(path);
+            if !at.is_absolute() || !at.is_dir() {
+                return Err(invalid(format!(
+                    "\"{path}\" is not an existing absolute folder."
+                )));
+            }
+        }
         if let Some(name) = &p.name {
             registry::set_name(c, &p.id, name).map_err(internal)?;
         }
@@ -260,4 +265,49 @@ async fn relink(ctx: Ctx, p: RelinkParams) -> Result<RegistryResult, RpcError> {
     .await?;
     changed(&ctx, product);
     Ok(next)
+}
+
+async fn suggest(ctx: Ctx, _: Empty) -> Result<SuggestResult, RpcError> {
+    blocking(&ctx, |store| {
+        let taken = store.read(relink::taken).map_err(internal)?;
+        let Some(home) = projects::home() else {
+            return Ok(SuggestResult {
+                folders: Vec::new(),
+                complete: true,
+            });
+        };
+        let found = projects::suggest(&home, &taken, SUGGEST);
+        let folder = |p: &std::path::PathBuf| SuggestedFolder {
+            path: p.display().to_string(),
+            name: p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        Ok(SuggestResult {
+            folders: found.folders.iter().map(folder).collect(),
+            complete: found.complete,
+        })
+    })
+    .await
+}
+
+async fn add(ctx: Ctx, p: AddParams) -> Result<AddResult, RpcError> {
+    let done = blocking(&ctx, move |store| {
+        store
+            .try_write(move |tx| projects::add(tx, Path::new(&p.path)))
+            .map_err(internal)?
+            .map_err(|e| match e {
+                roles::Error::Invalid(m) => {
+                    RpcError::new(ErrorKind::Invalid, m, "Choose an existing folder.")
+                }
+                roles::Error::Agency(e) => agency(e),
+            })
+    })
+    .await?;
+    changed(&ctx, done.product.clone());
+    Ok(AddResult {
+        product: done.product,
+        added: done.new,
+    })
 }

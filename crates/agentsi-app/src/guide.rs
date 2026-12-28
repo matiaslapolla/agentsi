@@ -262,6 +262,8 @@ mod tests {
             (3, "Context menus", "context-menus"),
             (3, "The command palette", "the-command-palette"),
             (3, "The screens", "the-screens"),
+            (3, "The activity", "the-activity"),
+            (3, "Local sessions", "local-sessions"),
             (3, "Settings and the look", "settings-and-the-look"),
             (3, "The Git screen", "the-git-screen"),
             (2, "Products", "products"),
