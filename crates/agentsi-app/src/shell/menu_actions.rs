@@ -27,9 +27,10 @@ use crate::actions;
 use crate::chats;
 use crate::files::{FileRef, FileTree, NameFor};
 use crate::format::expand_home;
+use crate::grid;
 use crate::link::CallError;
 use crate::menus::{self, Cmd, Facts, Item, Kind, MenuRequest, Target};
-use crate::model::ProductRef;
+use crate::model::{LinkState, ProductRef};
 use crate::needs::Need;
 use crate::prompt::Prompt;
 use crate::screens::meeting;
@@ -758,13 +759,29 @@ impl Shell {
         let Some(t) = self.core.read(cx).terminals.get(&pane.id).cloned() else {
             return;
         };
-        let beside = Some((PanelId::from(panel.entity_id()), placement));
+        let this = PanelId::from(panel.entity_id());
+        let kept = self.dock().and_then(|dock| {
+            let zones = grid::zones(dock.read(cx));
+            let zone = zones.into_iter().find(|z| z.panels.contains(&this))?;
+            zone.panels.into_iter().rev().find(|p| *p != this)
+        });
+        if let Some(other) = kept {
+            self.place_beside(other, this, placement, window, cx);
+            self.grids_changed(cx);
+            return;
+        }
+        let beside = Some((this, placement));
         let argv = shell_argv(cx);
         self.create_terminal(t.cwd, argv, t.product, beside, window, cx);
     }
 
     /// Closes the terminal of `pane`, and its program ends.
     fn close_pane(&mut self, pane: PaneRef, window: &mut Window, cx: &mut Context<Self>) {
+        // The kill would not reach the core, and the window would never show the program again.
+        if matches!(self.core.read(cx).link_state, LinkState::Off(_)) {
+            self.notice("No connection, so the terminal stays open.", cx);
+            return;
+        }
         let place = self
             .terminal_panel(&pane.id, cx)
             .and_then(|p| Some((self.grid_of(p.entity_id(), cx)?, p)));
