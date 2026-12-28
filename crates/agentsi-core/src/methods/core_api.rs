@@ -4,7 +4,7 @@ use super::{Ctx, Router};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::{
     Discover, Empty, Hello, HelloParams, HelloResult, Shutdown, Subscribe, SubscribeParams,
-    SubscribeResult,
+    SubscribeResult, Topic,
 };
 
 pub fn register(r: Router) -> Router {
@@ -30,6 +30,15 @@ async fn hello(ctx: Ctx, params: HelloParams) -> Result<HelloResult, RpcError> {
 
 async fn subscribe(ctx: Ctx, params: SubscribeParams) -> Result<SubscribeResult, RpcError> {
     let topics = ctx.session.add_topics(&ctx.core, &params.topics);
+    // The git watcher reads nothing for `git.changed` with no client, and reads each repo
+    // again for a client of the record.
+    if params
+        .topics
+        .iter()
+        .any(|t| matches!(t, Topic::Git | Topic::Activity))
+    {
+        ctx.core.git_watch.reload();
+    }
     Ok(SubscribeResult { topics })
 }
 

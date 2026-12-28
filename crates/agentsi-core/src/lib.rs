@@ -1,6 +1,7 @@
 //! The AgentSI core: the daemon of one user on one machine.
 //! Spec: `docs/specs/agentsi-desktop-protocol.md`.
 
+pub mod activity;
 pub mod backup;
 pub mod blocking;
 pub mod clock;

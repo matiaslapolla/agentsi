@@ -104,6 +104,10 @@ pub struct Core {
     focus: Mutex<Option<String>>,
     /// A dictation runs: the last `voice.dictate` start has no stop yet. `toggle` reads it.
     dictating: AtomicBool,
+    /// The activity record: what runs now, the lines and the GitHub checks.
+    pub activity: crate::activity::Activity,
+    /// The git watcher, for a registry or a database that changed.
+    pub git_watch: crate::methods::git_watch::Handle,
     /// The desk session of each product.
     pub desks: crate::desk::Desks,
     /// The folders of the file trees that the clients read.
@@ -134,6 +138,8 @@ impl Core {
             blocked: Mutex::default(),
             focus: Mutex::default(),
             dictating: AtomicBool::new(false),
+            activity: Default::default(),
+            git_watch: Default::default(),
             desks: crate::desk::Desks::default(),
             files: Default::default(),
             converse: Mutex::default(),
@@ -156,6 +162,9 @@ impl Core {
     /// Sends an event to each subscriber of its topic. A `core` event goes
     /// to each subscriber.
     pub fn publish<E: Event>(&self, params: &E::Params) {
+        // Each write of product data and each state of a chat passes here, so the record
+        // sees each one.
+        self.activity.observe(E::NAME, params);
         let topic = Topic::of_event(E::NAME);
         let message = line::<E>(params);
         let mut subscribers = lock(&self.subscribers);
