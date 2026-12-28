@@ -1,0 +1,292 @@
+//! The activity record of a project: what goes in, and each thing once.
+//! Spec: `docs/specs/redesign-l1-activity.md`.
+//!
+//! An item is recorded only when its time is after the first read of its source and after the
+//! newest entry that the record dropped at its limit ([`store::KEEP`]). So a first read adds no
+//! history, and a dropped entry never comes back.
+
+pub mod git;
+pub mod github;
+
+use crate::clock;
+use agentsi_proto::activity_api::{ActivityEntry, ActivityRef, ActivityType, Actor, ActorKind};
+use agentsi_store::activity as store;
+use agentsi_store::{Result, read};
+use rusqlite::Connection;
+use serde_json::Value;
+
+/// The most characters of the text of an entry.
+const TEXT_MAX: usize = 200;
+
+/// One line: no line break, at most [`TEXT_MAX`] characters.
+pub fn short(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let line = line.unwrap_or_default();
+    match line.char_indices().nth(TEXT_MAX) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    }
+}
+
+/// An entry of the store as the protocol gives it. `None` for a type or a reference that this
+/// program does not know.
+pub fn entry(e: store::Entry) -> Option<ActivityEntry> {
+    let actor = match (e.actor, e.actor_kind.as_deref()) {
+        (Some(name), Some("agent")) => Some(Actor {
+            kind: ActorKind::Agent,
+            name,
+        }),
+        (Some(name), _) => Some(Actor {
+            kind: ActorKind::Person,
+            name,
+        }),
+        (None, _) => None,
+    };
+    Some(ActivityEntry {
+        id: e.id,
+        kind: ActivityType::parse(&e.kind)?,
+        open: serde_json::from_str(&e.reference).ok()?,
+        product: e.product,
+        at: e.at,
+        actor,
+        text: e.text,
+        state: e.state,
+    })
+}
+
+/// What one entry says.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub kind: ActivityType,
+    pub key: String,
+    pub at_ms: i64,
+    pub actor: Option<Actor>,
+    pub text: String,
+    pub state: Option<String>,
+    pub open: ActivityRef,
+}
+
+/// The reference as the store holds it.
+pub fn reference(open: &ActivityRef) -> String {
+    serde_json::to_string(open).unwrap_or_default()
+}
+
+impl Item {
+    pub fn row(&self) -> store::New {
+        store::New {
+            at: clock::iso(self.at_ms),
+            kind: self.kind.as_str(),
+            key: self.key.clone(),
+            actor: self
+                .actor
+                .as_ref()
+                .map(|a| (a.name.clone(), a.kind.as_str())),
+            text: short(&self.text),
+            state: self.state.clone(),
+            reference: reference(&self.open),
+        }
+    }
+}
+
+/// Records each item once and drops what is past the limit. Gives the new entries.
+pub fn add(c: &Connection, product: &str, items: &[Item]) -> Result<Vec<ActivityEntry>> {
+    let mut out = Vec::new();
+    for item in items {
+        out.extend(store::add(c, product, &item.row())?.and_then(entry));
+    }
+    if !out.is_empty() {
+        store::prune(c, product, store::KEEP)?;
+    }
+    Ok(out)
+}
+
+/// The time of the first read that the state `key` holds. Without one, `now_ms` is kept.
+fn since(c: &Connection, product: &str, key: &str, now_ms: i64) -> Result<i64> {
+    if let Some(ms) = store::state(c, product, key)?.and_then(|v| v.parse().ok()) {
+        return Ok(ms);
+    }
+    store::set_state(c, product, key, &now_ms.to_string())?;
+    Ok(now_ms)
+}
+
+/// The newest time that the record of a project dropped, or 0.
+fn floor(c: &Connection, product: &str) -> Result<i64> {
+    Ok(store::state(c, product, store::FLOOR)?
+        .and_then(|v| clock::parse_iso_ms(&v))
+        .unwrap_or(0))
+}
+
+/// Records the tickets, stories and meetings of a project that changed. `started_ms` is when
+/// the core started to watch: it is the first read of a project that has none yet. `owner` is
+/// the name of the owner block.
+pub fn sync(
+    c: &Connection,
+    product: &str,
+    owner: &str,
+    started_ms: i64,
+) -> Result<Vec<ActivityEntry>> {
+    let first = since(c, product, "since", started_ms)?;
+    let cutoff = first.max(floor(c, product)? + 1);
+    let mut items = tickets(c, product, owner, cutoff)?;
+    items.extend(stories(c, product, owner, cutoff)?);
+    items.extend(meetings(c, product, cutoff)?);
+    add(c, product, &items)
+}
+
+/// The state of the newest entry of `open`.
+fn last_state(c: &Connection, product: &str, open: &ActivityRef) -> Result<Option<Option<String>>> {
+    Ok(store::latest_of(c, product, &reference(open))?.map(|e| e.state))
+}
+
+fn person(name: &str) -> Actor {
+    Actor {
+        kind: ActorKind::Person,
+        name: name.to_string(),
+    }
+}
+
+fn agent(name: &str) -> Actor {
+    Actor {
+        kind: ActorKind::Agent,
+        name: name.to_string(),
+    }
+}
+
+fn tickets(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Vec<Item>> {
+    let mut stmt = c.prepare(
+        "select id, title, state, created_at, updated_at, updated_by from tickets \
+         where product = ?1 and updated_at >= ?2 order by updated_at",
+    )?;
+    let rows: Vec<[String; 6]> = stmt
+        .query_map(rusqlite::params![product, clock::iso(cutoff)], |r| {
+            Ok([
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ])
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
+    for [id, title, state, created, updated, by] in rows {
+        let open = ActivityRef::Ticket { id: id.clone() };
+        let last = last_state(c, product, &open)?;
+        let new = clock::parse_iso_ms(&created).is_some_and(|ms| ms >= cutoff);
+        let verb = match &last {
+            Some(Some(s)) if *s == state => continue,
+            // An edit of an open ticket from before the record is no news.
+            None if !new && state == "open" => continue,
+            None if new && state == "open" => "added",
+            Some(_) if state == "open" => "reopened",
+            _ => state.as_str(),
+        };
+        let by: Value = serde_json::from_str(&by).unwrap_or_default();
+        let actor = match by["by"].as_str() {
+            Some("agent") => by["id"].as_str().map(agent),
+            // The id of a session names no one.
+            Some("session") => Some(agent("Claude")),
+            Some("owner") => Some(person(owner)),
+            _ => None,
+        };
+        items.push(Item {
+            kind: ActivityType::Ticket,
+            key: format!("ticket:{id}:{state}:{updated}"),
+            at_ms: clock::parse_iso_ms(&updated).unwrap_or(cutoff),
+            actor,
+            text: format!("{id} {verb}: {title}"),
+            state: Some(state),
+            open,
+        });
+    }
+    Ok(items)
+}
+
+/// Where a story stands, as one word.
+fn phase(story: &Value) -> &str {
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    match (
+        story["status"].as_str(),
+        text(&story["session"]["state"]).as_deref(),
+        story["approval"].as_str(),
+    ) {
+        (Some("implemented"), ..) => "implemented",
+        (Some("discarded"), ..) => "discarded",
+        (_, Some("ready"), _) => "ready",
+        (_, Some("failed"), _) => "failed",
+        (_, Some(_), _) => "running",
+        (_, None, Some("approved")) => "approved",
+        (_, None, Some("changes_requested")) => "changes_requested",
+        _ => "proposed",
+    }
+}
+
+fn stories(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Vec<Item>> {
+    let mut items = Vec::new();
+    for story in read::stories(c, product)? {
+        let (Some(id), Some(updated)) = (story["id"].as_str(), story["updated_at"].as_str()) else {
+            continue;
+        };
+        let Some(at_ms) = clock::parse_iso_ms(updated).filter(|ms| *ms >= cutoff) else {
+            continue;
+        };
+        let phase = phase(&story);
+        let open = ActivityRef::Story { id: id.to_string() };
+        if last_state(c, product, &open)?.is_some_and(|s| s.as_deref() == Some(phase)) {
+            continue;
+        }
+        let role = story["owner_role"].as_str().filter(|r| !r.is_empty());
+        let actor = match phase {
+            "running" | "ready" | "failed" => role.map(agent),
+            "proposed" => match story["proposed_by"].as_str() {
+                Some("owner") => Some(person(owner)),
+                other => other.map(agent),
+            },
+            _ => Some(person(owner)),
+        };
+        let title = story["title"].as_str().unwrap_or_default();
+        items.push(Item {
+            kind: ActivityType::Story,
+            key: format!("story:{id}:{phase}:{updated}"),
+            at_ms,
+            actor,
+            text: format!("{id} {}: {title}", phase.replace('_', " ")),
+            state: Some(phase.to_string()),
+            open,
+        });
+    }
+    Ok(items)
+}
+
+fn meetings(c: &Connection, product: &str, cutoff: i64) -> Result<Vec<Item>> {
+    let mut stmt = c.prepare(
+        "select id, question, status, created_at from minutes \
+         where product = ?1 and created_at >= ?2 order by created_at",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![product, clock::iso(cutoff)], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, question, status, created) = row?;
+        items.push(Item {
+            kind: ActivityType::Meeting,
+            key: format!("meeting:{id}"),
+            at_ms: clock::parse_iso_ms(&created).unwrap_or(cutoff),
+            actor: None,
+            text: format!("Meeting: {}", question.unwrap_or_default()),
+            state: status,
+            open: ActivityRef::Meeting { minutes: id },
+        });
+    }
+    Ok(items)
+}
+
+#[cfg(test)]
+mod tests;
