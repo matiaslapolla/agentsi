@@ -7,7 +7,9 @@
 //! defaults, and the next start tries again.
 
 use crate::registry::{self, FILE, Product, Registry};
-use agentsi_proto::settings::{CONFIG_SECTIONS, DATA_SECTIONS, Values, git_secret};
+use agentsi_proto::settings::{
+    CONFIG_SECTIONS, DATA_SECTIONS, Values, check_elevenlabs, git_secret,
+};
 use agentsi_proto::settings_toml;
 use agentsi_store::{Error, Result, Store, folders, settings};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -51,7 +53,19 @@ pub fn run(store: &Store, from: &Sources) -> Result<Vec<String>> {
         let note = store.with_writer(move |conn| {
             // The write lock first: a read that turns into a write does not wait for another one.
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let read = f(&tx, &source, &path)?;
+            let (tx, read) = match f(&tx, &source, &path) {
+                Ok(read) => (tx, read),
+                // One source that does not copy right must not stop the others.
+                Err(Error::Other(why)) => {
+                    tx.rollback()?;
+                    let note = format!("AgentSI did not take {}: {why}. The file did not change. The next start tries again.", path.display());
+                    (
+                        conn.transaction_with_behavior(TransactionBehavior::Immediate)?,
+                        Read::Failed(note),
+                    )
+                }
+                Err(e) => return Err(e),
+            };
             let (state, note) = match read {
                 Read::Done(note) => ("done", note),
                 Read::Absent => ("absent", None),
@@ -107,6 +121,14 @@ fn settled(c: &Connection, source: &str) -> Result<bool> {
     )
     .optional()?
     .unwrap_or(false))
+}
+
+pub fn failed(c: &Connection, source: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "select count(*) from imports where source = ?1 and state = 'failed'",
+        [source],
+        |r| r.get::<_, i64>(0),
+    )? > 0)
 }
 
 /// The lines about the old files that could not be read.
@@ -177,6 +199,17 @@ fn settings_file(c: &Connection, section: &str, path: &Path) -> Result<Read> {
             .entry("voices.roles")
             .or_insert_with(|| Value::Object(Map::new()));
     }
+    if section == "voice"
+        && let Some(v) = values.get("voice.elevenlabs")
+        && let Err(why) = check_elevenlabs(v)
+    {
+        // The value stays out of the message, because it can be a key.
+        return Ok(broken(
+            path,
+            &why,
+            "ElevenLabs is off. Choose the settings again.",
+        ));
+    }
     let left_out = if section == "git" {
         take_secrets(&mut values)
     } else {
@@ -201,8 +234,12 @@ fn settings_file(c: &Connection, section: &str, path: &Path) -> Result<Read> {
 /// too, so only its first part is told.
 fn take_secrets(values: &mut Values) -> Vec<String> {
     let mut out = Vec::new();
+    // Version 0.2.0 read only text below `shared` and `product.<id>`. The rest had no effect, and
+    // it can hold a secret at any depth.
+    values.retain(|k, v| (k == "git.shared" || k == "git.product") && v.is_object());
     let mut clean = |entries: &mut Value| {
         if let Some(map) = entries.as_object_mut() {
+            map.retain(|_, v| v.is_string());
             map.retain(|k, v| {
                 let secret = git_secret(k, v.as_str().unwrap_or_default());
                 if secret {
@@ -218,6 +255,7 @@ fn take_secrets(values: &mut Values) -> Vec<String> {
         clean(shared);
     }
     if let Some(products) = values.get_mut("git.product").and_then(Value::as_object_mut) {
+        products.retain(|_, v| v.is_object());
         products.values_mut().for_each(clean);
     }
     out
@@ -278,6 +316,13 @@ fn registry_file(c: &Connection, _: &str, path: &Path) -> Result<Read> {
         if !["owner", "products"].contains(&key.as_str()) && !key.is_empty() {
             settings::put(c, &format!("registry.{key}"), Some(value))?;
         }
+    }
+    if doc.get("products").is_some_and(|p| !p.is_array()) {
+        return Ok(broken(
+            path,
+            "products is not a list",
+            "Its products are not in AgentSI until then. Correct the file, then restart the core.",
+        ));
     }
     let known: Vec<String> = Registry::load(c)?
         .products
@@ -340,7 +385,12 @@ fn put_product(c: &Connection, product: &Product, entry: &Value) -> Result<()> {
 
 /// True when the database gives the product of the file.
 fn product_is(c: &Connection, want: &Product, entry: &Value) -> Result<bool> {
-    let paths = |p: &[String]| p.iter().map(PathBuf::from).collect::<Vec<_>>();
+    // A path in the file can name what $HOME links to, and comes back below $HOME.
+    let paths = |p: &[String]| {
+        p.iter()
+            .map(|p| folders::stored(Path::new(p)))
+            .collect::<Vec<_>>()
+    };
     let same = Registry::load(c)?.products.iter().any(|p| {
         p.id == want.id
             && p.name == want.name

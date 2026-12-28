@@ -91,7 +91,7 @@ const ROWS: [Row; 9] = [
         kind: ClearKind::VoiceTranscripts,
         id: "voice-transcripts",
         title: "Voice transcripts",
-        note: "The files of voice/transcripts. A date keeps the newer ones.",
+        note: "The text of what you said and heard with Talk. A date keeps the newer ones.",
         scope: Scope::Nothing,
         date: true,
     },

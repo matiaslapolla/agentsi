@@ -71,7 +71,13 @@ impl World {
 fn start(dir: &Path, step: &mut dyn FnMut(Step)) -> Result<Place> {
     let root = dir.join("share/agentsi/data");
     let _guard = lock(&root, true)?;
-    let place = settle(&root, Some(&dir.join("home")), SystemTime::now(), step)?;
+    let place = settle(
+        &root,
+        Some(&dir.join("home")),
+        Some(&dir.join("state/data-folder")),
+        SystemTime::now(),
+        step,
+    )?;
     Store::open(&root.join("agentsi.db"))?;
     Ok(place)
 }
@@ -284,8 +290,10 @@ fn an_older_core_that_runs_stops_the_move_and_a_later_start_too() {
     // It wrote there, and the owner hears about it. The data of the new place stays.
     let place = w.start().unwrap();
     let notice = place.notice.unwrap();
-    assert!(notice.contains("changed the old data folder"), "{notice}");
+    assert!(notice.contains("changed after the move"), "{notice}");
     assert!(notice.contains(&w.old().display().to_string()), "{notice}");
+    // One line for one change.
+    assert_eq!(w.start().unwrap().notice, None);
     assert_eq!(w.titles(), ["old", "from the older core"]);
 }
 
@@ -421,4 +429,79 @@ fn a_database_that_left_the_new_place_is_not_replaced_with_old_data() {
     assert!(message.contains("is gone"), "{message}");
     assert!(message.contains("agentsi-schema-4-"), "{message}");
     assert!(!w.new_root().join("agentsi.db").exists());
+}
+
+#[test]
+fn another_data_folder_never_hides_the_data_of_the_last_start() {
+    let w = World::new();
+    w.start().unwrap();
+    let other = w.dir.path().join("disk/agentsi/data");
+    let used = w.dir.path().join("state/data-folder");
+    let settle_other = || {
+        let _guard = lock(&other, true)?;
+        let home = w.home_file();
+        settle(
+            &other,
+            Some(&home),
+            Some(&used),
+            SystemTime::now(),
+            &mut |_| {},
+        )
+    };
+    let message = blocked(settle_other());
+    assert!(
+        message.contains(&w.new_root().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("XDG_DATA_HOME"), "{message}");
+    assert!(!other.join("agentsi.db").exists());
+    // The first folder still works. After the owner moves it, the second one is in use.
+    w.start().unwrap();
+    std::fs::remove_dir_all(&other).unwrap();
+    std::fs::rename(w.new_root(), &other).unwrap();
+    settle_other().unwrap();
+    assert_eq!(titles(&other.join("agentsi.db")), ["old"]);
+}
+
+#[test]
+fn a_backup_in_the_place_of_a_lost_database_does_not_get_the_old_log() {
+    let w = World::new();
+    w.start().unwrap();
+    // A crash leaves the log, and the owner deletes only the database.
+    Holder::new(&w, "share/agentsi/data/agentsi.db").crash();
+    let db = w.new_root().join("agentsi.db");
+    let wal = w.new_root().join("agentsi.db-wal");
+    assert!(wal.metadata().unwrap().len() > 0);
+    std::fs::remove_file(&db).unwrap();
+    let message = blocked(w.start());
+    assert!(!wal.exists());
+    assert!(w.new_root().join("agentsi.db-wal.left-1").exists());
+    let backup = message
+        .split("in its place: ")
+        .nth(1)
+        .and_then(|m| m.split(". Then").next())
+        .unwrap();
+    std::fs::copy(backup, &db).unwrap();
+    w.start().unwrap();
+    assert_eq!(w.titles(), ["old"]);
+    let check: String = Connection::open(&db)
+        .unwrap()
+        .query_row("pragma integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(check, "ok");
+}
+
+#[test]
+fn on_the_day_of_the_update_the_daily_backup_is_the_newest() {
+    let w = World::new();
+    w.start().unwrap();
+    let conn = Connection::open(w.new_root().join("agentsi.db")).unwrap();
+    let done = agentsi_store::backup::backup(&conn, &w.new_root(), 14, SystemTime::now()).unwrap();
+    conn.close().unwrap();
+    std::fs::remove_file(w.new_root().join("agentsi.db")).unwrap();
+    let message = blocked(w.start());
+    assert!(
+        message.contains(&done.file.display().to_string()),
+        "{message}"
+    );
 }
