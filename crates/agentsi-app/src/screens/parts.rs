@@ -1,5 +1,5 @@
-//! Pieces that the screens share: the load state, a notice, the labels of rows and the writes
-//! through the core. Each color and size comes from `agentsi_ui::tokens`.
+//! Pieces that the screens share: the load state, a notice and the outcome of a write.
+//! Each color and size comes from `agentsi_ui::tokens`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

@@ -524,8 +524,20 @@ impl Work<'_> {
             // next one.
             inner.end(&self.row.id);
             let alive: usize = inner.slots.values().map(|s| s.actors).sum();
-            if inner.stopping || (alone && alive < places()) {
+            if inner.stopping {
                 return (inner, Place::Free);
+            }
+            if alone && alive < places() {
+                // The place that got free is for the ones that wait already. `next_waiting` keeps
+                // the state of the one that it chose, so that one does not stand behind the others.
+                let waits = |s: &super::Slot| s.state == ThreadState::Waiting && !s.deleted;
+                let chosen = inner.slots.get(&self.row.id).is_some_and(waits);
+                let ahead = inner.slots.values().filter(|s| waits(s)).count();
+                return if chosen || alive + ahead < places() {
+                    (inner, Place::Free)
+                } else {
+                    (inner, Place::None)
+                };
             }
             let held = inner
                 .slots
