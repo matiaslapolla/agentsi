@@ -48,7 +48,7 @@ pub const STATES: [(&str, &[&str]); 21] = [
     (
         "row",
         &[
-            "normal", "hover", "pressed", "focus", "disabled", "selected", "loading",
+            "normal", "hover", "pressed", "focus", "disabled", "selected", "loading", "tree",
         ],
     ),
     ("status", &["normal"]),
@@ -309,6 +309,32 @@ fn basics(l: &mut List) {
     l.add("row", "disabled", move |_, _| row().disabled(true));
     l.add("row", "selected", move |_, _| row().selected(true));
     l.add("row", "loading", move |_, _| row().loading(true));
+    l.add("row", "tree", move |_, _| {
+        Rows::new("tree", "Projects")
+            .row(Row::heading("h", t("Projects")).note("2"))
+            .row(
+                Row::new("lumen", t("Lumen"))
+                    .status(Work::NeedsYou)
+                    .detail(t("Ana needs an answer"))
+                    .branch(true, nothing)
+                    .action(Icon::Add, "New chat", nothing)
+                    .on_menu(|_, _, _| {})
+                    .on_open(nothing),
+            )
+            .row(row().level(2).on_menu(|_, _, _| {}).selected(true))
+            .row(
+                Row::new("t", t("claude"))
+                    .level(2)
+                    .icon(Icon::Terminal)
+                    .stale(true)
+                    .on_open(nothing),
+            )
+            .row(
+                Row::new("orchard", t("Orchard"))
+                    .branch(false, nothing)
+                    .on_open(nothing),
+            )
+    });
 
     l.add("status", "normal", |_, _| {
         column(Gap::Medium)

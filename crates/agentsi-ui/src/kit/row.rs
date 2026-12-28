@@ -10,7 +10,7 @@ use super::scale::{self, Gap, ink, measure, radius};
 use super::status::{Status, Work};
 use super::text::Text;
 use super::touch::{Ring, Skin, Touch, bar, draw_ring, probe, stack};
-use super::{Handler, handler};
+use super::{Handler, Spot, handler};
 
 /// One thing of a list: a name, and what the owner needs to choose it. Put rows in [`Rows`]. A
 /// row alone takes the focus itself.
@@ -26,6 +26,13 @@ pub struct Row {
     loading: bool,
     disabled: bool,
     on_open: Option<Handler>,
+    level: usize,
+    branch: Option<bool>,
+    on_branch: Option<Handler>,
+    on_menu: Option<Spot>,
+    action: Option<(Icon, SharedString, Handler)>,
+    heading: bool,
+    stale: bool,
     /// In a list, whether the cursor of the list is here. The list has the focus.
     in_list: Option<bool>,
 }
@@ -43,8 +50,55 @@ impl Row {
             loading: false,
             disabled: false,
             on_open: None,
+            level: 0,
+            branch: None,
+            on_branch: None,
+            on_menu: None,
+            action: None,
+            heading: false,
+            stale: false,
             in_list: None,
         }
+    }
+    /// The name of the rows below it, in a list with several parts. The cursor skips it.
+    pub fn heading(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Row {
+        let mut row = Row::new(id, title);
+        row.heading = true;
+        row
+    }
+    /// How deep the row is in a tree. 0 is the top.
+    pub fn level(mut self, level: usize) -> Row {
+        self.level = level;
+        self
+    }
+    /// The row has rows under it, and `open` says if they show. The mark at its start, and the
+    /// left and right arrows, call `toggle`.
+    pub fn branch(mut self, open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> Row {
+        self.branch = Some(open);
+        self.on_branch = Some(handler(toggle));
+        self
+    }
+    /// The menu of the row, for a right press, for "…" and for the keys of
+    /// [`Rows::menu_action`]. `f` gets the place of the menu.
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Row {
+        self.on_menu = Some(Rc::new(f));
+        self
+    }
+    /// One more thing to do with the row, for the pointer. Put it in the menu too, for the
+    /// keyboard.
+    pub fn action(
+        mut self,
+        icon: Icon,
+        name: impl Into<SharedString>,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Row {
+        self.action = Some((icon, name.into(), handler(f)));
+        self
+    }
+    /// The row shows what was true some time ago.
+    pub fn stale(mut self, stale: bool) -> Row {
+        self.stale = stale;
+        self
     }
     /// A second line.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Row {
@@ -83,13 +137,33 @@ impl Row {
         self
     }
     fn can_open(&self) -> bool {
-        !self.disabled && !self.loading
+        !self.disabled && !self.loading && !self.heading
     }
 }
 
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ink();
+        if self.heading {
+            return bar(Gap::Small)
+                .id(self.id)
+                .role(Role::Heading)
+                .aria_label(self.title.clone())
+                .flex_none()
+                .min_h(measure::ROW)
+                .items_end()
+                .pl(Gap::Medium.px())
+                .pr(Gap::Medium.px())
+                .pb(Gap::Tight.px())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Text::meta(self.title).one_line()),
+                )
+                .children(self.note.map(|n| div().flex_none().child(Text::meta(n))))
+                .into_any_element();
+        }
         let skin = if self.selected {
             Skin::still(c.selected)
         } else {
@@ -99,6 +173,7 @@ impl RenderOnce for Row {
         let touch = Touch::new(&self.id, skin, ring, self.disabled, window, cx);
         let focus = touch.focus.clone();
         let can_open = self.can_open();
+        let tools = (touch.is_hovered(cx) || self.in_list == Some(true)) && !self.disabled;
         let name = match (&self.work, &self.detail) {
             (Some(w), _) => SharedString::from(format!("{}, {}", self.title, w.word())),
             (None, Some(d)) => SharedString::from(format!("{}, {d}", self.title)),
@@ -119,6 +194,25 @@ impl RenderOnce for Row {
         };
         let in_list = self.in_list;
         let icon_width = scale::icon(false);
+        let step = icon_width + Gap::Small.px();
+        let more = self.on_menu.clone().map(|menu| {
+            tool("more", Icon::More, "More".into(), move |at, window, cx| {
+                menu(at, window, cx)
+            })
+        });
+        let extra = self
+            .action
+            .map(|(icon, name, f)| tool("action", icon, name, move |_, window, cx| f(window, cx)));
+        let branch = self.branch.zip(self.on_branch).map(|(open, toggle)| {
+            let icon = if open { Icon::OpenList } else { Icon::Next };
+            let word = if open { "Close" } else { "Open" };
+            tool("branch", icon, word.into(), move |_, window, cx| {
+                toggle(window, cx)
+            })
+        });
+        let has_tools = extra.is_some() || more.is_some();
+        let on_menu = self.on_menu;
+        let expanded = self.branch;
         let row = base::Button::new(self.id)
             .debug_selector(probe("control"))
             .accessibility_label(name)
@@ -133,11 +227,19 @@ impl RenderOnce for Row {
             } else {
                 measure::ROW
             })
-            .pl(Gap::Medium.px())
+            .pl(Gap::Medium.px() + step * self.level as f32)
             .pr(Gap::Medium.px())
             .pt(Gap::Tight.px())
             .pb(Gap::Tight.px())
             .rounded(radius::CONTROL)
+            .when_some(expanded, |el, open| el.aria_expanded(open))
+            .when(self.stale, |el| el.opacity(scale::STALE))
+            .when_some(on_menu, |el, menu| {
+                el.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                    cx.stop_propagation();
+                    menu(e.position, window, cx)
+                })
+            })
             .map(|el| match in_list {
                 None => el.track_focus(&focus),
                 Some(cursor) => el
@@ -158,6 +260,7 @@ impl RenderOnce for Row {
                         .bg(c.accent),
                 )
             })
+            .children(branch)
             .children(lead.map(|lead| {
                 // Marks and icons differ in size, and the names start at one edge.
                 div()
@@ -178,7 +281,8 @@ impl RenderOnce for Row {
                     )
                     .when_some(self.detail, |el, d| el.child(Text::meta(d).one_line())),
             )
-            .when_some(note, |el, n| {
+            .when(tools, |el| el.children(extra).children(more))
+            .when_some(note.filter(|_| !tools || !has_tools), |el, n| {
                 el.child(
                     div()
                         .flex_none()
@@ -192,7 +296,37 @@ impl RenderOnce for Row {
         touch
             .dress(row)
             .when(in_list == Some(true), |el| el.child(draw_ring(ring)))
+            .into_any_element()
     }
+}
+
+/// A small control inside a row, for the pointer. The keys of the row do the same.
+fn tool(
+    id: &'static str,
+    icon: Icon,
+    name: SharedString,
+    f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = ink();
+    div()
+        .id(id)
+        .debug_selector(move || format!("row-{id}"))
+        .aria_label(name)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(scale::icon(false))
+        .rounded(radius::CONTROL)
+        .text_color(c.text_2)
+        .hover(|s| s.text_color(c.text))
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |e, window, cx| {
+            cx.stop_propagation();
+            f(e.position(), window, cx)
+        })
+        .child(icon.draw(false, None))
 }
 
 /// A list of rows. It is one stop of the Tab key: the arrows, Home and End move in it, and Enter
@@ -203,6 +337,8 @@ pub struct Rows {
     name: SharedString,
     rows: Vec<Row>,
     scrolls: bool,
+    menu_action: Option<Box<dyn Action>>,
+    focus: Option<FocusHandle>,
 }
 
 impl Rows {
@@ -213,12 +349,24 @@ impl Rows {
             name: name.into(),
             rows: Vec::new(),
             scrolls: false,
+            menu_action: None,
+            focus: None,
         }
     }
     /// The list fills its parent and scrolls in it. The row of the cursor stays in view, so use
     /// this in place of a scroll area around the list.
     pub fn scrolls(mut self) -> Rows {
         self.scrolls = true;
+        self
+    }
+    /// The action of the app that opens the menu of the row under the cursor.
+    pub fn menu_action(mut self, action: Box<dyn Action>) -> Rows {
+        self.menu_action = Some(action);
+        self
+    }
+    /// The focus handle of the list, for a screen that moves the focus to it.
+    pub fn focus(mut self, focus: &FocusHandle) -> Rows {
+        self.focus = Some(focus.clone());
         self
     }
     pub fn row(mut self, row: Row) -> Rows {
@@ -240,11 +388,22 @@ impl RenderOnce for Rows {
             .collect();
         let enabled: Rc<[bool]> = self.rows.iter().map(Row::can_open).collect();
         let selected = self.rows.iter().position(|r| r.selected);
-        let cursor = Cursor::of(&self.id, selected, &enabled, window, cx);
+        let branches: Vec<Option<(bool, Handler)>> = self
+            .rows
+            .iter()
+            .map(|r| r.branch.zip(r.on_branch.clone()))
+            .collect();
+        let menus: Vec<Option<Spot>> = self.rows.iter().map(|r| r.on_menu.clone()).collect();
+        let ids: Vec<ElementId> = self.rows.iter().map(|r| r.id.clone()).collect();
+        let cursor = Cursor::of_rows(&self.id, selected, &ids, &enabled, window, cx);
+        if let Some(focus) = self.focus {
+            cursor.use_focus(focus, cx);
+        }
         let at = cursor.at(cx);
         let focus = cursor.focus(cx);
         let shown = focus.is_focused(window) && window.last_input_was_keyboard();
         let pointed = cursor.clone();
+        let menu_cursor = cursor.clone();
         bar(Gap::Tight)
             .gap_0()
             .flex_col()
@@ -260,14 +419,31 @@ impl RenderOnce for Rows {
                     .track_scroll(&cursor.scroll(cx))
             })
             .track_focus(&focus)
+            .when_some(self.menu_action, |el, action| {
+                el.on_boxed_action(&*action, move |_, window, cx| {
+                    let at = menu_cursor.at(cx);
+                    let Some(menu) = menus.get(at).cloned().flatten() else {
+                        cx.propagate();
+                        return;
+                    };
+                    menu(menu_cursor.spot(cx), window, cx);
+                })
+            })
             .on_key_down(move |event, window, cx| {
                 let key = event.keystroke.key.as_str();
+                let plain = !event.keystroke.modifiers.modified();
                 if let Some(movement) = Move::of(&event.keystroke) {
                     cursor.go(movement, &enabled, window, cx);
                 } else if (key == "enter" || key == "space")
                     && let Some(open) = open.get(cursor.at(cx)).cloned().flatten()
                 {
                     open(window, cx);
+                } else if (key == "left" || key == "right")
+                    && plain
+                    && let Some((open, toggle)) = branches.get(cursor.at(cx)).cloned().flatten()
+                    && open == (key == "left")
+                {
+                    toggle(window, cx);
                 } else {
                     return;
                 }

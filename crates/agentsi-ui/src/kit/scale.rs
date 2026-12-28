@@ -119,6 +119,16 @@ pub(super) mod measure {
     pub const FORM: Pixels = px(560.);
     /// The least width for a list of places beside the open place.
     pub const SIDES: Pixels = px(720.);
+    /// The width of the sidebar.
+    pub const SIDEBAR: Pixels = px(264.);
+    /// The least width of the centre beside a detail, and the widths of the detail.
+    pub const CENTRE: Pixels = px(440.);
+    pub const DETAIL_LEAST: Pixels = px(360.);
+    pub const DETAIL: f32 = 460.;
+    /// A window with less width has no room for the sidebar beside the centre.
+    pub const NARROW: Pixels = px(720.);
+    /// The part of the line of a detail that takes the pointer.
+    pub const GRIP: Pixels = px(8.);
     pub const CHART_LABEL: Pixels = px(120.);
     pub const CHART_BAR: Pixels = px(8.);
     /// A line of a loading block.
@@ -132,6 +142,8 @@ pub(super) fn icon(small: bool) -> Pixels {
 }
 
 pub(super) const DISABLED: f32 = 0.45;
+/// What was true some time ago. The text still reaches 4.5:1 on the canvas.
+pub(super) const STALE: f32 = 0.85;
 /// How far a hovered and a pressed ink fill move to the surface.
 pub(super) const INK_HOVER: f32 = 0.12;
 pub(super) const INK_PRESS: f32 = 0.22;
