@@ -7,7 +7,9 @@
 
 use std::time::{Duration, Instant};
 
+use agentsi_proto::Event as _;
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::speech_api::VoiceState;
 use agentsi_ui::tokens::WorkState;
 use gpui_kit::{App, Global};
 
@@ -136,26 +138,13 @@ pub enum Skip {
 pub const SHARE: Duration = Duration::from_secs(2);
 /// The device closes after this long with no tone.
 pub const IDLE: Duration = Duration::from_secs(10);
-/// The speech of the pill is guessed at this length for each word.
-const WORD: Duration = Duration::from_millis(400);
-const SPEECH_MAX: Duration = Duration::from_secs(60);
-
-/// How long the pill speaks the text of a `voice.speak`: 400 ms for each word, at most 60 s.
-/// No event tells the end of a speech, so this guess ends it.
-pub fn speech_guess(n: &Notification) -> Duration {
-    let words = n
-        .params
-        .get("text")
-        .and_then(|t| t.as_str())
-        .map_or(0, |t| t.split_whitespace().count());
-    (WORD * words as u32).min(SPEECH_MAX)
-}
 
 /// The rules of "Tones", and the voice state that they read.
 pub struct Chime {
     sound: Box<dyn Sound>,
     last: Option<Instant>,
-    speech_until: Option<Instant>,
+    /// The play that the pill speaks.
+    play: Option<String>,
     mic: bool,
     conversing: bool,
 }
@@ -180,21 +169,25 @@ impl Chime {
         Chime {
             sound,
             last: None,
-            speech_until: None,
+            play: None,
             mic: false,
             conversing: false,
         }
     }
 
     /// Reads an event of the `voice` topic: the speech of the pill and the microphone.
-    /// `voice.mic` comes from the core lane. Without it, only the conversation mode and the
-    /// time guess of the speech close the rules.
-    pub fn hear(&mut self, now: Instant, n: &Notification) {
+    pub fn hear(&mut self, n: &Notification) {
         match n.method.as_str() {
-            "voice.speak" => {
-                self.speech_until = Some(now + speech_guess(n));
+            VoiceState::NAME => {
+                let Some(p) = n.parse::<VoiceState>() else {
+                    return;
+                };
+                if !p.state.is_end() {
+                    self.play = Some(p.play);
+                } else if self.play.as_ref() == Some(&p.play) {
+                    self.play = None;
+                }
             }
-            "voice.stop" => self.speech_until = None,
             "voice.mic" => {
                 self.mic = n.params.get("open").and_then(|o| o.as_bool()) == Some(true);
             }
@@ -205,10 +198,6 @@ impl Chime {
             },
             _ => {}
         }
-    }
-
-    fn speaking(&self, now: Instant) -> bool {
-        self.speech_until.is_some_and(|until| now < until)
     }
 
     /// Plays the tone of `alert` when no rule forbids it.
@@ -231,7 +220,7 @@ impl Chime {
         if scene.call_playing {
             return Err(Skip::Call);
         }
-        if self.speaking(scene.now) {
+        if self.play.is_some() {
             return Err(Skip::Speaking);
         }
         if self.mic || self.conversing {
@@ -446,58 +435,36 @@ mod tests {
         assert!(rec.0.borrow().is_empty());
     }
 
+    /// A state of the play `play`.
+    fn state(play: &str, state: &str) -> Notification {
+        note(
+            "voice.state",
+            json!({"play": play, "terminal": null, "state": state, "part": 0, "sentence": 0,
+                   "agent": "pm", "text": "One.", "engine": "local"}),
+        )
+    }
+
     #[test]
-    fn the_pill_speech_and_the_microphone_close_the_tone() {
+    fn a_play_and_the_microphone_close_the_tone() {
         let (mut chime, rec) = chime();
         let a = alert(WorkState::Review, false);
         let c = AlertsConfig::default();
         let t0 = Instant::now();
-        chime.hear(
-            t0,
-            &note(
-                "voice.speak",
-                json!({"terminal": "t1", "role": "pm", "text": "one two three"}),
-            ),
-        );
-        assert_eq!(
-            chime.consider(&a, &c, scene(t0 + Duration::from_millis(1100))),
-            Err(Skip::Speaking)
-        );
-        // 3 words at 0.4 s: the guess ends at 1.2 s.
-        assert_eq!(
-            chime.consider(&a, &c, scene(t0 + Duration::from_millis(1300))),
-            Ok(Tone::Ready)
-        );
-        chime.hear(
-            t0,
-            &note(
-                "voice.speak",
-                json!({"terminal": "t1", "role": "pm", "text": "again"}),
-            ),
-        );
-        chime.hear(t0, &note("voice.stop", json!({"terminal": "t1"})));
-        let later = t0 + Duration::from_secs(5);
-        chime.hear(later, &note("voice.mic", json!({"open": true})));
+        chime.hear(&state("p1", "starting"));
+        assert_eq!(chime.consider(&a, &c, scene(t0)), Err(Skip::Speaking));
+        // A long play has no time limit, and the end of an older one is not its end.
+        chime.hear(&state("p2", "playing"));
+        chime.hear(&state("p1", "stopped"));
+        let later = t0 + Duration::from_secs(300);
+        assert_eq!(chime.consider(&a, &c, scene(later)), Err(Skip::Speaking));
+        chime.hear(&state("p2", "done"));
+        assert_eq!(chime.consider(&a, &c, scene(later)), Ok(Tone::Ready));
+        let later = later + Duration::from_secs(5);
+        chime.hear(&note("voice.mic", json!({"open": true})));
         assert_eq!(chime.consider(&a, &c, scene(later)), Err(Skip::Microphone));
-        chime.hear(later, &note("voice.mic", json!({"open": false})));
+        chime.hear(&note("voice.mic", json!({"open": false})));
         assert_eq!(chime.consider(&a, &c, scene(later)), Ok(Tone::Ready));
         assert_eq!(rec.0.borrow().len(), 2);
-    }
-
-    #[test]
-    fn the_speech_guess_stops_at_60_seconds() {
-        let (mut chime, _) = chime();
-        let text = "word ".repeat(500);
-        let t0 = Instant::now();
-        chime.hear(
-            t0,
-            &note(
-                "voice.speak",
-                json!({"terminal": "t", "role": "pm", "text": text}),
-            ),
-        );
-        assert!(chime.speaking(t0 + Duration::from_secs(59)));
-        assert!(!chime.speaking(t0 + Duration::from_secs(61)));
     }
 
     #[test]
@@ -508,22 +475,16 @@ mod tests {
         let now = Instant::now();
         // The core sends no `voice.mic` yet: nothing marks the microphone open.
         assert_eq!(chime.consider(&a, &c, scene(now)), Ok(Tone::Attention));
-        chime.hear(
-            now,
-            &note(
-                "converse.state",
-                json!({"state": "started", "terminal": "t1"}),
-            ),
-        );
+        chime.hear(&note(
+            "converse.state",
+            json!({"state": "started", "terminal": "t1"}),
+        ));
         let later = now + Duration::from_secs(5);
         assert_eq!(chime.consider(&a, &c, scene(later)), Err(Skip::Microphone));
-        chime.hear(
-            later,
-            &note(
-                "converse.state",
-                json!({"state": "stopped", "terminal": "t1"}),
-            ),
-        );
+        chime.hear(&note(
+            "converse.state",
+            json!({"state": "stopped", "terminal": "t1"}),
+        ));
         assert_eq!(chime.consider(&a, &c, scene(later)), Ok(Tone::Attention));
         assert_eq!(rec.0.borrow().len(), 2);
     }

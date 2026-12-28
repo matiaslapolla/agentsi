@@ -18,10 +18,9 @@ fn a_relay_reaches_the_voice_subscribers_as_speak_and_stop() {
         "voice.relay",
         json!({"host": "studio", "terminal": "t1-abc123", "role": "qa", "text": "Done."}),
     );
-    assert_eq!(
-        pill.next_event("voice.speak"),
-        json!({"terminal": "studio/t1-abc123", "role": "qa", "text": "Done."})
-    );
+    let speak = pill.next_event("voice.speak");
+    assert_eq!(speak["terminal"], "studio/t1-abc123");
+    assert_eq!(speak["parts"][0]["sentences"], json!(["Done."]));
     app.ok(
         "voice.relay",
         json!({"host": "studio", "terminal": "t1-abc123"}),

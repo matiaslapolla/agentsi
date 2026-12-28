@@ -3,7 +3,6 @@
 use super::{Ctx, Router};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::events::{VoiceSpeak, VoiceSpeakParams, VoiceStop, VoiceStopParams};
 use agentsi_proto::hosts_api::{
     RELAY_SEPARATOR, VoiceRelay, VoiceRelayParams, check_host, relayed_terminal,
 };
@@ -36,12 +35,16 @@ async fn relay(ctx: Ctx, p: VoiceRelayParams) -> Result<Empty, RpcError> {
     }
     let terminal = relayed_terminal(&p.host, &p.terminal);
     match p.text {
-        Some(text) => ctx.core.publish::<VoiceSpeak>(&VoiceSpeakParams {
-            terminal,
-            role: p.role.unwrap_or_else(|| "pm".into()),
-            text,
-        }),
-        None => ctx.core.publish::<VoiceStop>(&VoiceStopParams { terminal }),
+        Some(text) => {
+            let voicing = crate::blocking::spawn(crate::speech::Voicing::read)
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+            let sentences = text.lines().map(str::to_owned).collect();
+            ctx.core
+                .speech
+                .reply(&ctx.core, &terminal, sentences, &voicing);
+        }
+        None => ctx.core.speech.stop_terminal(&ctx.core, &terminal),
     }
     Ok(Empty {})
 }

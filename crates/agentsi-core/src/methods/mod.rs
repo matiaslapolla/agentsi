@@ -10,6 +10,7 @@ mod core_api;
 mod data;
 mod desk;
 mod desk_session;
+mod elevenlabs;
 mod files;
 pub mod files_watch;
 mod general_roles;
@@ -25,6 +26,7 @@ mod reflect;
 mod registry;
 mod roles;
 mod setup;
+mod speech;
 mod story;
 mod terminal;
 mod tickets;
@@ -45,6 +47,8 @@ pub fn router() -> Router {
         .group(core_api::register)
         .group(terminal::register)
         .group(voice::register)
+        .group(speech::register)
+        .group(elevenlabs::register)
         .group(vocabulary::register)
         .group(desk::register)
         .group(desk_session::register)

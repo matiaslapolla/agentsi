@@ -21,7 +21,7 @@ use agentsi_proto::client::Client;
 use agentsi_proto::socket::SocketPath;
 use agentsi_proto::terminal_api::{Create, CreateParams, Kill, TerminalId};
 use agentsi_proto::voice_api::{
-    FocusReport, FocusReportParams, HookEvent, HookEventParams, HookKind, Mode, ModeParams,
+    FocusReport, FocusReportParams, HookEvent, HookEventParams, HookKind,
 };
 use agentsi_voice::stt::Clip;
 use agentsi_voice::vad::{self, Classifier};
@@ -95,16 +95,6 @@ fn start_pane(client: &mut Client, dir: &Path, out: &Path, focus: bool) -> Strin
             .unwrap();
     }
     id
-}
-
-fn voice_on(client: &mut Client, id: &str) -> bool {
-    client
-        .call::<Mode>(&ModeParams {
-            terminal: id.into(),
-            on: None,
-        })
-        .unwrap()
-        .on
 }
 
 /// The hooks of one turn of Claude Code: the prompt, then the reply.
@@ -351,7 +341,6 @@ fn three_turns_reach_the_pane_the_voice_is_not_heard_and_stop_ends_the_mode() {
     let mut client = Client::connect(&socket.path).unwrap();
     let out = root.join("pane.bytes");
     let id = start_pane(&mut client, root, &out, true);
-    assert!(!voice_on(&mut client, &id));
 
     // The script: turn 1, turn 2 with no text, turn 3, a turn heard while the first reply plays
     // (it must be lost), turn 4, the word "stop". Each start of the microphone plays one turn.
@@ -373,8 +362,7 @@ fn three_turns_reach_the_pane_the_voice_is_not_heard_and_stop_ends_the_mode() {
         std::thread::sleep(Duration::from_millis(100));
         (pill.phase() != Phase::Hidden).then_some(())
     });
-    // Voice mode of the pane is on for the mode. The first turn follows with no key.
-    assert!(voice_on(&mut client, &id));
+    // The first turn follows with no key.
 
     // Turn 1 reaches the pane with one Return, and the pill waits. The next turn of the script
     // is lost: it plays only when the microphone opens again.
@@ -438,12 +426,11 @@ fn three_turns_reach_the_pane_the_voice_is_not_heard_and_stop_ends_the_mode() {
     assert_eq!(pill.spoken.load(Ordering::SeqCst), 1, "nothing was spoken");
     pill.wait_phase(Phase::Waiting);
 
-    // The word "stop" alone ends the mode. It is not sent, and voice mode is back off.
+    // The word "stop" alone ends the mode. It is not sent.
     reply(&mut client, &id, "what is left", "Nothing.");
     wait_for("the mode ends", || {
         (pill.phase() == Phase::Hidden && pill.spoken.load(Ordering::SeqCst) == 2).then_some(())
     });
-    assert!(!voice_on(&mut client, &id), "voice mode is back as it was");
     assert_eq!(returns(&out), 3, "the word stop is not sent");
     assert!(!pill.mic_open.load(Ordering::SeqCst));
     assert!(!pill.heard_the_voice.load(Ordering::SeqCst));
@@ -471,12 +458,10 @@ fn three_turns_reach_the_pane_the_voice_is_not_heard_and_stop_ends_the_mode() {
         (returns(&out) == 4).then_some(())
     });
     pill.wait_phase(Phase::Waiting);
-    assert!(voice_on(&mut client, &id));
     pill.tx
         .unbounded_send(LinkEvent::Input(Input::Click))
         .unwrap();
     pill.wait_phase(Phase::Hidden);
-    assert!(!voice_on(&mut client, &id));
 
     // The key ends the mode too, and a pane that closes ends it for the pill.
     wait_for("the pill listens", || {
@@ -486,7 +471,6 @@ fn three_turns_reach_the_pane_the_voice_is_not_heard_and_stop_ends_the_mode() {
     });
     assert_eq!(converse("toggle"), ExitCode::SUCCESS);
     pill.wait_phase(Phase::Hidden);
-    assert!(!voice_on(&mut client, &id));
     wait_for("the pill listens", || {
         let _ = converse("start");
         std::thread::sleep(Duration::from_millis(100));

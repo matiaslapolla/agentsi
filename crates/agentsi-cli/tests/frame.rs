@@ -43,7 +43,7 @@ fn every_command_is_in_the_help() {
     for name in [
         "up", "doctor", "migrate", "data", "backup", "clear", "whoami", "desk", "index", "status",
         "snapshot", "check", "audit", "meet", "ask", "decide", "decision", "story", "mark",
-        "archive", "restore", "roles", "reset", "reflect", "render", "voice", "web", "mcp",
+        "archive", "restore", "roles", "reset", "reflect", "render", "web", "mcp",
     ] {
         assert!(
             help.lines()

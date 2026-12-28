@@ -1,4 +1,4 @@
-//! Conversation mode on a real core: `voice.converse` turns on voice mode of the target pane and
+//! Talk on a real core: `voice.converse` starts it on the target pane and
 //! puts it back, `voice.transcript` submits a turn to the target pane with a Return, a reply
 //! with nothing to speak sends `converse.state` with `silent_reply`, and the mode ends when the
 //! target pane closes or a dictation starts. The pane runs `cat` on a raw terminal and writes
@@ -9,16 +9,15 @@ mod common;
 use agentsi_proto::Event as _;
 use agentsi_proto::client::{Client, ClientError};
 use agentsi_proto::core_api::{Subscribe, SubscribeParams, Topic};
-use agentsi_proto::events::{
-    ConverseState, ConverseStateKind, ConverseStateParams, VoiceSpeak, VoiceStop,
-};
+use agentsi_proto::events::{ConverseState, ConverseStateKind, ConverseStateParams};
 use agentsi_proto::rpc::ErrorKind;
+use agentsi_proto::speech_api::{VoiceSpeak, VoiceState, VoiceStop};
 use agentsi_proto::terminal_api::{Create, CreateParams, Kill, TerminalId};
 use agentsi_proto::vocabulary_api::{VocabularyEntry, VocabularySet, VocabularySetParams};
 use agentsi_proto::voice_api::{
     Converse, ConverseAction, ConverseParams, ConverseResult, Dictate, DictateAction,
-    DictateParams, FocusReport, FocusReportParams, HookEvent, HookEventParams, HookKind, Mode,
-    ModeParams, Transcript, TranscriptParams,
+    DictateParams, FocusReport, FocusReportParams, HookEvent, HookEventParams, HookKind,
+    Transcript, TranscriptParams,
 };
 use common::{BIN, CoreProc, TempDir, wait_until};
 use serde_json::json;
@@ -101,16 +100,6 @@ fn state_of(pill: &mut Client) -> (ConverseStateKind, Option<String>) {
     (state, terminal)
 }
 
-fn voice(client: &mut Client, id: &str, on: Option<bool>) -> bool {
-    client
-        .call::<Mode>(&ModeParams {
-            terminal: id.into(),
-            on,
-        })
-        .unwrap()
-        .on
-}
-
 fn hook(client: &mut Client, id: &str, event: HookKind, payload: serde_json::Value) {
     client
         .call::<HookEvent>(&HookEventParams {
@@ -184,7 +173,7 @@ fn a_start_needs_a_pill_and_a_pane_and_no_dictation() {
     assert_eq!(rpc_kind(e), ErrorKind::NotFound);
 
     // A dictation that runs blocks the start.
-    let id = pane(&mut client, &dir.0, &out, true);
+    pane(&mut client, &dir.0, &out, true);
     client
         .call::<Dictate>(&DictateParams {
             action: DictateAction::Start,
@@ -199,20 +188,18 @@ fn a_start_needs_a_pill_and_a_pane_and_no_dictation() {
         })
         .unwrap_err();
     assert_eq!(rpc_kind(e), ErrorKind::Unavailable);
-    assert!(!voice(&mut client, &id, None));
 }
 
 #[test]
-fn the_mode_turns_voice_mode_on_and_puts_it_back_and_toggles() {
+fn the_mode_takes_the_focused_pane_and_toggles() {
     let dir = TempDir::new();
     let (core, mut client) = core(&dir);
     let mut pill = pill(&core, vec![Topic::Dictation, Topic::Voice]);
     let (a, b) = (dir.0.join("a.bytes"), dir.0.join("b.bytes"));
     let off = pane(&mut client, &dir.0, &a, true);
     let on = pane(&mut client, &dir.0, &b, false);
-    voice(&mut client, &on, Some(true));
 
-    // The focused pane is the target. Voice mode was off, and goes on.
+    // The focused pane is the target.
     let r = converse(&mut client, ConverseAction::Toggle, None);
     assert_eq!(
         r,
@@ -225,11 +212,10 @@ fn the_mode_turns_voice_mode_on_and_puts_it_back_and_toggles() {
         state_of(&mut pill),
         (ConverseStateKind::Started, Some(off.clone()))
     );
-    assert!(voice(&mut client, &off, None));
     // A later focus change does not move the target.
     focus_on(&mut client, Some(on.clone()));
 
-    // The next toggle stops, and voice mode is back off. A stop twice sends nothing more.
+    // The next toggle stops. A stop twice sends nothing more.
     let r = converse(&mut client, ConverseAction::Toggle, None);
     assert_eq!(
         r,
@@ -242,10 +228,9 @@ fn the_mode_turns_voice_mode_on_and_puts_it_back_and_toggles() {
         state_of(&mut pill),
         (ConverseStateKind::Stopped, Some(off.clone()))
     );
-    assert!(!voice(&mut client, &off, None));
     converse(&mut client, ConverseAction::Stop, None);
 
-    // Voice mode that was on before stays on after the stop.
+    // A start can name a pane.
     converse(&mut client, ConverseAction::Start, Some(&on));
     assert_eq!(
         state_of(&mut pill),
@@ -256,9 +241,8 @@ fn the_mode_turns_voice_mode_on_and_puts_it_back_and_toggles() {
         state_of(&mut pill),
         (ConverseStateKind::Stopped, Some(on.clone()))
     );
-    assert!(voice(&mut client, &on, None));
 
-    // A start for another pane takes over: the old pane gets its voice mode back first.
+    // A start for another pane takes over: the old one stops first.
     converse(&mut client, ConverseAction::Start, Some(&off));
     converse(&mut client, ConverseAction::Start, Some(&on));
     assert_eq!(state_of(&mut pill).0, ConverseStateKind::Started);
@@ -270,7 +254,6 @@ fn the_mode_turns_voice_mode_on_and_puts_it_back_and_toggles() {
         state_of(&mut pill),
         (ConverseStateKind::Started, Some(on.clone()))
     );
-    assert!(!voice(&mut client, &off, None));
     // The same pane again changes nothing.
     converse(&mut client, ConverseAction::Start, Some(&on));
     // A toggle that names another pane moves the mode. A toggle that names the target stops it.
@@ -353,7 +336,7 @@ fn a_reply_with_nothing_to_speak_tells_the_pill_to_listen_again() {
     converse(&mut client, ConverseAction::Start, None);
     assert_eq!(state_of(&mut pill).0, ConverseStateKind::Started);
 
-    // The prompt of the turn stops the speech of the last reply, as in voice mode.
+    // The prompt of the turn stops the speech of the last reply.
     hook(
         &mut client,
         &id,
@@ -368,6 +351,7 @@ fn a_reply_with_nothing_to_speak_tells_the_pill_to_listen_again() {
         HookKind::Stop,
         json!({"last_assistant_message": "Done. All good."}),
     );
+    assert_eq!(next(&mut pill).method, VoiceState::NAME);
     let speak = next(&mut pill);
     assert_eq!(speak.method, VoiceSpeak::NAME);
 
@@ -378,6 +362,8 @@ fn a_reply_with_nothing_to_speak_tells_the_pill_to_listen_again() {
         HookKind::UserPromptSubmit,
         json!({"prompt": "again"}),
     );
+    // The reply that still plays stops, for the pill and for the app.
+    assert_eq!(next(&mut pill).method, VoiceState::NAME);
     assert_eq!(next(&mut pill).method, VoiceStop::NAME);
     hook(
         &mut client,
@@ -389,22 +375,6 @@ fn a_reply_with_nothing_to_speak_tells_the_pill_to_listen_again() {
         state_of(&mut pill),
         (ConverseStateKind::SilentReply, Some(id.clone()))
     );
-
-    // The owner turns voice mode off in the pane: the next Stop is silent too.
-    voice(&mut client, &id, Some(false));
-    hook(
-        &mut client,
-        &id,
-        HookKind::UserPromptSubmit,
-        json!({"prompt": "third"}),
-    );
-    hook(
-        &mut client,
-        &id,
-        HookKind::Stop,
-        json!({"last_assistant_message": "A reply."}),
-    );
-    assert_eq!(state_of(&mut pill).0, ConverseStateKind::SilentReply);
 }
 
 #[test]
@@ -444,5 +414,4 @@ fn the_mode_ends_when_the_target_pane_closes_or_a_dictation_starts() {
         (ConverseStateKind::Stopped, Some(second.clone()))
     );
     assert_eq!(next(&mut pill).method, "dictation.start");
-    assert!(!voice(&mut client, &second, None));
 }

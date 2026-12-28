@@ -1,5 +1,5 @@
 //! What the app knows about each core: the products, the terminals with their program
-//! state, and voice mode. Each host has one `CoreState` entity, and `Cores` holds them.
+//! state. Each host has one `CoreState` entity, and `Cores` holds them.
 //!
 //! A screen or a pane holds the entity of its product's host and reads the link from it.
 //! It holds no other core, so a write of a screen cannot reach another host.
@@ -12,9 +12,10 @@ use agentsi_proto::core_api::Empty;
 use agentsi_proto::desk_api::{ProductDesk, ProductDeskParams, ProductInfo, ProductList};
 use agentsi_proto::events::{
     DataChanged, Lagged, ProgramState, TerminalAgents, TerminalExit, TerminalState,
-    TerminalStateParams, TerminalTitle,
+    TerminalStateParams, TerminalTitle, VoiceMic,
 };
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::speech_api::{PlayState, VoiceState};
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
 use agentsi_proto::terminal_api::{
     AgentRecord, AgentTree, Agents, Kill, List, TerminalId, TerminalInfo,
@@ -42,7 +43,6 @@ pub struct Term {
     pub msg: Option<String>,
     pub running: bool,
     pub code: Option<i32>,
-    pub voice: bool,
     /// The folder where the program started.
     pub cwd: String,
     /// The program and its arguments.
@@ -60,7 +60,6 @@ impl Term {
             msg: t.msg,
             running: t.running,
             code: t.code,
-            voice: false,
             cwd: t.cwd,
             argv: t.argv,
         }
@@ -454,15 +453,13 @@ impl CoreState {
         cx.notify();
     }
 
-    /// Adds or replaces a terminal from `terminal.create` or `terminal.list`. Keeps its voice
-    /// mode. A terminal whose tab the owner closed stays out.
+    /// Adds or replaces a terminal from `terminal.create` or `terminal.list`. A terminal whose
+    /// tab the owner closed stays out.
     pub fn put(&mut self, info: TerminalInfo) {
         if self.gone.contains(&info.id) {
             return;
         }
-        let voice = self.terminals.get(&info.id).is_some_and(|t| t.voice);
-        let mut t = Term::from_info(info);
-        t.voice = voice;
+        let t = Term::from_info(info);
         self.terminals.insert(t.id.clone(), t);
     }
 }
@@ -646,7 +643,14 @@ pub fn raise_alerts(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncAp
         cx.try_global::<crate::chime::ChimeGlobal>()
             .map(|g| g.0.clone())
     }) {
-        chime.borrow_mut().hear(std::time::Instant::now(), n);
+        chime.borrow_mut().hear(n);
+    }
+    // Only one thing plays: the player of a call gives way to the pill and to the microphone.
+    let voice = n
+        .parse::<VoiceState>()
+        .is_some_and(|p| p.state == PlayState::Starting);
+    if voice || n.parse::<VoiceMic>().is_some_and(|p| p.open) {
+        cx.update(crate::screens::call::Calls::pause);
     }
     let Some(center) = cx.update(|cx| Alerts::try_get(cx)) else {
         return;
@@ -977,12 +981,10 @@ mod tests {
         s.put(info("t1-a", None));
         s.put(info("t2-a", None));
         s.put(info("t3-a", None));
-        s.terminals.get_mut("t1-a").unwrap().voice = true;
         s.close("t3-a");
         let closed = s.sync(vec![info("t1-a", None), info("t3-a", None)]);
         assert_eq!(closed, ["t3-a"]);
         assert_eq!(s.terminals.keys().collect::<Vec<_>>(), ["t1-a"]);
-        assert!(s.terminals["t1-a"].voice);
     }
 
     /// The tree reads `story.list` again when a story changes, because stories have no
@@ -1091,15 +1093,6 @@ mod tests {
         );
         r.host = HostState::Up;
         assert_eq!(r.away(), None);
-    }
-
-    #[test]
-    fn put_keeps_the_voice_mode() {
-        let mut s = state();
-        s.put(info("t1-a", None));
-        s.terminals.get_mut("t1-a").unwrap().voice = true;
-        s.put(info("t1-a", None));
-        assert!(s.terminals["t1-a"].voice);
     }
 }
 

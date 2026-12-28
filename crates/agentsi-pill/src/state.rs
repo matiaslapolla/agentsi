@@ -2,6 +2,7 @@
 //!
 //! This file holds no window code, so the tests run with no display.
 
+use agentsi_proto::speech_api::{SkipBy, VoiceSpeakParams};
 use std::time::Duration;
 
 /// How long the pill shows an error line.
@@ -148,16 +149,19 @@ pub enum Mark {
 }
 
 /// What reaches the pill.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Input {
-    /// `voice.speak` from the core.
-    Speak {
-        terminal: String,
-        role: String,
-        text: String,
+    /// `voice.speak` from the core: a play, or the reply of a terminal in Talk.
+    Speak(VoiceSpeakParams),
+    /// `voice.stop` from the core, for one play or for the replies of one terminal.
+    CoreStop {
+        play: Option<String>,
+        terminal: Option<String>,
     },
-    /// `voice.stop` from the core.
-    CoreStop { terminal: String },
+    /// `voice.skip` from the core.
+    Skip(SkipBy),
+    /// A new speed from the core. It applies to the speech in progress.
+    Speed(f32),
     /// The speech or the speech-in code sets the phase.
     Set(Phase),
     /// The speech or the speech-in code reports a failure.
@@ -192,17 +196,24 @@ pub enum Input {
 }
 
 /// What the caller must do after an input.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// `ticket` grows by one at each start, so the speech code can name the speech it reports on.
     StartSpeech {
         ticket: u64,
-        terminal: String,
-        role: String,
-        text: String,
+        speech: VoiceSpeakParams,
     },
+    /// Silence at once. `error` says why, when the speech failed.
     StopSpeech {
-        terminal: Option<String>,
+        error: Option<String>,
+    },
+    SkipSpeech {
+        by: SkipBy,
+    },
+    SetSpeed(f32),
+    /// The microphone is open, so this play does not start.
+    RefuseSpeech {
+        play: String,
     },
     /// Ask the core to end the recording, as a click does. The core answers with `dictation.stop`.
     StopRecording,
@@ -237,7 +248,9 @@ struct Conversation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
     phase: Phase,
-    /// The terminal of the speech in progress.
+    /// The play of the speech in progress. For Talk, the last reply.
+    play: Option<String>,
+    /// The terminal of the speech in progress, for Talk.
     terminal: Option<String>,
     /// The line that the error phase shows.
     error: Option<String>,
@@ -264,6 +277,7 @@ impl Default for Model {
     fn default() -> Model {
         Model {
             phase: Phase::Hidden,
+            play: None,
             terminal: None,
             error: None,
             generation: 0,
@@ -366,7 +380,8 @@ impl Model {
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.generation += 1;
-        if !matches!(phase, Phase::Preparing | Phase::Speaking) {
+        if !phase.is_speech() {
+            self.play = None;
             self.terminal = None;
         }
         if phase != Phase::Error {
@@ -376,20 +391,24 @@ impl Model {
 
     /// Leaves the phase and stops the speech that it ran, if any.
     fn stop_speech(&mut self, next: Phase) -> Vec<Effect> {
-        let terminal = self.terminal.take();
+        self.end_speech(next, None)
+    }
+
+    fn end_speech(&mut self, next: Phase, error: Option<String>) -> Vec<Effect> {
         let was_speech = self.phase.is_speech();
         self.enter(next);
         if was_speech {
-            vec![Effect::StopSpeech { terminal }]
+            vec![Effect::StopSpeech { error }]
         } else {
             Vec::new()
         }
     }
 
     fn fail(&mut self, message: impl Into<String>) -> Vec<Effect> {
+        let message = message.into();
         let was_listening = self.phase == Phase::Listening;
         let conversing = self.conversation.take().is_some();
-        let mut effects = self.stop_speech(Phase::Error);
+        let mut effects = self.end_speech(Phase::Error, Some(message.clone()));
         if conversing {
             // The core ends the mode for every client. A second failure finds no mode to end.
             effects.push(Effect::CancelRecording);
@@ -402,7 +421,7 @@ impl Model {
                 effects.push(Effect::StopRecording);
             }
         }
-        self.error = Some(message.into());
+        self.error = Some(message);
         effects
     }
 
@@ -497,60 +516,65 @@ impl Model {
 
     pub fn apply(&mut self, input: Input) -> Vec<Effect> {
         match input {
-            Input::Speak {
-                terminal,
-                role,
-                text,
-            } => {
-                // The microphone wins. A reply that comes during a recording is not spoken.
-                if matches!(self.phase, Phase::Listening | Phase::Transcribing) {
-                    return Vec::new();
-                }
-                // Conversation mode hears the reply of its pane and no other.
-                if self
+            Input::Speak(speech) => {
+                // The microphone wins. A play that comes during a recording is not spoken.
+                let microphone = matches!(self.phase, Phase::Listening | Phase::Transcribing);
+                // Conversation mode hears the reply of its pane and nothing else.
+                let foreign = self
                     .conversation
                     .as_ref()
-                    .is_some_and(|c| c.terminal != terminal)
-                {
-                    return Vec::new();
+                    .is_some_and(|c| speech.terminal.as_ref() != Some(&c.terminal));
+                if microphone || foreign {
+                    return vec![Effect::RefuseSpeech { play: speech.play }];
                 }
                 let mut effects = Vec::new();
                 let mut fresh = !self.phase.is_speech();
                 if fresh {
                     self.enter(Phase::Preparing);
-                } else if self.terminal.as_deref().is_some_and(|old| old != terminal) {
-                    // Another terminal takes over. The speech code must drop the old one.
-                    effects.push(Effect::StopSpeech {
-                        terminal: self.terminal.clone(),
-                    });
+                } else if speech.terminal.is_none() || self.terminal != speech.terminal {
+                    // Only one thing plays. The speech code must drop the old one.
+                    effects.push(Effect::StopSpeech { error: None });
+                    self.enter(Phase::Preparing);
                     fresh = true;
                 }
-                self.terminal = Some(terminal.clone());
+                self.play = Some(speech.play.clone());
+                self.terminal = speech.terminal.clone();
                 self.ticket += 1;
                 if fresh {
                     self.first_ticket = self.ticket;
                 }
                 effects.push(Effect::StartSpeech {
                     ticket: self.ticket,
-                    terminal,
-                    role,
-                    text,
+                    speech,
                 });
                 effects
             }
-            Input::CoreStop { terminal } => {
-                if self.phase.is_speech() && self.terminal.as_deref() == Some(terminal.as_str()) {
-                    // In conversation mode, a new prompt in the pane means a new wait.
-                    let next = if self.conversation.is_some() {
-                        Phase::Waiting
-                    } else {
-                        Phase::Hidden
-                    };
-                    self.stop_speech(next)
+            Input::CoreStop { play, terminal } => {
+                let this_play = play.is_some() && play == self.play;
+                let this_terminal = terminal.is_some() && terminal == self.terminal;
+                if !self.phase.is_speech() || !(this_play || this_terminal) {
+                    return Vec::new();
+                }
+                match &self.conversation {
+                    None => self.stop_speech(Phase::Hidden),
+                    // A new prompt in the pane means a new wait.
+                    Some(_) if this_terminal => self.stop_speech(Phase::Waiting),
+                    // The owner heard enough: it is their turn.
+                    Some(_) => {
+                        let mut effects = self.stop_speech(Phase::Hidden);
+                        effects.extend(self.listen());
+                        effects
+                    }
+                }
+            }
+            Input::Skip(by) => {
+                if self.phase.is_speech() {
+                    vec![Effect::SkipSpeech { by }]
                 } else {
                     Vec::new()
                 }
             }
+            Input::Speed(speed) => vec![Effect::SetSpeed(speed)],
             Input::Set(phase) => {
                 if phase != self.phase {
                     self.enter(phase);
@@ -699,12 +723,31 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentsi_proto::speech_api::SpeakPart;
 
+    fn script(play: &str, terminal: Option<&str>) -> VoiceSpeakParams {
+        VoiceSpeakParams {
+            play: play.into(),
+            terminal: terminal.map(str::to_owned),
+            language: "en".into(),
+            speed: 1.0,
+            engine: Default::default(),
+            parts: vec![SpeakPart {
+                agent: "pm".into(),
+                sentences: vec!["Hello.".into()],
+            }],
+        }
+    }
+
+    /// The reply of a terminal, as Talk sends it.
     fn speak(terminal: &str) -> Input {
-        Input::Speak {
-            terminal: terminal.into(),
-            role: "pm".into(),
-            text: "Hello.".into(),
+        Input::Speak(script(terminal, Some(terminal)))
+    }
+
+    fn stop_of(terminal: &str) -> Input {
+        Input::CoreStop {
+            play: None,
+            terminal: Some(terminal.into()),
         }
     }
 
@@ -726,9 +769,7 @@ mod tests {
             effects,
             vec![Effect::StartSpeech {
                 ticket: 1,
-                terminal: "t1".into(),
-                role: "pm".into(),
-                text: "Hello.".into()
+                speech: script("t1", Some("t1"))
             }]
         );
     }
@@ -748,7 +789,10 @@ mod tests {
     #[test]
     fn a_speak_event_during_a_recording_does_nothing() {
         let mut model = Model::in_phase(Phase::Listening, None);
-        assert!(model.apply(speak("t1")).is_empty());
+        assert_eq!(
+            model.apply(speak("t1")),
+            [Effect::RefuseSpeech { play: "t1".into() }]
+        );
         assert_eq!(model.phase(), Phase::Listening);
     }
 
@@ -756,29 +800,16 @@ mod tests {
     fn a_stop_event_of_the_same_terminal_hides_the_pill() {
         let mut model = Model::default();
         model.apply(speak("t1"));
-        let effects = model.apply(Input::CoreStop {
-            terminal: "t1".into(),
-        });
+        let effects = model.apply(stop_of("t1"));
         assert_eq!(model.phase(), Phase::Hidden);
-        assert_eq!(
-            effects,
-            vec![Effect::StopSpeech {
-                terminal: Some("t1".into())
-            }]
-        );
+        assert_eq!(effects, vec![Effect::StopSpeech { error: None }]);
     }
 
     #[test]
     fn a_stop_event_of_another_terminal_does_nothing() {
         let mut model = Model::default();
         model.apply(speak("t1"));
-        assert!(
-            model
-                .apply(Input::CoreStop {
-                    terminal: "t2".into()
-                })
-                .is_empty()
-        );
+        assert!(model.apply(stop_of("t2")).is_empty());
         assert_eq!(model.phase(), Phase::Preparing);
     }
 
@@ -789,12 +820,7 @@ mod tests {
         model.apply(Input::Set(Phase::Speaking));
         let effects = model.apply(Input::Click);
         assert_eq!(model.phase(), Phase::Hidden);
-        assert_eq!(
-            effects,
-            vec![Effect::StopSpeech {
-                terminal: Some("t1".into())
-            }]
-        );
+        assert_eq!(effects, vec![Effect::StopSpeech { error: None }]);
     }
 
     #[test]
@@ -842,9 +868,7 @@ mod tests {
         assert_eq!(
             effects,
             vec![
-                Effect::StopSpeech {
-                    terminal: Some("t1".into())
-                },
+                Effect::StopSpeech { error: None },
                 Effect::StartRecording {
                     ticket: 1,
                     toggle: false
@@ -1196,7 +1220,7 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::StopSpeech {
-                terminal: Some("t1".into())
+                error: Some("The speech did not start".into())
             }]
         );
     }
@@ -1233,7 +1257,7 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::StopSpeech {
-                terminal: Some("t1".into())
+                error: Some("late".into())
             }]
         );
         assert_eq!(model.terminal(), None);
@@ -1246,20 +1270,9 @@ mod tests {
         let effects = model.apply(speak("t2"));
         assert_eq!(model.terminal(), Some("t2"));
         assert_eq!(effects.len(), 2);
-        assert_eq!(
-            effects[0],
-            Effect::StopSpeech {
-                terminal: Some("t1".into())
-            }
-        );
+        assert_eq!(effects[0], Effect::StopSpeech { error: None });
         assert!(matches!(effects[1], Effect::StartSpeech { .. }));
-        assert!(
-            model
-                .apply(Input::CoreStop {
-                    terminal: "t1".into()
-                })
-                .is_empty()
-        );
+        assert!(model.apply(stop_of("t1")).is_empty());
     }
 
     fn speech(ticket: u64, event: SpeechEvent) -> Input {
@@ -1289,9 +1302,7 @@ mod tests {
         model.apply(speech(1, SpeechEvent::Done));
         assert_eq!(model.phase(), Phase::Preparing);
         // After a stop, a late report of the stopped speech does not show the pill again.
-        model.apply(Input::CoreStop {
-            terminal: "t1".into(),
-        });
+        model.apply(stop_of("t1"));
         model.apply(speech(2, SpeechEvent::Playing));
         assert_eq!(model.phase(), Phase::Hidden);
     }
@@ -1338,7 +1349,7 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::StopSpeech {
-                terminal: Some("t1".into())
+                error: Some("espeak-ng is not installed".into())
             }]
         );
     }
@@ -1398,9 +1409,7 @@ mod tests {
         assert_eq!(
             effects,
             vec![
-                Effect::StopSpeech {
-                    terminal: Some("t2".into())
-                },
+                Effect::StopSpeech { error: None },
                 Effect::Listen { ticket: 1 }
             ]
         );
@@ -1427,7 +1436,10 @@ mod tests {
     fn the_reply_is_spoken_and_then_the_pill_listens_again() {
         let mut model = waiting();
         // Another pane does not speak in this conversation.
-        assert!(model.apply(speak("t2")).is_empty());
+        assert_eq!(
+            model.apply(speak("t2")),
+            [Effect::RefuseSpeech { play: "t2".into() }]
+        );
         assert_eq!(model.phase(), Phase::Waiting);
         let effects = model.apply(speak("t1"));
         assert_eq!(model.phase(), Phase::Preparing);
@@ -1453,7 +1465,10 @@ mod tests {
         // A reply that comes while the pill transcribes a turn is not spoken.
         let mut model = conversing();
         model.apply(turn(1, Turn::Heard));
-        assert!(model.apply(speak("t1")).is_empty());
+        assert_eq!(
+            model.apply(speak("t1")),
+            [Effect::RefuseSpeech { play: "t1".into() }]
+        );
         assert_eq!(model.phase(), Phase::Transcribing);
     }
 
@@ -1512,12 +1527,7 @@ mod tests {
         assert_eq!(model.phase(), Phase::Hidden);
         assert_eq!(
             effects,
-            vec![
-                Effect::StopSpeech {
-                    terminal: Some("t1".into())
-                },
-                Effect::CancelRecording
-            ]
+            vec![Effect::StopSpeech { error: None }, Effect::CancelRecording]
         );
     }
 
@@ -1542,16 +1552,9 @@ mod tests {
         let mut model = waiting();
         model.apply(speak("t1"));
         model.apply(speech(1, SpeechEvent::Playing));
-        let effects = model.apply(Input::CoreStop {
-            terminal: "t1".into(),
-        });
+        let effects = model.apply(stop_of("t1"));
         assert_eq!(model.phase(), Phase::Waiting);
-        assert_eq!(
-            effects,
-            vec![Effect::StopSpeech {
-                terminal: Some("t1".into())
-            }]
-        );
+        assert_eq!(effects, vec![Effect::StopSpeech { error: None }]);
     }
 
     #[test]
@@ -1611,7 +1614,7 @@ mod tests {
         assert_eq!(model.phase(), Phase::Error);
         assert!(effects.contains(&Effect::EndConversation));
         assert!(effects.contains(&Effect::StopSpeech {
-            terminal: Some("t1".into())
+            error: Some("no voice".into())
         }));
     }
 
@@ -1670,5 +1673,67 @@ mod tests {
             assert_eq!(Phase::parse(phase.name()), Some(phase));
         }
         assert_eq!(Phase::parse("loud"), None);
+    }
+
+    #[test]
+    fn a_new_play_replaces_the_one_that_runs_and_a_reply_waits_for_the_one_of_its_terminal() {
+        let mut model = Model::default();
+        model.apply(Input::Speak(script("p1", None)));
+        model.apply(speech(1, SpeechEvent::Playing));
+        let effects = model.apply(Input::Speak(script("p2", None)));
+        assert_eq!(effects[0], Effect::StopSpeech { error: None });
+        assert!(matches!(effects[1], Effect::StartSpeech { ticket: 2, .. }));
+        assert_eq!(model.phase(), Phase::Preparing);
+        // The end of the old play says nothing about the new one.
+        assert!(model.apply(speech(1, SpeechEvent::Done)).is_empty());
+        assert_eq!(model.phase(), Phase::Preparing);
+        let stop = |play: &str| Input::CoreStop {
+            play: Some(play.into()),
+            terminal: None,
+        };
+        assert!(model.apply(stop("p1")).is_empty());
+        assert_eq!(
+            model.apply(stop("p2")),
+            [Effect::StopSpeech { error: None }]
+        );
+        assert_eq!(model.phase(), Phase::Hidden);
+    }
+
+    #[test]
+    fn a_play_during_a_dictation_or_talk_is_refused_and_a_skip_needs_a_speech() {
+        let refused = [Effect::RefuseSpeech { play: "p1".into() }];
+        for phase in [Phase::Listening, Phase::Transcribing] {
+            let mut model = Model::in_phase(phase, None);
+            assert_eq!(model.apply(Input::Speak(script("p1", None))), refused);
+            assert_eq!(model.phase(), phase);
+        }
+        let mut model = Model::default();
+        model.apply(Input::Converse(Converse::Started {
+            terminal: "t1".into(),
+        }));
+        assert_eq!(model.apply(Input::Speak(script("p1", None))), refused);
+
+        let mut model = Model::default();
+        assert!(model.apply(Input::Skip(SkipBy::Part)).is_empty());
+        model.apply(Input::Speak(script("p1", None)));
+        assert_eq!(
+            model.apply(Input::Skip(SkipBy::Part)),
+            [Effect::SkipSpeech { by: SkipBy::Part }]
+        );
+        assert_eq!(model.apply(Input::Speed(1.5)), [Effect::SetSpeed(1.5)]);
+    }
+
+    #[test]
+    fn a_stop_of_a_reply_in_talk_gives_the_turn_to_the_owner() {
+        let mut model = Model::in_phase(Phase::Waiting, None).with_conversation("t1");
+        model.apply(Input::Speak(script("p1", Some("t1"))));
+        model.apply(speech(1, SpeechEvent::Playing));
+        let effects = model.apply(Input::CoreStop {
+            play: Some("p1".into()),
+            terminal: None,
+        });
+        assert_eq!(effects[0], Effect::StopSpeech { error: None });
+        assert!(matches!(effects[1], Effect::Listen { .. }));
+        assert_eq!(model.phase(), Phase::Listening);
     }
 }

@@ -6,12 +6,9 @@
 //! writes each error as one line to `<data root>/logs/hook.log`. It never
 //! starts a core.
 //!
-//! Outside the app (`AGENTSI_TERMINAL` unset) the bridge serves only a Claude Code
-//! session with voice mode on, and only `UserPromptSubmit` and `Stop`. A session
-//! without a file in `<data root>/voice/sessions/` costs one directory read.
+//! Outside the app (`AGENTSI_TERMINAL` unset) the bridge does nothing.
 
 use crate::clock::iso_now;
-use crate::voice_session;
 use agentsi_proto::client::Client;
 use agentsi_proto::socket::{SOCKET_ENV, socket_path};
 use agentsi_proto::terminal_api::TERMINAL_ENV;
@@ -30,7 +27,7 @@ const MAX_PAYLOAD: u64 = 8 << 20;
 pub fn run(args: &[&str]) -> ExitCode {
     let terminal = std::env::var(TERMINAL_ENV).unwrap_or_default();
     let event = args.first().and_then(|w| HookKind::parse(w));
-    if terminal.is_empty() && !session_may_speak(event) {
+    if terminal.is_empty() {
         return ExitCode::SUCCESS;
     }
     let start = Instant::now();
@@ -54,12 +51,6 @@ pub fn run(args: &[&str]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// True when a session outside the app could have voice mode on. It reads no stdin.
-fn session_may_speak(event: Option<HookKind>) -> bool {
-    matches!(event, Some(HookKind::UserPromptSubmit | HookKind::Stop))
-        && agentsi_store::paths::data_root(None).is_ok_and(|root| voice_session::any_on(&root))
-}
-
 fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String> {
     let mut input = Vec::new();
     std::io::stdin()
@@ -73,10 +64,6 @@ fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String
         Err(e) => (json!({}), Some(format!("bad JSON on stdin: {e}"))),
     };
     if let Some(bad) = bad {
-        // A session outside the app is unknown without its JSON. Nobody asked for its hooks.
-        if terminal.is_empty() {
-            return Ok(());
-        }
         // The state still reaches the core.
         log(terminal, &format!("{event:?}"), &bad);
     }
@@ -85,13 +72,6 @@ fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if terminal.is_empty() {
-        let on = agentsi_store::paths::data_root(None)
-            .is_ok_and(|root| voice_session::is_on(&root, &session));
-        if !on {
-            return Ok(());
-        }
-    }
     let socket = match std::env::var_os(SOCKET_ENV).filter(|v| !v.is_empty()) {
         Some(path) => PathBuf::from(path),
         None => socket_path()?.path,
@@ -130,7 +110,6 @@ fn log(terminal: &str, event: &str, message: &str) {
     };
     let dir = root.join("logs");
     let _ = std::fs::create_dir_all(&dir);
-    let terminal = if terminal.is_empty() { "-" } else { terminal };
     let line = format!(
         "{} {event} {terminal} {}\n",
         iso_now(),

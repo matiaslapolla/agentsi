@@ -37,6 +37,7 @@ pub trait G2p {
 /// marks. So each piece also runs after a stressed dummy word. When that output has
 /// no primary stress after the dummy, it is the library's answer. In a check of
 /// 2796 pieces this matched the library 2794 times. A lone "what" and "when" still differ.
+/// The dummy is an English word, so a voice of another language runs each piece once.
 #[derive(Debug, Clone)]
 pub struct Espeak {
     program: PathBuf,
@@ -143,20 +144,22 @@ impl G2p for Espeak {
 
 impl Espeak {
     fn ipa_batch(&self, pieces: &[&str]) -> Result<Vec<String>, String> {
+        let english = self.voice.starts_with("en");
         let mut children = Vec::with_capacity(pieces.len());
         for piece in pieces {
             let plain = self.start(piece);
-            let dummy = self.start(&format!("{DUMMY} {piece}"));
+            let dummy = english.then(|| self.start(&format!("{DUMMY} {piece}")));
             children.push((plain, dummy));
         }
         let mut out = Vec::with_capacity(pieces.len());
         let mut first_error = None;
         for (plain, dummy) in children {
             let plain = plain.and_then(|c| self.finish(c));
-            let dummy = dummy.and_then(|c| self.finish(c));
+            let dummy = dummy.map(|d| d.and_then(|c| self.finish(c)));
             match (plain, dummy) {
-                (Ok(p), Ok(d)) => out.push(choose(p, &d)),
-                (Err(e), _) | (_, Err(e)) => {
+                (Ok(p), None) => out.push(p),
+                (Ok(p), Some(Ok(d))) => out.push(choose(p, &d)),
+                (Err(e), _) | (_, Some(Err(e))) => {
                     first_error.get_or_insert(e);
                 }
             }

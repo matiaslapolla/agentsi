@@ -261,6 +261,7 @@ dependencies = [
  "ignore",
  "libc",
  "notify 8.2.1",
+ "oo7",
  "rusqlite",
  "serde",
  "serde_json",
@@ -269,6 +270,7 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "toml_edit 0.22.27",
+ "ureq",
 ]
 
 [[package]]

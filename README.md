@@ -92,7 +92,7 @@ Voice, on your device:
 
 - Dictation into a terminal pane, by holding a key or by toggle.
 - Conversation mode: you talk to a Claude Code pane, and the pill speaks the reply.
-- The models are Parakeet for speech in, Kokoro for speech out and Silero for the voice detector. They run on your machine.
+- The models are Parakeet for speech in, Kokoro for speech out and Silero for the voice detector. They run on your machine. ElevenLabs is an option for speech out. It is off by default, because it sends the text to elevenlabs.io.
 
 The agency:
 
@@ -112,7 +112,7 @@ AgentSI is a personal tool, shared as it is. Linux is the only tested platform. 
 | `agentsi` | The command line client of the core. |
 | `agentsi-core` | The daemon. It holds the data, the meetings, the stories and the terminals. |
 | `agentsi-app` | The desktop app. It starts the core when no core runs. |
-| `agentsi-pill` | The small voice window. It listens for dictation and conversation mode. |
+| `agentsi-pill` | The small voice window. It listens for dictation and Talk, and it speaks. |
 
 ## Install from a release tarball
 

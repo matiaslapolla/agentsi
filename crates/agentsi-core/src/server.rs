@@ -5,6 +5,7 @@ use crate::session::Session;
 use crate::state::{Core, Subscriber, lock};
 use crate::terminal::Term;
 use crate::terminal::stream::{Attach, Next};
+use agentsi_proto::core_api::Topic;
 use agentsi_proto::frame::{self, Decoder, Frame, Kind, MAX_PAYLOAD};
 use agentsi_proto::rpc::{Id, Outcome, Request, Response, RpcError, V2};
 use agentsi_proto::socket::SocketPath;
@@ -244,7 +245,9 @@ async fn connection(core: Arc<Core>, stream: UnixStream, owner_uid: u32) {
             drain(&session).await;
         } => {}
     }
-    session.stop_forwarder();
+    if session.end_events() && !core.has_subscriber(Topic::Dictation) {
+        core.speech.pill_gone(&core);
+    }
     session.stop_streams();
     drop(tx);
     let _ = writer.await;

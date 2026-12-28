@@ -117,7 +117,6 @@ pub enum Cmd {
     Rename,
     ColorPane,
     TalkToPane,
-    VoiceMode,
     SplitRight,
     SplitDown,
     CopyFolder,
@@ -181,8 +180,6 @@ pub enum Cmd {
 pub struct Facts {
     /// A program runs in the pane.
     pub running: bool,
-    /// Voice mode of the pane is on.
-    pub voice: bool,
     /// The product or the pane has a folder.
     pub folder: bool,
     /// The folder is on this device.
@@ -215,7 +212,6 @@ impl Facts {
     pub fn all() -> Facts {
         Facts {
             running: true,
-            voice: false,
             folder: true,
             local: true,
             meeting: true,
@@ -342,12 +338,6 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
             v.extend([
                 Item::Separator,
                 when(TalkToPane, "Talk to this pane", f.running),
-                Item::Entry(Entry {
-                    cmd: VoiceMode,
-                    label: "Voice mode",
-                    enabled: f.running,
-                    checked: f.voice,
-                }),
                 Item::Separator,
                 on(SplitRight, "Split right"),
                 on(SplitDown, "Split down"),
@@ -483,7 +473,7 @@ fn feature_of(cmd: Cmd) -> Option<Feature> {
         Cmd::OpenDesk => Some(Feature::Desk),
         Cmd::OpenGit => Some(Feature::Git),
         Cmd::UpdateBrief => Some(Feature::Setup),
-        Cmd::TalkToPane | Cmd::VoiceMode => Some(Feature::Voice),
+        Cmd::TalkToPane => Some(Feature::Voice),
         _ => None,
     }
 }
@@ -548,7 +538,6 @@ pub fn palette(kind: Kind, cmd: Cmd) -> &'static str {
         (_, Rename) => "Rename the active pane",
         (_, ColorPane) => "Color the active pane",
         (_, TalkToPane) => "Talk to this pane",
-        (_, VoiceMode) => "Turn voice mode of the focused pane on or off",
         (_, SplitRight) => "Split the focused pane to the right",
         (_, SplitDown) => "Split the focused pane down",
         (_, CopyFolder) => "Copy the folder of the focused pane",
@@ -712,7 +701,7 @@ pub fn popup(
 #[cfg(test)]
 mod tests {
     // No glob import: `super` brings `gpui::test` in as `test`, and `#[test]` then loops.
-    use super::{Cmd, Entry, Facts, Item, Target, confirms, items, palette, with_features};
+    use super::{Cmd, Facts, Item, Target, confirms, items, palette, with_features};
     use crate::actions::ENTRIES;
     use crate::features::{Feature, Features};
     use crate::model::ProductRef;
@@ -805,7 +794,6 @@ mod tests {
                 "Add to tab group",
                 "Remove from tab group",
                 "Talk to this pane",
-                "Voice mode",
                 "Split right",
                 "Split down",
                 "Copy folder",
@@ -949,7 +937,6 @@ mod tests {
         }
         let pane = with_features(items(&t[1], &Facts::all()), off);
         assert!(!cmds(&pane).contains(&Cmd::TalkToPane));
-        assert!(!cmds(&pane).contains(&Cmd::VoiceMode));
         let doubled = pane
             .windows(2)
             .any(|w| matches!(w, [Item::Separator, Item::Separator]));
@@ -965,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_that_cannot_run_is_off_and_the_voice_mode_shows_its_state() {
+    fn an_entry_that_cannot_run_is_off() {
         let off = Facts::default();
         let enabled = |t: &Target, f: &Facts| -> Vec<(Cmd, bool)> {
             items(t, f)
@@ -1003,23 +990,6 @@ mod tests {
         assert!(story_off.contains(&(Cmd::Open, true)));
         assert!(story_off.contains(&(Cmd::Accept, false)));
         assert!(story_off.contains(&(Cmd::Reject, false)));
-        let voice = Facts {
-            running: true,
-            voice: true,
-            ..Facts::default()
-        };
-        let checked = items(&t[1], &voice).into_iter().any(|i| {
-            matches!(
-                i,
-                Item::Entry(Entry {
-                    cmd: Cmd::VoiceMode,
-                    checked: true,
-                    enabled: true,
-                    ..
-                })
-            )
-        });
-        assert!(checked);
     }
 
     #[test]

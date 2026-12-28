@@ -77,7 +77,6 @@ impl Shell {
                 let tab = self.pane_panel(p, cx).map(|t| PanelId::from(t.entity_id()));
                 Facts {
                     running: t.running,
-                    voice: t.voice,
                     link: self.menu_link.is_some(),
                     folder: !t.cwd.is_empty(),
                     local: p.host.is_none(),
@@ -715,16 +714,13 @@ impl Shell {
             }
             Cmd::Rename => self.ask(Ask::PaneLabel(pane), window, cx),
             Cmd::ColorPane => self.ask(Ask::PaneColor(pane), window, cx),
-            Cmd::TalkToPane | Cmd::VoiceMode => {
+            Cmd::TalkToPane => {
                 // A pane with no tab opens one first, so the switch of the header has a place.
                 if self.pane_panel(&pane, cx).is_none() {
                     self.focus_terminal(pane.host.clone(), &pane.id, window, cx);
                 }
                 if let Some(panel) = self.pane_panel(&pane, cx) {
-                    panel.update(cx, |p, cx| match cmd {
-                        Cmd::TalkToPane => p.talk(cx),
-                        _ => p.toggle_voice(cx),
-                    });
+                    panel.update(cx, |p, cx| p.talk(cx));
                 }
             }
             Cmd::SplitRight => self.split(pane, Placement::Right, window, cx),

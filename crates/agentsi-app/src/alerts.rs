@@ -12,6 +12,7 @@ use agentsi_proto::desk_api::PendingDecision;
 use agentsi_proto::events::{ModelsError, ProgramState, TerminalExit, TerminalState};
 use agentsi_proto::meeting_api::MeetingProgress;
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::speech_api::{PlayState, VoiceState};
 use agentsi_ui::tokens::WorkState;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 
@@ -440,14 +441,12 @@ pub struct AlertCenter {
     speaking: Option<Speech>,
 }
 
-/// One speech of the pill, as far as the events tell it.
+/// The play that the pill speaks, and the agent whose part it is.
 #[derive(Debug, Clone, PartialEq)]
 struct Speech {
     host: Option<String>,
-    terminal: String,
-    role: String,
-    /// The guessed end: no event tells it.
-    until: std::time::Instant,
+    play: String,
+    agent: String,
 }
 
 /// What the core knows about a pane: the center cannot read it.
@@ -594,50 +593,29 @@ impl AlertCenter {
 
     /// True while the pill speaks with the voice of `role` for the core of `host`.
     pub fn is_speaking(&self, host: Option<&str>, role: &str) -> bool {
-        self.speaking.as_ref().is_some_and(|s| {
-            s.host.as_deref() == host && s.role == role && std::time::Instant::now() < s.until
-        })
+        self.speaking
+            .as_ref()
+            .is_some_and(|s| s.host.as_deref() == host && s.agent == role)
     }
 
-    /// Reads `voice.speak` and `voice.stop`. The speech ends at `voice.stop`, or after the
-    /// guess of the chime, and the center then repaints once.
+    /// Reads `voice.state`. A sentence of another agent, and the end of the play, repaint once.
     fn hear_speech(&mut self, host: Option<&str>, n: &Notification, cx: &mut Context<Self>) {
-        let text = |k: &str| n.params.get(k).and_then(|v| v.as_str()).map(str::to_string);
-        match n.method.as_str() {
-            "voice.speak" => {
-                let (Some(terminal), Some(role)) = (text("terminal"), text("role")) else {
-                    return;
-                };
-                let wait = crate::chime::speech_guess(n);
-                let until = std::time::Instant::now() + wait;
-                self.speaking = Some(Speech {
-                    host: host.map(str::to_string),
-                    terminal,
-                    role,
-                    until,
-                });
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    let _ = this.update(cx, |c, cx| {
-                        if c.speaking.as_ref().is_some_and(|s| s.until == until) {
-                            c.speaking = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
-                cx.notify();
-            }
-            "voice.stop" => {
-                let same = self.speaking.as_ref().is_some_and(|s| {
-                    s.host.as_deref() == host && Some(&s.terminal) == text("terminal").as_ref()
-                });
-                if same {
-                    self.speaking = None;
-                    cx.notify();
-                }
-            }
-            _ => {}
+        let Some(p) = n.parse::<VoiceState>() else {
+            return;
+        };
+        let next = match p.state {
+            PlayState::Playing => Some(Speech {
+                host: host.map(str::to_string),
+                play: p.play,
+                agent: p.agent,
+            }),
+            PlayState::Starting => return,
+            _ if self.speaking.as_ref().is_some_and(|s| s.play != p.play) => return,
+            _ => None,
+        };
+        if self.speaking != next {
+            self.speaking = next;
+            cx.notify();
         }
     }
 
@@ -1023,22 +1001,33 @@ mod tests {
         let hear = |cx: &mut gpui::TestAppContext, n: Notification| {
             center.update(cx, |c, cx| c.hear(None, &n, None, cx));
         };
-        let speak = note(
-            "voice.speak",
-            json!({"terminal": "t1", "role": "dev", "text": "one two three"}),
-        );
-        hear(cx, speak);
+        let state = |play: &str, state: &str, agent: &str| {
+            note(
+                "voice.state",
+                json!({"play": play, "terminal": null, "state": state, "part": 0, "sentence": 0,
+                       "agent": agent, "text": "One.", "engine": "local"}),
+            )
+        };
+        hear(cx, state("p1", "starting", "dev"));
+        center.read_with(cx, |c, _| {
+            assert!(!c.is_speaking(None, "dev"), "no sound yet")
+        });
+        hear(cx, state("p1", "playing", "dev"));
         center.read_with(cx, |c, _| {
             assert!(c.is_speaking(None, "dev"));
             assert!(!c.is_speaking(None, "qa"));
             assert!(!c.is_speaking(Some("host"), "dev"), "another core");
         });
-        hear(cx, note("voice.stop", json!({"terminal": "t2"})));
+        hear(cx, state("p1", "playing", "qa"));
         center.read_with(cx, |c, _| {
-            assert!(c.is_speaking(None, "dev"), "another terminal")
+            assert!(c.is_speaking(None, "qa") && !c.is_speaking(None, "dev"))
         });
-        hear(cx, note("voice.stop", json!({"terminal": "t1"})));
-        center.read_with(cx, |c, _| assert!(!c.is_speaking(None, "dev")));
+        hear(cx, state("p0", "stopped", "qa"));
+        center.read_with(cx, |c, _| {
+            assert!(c.is_speaking(None, "qa"), "another play")
+        });
+        hear(cx, state("p1", "done", "qa"));
+        center.read_with(cx, |c, _| assert!(!c.is_speaking(None, "qa")));
     }
 
     #[test]

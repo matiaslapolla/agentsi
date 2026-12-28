@@ -55,6 +55,7 @@ pub fn command(core: &Core, action: DictateAction, at_us: Option<u64>) -> Result
     if start {
         // One microphone, one mode: a dictation ends conversation mode.
         crate::converse::end(core, None);
+        core.speech.stop(core, None);
         core.publish::<DictationStart>(&edge);
     } else {
         core.publish::<DictationStop>(&edge);

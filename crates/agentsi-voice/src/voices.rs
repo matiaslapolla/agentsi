@@ -1,17 +1,18 @@
 //! `voices.toml` (role to `engine:voice`) and `lexicon.toml` (spoken form of words).
 //!
-//! The file in the data root replaces the default file of this crate.
+//! The file in the data root replaces the default file of this crate. The top of `voices.toml`
+//! holds the voices of the language `lang`, and a table such as `[es]` those of another one.
 
+use crate::lang::Lang;
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-const VOICES: &str = include_str!("../../voices.toml");
-const LEXICON: &str = include_str!("../../lexicon.toml");
+const VOICES: &str = include_str!("../voices.toml");
+const LEXICON: &str = include_str!("../lexicon.toml");
 const ENGINES: [&str; 3] = ["kokoro", "piper", "chatterbox"];
-const DEFAULT_LANG: &str = "en-us";
 /// The only engine of the app.
 pub const KOKORO: &str = "kokoro";
 
@@ -81,17 +82,46 @@ impl VoiceRef {
 
 #[derive(Deserialize)]
 struct VoicesFile {
+    #[serde(flatten)]
+    top: Table,
+    en: Option<Table>,
+    es: Option<Table>,
+}
+
+/// The voices of one language in the file.
+#[derive(Deserialize)]
+struct Table {
     lang: Option<String>,
     default: String,
     #[serde(default)]
     roles: BTreeMap<String, String>,
 }
 
+impl Table {
+    fn voices(&self, lang: Lang) -> Result<Voices, String> {
+        let roles = self
+            .roles
+            .iter()
+            .map(|(role, spec)| Ok((role.clone(), VoiceRef::parse(spec)?)))
+            .collect::<Result<_, String>>()?;
+        Ok(Voices {
+            lang: self.lang.clone().unwrap_or_else(|| lang.espeak().into()),
+            default: VoiceRef::parse(&self.default)?,
+            roles,
+            others: Vec::new(),
+        })
+    }
+}
+
+/// The voices of one language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Voices {
+    /// The `espeak-ng` voice, for example `en-us` or `es-419`.
     pub lang: String,
     pub default: VoiceRef,
     pub roles: BTreeMap<String, VoiceRef>,
+    /// The other languages of the file.
+    others: Vec<(Lang, Voices)>,
 }
 
 impl Voices {
@@ -101,16 +131,32 @@ impl Voices {
 
     pub fn parse(text: &str) -> Result<Voices, String> {
         let file: VoicesFile = toml::from_str(text).map_err(|e| e.to_string())?;
-        let roles = file
-            .roles
-            .iter()
-            .map(|(role, spec)| Ok((role.clone(), VoiceRef::parse(spec)?)))
-            .collect::<Result<_, String>>()?;
-        Ok(Voices {
-            lang: file.lang.unwrap_or_else(|| DEFAULT_LANG.to_owned()),
-            default: VoiceRef::parse(&file.default)?,
-            roles,
-        })
+        let mut voices = file.top.voices(Lang::En)?;
+        for (lang, table) in [(Lang::En, &file.en), (Lang::Es, &file.es)] {
+            if let Some(table) = table {
+                voices.others.push((lang, table.voices(lang)?));
+            }
+        }
+        Ok(voices)
+    }
+
+    /// The voices of `lang`: the top of the file when it is of that language, else its table,
+    /// else the default file. A file from before the tables keeps its voices for its language.
+    pub fn for_lang(&self, lang: Lang) -> Voices {
+        if self.is_of(lang) {
+            return Voices {
+                others: Vec::new(),
+                ..self.clone()
+            };
+        }
+        match self.others.iter().find(|(l, _)| *l == lang) {
+            Some((_, voices)) => voices.clone(),
+            None => Voices::builtin().for_lang(lang),
+        }
+    }
+
+    fn is_of(&self, lang: Lang) -> bool {
+        self.lang.split('-').next() == Some(lang.code())
     }
 
     /// `<root>/voices.toml` if it exists, else the default file.
@@ -131,7 +177,11 @@ impl Voices {
     /// falls back to the default voice, then to the default of the default file.
     /// Each fallback adds one warning.
     pub fn kokoro(&self, role: &str, known: impl Fn(&str) -> bool) -> (String, Vec<String>) {
-        let builtin = Voices::builtin().default;
+        let builtin = Voices::builtin();
+        let builtin = match builtin.others.iter().find(|(l, _)| self.is_of(*l)) {
+            Some((_, voices)) => voices.default.clone(),
+            None => builtin.default,
+        };
         let mut warnings = Vec::new();
         for (what, voice) in [
             (format!("role \"{role}\""), self.lookup(role)),
@@ -177,6 +227,14 @@ impl Lexicon {
     pub fn load(root: Option<&Path>, lang: &str) -> Result<Lexicon, String> {
         Lexicon::parse(&read(root, "lexicon.toml", LEXICON)?, lang)
             .map_err(|e| format!("lexicon.toml: {e}"))
+    }
+
+    /// The text with each word replaced by its spoken form.
+    pub fn apply(&self, text: &str) -> String {
+        text.split_whitespace()
+            .map(|token| self.speak(token))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// The token with its word replaced by the spoken form. The edge marks stay.
@@ -234,6 +292,40 @@ mod tests {
         assert_eq!(
             lexicon.0.get("agentsi").map(String::as_str),
             Some("agent S I")
+        );
+    }
+
+    #[test]
+    fn spanish_has_its_three_voices_and_a_file_from_before_keeps_its_own() {
+        let es = Voices::builtin().for_lang(Lang::Es);
+        assert_eq!(es.lang, "es-419");
+        let names: std::collections::BTreeSet<&str> = ["pm", "dev", "qa", "social", "scout"]
+            .into_iter()
+            .map(|role| es.lookup(role).name.as_str())
+            .collect();
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            ["ef_dora", "em_alex", "em_santa"]
+        );
+        assert_eq!(
+            Voices::builtin().for_lang(Lang::En).lookup("pm").name,
+            "af_heart"
+        );
+        // A Spanish voice that the model does not have falls back to a Spanish one.
+        let (name, warnings) = es.kokoro("nobody", |n| n == "ef_dora");
+        assert_eq!((name.as_str(), warnings.len()), ("ef_dora", 0));
+
+        let old = Voices::parse("default = \"kokoro:am_puck\"\n").unwrap();
+        assert_eq!(old.for_lang(Lang::En).default.name, "am_puck");
+        assert_eq!(old.for_lang(Lang::Es).default.name, "ef_dora");
+        let old = Voices::parse("lang = \"es\"\ndefault = \"kokoro:em_alex\"\n").unwrap();
+        assert_eq!(old.for_lang(Lang::Es).lookup("pm").name, "em_alex");
+        assert_eq!(old.for_lang(Lang::Es).lang, "es");
+        let own = "default = \"kokoro:af_sky\"\n[es]\ndefault = \"kokoro:em_santa\"\n[es.roles]\npm = \"kokoro:ef_dora\"\n";
+        let es = Voices::parse(own).unwrap().for_lang(Lang::Es);
+        assert_eq!(
+            (es.lookup("pm").name.as_str(), es.lookup("qa").name.as_str()),
+            ("ef_dora", "em_santa")
         );
     }
 

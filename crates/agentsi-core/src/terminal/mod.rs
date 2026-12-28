@@ -279,7 +279,7 @@ impl Terminals {
                 osc: false,
                 wait_tool: None,
             }),
-            voice: Mutex::new(Voice::default()),
+            prompt: Mutex::default(),
             agents: Mutex::new(Agents::default()),
             writer: Mutex::new(tx),
             input_budget: Arc::new(Semaphore::new(INPUT_BUDGET)),
@@ -412,14 +412,6 @@ impl Screen {
     }
 }
 
-/// Voice mode of one terminal.
-#[derive(Default)]
-struct Voice {
-    on: bool,
-    /// The last prompt of the owner, for the transcript.
-    prompt: String,
-}
-
 /// The agent tree of a terminal, and the pace of its event.
 #[derive(Default)]
 struct Agents {
@@ -441,7 +433,7 @@ pub struct Term {
     pty: Arc<Pty>,
     core: Weak<Core>,
     screen: Mutex<Screen>,
-    voice: Mutex<Voice>,
+    prompt: Mutex<String>,
     /// Lock order: the screen, then the agents.
     agents: Mutex<Agents>,
     writer: Mutex<mpsc::Sender<Chunk>>,
@@ -877,26 +869,13 @@ impl Term {
         }
     }
 
-    /// Turns voice mode on or off. `None` only reads it. Gives the state after the call.
-    pub fn voice_mode(&self, on: Option<bool>) -> bool {
-        let mut v = lock(&self.voice);
-        if let Some(on) = on {
-            v.on = on;
-        }
-        v.on
-    }
-
-    pub fn voice_on(&self) -> bool {
-        lock(&self.voice).on
-    }
-
     pub fn set_prompt(&self, prompt: String) {
-        lock(&self.voice).prompt = prompt;
+        *lock(&self.prompt) = prompt;
     }
 
     /// The prompt of the turn that ends. The next turn starts empty.
     pub fn take_prompt(&self) -> String {
-        std::mem::take(&mut lock(&self.voice).prompt)
+        std::mem::take(&mut lock(&self.prompt))
     }
 
     pub fn publish_event<E: agentsi_proto::Event>(&self, params: &E::Params) {

@@ -24,6 +24,11 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
+ureq = { workspace = true }
+
+# The keyring of the desktop. GPUI already builds this version with these features.
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { workspace = true }
 
 [dev-dependencies]
 # The speech-in model is not part of the core. Its test checks that it runs next to the voice.

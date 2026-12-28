@@ -12,6 +12,7 @@ pub mod keep;
 pub mod link;
 pub mod speak;
 pub mod state;
+mod stretch;
 #[cfg(target_os = "linux")]
 pub mod view;
 

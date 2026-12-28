@@ -1,7 +1,8 @@
 //! Speech in and out on ONNX Runtime.
 //!
-//! - [`text`]: the text rules of voice mode, what part of a reply the pill speaks,
-//!   and the transcript of a turn.
+//! - [`text`]: what part of a message or a reply the pill speaks, and the transcript of a turn.
+//! - [`lang`]: the languages of the voice.
+//! - [`voices`]: the voice of each agent, and the spoken form of words.
 //! - [`tts`]: Kokoro on ONNX Runtime, with phonemes from the `espeak-ng` program.
 //! - [`stt`]: Parakeet TDT on ONNX Runtime, from 16 kHz samples to text.
 //! - [`vad`]: Silero VAD on ONNX Runtime, and the cutter that splits speech at the pauses.
@@ -9,6 +10,7 @@
 //! - [`keep`]: the keep time of the voice models in `pill.toml`.
 
 pub mod keep;
+pub mod lang;
 #[cfg(any(feature = "tts", feature = "stt"))]
 mod runtime;
 #[cfg(feature = "stt")]
@@ -18,6 +20,7 @@ pub mod text;
 pub mod tts;
 pub mod vad;
 pub mod vocabulary;
+pub mod voices;
 
 /// Gives the free pages of the heap back to the system. Call it after a model drops: glibc
 /// keeps the freed pages of a large heap, so the resident memory would not fall.
@@ -34,4 +37,7 @@ pub fn release_memory() {
     }
 }
 
-pub use text::{RULES, SCREEN_LINE, VOICE, spoken_sentences, transcript_entry, transcript_head};
+pub use lang::Lang;
+pub use text::{
+    RULES, SCREEN_LINE, VOICE, speech, spoken_sentences, transcript_entry, transcript_head,
+};

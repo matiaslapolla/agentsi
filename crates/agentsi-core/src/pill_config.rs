@@ -23,6 +23,14 @@ pub fn read_keep(path: &Path) -> KeepTime {
     })
 }
 
+/// Writes `text` to `path` and makes its folder. The new file gets `mode`.
+pub(crate) fn write(path: &Path, text: &str, mode: Option<u32>) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    replace(path, text, mode)
+}
+
 /// Sets `[models] keep` and keeps the rest of the file. A `pill.toml` that is a symlink stays
 /// one: the write goes to its target, with the mode of the target.
 pub fn write_keep(path: &Path, keep: KeepTime) -> Result<(), String> {
@@ -52,13 +60,10 @@ pub fn write_keep(path: &Path, keep: KeepTime) -> Result<(), String> {
         ));
     };
     models.insert("keep", value(keep.key()));
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
     let mode = std::fs::metadata(path)
         .ok()
         .map(|m| m.permissions().mode() & 0o7777);
-    replace(path, &doc.to_string(), mode)
+    write(path, &doc.to_string(), mode)
 }
 
 /// Writes `text` to a file next to `path`, then renames it over `path`, so a reader never sees

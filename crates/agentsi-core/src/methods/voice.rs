@@ -1,31 +1,27 @@
-//! `voice.*`, `hook.event` and `focus.report`: voice mode of a terminal, the
-//! hooks of the Claude session inside it, and the focused pane of the app.
+//! Dictate and Talk, `hook.event` and `focus.report`: the hooks of the Claude session in a
+//! terminal, and the focused pane of the app.
 
 use super::{Ctx, Router};
 use crate::clock::iso_now;
+use crate::speech::Voicing;
 use crate::state::Core;
-use crate::voice_session;
+use crate::terminal::Term;
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::events::{
-    ProgramState, VoiceModels, VoiceModelsParams, VoiceSpeak, VoiceSpeakParams, VoiceStop,
-    VoiceStopParams,
-};
+use agentsi_proto::events::{ProgramState, VoiceModels, VoiceModelsParams};
 use agentsi_proto::voice_api::{
     Converse, ConverseParams, ConverseResult, Dictate, DictateParams, FocusReport,
-    FocusReportParams, HookEvent, HookEventParams, HookEventResult, HookKind, Mode, ModeParams,
-    ModeResult, ModelsKeep, ModelsKeepParams, ModelsKeepResult, SessionMode, SessionModeParams,
-    SessionModeResult, Transcript, TranscriptParams, TranscriptResult,
+    FocusReportParams, HookEvent, HookEventParams, HookEventResult, HookKind, ModelsKeep,
+    ModelsKeepParams, ModelsKeepResult, Transcript, TranscriptParams, TranscriptResult,
 };
-use agentsi_voice::{RULES, VOICE, spoken_sentences, transcript_entry, transcript_head};
+use agentsi_voice::{RULES, spoken_sentences, transcript_entry, transcript_head};
 use serde_json::Value;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub fn register(r: Router) -> Router {
-    r.add(Mode, mode)
-        .add(SessionMode, session_mode)
-        .add(Dictate, dictate)
+    r.add(Dictate, dictate)
         .add(Converse, converse)
         .add(Transcript, transcript)
         .add(ModelsKeep, models_keep)
@@ -40,37 +36,6 @@ async fn focus(ctx: Ctx, p: FocusReportParams) -> Result<Empty, RpcError> {
     }
     ctx.core.set_focus(p.terminal);
     Ok(Empty {})
-}
-
-async fn mode(ctx: Ctx, p: ModeParams) -> Result<ModeResult, RpcError> {
-    let term = ctx.core.terminals.get(&p.terminal)?;
-    Ok(ModeResult {
-        on: term.voice_mode(p.on),
-        terminal: p.terminal,
-    })
-}
-
-async fn session_mode(ctx: Ctx, p: SessionModeParams) -> Result<SessionModeResult, RpcError> {
-    let root = data_root()?;
-    let was_on = voice_session::is_on(&root, &p.session);
-    let on = voice_session::set(&root, &p.session, p.on).map_err(|e| match e.kind() {
-        std::io::ErrorKind::InvalidInput => RpcError::invalid_params(
-            "the session id needs 1 to 100 letters, digits, _ or -, and one letter or digit at least",
-        ),
-        _ => RpcError::internal(format!("voice mode of the session: {e}")),
-    })?;
-    // A turn that began while voice mode was off is not a turn of voice mode.
-    if !on || !was_on {
-        ctx.core.forget_session_prompt(&p.session);
-    }
-    Ok(SessionModeResult {
-        session: p.session,
-        on,
-    })
-}
-
-fn data_root() -> Result<PathBuf, RpcError> {
-    agentsi_store::paths::data_root(None).map_err(|e| RpcError::internal(e.to_string()))
 }
 
 async fn dictate(ctx: Ctx, p: DictateParams) -> Result<Empty, RpcError> {
@@ -165,9 +130,6 @@ fn state_of(
 }
 
 async fn hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError> {
-    if p.terminal.is_empty() {
-        return session_hook(ctx, p).await;
-    }
     let term = ctx.core.terminals.get(&p.terminal)?;
     term.agent_hook(p.event, &p.payload);
     let tool = p.payload.get("tool_name").and_then(Value::as_str);
@@ -177,57 +139,29 @@ async fn hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError>
         let wait = (p.event == HookKind::PermissionRequest).then(|| tool.map(String::from));
         term.hook_state(state, kind, msg, wait.flatten());
     }
-    // The prompt is kept with voice mode off too, so a switch in mid-turn does not pair a stale prompt.
+    // The prompt is kept with Talk off too, so a start in mid-turn does not pair a stale prompt.
     if p.event == HookKind::UserPromptSubmit {
         term.set_prompt(str_field(&p.payload, "prompt").to_string());
     }
-    if !term.voice_on() {
+    if crate::converse::target(&ctx.core).as_deref() != Some(p.terminal.as_str()) {
         if p.event == HookKind::Stop {
             term.take_prompt();
-            // The owner turned voice mode off in mid-conversation: no reply is spoken.
-            crate::converse::silent_reply(&ctx.core, &p.terminal);
         }
         return Ok(HookEventResult::default());
     }
-    voice_turn(&ctx.core, &p.terminal, &p, || Some(term.take_prompt())).await
+    talk_turn(&ctx.core, &term, &p).await
 }
 
-/// A hook of a Claude Code session outside the app. Only a session with voice mode on gets
-/// here from the bridge, and the core tests its file again.
-async fn session_hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError> {
-    let root = data_root()?;
-    let Some(file) = voice_session::file(&root, &p.session).filter(|f| f.exists()) else {
-        return Ok(HookEventResult::default());
-    };
-    voice_session::touch(&file);
-    if p.event == HookKind::UserPromptSubmit {
-        ctx.core
-            .set_session_prompt(&p.session, str_field(&p.payload, "prompt").to_string());
-    }
-    let label = format!(
-        "session:{}",
-        voice_session::safe_name(&p.session).unwrap_or_default()
-    );
-    voice_turn(&ctx.core, &label, &p, || {
-        ctx.core.take_session_prompt(&p.session)
-    })
-    .await
-}
-
-/// The voice part of a hook with voice mode on, for a terminal and for a session alike.
-/// `label` names the speaker for the pill.
-async fn voice_turn(
-    core: &Core,
-    label: &str,
+/// The voice part of a hook of the terminal that Talk is on.
+async fn talk_turn(
+    core: &Arc<Core>,
+    term: &Term,
     p: &HookEventParams,
-    take_prompt: impl FnOnce() -> Option<String>,
 ) -> Result<HookEventResult, RpcError> {
     let mut result = HookEventResult::default();
     match p.event {
         HookKind::UserPromptSubmit => {
-            core.publish::<VoiceStop>(&VoiceStopParams {
-                terminal: label.to_string(),
-            });
+            core.speech.stop_terminal(core, &p.terminal);
             result.context = Some(RULES.to_string());
         }
         HookKind::Stop => {
@@ -235,29 +169,27 @@ async fn voice_turn(
                 .trim()
                 .to_string();
             if reply.is_empty() {
-                crate::converse::silent_reply(core, label);
+                crate::converse::silent_reply(core, &p.terminal);
                 return Ok(result);
             }
             let sentences = spoken_sentences(&reply);
-            // A session whose voice mode went on in mid-turn has no prompt: the turn is not its own.
-            let Some(prompt) = take_prompt() else {
-                crate::converse::silent_reply(core, label);
-                return Ok(result);
-            };
+            let prompt = term.take_prompt();
             let session = if p.session.is_empty() {
                 p.terminal.clone()
             } else {
                 p.session.clone()
             };
             let to_save = sentences.clone();
-            match crate::blocking::spawn(move || {
-                save_transcript(&session, prompt.trim(), &reply, &to_save)
+            let (saved, voicing) = crate::blocking::spawn(move || {
+                (
+                    save_transcript(&session, prompt.trim(), &reply, &to_save),
+                    Voicing::read(),
+                )
             })
             .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => eprintln!("core: transcript of {label}: {e}"),
-                Err(e) => return Err(RpcError::internal(e.to_string())),
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+            if let Err(e) = saved {
+                eprintln!("core: transcript of {}: {e}", p.terminal);
             }
             // Another Stop hook can force a reply. It must not cut off the reply that the owner hears.
             let forced = p
@@ -266,14 +198,10 @@ async fn voice_turn(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if !sentences.is_empty() && !forced {
-                core.publish::<VoiceSpeak>(&VoiceSpeakParams {
-                    terminal: label.to_string(),
-                    role: VOICE.into(),
-                    text: sentences.join("\n"),
-                });
+                core.speech.reply(core, &p.terminal, sentences, &voicing);
             } else if !forced {
-                // Conversation mode waits for the end of the speech. With none, it listens now.
-                crate::converse::silent_reply(core, label);
+                // Talk waits for the end of the speech. With none, it listens now.
+                crate::converse::silent_reply(core, &p.terminal);
             }
         }
         _ => {}

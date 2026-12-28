@@ -24,9 +24,9 @@ use std::time::Instant;
 use agentsi_proto::ErrorKind;
 use agentsi_proto::core_api::{Empty, Subscribe, SubscribeParams, Topic};
 use agentsi_proto::desk_api::{ProductInfo, ProductList};
-use agentsi_proto::events::{VoiceSpeak, VoiceStop};
 use agentsi_proto::hosts_api::{VoiceRelay, VoiceRelayParams, is_relayed};
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::speech_api::{VoiceSpeak, VoiceStop};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::executor::block_on;
@@ -548,21 +548,28 @@ impl Host {
         let params = if let Some(p) = n.parse::<VoiceSpeak>() {
             VoiceRelayParams {
                 host: self.name.clone(),
-                terminal: p.terminal,
-                role: Some(p.role),
-                text: Some(p.text),
+                terminal: p.terminal.unwrap_or_default(),
+                role: p.parts.first().map(|part| part.agent.clone()),
+                text: Some(
+                    p.parts
+                        .iter()
+                        .flat_map(|part| part.sentences.clone())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
             }
         } else if let Some(p) = n.parse::<VoiceStop>() {
             VoiceRelayParams {
                 host: self.name.clone(),
-                terminal: p.terminal,
+                terminal: p.terminal.unwrap_or_default(),
                 role: None,
                 text: None,
             }
         } else {
             return;
         };
-        if is_relayed(&params.terminal) {
+        // A play of the other app has no terminal. It is for the ears at that device.
+        if params.terminal.is_empty() || is_relayed(&params.terminal) {
             return;
         }
         match wait(self.local.call::<VoiceRelay>(&params), self.limits.call) {
@@ -832,7 +839,8 @@ mod tests {
         }
         let speak = |terminal: &str| {
             json!({"jsonrpc": "2.0", "method": "voice.speak",
-                   "params": {"terminal": terminal, "role": "qa", "text": "Done."}})
+                   "params": {"play": "p1", "terminal": terminal, "language": "en", "speed": 1.0,
+                              "engine": "local", "parts": [{"agent": "qa", "sentences": ["Done."]}]}})
             .to_string()
         };
         // An event that another app already relayed stays on that core.
