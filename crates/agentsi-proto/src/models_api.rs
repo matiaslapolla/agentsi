@@ -155,7 +155,7 @@ pub struct VoicesResult {
 
 impl Method for ModelsVoices {
     const NAME: &'static str = "models.voices";
-    const DESCRIPTION: &'static str = "Gives the voice of each role from voices.toml, read only.";
+    const DESCRIPTION: &'static str = "Gives the voice of each role from the settings, read only.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid];
     type Params = Empty;
     type Result = VoicesResult;

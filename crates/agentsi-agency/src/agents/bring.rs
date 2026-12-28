@@ -6,11 +6,11 @@
 //! example an overlay of a role that is gone, becomes an archived agent, so its text is not lost.
 
 use super::text::{self, Parts};
-use super::{ALL, Agent, New, Result, add, ensure, find, set_archived, templates};
+use super::{ALL, Agent, New, Result, add, ensure, find, set_archived, shared, templates};
 use crate::meeting::log::sha256;
 use crate::roster::is_agent_id;
 use agentsi_proto::agents_api::{AgentContent, Author};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -20,6 +20,14 @@ pub fn run(c: &Connection) -> Result<Vec<String>> {
     forget_untouched(c)?;
     let files = pairs(c, "select name, body from role_files order by name")?;
     let files: BTreeMap<String, String> = files.into_iter().collect();
+    // An owner with no role files had the five of the program, and so has a new installation. A
+    // file of the owner that could not be read must not take one of them away.
+    let unread = unread(c)?;
+    for id in templates::IDS {
+        if files.is_empty() || unread.contains(&format!("/{id}.md (")) {
+            ensure(c, id)?;
+        }
+    }
     for (name, body) in &files {
         // A name with `_` was never a role: it is a note of the owner.
         if !name.starts_with('_') {
@@ -27,12 +35,6 @@ pub fn run(c: &Connection) -> Result<Vec<String>> {
             let content = parts.whole(name);
             let template = templates::is_template(name).then_some(name.as_str());
             put(c, ALL, name, template, &content, is_agent_id(name))?;
-        }
-    }
-    // An owner with no role files had the five of the program, and so has a new installation.
-    if files.is_empty() {
-        for id in templates::IDS {
-            ensure(c, id)?;
         }
     }
     let mut notes = Vec::new();
@@ -43,7 +45,7 @@ pub fn run(c: &Connection) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
     for (product, id, body) in &overlays {
         let parts = text::parse(id, body, &mut Vec::new());
-        let (content, extends) = merge(id, parts, &files);
+        let (content, extends) = merge(c, id, parts)?;
         let works = is_agent_id(id) && content.is_some();
         let content = content.unwrap_or_else(|| {
             let parts = text::parse(id, body, &mut Vec::new());
@@ -80,24 +82,28 @@ fn forget_untouched(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The note about the role files that could not be read. Empty when all of them were.
+fn unread(c: &Connection) -> rusqlite::Result<String> {
+    let note: Option<Option<String>> = c
+        .query_row(
+            "select note from imports where source = 'roles' and state = 'failed'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(note.flatten().unwrap_or_default())
+}
+
 /// The content of an overlay, and the role that it extends. `None`: that role is gone.
-fn merge(
-    id: &str,
-    parts: Parts,
-    files: &BTreeMap<String, String>,
-) -> (Option<AgentContent>, Option<String>) {
+fn merge(c: &Connection, id: &str, parts: Parts) -> Result<(Option<AgentContent>, Option<String>)> {
     let Some(extends) = parts.extends.clone() else {
-        return (Some(parts.whole(id)), None);
+        return Ok((Some(parts.whole(id)), None));
     };
-    let parent = match files.get(&extends) {
-        Some(file) => Some(text::parse(&extends, file, &mut Vec::new()).whole(&extends)),
-        None if files.is_empty() => templates::get(&extends).cloned(),
-        None => None,
-    };
-    (
-        parent.map(|p| parts.agent(id, Some(&p), None)),
-        Some(extends),
-    )
+    // The agents for all are there already, and nobody could change one in this transaction.
+    // After an earlier run, the owner can have changed one: then its present text counts.
+    let parent = shared(c, &extends)?.map(|a| a.content);
+    let content = parent.map(|p| parts.agent(id, Some(&p), None));
+    Ok((content, Some(extends)))
 }
 
 fn put(

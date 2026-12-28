@@ -592,12 +592,14 @@ impl Shell {
         let agents = link.call::<agentsi_proto::terminal_api::Agents>(&Empty {});
         let status = link.call::<CoreStatus>(&Empty {});
         // The layout comes with the settings, which a core that moves the data gives late.
-        let ready = cx.try_global::<Shelf>().map(Shelf::ready);
+        let ready = cx.try_global::<Shelf>().map(|s| (s.clone(), s.ready()));
         let core = self.core.clone();
         cx.spawn_in(window, async move |this, cx| {
             let up = subscribed.await.is_ok();
-            if let Some(ready) = ready {
+            let mut loaded = true;
+            if let Some((shelf, ready)) = ready {
                 ready.await;
+                loaded = shelf.is_loaded();
             }
             let products = products.await;
             let terminals = terminals.await;
@@ -644,6 +646,13 @@ impl Shell {
             });
             let _ = this.update_in(cx, |this, window, cx| {
                 Self::read_sessions(this.core.clone(), cx);
+                if !loaded && !matches!(this.persist, Persist::None) {
+                    // A save would write the default layout over the one of the owner.
+                    this.persist = Persist::None;
+                    this.core.update(cx, |s, _| {
+                        s.notices.push("The settings were not read. The saved layout stays as it is, and this window does not save it.".into())
+                    });
+                }
                 if listed {
                     this.restore(window, cx)
                 } else {

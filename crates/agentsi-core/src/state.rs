@@ -264,6 +264,15 @@ impl Core {
         Ok(store.read(Registry::load)?)
     }
 
+    /// True when the old file of `source` could not be read, and the next start tries again.
+    pub fn import_failed(&self, source: &str) -> bool {
+        self.store().ok().flatten().is_some_and(|store| {
+            store
+                .read(|c| agentsi_agency::import::failed(c, source))
+                .unwrap_or(false)
+        })
+    }
+
     /// The lines for the owner about the old data folder and the old files. It blocks.
     pub fn data_notices(&self) -> Vec<String> {
         let mut notices = Vec::new();
@@ -403,10 +412,14 @@ fn open_data(chosen: Option<&Path>) -> agentsi_store::Result<(Store, Vec<String>
         .as_ref()
         .filter(|_| chosen.is_none())
         .map(|c| c.join("home"));
+    let used_file = paths::state_dir()
+        .filter(|_| chosen.is_none())
+        .map(|s| s.join("data-folder"));
     let _guard = relocate::lock(&root, chosen.is_none())?;
     let place = relocate::settle(
         &root,
         home_file.as_deref(),
+        used_file.as_deref(),
         std::time::SystemTime::now(),
         &mut |_| {},
     )?;
@@ -415,7 +428,7 @@ fn open_data(chosen: Option<&Path>) -> agentsi_store::Result<(Store, Vec<String>
         config,
         data: place.old.unwrap_or(root),
     };
-    let notes = import::run(&store, &from).map_err(|e| match e {
+    let mut notes = import::run(&store, &from).map_err(|e| match e {
         e @ Error::Blocked { .. } => e,
         // Another program holds the database now: the next request tries again.
         Error::Sqlite(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
@@ -426,6 +439,7 @@ fn open_data(chosen: Option<&Path>) -> agentsi_store::Result<(Store, Vec<String>
             next: "Make sure that the disk has free space, then restart the core. It goes on where it stopped.".into(),
         },
     })?;
+    notes.extend(place.notice);
     Ok((store, notes))
 }
 

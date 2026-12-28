@@ -343,6 +343,7 @@ struct Job {
 enum Msg {
     Speak(Job),
     Keep(KeepTime),
+    Voices,
 }
 
 /// The speech of the pill. The window thread calls it for each effect.
@@ -400,6 +401,11 @@ impl Speaker {
     /// A new keep time for the voice model. It applies at once.
     pub fn set_keep(&self, keep: KeepTime) {
         self.send(Msg::Keep(keep));
+    }
+
+    /// The voices of the settings changed. The next job uses them.
+    pub fn reload_voices(&self) {
+        self.send(Msg::Voices);
     }
 
     pub fn shared(&self) -> &Arc<Shared> {
@@ -547,6 +553,15 @@ impl Worker {
             Ok(Msg::Speak(job)) => Got::Job(job),
             Ok(Msg::Keep(keep)) => {
                 self.set_keep(keep, engine);
+                Got::Woke
+            }
+            Ok(Msg::Voices) => {
+                if engine.take().is_some() {
+                    self.keeper.dropped();
+                    if self.keeper.keep().loads_at_start() {
+                        let _ = self.load(engine, false);
+                    }
+                }
                 Got::Woke
             }
             Err(RecvTimeoutError::Timeout) => Got::Woke,
@@ -1554,6 +1569,27 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(at_start.drops.load(Ordering::SeqCst), 0);
         assert_eq!(at_start.opens.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn new_voices_reach_a_loaded_voice() {
+        let mut rig = rig_with(None, None, Policy::new(KeepTime::Always));
+        rig.open_gate(20);
+        rig.speaker.speak(1, &thread(1));
+        rig.next_event();
+        wait_for(|| {
+            rig.play(2400);
+            rig.reports
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|r| r.state == PlayState::Done)
+        });
+        assert_eq!(rig.opens.load(Ordering::SeqCst), 1);
+        rig.speaker.reload_voices();
+        wait_for(|| rig.drops.load(Ordering::SeqCst) == 1);
+        rig.speaker.speak(2, &thread(2));
+        wait_for(|| rig.opens.load(Ordering::SeqCst) == 2);
     }
 
     #[test]
