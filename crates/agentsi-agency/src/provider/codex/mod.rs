@@ -3,6 +3,7 @@
 //! only the fields in `wire`.
 
 mod config;
+mod inside;
 mod once;
 mod rpc;
 mod session;
@@ -10,9 +11,10 @@ mod session;
 mod tests;
 mod wire;
 
+use super::leftovers::{self, Leftovers};
 use super::{
-    Answer, Fault, FaultKind, Health, Limit, Model, Provider, ProviderId, Session, Spec, Watch,
-    dotted, version,
+    Access, Answer, Fault, FaultKind, Health, Limit, Model, Provider, ProviderId, Session, Spec,
+    Watch, dotted, version,
 };
 use crate::story::claude::{Call, SessionCall, SessionResult};
 use agentsi_proto::path;
@@ -199,6 +201,8 @@ impl Codex {
             .ok()
             .filter(|d| d.is_dir())
             .ok_or_else(|| Fault::new(FaultKind::Failed, "The project folder is not there."))?;
+        let leftovers =
+            (spec.access != Access::Read).then(|| Leftovers::watch(&[&cwd], &leftovers::CODEX));
         let mut codex = self.sign_in(&cwd)?;
         let rpc = &mut codex.rpc;
         let facts = facts(rpc, spec, &cwd, codex.codex_home)?;
@@ -223,7 +227,7 @@ impl Codex {
         })?;
         check_thread(spec, &opened)?;
         check_mcp(rpc, spec, &opened.thread.id)?;
-        Ok(CodexSession::new(codex.rpc, spec, limit, opened))
+        Ok(CodexSession::new(codex.rpc, spec, limit, opened, leftovers))
     }
 }
 

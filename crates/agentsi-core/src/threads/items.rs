@@ -29,7 +29,7 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn of(&mut self, id: &str) -> String {
+    pub(super) fn of(&mut self, id: &str) -> String {
         if let Some(name) = self.known.get(id) {
             return name.clone();
         }

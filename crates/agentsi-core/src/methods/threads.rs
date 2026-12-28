@@ -5,6 +5,7 @@ use crate::state::Core;
 use crate::threads::{self, Source, compose};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
+use agentsi_proto::permission_api::*;
 use agentsi_proto::threads_api::*;
 use std::sync::Arc;
 
@@ -27,13 +28,51 @@ pub fn register(r: Router) -> Router {
         thread(ctx, move |c| threads::rename(c, &p.thread, &p.title))
     })
     .add(ThreadsArchive, |ctx, p| {
-        thread(ctx, move |c| threads::archive(c, &p.thread, true))
+        work(ctx, move |c| {
+            threads::archive(c, &p.thread)
+                .map(|(thread, work)| ThreadsArchiveResult { thread, work })
+        })
     })
     .add(ThreadsRestore, |ctx, p| {
-        thread(ctx, move |c| threads::archive(c, &p.thread, false))
+        thread(ctx, move |c| threads::restore(c, &p.thread))
     })
     .add(ThreadsDelete, |ctx, p| {
-        empty(ctx, move |c| threads::delete(c, &p.thread))
+        work(ctx, move |c| {
+            threads::delete(c, &p.thread, p.discard.as_deref())
+                .map(|work| ThreadsDeleteResult { work })
+        })
+    })
+    .add(ThreadsMode, |ctx, p| {
+        work(ctx, move |c| threads::set_mode(c, &p.thread, p.mode))
+    })
+    .add(ThreadsPermissions, |ctx, p| {
+        work(ctx, move |c| {
+            threads::permissions(c, &p).map(|permissions| ThreadsPermissionsResult { permissions })
+        })
+    })
+    .add(ThreadsPermissionAnswer, |ctx, p| {
+        work(ctx, move |c| {
+            threads::answer(c, &p.id, p.answer).map(|permission| PermissionResult { permission })
+        })
+    })
+    .add(ThreadsAllowed, |ctx, p| {
+        work(ctx, move |c| {
+            threads::allowed(c, &p.thread).map(|allowed| ThreadsAllowedResult { allowed })
+        })
+    })
+    .add(ThreadsAllowedRemove, |ctx, p| {
+        work(ctx, move |c| threads::disallow(c, &p.thread, p.id))
+    })
+    .add(ThreadsChanges, |ctx, p| {
+        work(ctx, move |c| threads::changes(c, &p.thread))
+    })
+    .add(ThreadsApply, |ctx, p| {
+        work(ctx, move |c| threads::apply(c, &p))
+    })
+    .add(ThreadsDiscard, |ctx, p| {
+        work(ctx, move |c| {
+            threads::discard(c, &p.thread, &p.version).map(|thread| ThreadsDiscardResult { thread })
+        })
     })
     .add(ThreadsConfigure, |ctx, p| {
         thread(ctx, move |c| {

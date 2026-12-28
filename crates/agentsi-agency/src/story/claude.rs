@@ -135,14 +135,14 @@ pub fn bash_denylist(config: &StoryConfig) -> Vec<String> {
 }
 
 /// The Bash sandbox of a session: writes in the cwd and the temp dir, minus
-/// `deny_write`, reads everywhere except the masked paths, no network, no
-/// unsandboxed retry, and no start without the sandbox.
-pub fn sandbox_settings(deny_write: &[String], mask: &Mask) -> Value {
+/// `deny_write`, reads everywhere except the masked paths, no network, and no start
+/// without the sandbox. `can_ask`: a command can ask to run outside it.
+pub fn sandbox_settings(deny_write: &[String], mask: &Mask, can_ask: bool) -> Value {
     json!({
         "sandbox": {
             "enabled": true,
             "failIfUnavailable": true,
-            "allowUnsandboxedCommands": false,
+            "allowUnsandboxedCommands": can_ask,
             "autoAllowBashIfSandboxed": false,
             "network": { "allowedDomains": [], "strictAllowlist": true },
             "filesystem": { "denyWrite": deny_write, "denyRead": mask.hide, "allowRead": mask.keep },
@@ -233,7 +233,7 @@ pub fn session_args(c: &SessionCall) -> Vec<String> {
     args.extend(["--disallowedTools".into(), denied.join(",")]);
     args.extend([
         "--settings".into(),
-        sandbox_settings(&c.deny_write, &c.mask).to_string(),
+        sandbox_settings(&c.deny_write, &c.mask, false).to_string(),
     ]);
     if let Some(e) = &c.effort {
         args.extend(["--effort".into(), e.clone()]);

@@ -60,6 +60,7 @@ fn probe(provider: &dyn Provider, folder: &str, limit: Limit) -> Result<(), Faul
         new_id: None,
         keep: true,
         protected: Vec::new(),
+        hidden: Default::default(),
         access: Access::Read,
         mcp: None,
         schema: None,

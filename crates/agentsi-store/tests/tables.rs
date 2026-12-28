@@ -86,6 +86,9 @@ table_tests!(
     thread_items,
     thread_queue,
     thread_images,
+    thread_permissions,
+    thread_allowed,
+    thread_work,
     activity,
     activity_state,
 );
@@ -156,6 +159,8 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
         "thread_items_open_idx",
         "thread_queue_thread_idx",
         "thread_images_thread_idx",
+        "thread_permissions_waiting_idx",
+        "thread_permissions_thread_idx",
     ]
     .into_iter()
     .map(String::from)
@@ -191,6 +196,10 @@ fn the_checks_of_the_type_map_reject_bad_values() {
         ("tickets", "links", t("{not json")),
         ("threads", "draft", t("{not json")),
         ("threads", "model_for", t("other")),
+        ("threads", "mode", t("root")),
+        ("thread_permissions", "state", t("yes")),
+        ("thread_permissions", "body", t("{not json")),
+        ("thread_allowed", "keys", t("{not json")),
         ("thread_agents", "provider", t("other")),
         ("thread_items", "body", t("{not json")),
         ("thread_items", "sent", Value::Integer(2)),
