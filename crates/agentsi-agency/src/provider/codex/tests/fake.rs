@@ -629,6 +629,38 @@ fn card(events: &[Event]) -> &Approval {
     }
 }
 
+/// The model can name the shell, and a file of the work copy can have the name of one.
+#[test]
+fn a_command_shows_a_shell_that_is_not_one_of_the_system() {
+    let shown = |command: &str| {
+        let fake = Fake::new();
+        let mut lines = started("t1").to_vec();
+        lines.push(
+            json!({"method": "item/commandExecution/requestApproval", "id": 1, "params": {
+            "kind": "command", "threadId": THREAD, "turnId": "t1", "itemId": "c1",
+            "startedAtMs": 1, "cwd": "/work/app", "command": command}}),
+        );
+        fake.on("turn/start", &lines);
+        let mut s = fake.open_ask();
+        s.send("Go").unwrap();
+        let events = until(&mut s, |e| matches!(e, Event::Approval(_)));
+        match &card(&events).action {
+            Action::Command { command, .. } => command.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(shown("/bin/bash -lc 'ls -l'"), "ls -l");
+    assert_eq!(shown("/usr/bin/zsh -c ls"), "ls");
+    for whole in [
+        "/work/app/bash -lc ls",
+        "/work/app/bash -lc 'ls -l'",
+        "bash -c 'ls -l'",
+        "/usr/bin/env -c 'ls -l'",
+    ] {
+        assert_eq!(shown(whole), whole);
+    }
+}
+
 /// The request for a command does not say if it leaves the sandbox. The item of the model does.
 #[test]
 fn a_command_is_inside_only_with_the_call_of_the_model() {

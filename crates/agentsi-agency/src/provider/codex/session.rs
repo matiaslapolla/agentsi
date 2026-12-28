@@ -777,25 +777,39 @@ fn command_title(command: &str, actions: &[CommandAction]) -> (StepKind, String)
 }
 
 /// Codex runs `/bin/bash -lc '<command>'`. The owner reads only the command. One word has no
-/// quotes.
+/// quotes. A model can name the shell too, so one that is not a known shell of the system stays
+/// in the text: it is the program that really runs.
 fn inner_command(command: &str) -> String {
-    let bare = [" -lc ", " -c "].iter().find_map(|flag| {
-        let (shell, word) = command.split_once(flag)?;
+    let own = std::env::var("SHELL").unwrap_or_default();
+    let inner = [" -lc ", " -c "].iter().find_map(|flag| {
+        let (shell, rest) = command.split_once(flag)?;
+        if !is_system_shell(shell, &own) {
+            return None;
+        }
         let plain = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
-        (!shell.contains(' ') && !word.is_empty() && word.chars().all(plain)).then_some(word)
+        if !rest.is_empty() && rest.chars().all(plain) {
+            return Some(rest.to_string());
+        }
+        let quoted = rest.strip_prefix('\'')?.strip_suffix('\'')?;
+        Some(quoted.replace("'\\''", "'").replace("'\"'\"'", "'"))
     });
-    if let Some(word) = bare {
-        return word.to_string();
-    }
-    let inner = command
-        .split_once(" -lc '")
-        .or_else(|| command.split_once(" -c '"))
-        .filter(|(shell, _)| !shell.contains(' '))
-        .and_then(|(_, rest)| rest.strip_suffix('\''));
-    match inner {
-        Some(inner) => inner.replace("'\\''", "'").replace("'\"'\"'", "'"),
-        None => command.to_string(),
-    }
+    inner.unwrap_or_else(|| command.to_string())
+}
+
+/// `own` is the login shell of the owner.
+fn is_system_shell(shell: &str, own: &str) -> bool {
+    const FOLDERS: [&str; 5] = [
+        "/bin",
+        "/usr/bin",
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+        "/run/current-system/sw/bin",
+    ];
+    const NAMES: [&str; 6] = ["bash", "sh", "zsh", "dash", "ksh", "fish"];
+    let known = shell
+        .rsplit_once('/')
+        .is_some_and(|(folder, name)| FOLDERS.contains(&folder) && NAMES.contains(&name));
+    known || (own.starts_with('/') && shell == own)
 }
 
 fn plus(a: Tokens, b: Tokens) -> Tokens {

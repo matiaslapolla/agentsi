@@ -45,6 +45,7 @@ pub mod terminal_api;
 pub mod threads_api;
 pub mod ticket_api;
 pub mod triggers_api;
+pub mod visible;
 pub mod vocabulary_api;
 pub mod voice_api;
 pub mod work_api;

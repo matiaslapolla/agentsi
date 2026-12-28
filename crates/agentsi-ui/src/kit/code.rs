@@ -162,7 +162,10 @@ impl RenderOnce for Code {
             let content = stack(Gap::Tight)
                 .gap_0()
                 .children(lines.iter().map(|l| line(l.clone(), diff)));
-            ScrollArea::new((self.id.clone(), "body"), self.name, content).into_any_element()
+            // Without it, the end of a long command is out of view and nothing says so.
+            ScrollArea::new((self.id.clone(), "body"), self.name, content)
+                .more("There is more. Scroll to see all of it.")
+                .into_any_element()
         };
         stack(Gap::Tight)
             .debug_selector(probe("code"))

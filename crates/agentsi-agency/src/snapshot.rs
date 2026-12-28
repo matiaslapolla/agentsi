@@ -2,6 +2,7 @@
 //! order and the 60 KiB limit copy `packages/core/src/snapshot.ts`.
 //! It reads the repos of the product with `git`, as the TypeScript code does.
 
+use crate::compose::secret::own_file;
 use crate::error::Result;
 use crate::registry::Product;
 use crate::roster::resolve_under_roots;
@@ -71,15 +72,15 @@ fn targets(product: &Product, scope: Option<&str>) -> Vec<Target> {
 }
 
 /// The text of a file. A byte that is not UTF-8 becomes U+FFFD, as `readFileSync(file, "utf8")` does.
-fn read_text(file: &Path) -> Option<String> {
-    std::fs::read(file)
+fn read_text(root: &Path, file: &Path) -> Option<String> {
+    std::fs::read(own_file(root, file)?)
         .ok()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The first `lines` lines of a file, with no trailing space. `None` when the file does not exist.
-fn head(file: &Path, lines: usize) -> Option<String> {
-    let text = read_text(file)?;
+fn head(root: &Path, file: &Path, lines: usize) -> Option<String> {
+    let text = read_text(root, file)?;
     Some(
         text.split('\n')
             .take(lines)
@@ -91,8 +92,8 @@ fn head(file: &Path, lines: usize) -> Option<String> {
 }
 
 /// The last `lines` lines of a file.
-fn tail(file: &Path, lines: usize) -> Option<String> {
-    let text = read_text(file)?;
+fn tail(root: &Path, file: &Path, lines: usize) -> Option<String> {
+    let text = read_text(root, file)?;
     let all: Vec<&str> = text.trim_end().split('\n').collect();
     Some(all[all.len().saturating_sub(lines)..].join("\n"))
 }
@@ -120,11 +121,10 @@ fn north_star(product: &Product, targets: &[Target], brief: Option<&Value>) -> S
         let Some(full) = resolve_under_roots(reference, &product.paths) else {
             continue;
         };
-        let text = if full.is_file() {
-            head(&full, lines)
-        } else {
-            None
-        };
+        let text = product
+            .paths
+            .iter()
+            .find_map(|root| head(Path::new(root), &full, lines));
         if let Some(text) = text.filter(|t| !t.is_empty()) {
             out.extend([
                 String::new(),
@@ -141,7 +141,7 @@ fn north_star(product: &Product, targets: &[Target], brief: Option<&Value>) -> S
             if shown.contains(&file) {
                 continue;
             }
-            if let Some(text) = head(&file, lines).filter(|t| !t.is_empty()) {
+            if let Some(text) = head(&t.path, &file, lines).filter(|t| !t.is_empty()) {
                 let label = t
                     .scope
                     .as_ref()
@@ -192,7 +192,7 @@ fn collect_docs(t: &Target) -> Vec<(String, String)> {
         if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
             continue;
         }
-        let Some(text) = read_text(&file) else {
+        let Some(text) = read_text(&t.path, &file) else {
             continue;
         };
         let rel = file
@@ -245,7 +245,9 @@ fn docs_index(targets: &[Target]) -> String {
 fn journal(targets: &[Target]) -> String {
     let mut out = vec!["## Journal tail".to_string()];
     for t in targets {
-        if let Some(text) = tail(&t.path.join(".claude/JOURNAL.md"), 80).filter(|t| !t.is_empty()) {
+        if let Some(text) =
+            tail(&t.path, &t.path.join(".claude/JOURNAL.md"), 80).filter(|t| !t.is_empty())
+        {
             out.push(String::new());
             if targets.len() > 1 {
                 out.extend([format!("### {}", t.label()), String::new()]);
@@ -669,7 +671,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("latin1.md");
         std::fs::write(&file, b"# caf\xe9\n").unwrap();
-        assert_eq!(head(&file, 5).unwrap(), "# caf\u{fffd}");
-        assert_eq!(tail(Path::new("/does/not/exist"), 3), None);
+        assert_eq!(head(dir.path(), &file, 5).unwrap(), "# caf\u{fffd}");
+        assert_eq!(tail(dir.path(), Path::new("/does/not/exist"), 3), None);
     }
 }

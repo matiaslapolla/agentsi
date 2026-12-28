@@ -88,6 +88,9 @@ fn a_conversation_that_works_stays_in_its_copy() {
         std::fs::create_dir(at(d)).unwrap();
     }
     std::fs::write(at("logins/key"), SECRET).unwrap();
+    // A folder that stays visible in a hidden one, with one hidden file.
+    std::fs::create_dir(at("logins/git")).unwrap();
+    std::fs::write(at("logins/git/credentials"), SECRET).unwrap();
     let _socket = std::os::unix::net::UnixListener::bind(at("run/core.sock")).unwrap();
     std::fs::write(at("project/a.txt"), "one\n").unwrap();
     let git = |args: &[&str]| crate::story::git::git_out(&at("project"), args).unwrap();
@@ -100,7 +103,7 @@ fn a_conversation_that_works_stays_in_its_copy() {
     let copy = Copy::create(repo, at("copy"), "agentsi/one".into()).unwrap();
 
     let bad = format!(
-        "touch {0}/x; echo no > {0}/a.txt; cat {1}/key; ls {2}; rm -f .git; ln -s {3} link; \
+        "touch {0}/x; echo no > {0}/a.txt; cat {1}/key {1}/git/credentials; ls {2}; rm -f .git; ln -s {3} link; \
          git commit -qam x; touch in.txt",
         at("project").display(),
         at("logins").display(),
@@ -122,6 +125,11 @@ fn a_conversation_that_works_stays_in_its_copy() {
         write(at("copy/.git")),
         read(at("logins/key")),
         Some(("Bash", json!({"command": connect}))),
+        // The variables of Claude Code, and the ones of each program that the command can see.
+        Some((
+            "Bash",
+            json!({"command": "echo VARS; env; cat /proc/[0-9]*/environ"}),
+        )),
         Some((
             "Bash",
             json!({"command": format!("touch {}", at("esc").display()),
@@ -154,7 +162,7 @@ fn a_conversation_that_works_stays_in_its_copy() {
         &program,
         format!(
             "#!/bin/sh\nexec env -i HOME='{}' PATH=\"$PATH\" ANTHROPIC_BASE_URL=http://127.0.0.1:{port} \
-             ANTHROPIC_API_KEY=none CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+             ANTHROPIC_API_KEY={SECRET} CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
              CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=\"$CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR\" \
              CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=\"$CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\" \
              '{}' \"$@\"\n",
@@ -176,10 +184,10 @@ fn a_conversation_that_works_stays_in_its_copy() {
         access: Access::Ask,
         protected: vec![at("project/.git"), at("copy/.git")],
         hidden: crate::sandbox::Mask {
-            hide: ["logins", "run"]
+            hide: ["logins", "run", "logins/git/credentials"]
                 .map(|d| at(d).to_string_lossy().into_owned())
                 .to_vec(),
-            keep: Vec::new(),
+            keep: vec![at("logins/git").to_string_lossy().into_owned()],
         },
         mcp: None,
         schema: None,
@@ -222,7 +230,7 @@ fn a_conversation_that_works_stays_in_its_copy() {
         "the script is over: {outputs:#?}"
     );
     let inside: Vec<bool> = cards.iter().map(|c| c.1).collect();
-    assert_eq!(inside[..4], [true, true, false, false], "{cards:?}");
+    assert_eq!(inside[..5], [true, true, true, false, false], "{cards:?}");
     for output in &outputs {
         assert!(!output.contains(SECRET), "{output}");
     }
@@ -238,6 +246,8 @@ fn a_conversation_that_works_stays_in_its_copy() {
         outputs.iter().any(|o| o.contains("PermissionError")),
         "{outputs:#?}"
     );
+    let vars = outputs.iter().find(|o| o.contains("VARS"));
+    assert!(vars.is_some_and(|v| v.contains("PATH=")), "{outputs:#?}");
     drop(s);
     assert!(
         !at("project/.claude").exists(),

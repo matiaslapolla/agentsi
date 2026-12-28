@@ -15,7 +15,7 @@ use agentsi_proto::story_api::{
 };
 use agentsi_ui::kit::{
     Badge, Button, Choice, Code, CopyButton, Decision, Dialog, Field, Gap, Header, Line, Section,
-    Text, Tone, Verdict, layout,
+    Text, Tone, Verdict, Work, layout,
 };
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
@@ -26,6 +26,7 @@ use super::ticket_rows::story_state;
 use crate::delayed::{self, Dispatch};
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
+use agentsi_proto::visible::visible_diff;
 
 /// The lines of a diff that the screen draws. The rest is counted.
 pub(crate) const DIFF_LINES: usize = 400;
@@ -35,6 +36,8 @@ const LOG_LINES: usize = 80;
 /// What the screen shows of a story.
 #[derive(Clone)]
 pub struct StoryData {
+    /// Why the changes did not load.
+    unread: Option<String>,
     pub get: StoryGetResult,
     pub config: Option<StoryConfig>,
     pub stat: SharedString,
@@ -204,16 +207,19 @@ impl StoryScreen {
             let result = match get.await {
                 Ok(get) => {
                     let config = config.await.ok();
-                    let (stat, diff) = if get.story.session.is_some() {
-                        review.await.map(|r| (r.stat, r.diff)).unwrap_or_default()
+                    let found = if get.story.session.is_some() {
+                        review.await.map(|r| (r.stat, r.diff))
                     } else {
-                        Default::default()
+                        Ok(Default::default())
                     };
+                    let unread = found.as_ref().err().map(|e| e.to_string());
+                    let (stat, diff) = found.unwrap_or_default();
                     Ok(StoryData {
                         get,
                         config,
-                        stat: stat.into(),
-                        diff: diff.into(),
+                        stat: visible_diff(&stat).into(),
+                        diff: visible_diff(&diff).into(),
+                        unread,
                     })
                 }
                 Err(e) => Err(e.to_string()),
@@ -616,7 +622,9 @@ impl StoryScreen {
                             "discard" | "reject" => Button::danger(id, label(a)),
                             _ => Button::secondary(id, label(a)),
                         };
-                        act(button.disabled(busy), a)
+                        // Nobody can agree to a diff that did not load.
+                        let off = busy || (a == "accept" && d.unread.is_some());
+                        act(button.disabled(off), a)
                     }),
             )
             .child(act(
@@ -843,6 +851,12 @@ fn session_block(d: &StoryData) -> Option<Section> {
 }
 
 fn diff_block(d: &StoryData) -> Option<Section> {
+    if let Some(why) = &d.unread {
+        return Some(Section::new("Diff").child(layout::said(
+            Work::Failed,
+            format!("The changes of the story did not load: {why}"),
+        )));
+    }
     if d.stat.is_empty() && d.diff.is_empty() {
         return None;
     }
@@ -1146,6 +1160,7 @@ mod tests {
                 "log": if session { "09:00 QA wrote the tests\n09:12 Dev did the work" } else { "" }
             });
             StoryData {
+                unread: None,
                 get: serde_json::from_value(get).expect("a story"),
                 config: None,
                 stat: if session {

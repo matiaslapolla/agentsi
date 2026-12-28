@@ -555,6 +555,24 @@ fn a_permission_card_answers_at_once_and_a_failure_can_be_answered_again(cx: &mu
     r.chat.read_with(r.cx, |c, _| assert!(c.answers.is_empty()));
 }
 
+/// The end of a long command is out of view, so the card says that there is more.
+#[gpui::test]
+fn a_permission_card_says_when_its_command_is_longer_than_its_area(cx: &mut TestAppContext) {
+    let mut d = data(vec![permission("waiting")]);
+    d.threads[0]["state"] = json!("working");
+    let mut r = rig(cx, d);
+    assert!(r.cx.debug_bounds("scroll-more").is_none());
+    r.item(long_permission());
+    assert!(r.cx.debug_bounds("scroll-more").is_some());
+}
+
+pub(super) fn long_permission() -> Value {
+    let mut p = permission("waiting");
+    let command = format!("make docs\n{}python3 send.py", "#\n".repeat(40));
+    p["item"]["permission"]["detail"] = json!(command);
+    p
+}
+
 #[gpui::test]
 fn the_keyboard_alone_reaches_and_answers_a_permission_card(cx: &mut TestAppContext) {
     let mut d = data(vec![permission("waiting")]);

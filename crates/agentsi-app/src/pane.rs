@@ -758,8 +758,9 @@ pub fn editor_argv(path: &str, line: u32, editor: Option<&str>) -> Option<Vec<St
         "sh".into(),
         editor.into(),
     ];
-    // A path that starts with `-` would read as an option of the editor.
-    let path = if path.starts_with('-') {
+    // A path that starts with `-` would read as an option of the editor, and one with `+` as a
+    // command of vim.
+    let path = if path.starts_with(['-', '+']) {
         format!("./{path}")
     } else {
         path.to_string()
@@ -897,6 +898,7 @@ mod tests {
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "+12 a b; rm -rf x\n");
         assert_eq!(editor_argv("-x.rs", 1, Some("vi")).unwrap()[6], "./-x.rs");
+        assert_eq!(editor_argv("+so.x", 1, Some("vi")).unwrap()[6], "./+so.x");
         assert_eq!(editor_argv("a.rs", 1, None), None);
         assert_eq!(editor_argv("a.rs", 1, Some(" ")), None);
         assert_eq!(file_url("/w/my file#1.rs"), "file:///w/my%20file%231.rs");

@@ -1,6 +1,7 @@
 //! `agentsi hook pre-tool-use`: the push guard. It is a port of
 //! the Node guard of version 0.2.0. When the Bash command of a tool call runs
-//! `git push` or `gh pr create`, it prints an `ask` decision. For any other
+//! `git push` or `gh pr create`, or a command of `agentsi` that decides for the
+//! owner, it prints an `ask` decision. For any other
 //! command, or a payload that it cannot read, it prints nothing. It always
 //! exits with 0, so the normal permission flow decides.
 //!
@@ -13,6 +14,8 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 pub const USAGE: &str = "agentsi hook pre-tool-use";
+
+const OWNER_REASON: &str = "AgentSI: this command decides for the owner or gives a right. Confirm only if you asked for it.";
 
 const REASON: &str = "AgentSI: this command publishes code (push or pull request). Confirm only if the owner asked for it explicitly.";
 
@@ -42,13 +45,18 @@ pub fn answer(payload: &[u8]) -> Option<String> {
 }
 
 pub fn decision(command: &str) -> Option<Value> {
-    is_guarded(command).then(|| {
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": REASON,
-        }})
-    })
+    let reason = if is_guarded(command) {
+        REASON
+    } else if any_command(command, &decides) {
+        OWNER_REASON
+    } else {
+        return None;
+    };
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": reason,
+    }}))
 }
 
 fn is_separator(c: char) -> bool {
@@ -191,33 +199,118 @@ fn is_command_flag(t: &str) -> bool {
         .is_some_and(|s| s.chars().all(|c| c.is_ascii_lowercase()))
 }
 
-/// True when the command line runs `git push` or `gh pr create`. It looks at
+/// The commands of `agentsi` that are a yes or a no of the owner, or that give a right. An allow
+/// rule for all of `agentsi` must not give these to a model. `None`: each use of the command.
+const OWNER_COMMANDS: [(&str, Option<&[&str]>); 6] = [
+    ("decide", None),
+    (
+        "agents",
+        Some(&["new", "edit", "copy", "on", "back", "restore", "apply"]),
+    ),
+    ("settings", Some(&["set"])),
+    ("roles", Some(&["apply"])),
+    ("triggers", Some(&["on", "limits", "mark"])),
+    (
+        "story",
+        Some(&[
+            "approve", "run", "accept", "reject", "discard", "changes", "result", "_exec",
+        ]),
+    ),
+];
+
+fn decides(name: &str, rest: &[String]) -> bool {
+    if name != "agentsi" {
+        return false;
+    }
+    let end = rest
+        .iter()
+        .position(|w| w.chars().all(is_separator))
+        .unwrap_or(rest.len());
+    let rest = &rest[..end];
+    let Some(at) = rest
+        .iter()
+        .position(|w| OWNER_COMMANDS.iter().any(|(command, _)| w == command))
+    else {
+        return false;
+    };
+    OWNER_COMMANDS.iter().any(|(command, verbs)| {
+        rest[at] == *command
+            && verbs.is_none_or(|verbs| rest[at + 1..].iter().any(|w| verbs.contains(&w.as_str())))
+    })
+}
+
+fn publishes(name: &str, rest: &[String]) -> bool {
+    match name {
+        "git" => subcommand(rest, &["-C", "-c", "--git-dir", "--work-tree"])
+            .is_some_and(|(a, _)| a == "push"),
+        "gh" => subcommand(rest, &["-R", "--repo"])
+            .is_some_and(|(a, b)| a == "pr" && b == Some("create")),
+        _ => false,
+    }
+}
+
+/// True when the command line runs `git push` or `gh pr create`.
+pub fn is_guarded(command: &str) -> bool {
+    any_command(command, &publishes)
+}
+
+/// True when `wanted` knows a program of the command line, with the words after it. It looks at
 /// every word, so a wrapper such as `time`, `env -i` or `xargs` does not hide
 /// the command. A word inside a quoted string does not count, except the
 /// string that follows `-c` or `eval`, which is a command line itself. A
 /// `$(...)` or backtick substitution is a command line too, also inside double
 /// quotes.
-pub fn is_guarded(command: &str) -> bool {
+fn any_command(command: &str, wanted: &dyn Fn(&str, &[String]) -> bool) -> bool {
     let chars: Vec<char> = command.chars().collect();
     let tokens = tokenize(&chars);
-    if scan(&chars, 0, false).1.iter().any(|s| is_guarded(s)) {
+    if scan(&chars, 0, false)
+        .1
+        .iter()
+        .any(|s| any_command(s, wanted))
+    {
         return true;
     }
     tokens.iter().enumerate().any(|(i, t)| {
         let name = t.rsplit('/').next().unwrap_or("");
         let rest = &tokens[i + 1..];
-        if name == "git"
-            && subcommand(rest, &["-C", "-c", "--git-dir", "--work-tree"])
-                .is_some_and(|(a, _)| a == "push")
-        {
-            return true;
-        }
-        if name == "gh"
-            && subcommand(rest, &["-R", "--repo"])
-                .is_some_and(|(a, b)| a == "pr" && b == Some("create"))
-        {
-            return true;
-        }
-        (t == "eval" || is_command_flag(t)) && rest.first().is_some_and(|inner| is_guarded(inner))
+        wanted(name, rest)
+            || ((t == "eval" || is_command_flag(t))
+                && rest.first().is_some_and(|inner| any_command(inner, wanted)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verdict_of_the_owner_asks_and_a_read_does_not() {
+        for asks in [
+            "agentsi decide 4 approve",
+            "agentsi story changes S001 'more'",
+            "agentsi --product p decide 4 reject",
+            "~/.local/bin/agentsi story accept S001",
+            "agentsi triggers on qa --trigger 1",
+            "agentsi agents edit dev --access work",
+            "true && agentsi story run S001",
+            "agentsi settings set voice.on true",
+            "sh -c 'agentsi story approve S001'",
+        ] {
+            let d = decision(asks).expect(asks);
+            assert_eq!(d["hookSpecificOutput"]["permissionDecision"], "ask");
+        }
+        for reads in [
+            "agentsi desk",
+            "agentsi story list",
+            "agentsi story show S001",
+            "agentsi story list && npm run test",
+            "agentsi triggers",
+            "agentsi triggers off",
+            "agentsi agents",
+            "agentsi decision add x",
+            "echo decide",
+        ] {
+            assert_eq!(decision(reads), None, "{reads}");
+        }
+    }
 }

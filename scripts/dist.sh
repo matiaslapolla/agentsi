@@ -91,6 +91,7 @@ done
 
 cp "$root/packaging/INSTALL.md" "$pkg/INSTALL.md"
 cp "$root/LICENSE" "$pkg/LICENSE" 2>/dev/null || true
+cp "$root/NOTICE" "$pkg/NOTICE"
 
 glibc=$(for p in $programs; do objdump -T "$pkg/bin/$p"; done | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | sed 's/GLIBC_//')
 {

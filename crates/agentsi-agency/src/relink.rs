@@ -76,6 +76,8 @@ fn without_secret(url: &str) -> String {
         return url.into();
     };
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // A query can hold a token too, and no address of a repo needs one.
+    let path = path.split(['?', '#']).next().unwrap_or_default();
     let host = match host.rsplit_once('@') {
         Some((_, host)) if scheme.starts_with("http") => host.to_string(),
         Some((user, host)) => {
@@ -329,6 +331,7 @@ mod tests {
             ("git@github.com:a/b.git", "git@github.com:a/b.git"),
             ("/srv/git/a@b", "/srv/git/a@b"),
             ("https://host/a@b/c", "https://host/a@b/c"),
+            ("https://host/a.git?private_token=x#y", "https://host/a.git"),
         ] {
             assert_eq!(without_secret(url), want);
         }

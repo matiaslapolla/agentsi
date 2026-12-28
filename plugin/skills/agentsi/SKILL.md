@@ -11,7 +11,7 @@ The roles only give opinions. The one exception is a story session of an approve
 
 ## 1. Open the instance
 
-Run `agentsi desk` with Bash, from the current directory. Use one plain `agentsi` command per Bash call: no pipes, redirects or `;`, so that a single allow rule (`Bash(agentsi:*)`) covers them.
+Run `agentsi desk` with Bash, from the current directory. Use one plain `agentsi` command per Bash call: no pipes, redirects or `;`, so that a single allow rule (`Bash(agentsi:*)`) covers them. The hook of the plugin still asks the owner before a command that decides, runs a story or gives a right.
 
 `agentsi desk` updates the knowledge base (incremental) and prints one JSON object:
 - the product, its roles and paths, and the owner's name and language;

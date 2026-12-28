@@ -442,6 +442,20 @@ fn a_file_of_the_user_is_never_replaced() {
 }
 
 #[test]
+fn a_link_at_the_name_of_the_new_file_sends_nothing_elsewhere() {
+    let m = Machine::new();
+    let other = m.at("other.txt");
+    write(&other, "mine");
+    std::fs::create_dir_all(m.at(".local/bin")).unwrap();
+    std::os::unix::fs::symlink(&other, m.at(".local/bin/.agentsi.new")).unwrap();
+    let (ok, out) = m.install(&["--yes"]);
+    assert!(ok, "{out}");
+    assert_eq!(m.read("other.txt"), "mine");
+    let program = m.at(".local/bin/agentsi").symlink_metadata().unwrap();
+    assert!(program.is_file());
+}
+
+#[test]
 fn an_install_of_0_2_0_updates_in_place_and_ends_no_terminal() {
     let m = Machine::new();
     m.with_0_2_0();

@@ -1,6 +1,8 @@
 //! The files that hold a password or a key by their name. The composer does not offer them and
 //! does not attach them.
 
+use std::path::{Path, PathBuf};
+
 /// Names that hold secrets.
 const NAMES: [&str; 22] = [
     ".env",
@@ -72,9 +74,38 @@ pub fn is_secret(path: &str) -> bool {
                 .any(|e| name.ends_with(e)))
 }
 
+/// The real place of a file of the folder `root`. A repo that someone else wrote can hold a link
+/// to a file of the owner: `None` for one that leaves the folder or leads to a secret file.
+pub fn own_file(root: &Path, file: &Path) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let real = std::fs::canonicalize(file).ok()?;
+    let rel = real.strip_prefix(&root).ok()?;
+    (real.is_file() && !is_secret(&rel.to_string_lossy())).then_some(real)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_secret;
+    use super::{is_secret, own_file};
+
+    #[test]
+    fn a_link_of_a_repo_does_not_lead_to_a_file_of_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        for f in ["out.txt", "repo/a.md", "repo/.env"] {
+            std::fs::write(dir.path().join(f), "x").unwrap();
+        }
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, repo.join(name)).unwrap();
+            repo.join(name)
+        };
+        assert!(own_file(&repo, &repo.join("a.md")).is_some());
+        assert!(own_file(&repo, &link("a.md", "b.md")).is_some());
+        assert!(own_file(&repo, &link("../out.txt", "c.md")).is_none());
+        assert!(own_file(&repo, &link("/proc/self/environ", "d.md")).is_none());
+        assert!(own_file(&repo, &link(".env", "e.md")).is_none());
+        assert!(own_file(&repo, &repo.join("docs")).is_none());
+    }
 
     #[test]
     fn a_secret_file_is_known_by_its_name_and_code_is_not_one() {

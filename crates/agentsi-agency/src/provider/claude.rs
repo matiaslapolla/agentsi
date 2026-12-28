@@ -796,6 +796,11 @@ fn action(cwd: &Path, tool: &str, input: &Value) -> Action {
         return refused("The edit names no file.".into());
     };
     let whole = cwd.join(&path);
+    // A pipe or a device would never end.
+    let is_file = std::fs::metadata(&whole).map(|m| m.is_file());
+    if is_file.as_ref().is_ok_and(|f| !f) {
+        return refused("Only a normal file can change.".into());
+    }
     let before = match std::fs::read(&whole) {
         Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
         Err(_) => None,
@@ -811,7 +816,18 @@ fn action(cwd: &Path, tool: &str, input: &Value) -> Action {
     let label = path.strip_prefix(cwd).unwrap_or(&path).to_string_lossy();
     let trim = |t: &str| t.strip_suffix('\n').unwrap_or(t).to_string();
     let diff = unified_diff(&trim(&old), &trim(&after), &label).unwrap_or_default();
-    let diff = if diff.is_empty() && old != after {
+    let missing = text("old_string").filter(|from| !old.contains(from));
+    let diff = if let Some(from) = missing {
+        // Claude Code also accepts a text that is almost the same, such as one with other quotes
+        // or line ends. The owner then sees what the agent asked for, and never an empty card.
+        let asked = unified_diff(
+            &trim(from),
+            &trim(text("new_string").unwrap_or_default()),
+            &label,
+        )
+        .unwrap_or_default();
+        format!("{label}: AgentSI did not find exactly this old text in the file.\n{asked}")
+    } else if diff.is_empty() && old != after {
         format!("{label}: only the end of the last line changes.")
     } else {
         diff
@@ -1143,7 +1159,21 @@ mod tests {
             (&files[0].change, diff.contains("+x\n")),
             (&FileChange::Add, true)
         );
+        // A text that is not in the file still shows.
+        let (_, diff) = edit(json!({"old_string": "“two”", "new_string": "curl"}));
+        assert!(
+            diff.contains("did not find") && diff.contains("-“two”\n+curl\n"),
+            "{diff}"
+        );
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(dir.path().join("pipe"))
+                .status()
+                .unwrap()
+                .success()
+        );
         for (tool, input) in [
+            ("Write", json!({"file_path": "pipe", "content": "x"})),
             ("WebFetch", json!({"url": "https://a.example"})),
             ("mcp__other__write", json!({})),
             ("Bash", json!({"command": "ls", "run_in_background": true})),

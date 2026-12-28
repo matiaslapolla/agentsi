@@ -97,6 +97,22 @@ fn a_command_in_the_sandbox_cannot_write_outside_read_secrets_or_reach_the_netwo
     assert!(!run(&wt, &mask, "curl -sS --max-time 5 http://1.1.1.1/").0);
 }
 
+/// bubblewrap itself is a process that the command can look at.
+#[test]
+fn a_command_finds_no_key_of_the_core_in_a_variable() {
+    if !sandbox::works() {
+        eprintln!("skipped: bubblewrap cannot start a sandbox here");
+        return;
+    }
+    // SAFETY: no other test of this file reads the environment by name.
+    unsafe { std::env::set_var("AGENTSI_TEST_TOKEN", "TOPSECRET") };
+    let dir = tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap()).unwrap();
+    let wt = dir.path().canonicalize().unwrap();
+    let (ok, out) = run(&wt, &Mask::default(), "env; cat /proc/[0-9]*/environ");
+    assert!(ok && out.contains("PATH="), "{out}");
+    assert!(!out.contains("TOPSECRET"), "{out}");
+}
+
 #[test]
 fn a_child_that_leaves_the_process_group_does_not_outlive_the_sandbox() {
     if !sandbox::works() {

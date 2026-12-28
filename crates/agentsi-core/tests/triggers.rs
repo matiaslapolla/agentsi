@@ -474,6 +474,21 @@ fn an_agent_with_no_learning_gets_no_memory_in_a_run() {
 }
 
 #[test]
+fn all_triggers_off_also_ends_the_run_that_runs() {
+    let w = World::new();
+    let (_core, mut client) = w.start();
+    watcher(&mut client, json!([{"kind": "commit"}]));
+    on(&mut client, true);
+    std::fs::write(w.bin.join("sleep"), "6").unwrap();
+    w.commit("add the retry");
+    wait_within("the run starts", WAIT, || w.calls() == 1);
+    client.ok("triggers.switch", json!({"on": false}));
+    let run = ended(&mut client);
+    assert_eq!(run["state"], "stopped", "{run}");
+    assert!(!w.bin.join("answered").exists(), "the program was stopped");
+}
+
+#[test]
 fn a_delete_of_a_project_ends_its_run_and_nothing_of_it_comes_back() {
     let w = World::new();
     let (_core, mut client) = w.start();

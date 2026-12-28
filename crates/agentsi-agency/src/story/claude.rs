@@ -2,7 +2,7 @@
 //! story session of `story-run.ts`, with the Bash rules and the Claude Code
 //! sandbox settings of ADR 0002. The argument lists are the TypeScript ones.
 
-use crate::sandbox::{Mask, die_with_parent, finish};
+use crate::sandbox::{Mask, die_with_parent, finish, secret_vars};
 use agentsi_proto::agents_api::ProviderId;
 use agentsi_proto::story_api::{StoryConfig, StoryUsage};
 use serde_json::{Value, json};
@@ -136,8 +136,25 @@ pub fn bash_denylist(config: &StoryConfig) -> Vec<String> {
 
 /// The Bash sandbox of a session: writes in the cwd and the temp dir, minus
 /// `deny_write`, reads everywhere except the masked paths, no network, and no start
-/// without the sandbox. `can_ask`: a command can ask to run outside it.
+/// without the sandbox. No command gets the variables with a key or a token. `can_ask`: a command can ask to run outside it.
 pub fn sandbox_settings(deny_write: &[String], mask: &Mask, can_ask: bool) -> Value {
+    // Not `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`: with it, Claude Code 2.1.358 drops the rules for
+    // the files, and a command writes in the project.
+    let own = [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ];
+    let mut vars: Vec<String> = own.map(String::from).to_vec();
+    vars.extend(
+        secret_vars()
+            .into_iter()
+            .filter(|v| !own.contains(&v.as_str())),
+    );
+    let vars: Vec<Value> = vars
+        .iter()
+        .map(|name| json!({"name": name, "mode": "deny"}))
+        .collect();
     json!({
         "sandbox": {
             "enabled": true,
@@ -146,6 +163,7 @@ pub fn sandbox_settings(deny_write: &[String], mask: &Mask, can_ask: bool) -> Va
             "autoAllowBashIfSandboxed": false,
             "network": { "allowedDomains": [], "strictAllowlist": true },
             "filesystem": { "denyWrite": deny_write, "denyRead": mask.hide, "allowRead": mask.keep },
+            "credentials": { "envVars": vars },
         }
     })
 }

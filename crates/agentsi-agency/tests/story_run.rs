@@ -374,6 +374,88 @@ fn a_repo_hook_that_a_session_wrote_does_not_run_on_the_host() {
     assert!(!marker.exists(), "no hook ran on the host");
 }
 
+/// Git on the host would read the settings of a repo that the story made.
+#[test]
+fn a_repo_that_a_story_makes_in_its_worktree_fails_the_run_before_git_looks() {
+    let Some(f) = fixture("p-nested") else { return };
+    let ran = f.root.join("ran");
+    let at = ran.clone();
+    let make = move |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q"]);
+        let id = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
+        git(
+            dir,
+            &[&id[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
+        );
+        git(
+            dir,
+            &[
+                "config",
+                "core.fsmonitor",
+                &format!("touch {}; false", at.display()),
+            ],
+        );
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let script: Arc<Script> = Arc::new({
+        let ran = ran.clone();
+        move |c: &SessionCall| {
+            if c.agent == "qa" {
+                qa_writes_tests(c);
+            } else {
+                make(&Path::new(&c.cwd).join("deep/sub"));
+                let _ = std::fs::remove_file(&ran);
+            }
+            ok("")
+        }
+    });
+    let ctx = ctx(&f, script, calls.clone());
+    run::queue(&ctx, "S001").unwrap();
+    let s = run::execute(&ctx, "S001").unwrap().session.unwrap();
+    assert!(!ran.exists(), "nothing of the story ran on the host");
+    assert_eq!(
+        s.failure.as_deref(),
+        Some(
+            "The owner session left another git repository, or a folder that cannot be read, in the worktree: deep/sub"
+        )
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["qa", "dev"]);
+}
+
+#[test]
+fn accept_refuses_a_repo_in_the_worktree_and_an_ignored_one_is_fine() {
+    let Some(f) = fixture("p-nested2") else {
+        return;
+    };
+    let script: Arc<Script> = Arc::new(|c: &SessionCall| {
+        let wt = Path::new(&c.cwd);
+        if c.agent == "dev" {
+            std::fs::write(wt.join(".gitignore"), "vendor/\n").unwrap();
+            std::fs::create_dir_all(wt.join("vendor/lib/.git")).unwrap();
+        }
+        good_session(c)
+    });
+    let ctx = ctx(&f, script, Arc::default());
+    run::queue(&ctx, "S001").unwrap();
+    let s = run::execute(&ctx, "S001").unwrap().session.unwrap();
+    assert_eq!(s.state, "ready", "{:?}", s.failure);
+    std::fs::create_dir_all(f.worktree().join("other/.git")).unwrap();
+    let e = lifecycle::accept(&f.store, &f.product, "S001", &f.config)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("in it: other."), "{e}");
+    // A folder that nobody can list, but that git can go into. Root can list each one.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    std::fs::set_permissions(f.worktree().join("other"), mode(0o311)).unwrap();
+    let e = lifecycle::accept(&f.store, &f.product, "S001", &f.config).err();
+    assert!(e.unwrap().to_string().contains("in it: other."));
+    std::fs::set_permissions(f.worktree().join("other"), mode(0o755)).unwrap();
+    std::fs::remove_dir_all(f.worktree().join("other")).unwrap();
+    lifecycle::accept(&f.store, &f.product, "S001", &f.config).unwrap();
+}
+
 #[test]
 fn a_test_path_with_an_accent_is_a_criterion_test() {
     let Some(f) = fixture("p8") else { return };
