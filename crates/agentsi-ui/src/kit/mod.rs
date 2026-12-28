@@ -22,6 +22,7 @@ mod object;
 mod overlay;
 mod page;
 mod palette;
+mod permission;
 #[doc(hidden)]
 pub mod preview;
 mod progress;
@@ -36,6 +37,7 @@ mod text;
 mod toast;
 mod tool_line;
 mod touch;
+mod transcript;
 
 use std::rc::Rc;
 
@@ -44,7 +46,7 @@ use gpui_kit::{App, Window};
 pub use button::Button;
 pub use choice::Choice;
 pub use code::Code;
-pub use composer::{Composer, Composing};
+pub use composer::{Composer, Composing, Suggestions};
 pub use decision::{Decision, DecisionBlock, Verdict};
 pub use field::{Area, Field, Line, area, line, secret};
 pub use frame::{Frame, WidthDrag};
@@ -56,6 +58,7 @@ pub use object::{Object, ObjectBlock};
 pub use overlay::{Dialog, Menu, MenuItem, Popover};
 pub use page::{Page, Sides, scroll_page};
 pub use palette::{Found, Palette};
+pub use permission::{Answer, Asked, PermissionBlock};
 pub use progress::Progress;
 pub use row::{Row, Rows};
 pub use scale::Gap;
@@ -69,6 +72,7 @@ pub use toast::{Toast, Toasts};
 pub use tool_line::ToolLine;
 #[doc(hidden)]
 pub use touch::restart_probes;
+pub use transcript::{Place, Transcript};
 
 /// What runs when the owner presses a control, with the pointer or with a key.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;

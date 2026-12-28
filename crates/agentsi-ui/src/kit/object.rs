@@ -27,6 +27,10 @@ pub enum Object {
         status: Work,
         text: SharedString,
     },
+    /// The parts of a whole, each with its state: the steps of a plan, the checks of a commit.
+    Parts(Vec<(Work, SharedString)>),
+    /// Only the children show.
+    Own(Icon),
     /// One bar for each name.
     Chart(Vec<(SharedString, f64)>),
     Loading,
@@ -57,6 +61,7 @@ pub struct ObjectBlock {
     note: Option<SharedString>,
     object: Object,
     on_open: Option<Handler>,
+    children: Vec<AnyElement>,
 }
 
 impl ObjectBlock {
@@ -71,6 +76,8 @@ impl ObjectBlock {
             Object::Ticket { .. } => Icon::Ticket,
             Object::Story { .. } => Icon::Book,
             Object::Chart(_) => Icon::Chart,
+            Object::Parts(_) => Icon::Check,
+            Object::Own(icon) => *icon,
             Object::Loading => Icon::File,
             Object::Failed { .. } => Icon::File,
         };
@@ -81,6 +88,7 @@ impl ObjectBlock {
             note: None,
             object,
             on_open: None,
+            children: Vec::new(),
         }
     }
     /// A short fact beside the title: "+120 -14".
@@ -91,6 +99,13 @@ impl ObjectBlock {
     pub fn on_open(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> ObjectBlock {
         self.on_open = Some(handler(f));
         self
+    }
+}
+
+/// The children show under the object: its actions, its rows.
+impl ParentElement for ObjectBlock {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
     }
 }
 
@@ -151,6 +166,15 @@ impl RenderOnce for ObjectBlock {
                 .child(Text::ui(text).quiet())
                 .into_any_element(),
             Object::Chart(bars) => chart(bars).into_any_element(),
+            Object::Parts(parts) => stack(Gap::Tight)
+                .children(parts.into_iter().map(|(work, text)| {
+                    bar(Gap::Small)
+                        .items_start()
+                        .child(Status::mark(work))
+                        .child(div().flex_1().min_w_0().child(Text::ui(text)))
+                }))
+                .into_any_element(),
+            Object::Own(_) => div().into_any_element(),
             Object::Loading => Notice::loading((self.id.clone(), "loading"), "Loading\u{2026}")
                 .inline()
                 .into_any_element(),
@@ -177,6 +201,14 @@ impl RenderOnce for ObjectBlock {
                     .pr(Gap::Small.px())
                     .child(body),
             )
+            .when(!self.children.is_empty(), |el| {
+                el.child(
+                    stack(Gap::Small)
+                        .pl(Gap::Small.px())
+                        .pr(Gap::Small.px())
+                        .children(self.children),
+                )
+            })
     }
 }
 

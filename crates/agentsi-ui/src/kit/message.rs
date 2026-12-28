@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -61,6 +63,7 @@ pub struct Message {
     time: Option<SharedString>,
     copy: Option<SharedString>,
     retry: Option<Handler>,
+    play: Option<(bool, Handler)>,
     children: Vec<AnyElement>,
 }
 
@@ -96,6 +99,7 @@ impl Message {
             time: None,
             copy,
             retry: None,
+            play: None,
             children: Vec::new(),
         }
     }
@@ -106,6 +110,16 @@ impl Message {
     /// The text of the Copy button, for a body that is a live state.
     pub fn copy_text(mut self, text: impl Into<SharedString>) -> Message {
         self.copy = Some(text.into());
+        self
+    }
+    /// A button that speaks the message. `playing`: the voice speaks it now, and the button stops
+    /// it.
+    pub fn on_play(
+        mut self,
+        playing: bool,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Message {
+        self.play = Some((playing, handler(f)));
         self
     }
     /// "Try again", on a reply that failed or stopped.
@@ -127,11 +141,10 @@ impl RenderOnce for Message {
         let id = self.id;
         let owner = self.from.is_none();
         let name = self.from.clone().unwrap_or_else(|| "You".into());
-        let text = match self.body {
+        let text = agent_text(match self.body {
             Body::Text(t) => TextView::markdown((id.clone(), "body"), t),
             Body::Live(s) => TextView::new(&s),
-        }
-        .selectable(true);
+        });
         let body = div()
             .debug_selector(probe("body"))
             .w_full()
@@ -153,6 +166,20 @@ impl RenderOnce for Message {
             .copy
             .filter(|t| !t.is_empty() && self.reply != Reply::Streaming)
             .map(|t| copy_button(&id, t, window, cx));
+        let playing = matches!(self.play, Some((true, _)));
+        let play = self
+            .play
+            .filter(|_| self.reply != Reply::Streaming)
+            .map(|(on, f)| {
+                let (icon, what) = if on {
+                    (Icon::Stop, "Stop the voice")
+                } else {
+                    (Icon::Play, "Play")
+                };
+                Button::icon((id.clone(), "play"), icon, what)
+                    .small()
+                    .on_press_rc(Some(f))
+            });
         let retry = self
             .retry
             .filter(|_| matches!(self.reply, Reply::Failed(_) | Reply::Stopped))
@@ -175,7 +202,9 @@ impl RenderOnce for Message {
                     .min_h(measure::CONTROL_SMALL)
                     .child(Text::ui(name).strong().one_line())
                     .children(self.time.map(|t| div().flex_none().child(Text::meta(t))))
+                    .children(playing.then(|| Status::word(Work::Running).text("Speaking")))
                     .child(div().flex_1())
+                    .children(play)
                     .children(copy),
             )
             .child(body)
@@ -189,6 +218,26 @@ impl RenderOnce for Message {
                 )
             })
     }
+}
+
+/// Markdown that an agent wrote: the owner can select it, and each block of code has a copy button.
+/// It loads no image, because its address can carry data to another computer, and a press opens
+/// only a link of the web or a mail address.
+fn agent_text(text: TextView) -> TextView {
+    text.selectable(true)
+        .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
+        .on_link_click(|url, _, _, cx| {
+            if ["https://", "http://", "mailto:"]
+                .iter()
+                .any(|s| url.to_lowercase().starts_with(s))
+            {
+                cx.open_url(url);
+            }
+        })
+        .code_block_actions(|block, _, _| {
+            let code = block.code();
+            CopyButton::new(SharedString::from(format!("code:{code}")), code)
+        })
 }
 
 /// A button that copies `text`, and says so for 2 seconds.

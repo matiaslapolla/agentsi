@@ -12,7 +12,22 @@ rust-version = "1.101"
 gpui = "=0.3.0"
 # Without the `wayland` feature the program has no window and prints nothing.
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
-gpui-kit = "=1.1.0"
+# The languages that have colors in the code of a conversation. JSON comes with each of them.
+gpui-kit = { version = "=1.1.0", features = [
+  "tree-sitter-bash",
+  "tree-sitter-css",
+  "tree-sitter-diff",
+  "tree-sitter-go",
+  "tree-sitter-html",
+  "tree-sitter-javascript",
+  "tree-sitter-python",
+  "tree-sitter-rust",
+  "tree-sitter-sql",
+  "tree-sitter-toml",
+  "tree-sitter-tsx",
+  "tree-sitter-typescript",
+  "tree-sitter-yaml",
+] }
 # The text system of the headless renderer, for images with no display.
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["font-kit", "test-support"] }
 agentsi-agency = { path = "crates/agentsi-agency" }
