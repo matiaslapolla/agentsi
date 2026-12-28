@@ -82,7 +82,7 @@ fn a_new_entry_comes_in_above_and_moves_nothing(cx: &mut TestAppContext) {
     t.core.update(cx, |_, cx| cx.emit(ActivityNotice(changed)));
     draw(cx);
     assert_eq!(top(&screen, cx), 99);
-    screen.update(cx, |s, cx| s.to_top(cx));
+    screen.update(cx, |s, cx| s.show_newest(cx));
     draw(cx);
     assert_eq!(top(&screen, cx), 101);
     assert!(cx.debug_bounds("activity-new").is_none());
@@ -498,7 +498,7 @@ fn shots_of_activity() {
             "reasons": [{"kind": "commit", "text": "fix(queue): wait before the next try"}],
             "started_at": "2026-12-28T10:00:00Z", "ended_at": "2026-12-28T10:02:00Z", "state": "done",
             "answer": "The new wait has no test for the last try.\n\n[press](https://example.com)", "message": null,
-            "cost_usd": 0.1, "tokens": 1200, "mark": null}),
+            "cost_usd": 0.1, "tokens": 1200, "duration_ms": 120000, "mark": null}),
         );
         s.run.as_mut().unwrap().data.settle(Ok(run.unwrap()));
     };

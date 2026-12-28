@@ -141,10 +141,8 @@ fn checked(
     let product = match p.product {
         None => None,
         Some(c) => {
-            if let Some(paths) = &c.paths {
-                if paths.is_empty() {
-                    return Err(invalid("A product keeps one path at least."));
-                }
+            if c.paths.as_ref().is_some_and(Vec::is_empty) {
+                return Err(invalid("A product keeps one path at least."));
             }
             Some(ProductChange {
                 name: text("product.name", &c.name)?,

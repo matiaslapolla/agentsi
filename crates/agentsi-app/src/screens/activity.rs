@@ -169,7 +169,7 @@ impl ActivityScreen {
         let events = cx.subscribe(&core, |this, _, n: &ActivityNotice, cx| {
             this.heard(n.0.clone(), cx)
         });
-        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        let list = ListState::new(0, ListAlignment::Top, Pixels::ZERO);
         let me = cx.weak_entity();
         list.set_scroll_handler(move |e, _, cx| {
             let end = e.visible_range.end;
@@ -393,7 +393,7 @@ impl ActivityScreen {
         cx.notify();
     }
 
-    fn to_top(&mut self, cx: &mut Context<Self>) {
+    fn show_newest(&mut self, cx: &mut Context<Self>) {
         self.list.scroll_to(ListOffset::default());
         self.above = 0;
         self.at_top = true;
@@ -651,7 +651,7 @@ impl ActivityScreen {
                     layout::line(Gap::Small).child(
                         Button::secondary("activity-new", format!("{} new {s}", self.above))
                             .small()
-                            .on_press(press(cx, |this: &mut Self, _, cx| this.to_top(cx))),
+                            .on_press(press(cx, |this: &mut Self, _, cx| this.show_newest(cx))),
                     ),
                 )
         });
@@ -661,8 +661,7 @@ impl ActivityScreen {
         )
         .size_full();
         part.children(new).child(
-            layout::rest()
-                .relative()
+            layout::fill()
                 .id("activity-list")
                 .role(Role::ListBox)
                 .aria_label("Activity")
