@@ -18853,7 +18853,7 @@
       }
     },
     {
-      "description": "Gives the brief of a product, or null when it has none. It never writes. The Roles screen shows it.",
+      "description": "Gives the brief of a product, or null when it has none. It never writes.",
       "errors": [
         {
           "code": -32602,
