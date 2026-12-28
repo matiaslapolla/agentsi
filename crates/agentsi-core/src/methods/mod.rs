@@ -34,6 +34,7 @@ mod story;
 mod terminal;
 mod threads;
 mod tickets;
+mod triggers;
 mod vocabulary;
 mod voice;
 
@@ -50,6 +51,7 @@ pub fn router() -> Router {
     Router::default()
         .group(core_api::register)
         .group(activity::register)
+        .group(triggers::register)
         .group(terminal::register)
         .group(voice::register)
         .group(speech::register)

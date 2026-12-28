@@ -2,8 +2,10 @@
 //! lists the `show_*` tools after the ticket tools, sends `desk.show`, and gives an error result
 //! for a bad call. A desk session cannot write tickets. Without the variable, nothing changes.
 
+use agentsi_proto::agents_api::AgentsCreate;
 use agentsi_proto::client::Client;
 use agentsi_proto::core_api::{Empty, Shutdown};
+use agentsi_proto::triggers_api::TriggersSet;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -255,4 +257,55 @@ fn an_unknown_session_is_an_error_and_no_session_lists_no_show_tool() {
     assert_eq!(names(&b[2]), BASE);
     let c = session(&w, &[("AGENTSI_DESK_SESSION", " ")], &[]);
     assert_eq!(names(&c[1]), BASE);
+}
+
+#[test]
+fn the_server_starts_no_trigger_with_each_one_on() {
+    let w = work();
+    // The first session starts the core.
+    session(
+        &w,
+        &[],
+        &[("pending_decisions", json!({"product": "alpha"}))],
+    );
+    let mut client = Client::connect(&w.socket).unwrap();
+    let params = |v: Value| serde_json::from_value(v).unwrap();
+    client
+        .call::<AgentsCreate>(&params(
+            json!({"id": "watcher", "content": {"name": "Watcher",
+            "prompt": "Watch.", "access": "read", "triggers": [{"kind": "ticket"},
+            {"kind": "commit"}, {"kind": "ci", "result": "any"}]}}),
+        ))
+        .unwrap();
+    client
+        .call::<TriggersSet>(
+            &serde_json::from_value(json!({"product": "alpha", "agent": "watcher", "on": true}))
+                .unwrap(),
+        )
+        .unwrap();
+    let reads = [
+        ("search", json!({"product": "alpha", "query": "Ship"})),
+        ("list_tickets", json!({"product": "alpha"})),
+        ("pending_decisions", json!({"product": "alpha"})),
+    ];
+    session(&w, &[], &reads);
+    session(
+        &w,
+        &[("AGENTSI_DESK_SESSION", SESSION)],
+        &[
+            (
+                "add_ticket",
+                json!({"product": "alpha", "kind": "todo", "title": "t"}),
+            ),
+            ("show_tickets", json!({"product": "alpha"})),
+        ],
+    );
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let db = rusqlite::Connection::open(agentsi_store::paths::db_path(&root(&w))).unwrap();
+    for table in ["trigger_events", "trigger_runs"] {
+        let rows: i64 = db
+            .query_row(&format!("select count(*) from {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
 }

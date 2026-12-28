@@ -21,6 +21,7 @@ pub mod search;
 pub mod settings;
 pub mod stories;
 pub mod threads;
+pub mod triggers;
 pub mod upgrade;
 
 pub use db::Store;

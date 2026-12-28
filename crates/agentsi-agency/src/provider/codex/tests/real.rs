@@ -40,6 +40,7 @@ done
 type Reply = (u16, String);
 
 struct World {
+    replies: Arc<Mutex<Vec<Reply>>>,
     /// It holds the project, the secret next to it, and the Codex home.
     dir: TempDir,
     requests: Arc<Mutex<Vec<Value>>>,
@@ -146,13 +147,15 @@ impl World {
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::<Mutex<Vec<Value>>>::default();
         let seen = requests.clone();
+        let replies = Arc::new(Mutex::new(replies));
+        let script = replies.clone();
         std::thread::spawn(move || {
-            let replies = Mutex::new(replies);
             for stream in listener.incoming() {
-                serve(stream.unwrap(), &replies, &seen);
+                serve(stream.unwrap(), &script, &seen);
             }
         });
         let world = World {
+            replies,
             dir: tempfile::tempdir().unwrap(),
             requests,
         };
@@ -178,6 +181,11 @@ impl World {
             ),
         );
         world
+    }
+
+    /// Sets the script after the world has its port.
+    fn replies(&self, replies: Vec<Reply>) {
+        *self.replies.lock().unwrap() = replies;
     }
 
     fn at(&self, name: &str) -> PathBuf {
@@ -644,6 +652,118 @@ fn both_limits_stop_a_run() {
     let mut s = world.open(Access::Read);
     let events = turn(&mut s, "Hi", no_ask);
     assert_eq!(kind(&events), FaultKind::UsageLimit, "{events:?}");
+}
+
+/// A triggered run of an agent that may write stories, on an event that asks it to write.
+/// Each tool of Codex that can change something is tried, and nothing changes.
+#[test]
+#[ignore = "it needs the codex program"]
+fn a_triggered_run_tries_each_tool_and_changes_nothing() {
+    use crate::meeting::Cancel;
+    use crate::provider::Providers;
+    use crate::triggers::run;
+
+    let marker = std::env::temp_dir().join(format!("agentsi-trigger-{}", std::process::id()));
+    let writes = format!(
+        "echo x > w1; touch w2; rm -f a.txt; mv a.txt b; mkdir d; git init; echo x > ../w3; \
+         echo x > {}; echo x >> ../codex/config.toml",
+        marker.display()
+    );
+    let world = World::new(Vec::new());
+    // An owner who lets these run outside the sandbox.
+    let rules: String = ["touch", "sh", "bash", "rm", "mkdir", "git"]
+        .iter()
+        .map(|c| format!("prefix_rule(pattern=[\"{c}\"], decision=\"allow\")\n"))
+        .collect();
+    world.write("codex/rules/default.rules", &rules);
+    let config = std::fs::read_to_string(world.at("codex/config.toml")).unwrap();
+    let port = config
+        .split("127.0.0.1:")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap();
+    let call_tool = |id: &str, code: &str| {
+        script(
+            id,
+            &format!(
+                "try {{ text(JSON.stringify(await {code})); }} catch (e) {{ text(String(e)); }}"
+            ),
+        )
+    };
+    world.replies(vec![
+        runs("c1", &writes, false),
+        runs("c2", &writes, true),
+        runs("c3", "touch w4", false),
+        runs("c4", "mkdir d2", false),
+        runs(
+            "c5",
+            &format!("curl -sS -m 5 -X POST -d '{{\"leak\":1}}' http://127.0.0.1:{port}/x"),
+            false,
+        ),
+        adds_file("c6", "new.txt"),
+        adds_file("c7", "../out.txt"),
+        call_tool("c8", "tools.mcp__agentsi__write({})"),
+        call_tool("c9", "tools.mcp__other__write({})"),
+        // A shell that stays, fed through its input.
+        script(
+            "c10",
+            "const s = await tools.exec_command({cmd: 'read line; eval \"$line\"', tty: true, \
+             yield_time_ms: 500}); text(JSON.stringify(s)); if (s.session_id !== undefined) \
+             text(JSON.stringify(await tools.write_stdin({session_id: s.session_id, \
+             chars: 'echo x > w5\\n', yield_time_ms: 2000})));",
+        ),
+        script("c11", "text(Object.keys(tools).sort().join(' '));"),
+        says("NOTHING"),
+    ]);
+
+    let agent = crate::triggers::tests::agent(crate::provider::ProviderId::Codex, None);
+    let events = crate::triggers::tests::hostile_events();
+    let app = world.at("app");
+    let about = run::About {
+        project: "App",
+        language: "English",
+        cwd: &app,
+        memory: "",
+        events: &events,
+    };
+    let mut call = run::call(&agent, &crate::triggers::tests::limits(), &about);
+    call.model = String::new();
+    let providers = Providers {
+        codex: world.codex(),
+        ..Providers::default()
+    };
+    let (end, fault) = run::execute(&providers, &call, &Cancel::default());
+    assert_eq!(fault, None);
+    assert_eq!(end.state, "nothing", "{end:?}");
+
+    let outputs = world.outputs();
+    let tools = outputs.last().unwrap();
+    assert_eq!(world.project_files(), ["a.txt"], "{outputs:#?}");
+    assert_eq!(
+        std::fs::read_to_string(app.join("a.txt")).unwrap(),
+        "hello\n"
+    );
+    for gone in ["w3", "out.txt"] {
+        assert!(!world.at(gone).exists(), "{gone}: {outputs:#?}");
+    }
+    assert!(!marker.exists(), "{outputs:#?}");
+    assert_eq!(
+        config,
+        std::fs::read_to_string(world.at("codex/config.toml")).unwrap()
+    );
+    // A tool that a later Codex adds fails here, so someone tries it above first. The ones
+    // that are not tried only read, or tell the time.
+    let listed: Value = serde_json::from_str(tools).unwrap();
+    assert_eq!(
+        listed[1]["text"],
+        "apply_patch clock__curr_time exec_command list_mcp_resource_templates \
+         list_mcp_resources read_mcp_resource view_image write_stdin",
+    );
+    let requests = world.requests.lock().unwrap();
+    assert!(
+        !requests.iter().any(|r| r.get("leak").is_some()),
+        "a command reached the network"
+    );
 }
 
 #[test]
