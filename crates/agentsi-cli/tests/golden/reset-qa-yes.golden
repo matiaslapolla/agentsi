@@ -17,6 +17,7 @@ Roster de alpha:
   dev  dev  global  sonnet
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## audit --json
 exit: 0

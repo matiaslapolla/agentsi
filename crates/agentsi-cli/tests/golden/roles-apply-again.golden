@@ -39,6 +39,7 @@ Base de datos (brief y overlays):
 Aplicado.
 
 --- stderr
+agentsi roles is now agentsi agents.
 Agent "dev.api": dropped tools not allowed in meetings: Bash
 
 ## roles apply <WORK>/stages/alpha-ok
@@ -53,6 +54,7 @@ Base de datos (brief y overlays): sin cambios.
 Simulacro: no se escribió nada. Repetí con --yes para aplicar.
 
 --- stderr
+agentsi roles is now agentsi agents.
 Agent "dev.api": dropped tools not allowed in meetings: Bash
 
 ## @commits

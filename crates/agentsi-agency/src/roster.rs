@@ -1,10 +1,10 @@
 //! The roster of a product, its overlays and its brief: what `validateRoster`
 //! of `packages/core/src/roster.ts` checks. The audit reports the failures.
 
+use crate::agents;
 use crate::clock;
 use crate::error::Result;
 use crate::registry::{Product, normalize};
-use crate::roles::files::RoleFiles;
 use agentsi_proto::agency_api::Ordered;
 use agentsi_store::read;
 use regex::Regex;
@@ -19,7 +19,6 @@ use std::sync::LazyLock;
 static AGENT_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z]+(-[a-z]+)*(\.[a-z]+(-[a-z]+)*)?$").unwrap());
 const AGENT_ID_TEXT: &str = r"/^[a-z]+(-[a-z]+)*(\.[a-z]+(-[a-z]+)*)?$/";
-static ROLE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z-]*$").unwrap());
 static FRONTMATTER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^---\r?\n(.*?)\r?\n---\r?\n?(.*)$").unwrap());
 static KEY_VALUE: LazyLock<Regex> =
@@ -49,36 +48,6 @@ pub fn parse_agent_file(text: &str) -> (BTreeMap<String, String>, String) {
         })
         .collect();
     (frontmatter, m[2].trim().into())
-}
-
-pub(crate) fn read_global(role: &str, files: &RoleFiles) -> std::result::Result<String, String> {
-    match ROLE_NAME.is_match(role).then(|| files.read(role)).flatten() {
-        Some(text) => Ok(text),
-        None => Err(format!(
-            "Unknown role \"{role}\" (no {})",
-            files.describe(role)
-        )),
-    }
-}
-
-/// The reason that an agent does not load, or `None` when it loads.
-fn load_failure(
-    id: &str,
-    product: &str,
-    files: &RoleFiles,
-    overlays: &BTreeMap<String, String>,
-) -> Option<String> {
-    let overlay = overlays.get(id).map(|text| parse_agent_file(text));
-    match overlay {
-        None if id.contains('.') => {
-            Some(format!("Specialist \"{id}\" has no overlay in {product}"))
-        }
-        None => read_global(id, files).err(),
-        Some((frontmatter, _)) => match frontmatter.get("extends").filter(|p| !p.is_empty()) {
-            Some(parent) => read_global(parent, files).err(),
-            None => None,
-        },
-    }
 }
 
 /// `resolveUnderRoots`: the file that `reference` names under a root of the
@@ -198,41 +167,45 @@ pub fn validate_brief(brief: &Brief, product: &Product, roster: &[String]) -> Ve
     failures
 }
 
-/// Every overlay of a product by agent id, in byte order of the id.
-pub fn read_overlays(c: &Connection, product: &str) -> Result<BTreeMap<String, String>> {
-    let mut overlays = BTreeMap::new();
-    let mut stmt = c.prepare_cached(
-        "select agent, body from agent_overlays where product = ?1 order by agent",
-    )?;
-    for row in stmt.query_map([product], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })? {
-        let (agent, body) = row?;
-        overlays.insert(agent, body);
-    }
-    Ok(overlays)
-}
-
-/// Failures of the roster, its overlays and its brief; empty when all holds.
+/// Failures of the roster, its agents and its brief; empty when all holds.
 pub fn validate_roster(c: &Connection, product: &Product) -> Result<Vec<String>> {
-    let overlays = read_overlays(c, &product.id)?;
     let brief = read_brief(c, &product.id)?;
-    Ok(check_roster(
-        &RoleFiles::load(c)?,
-        product,
-        &overlays,
-        brief.as_ref(),
-    ))
+    check_roster(c, product, None, brief.as_ref())
 }
 
-/// `validateRoster` on given overlays and a given brief: what the database
-/// holds, or a stage that `roles apply` checks before it writes.
+/// Why the agent `id` does not load. `stage` has the texts of the agents that a setup makes.
+fn load_failure(
+    c: &Connection,
+    product: &str,
+    id: &str,
+    stage: Option<&BTreeMap<String, String>>,
+) -> Result<Option<String>> {
+    let Some(stage) = stage else {
+        return Ok(agents::resolve(c, product, id).err().map(|e| e.to_string()));
+    };
+    let wanted = match stage.get(id) {
+        Some(text) => parse_agent_file(text)
+            .0
+            .remove("extends")
+            .filter(|p| !p.is_empty()),
+        None => Some(id.to_string()),
+    };
+    let Some(wanted) = wanted else {
+        return Ok(None);
+    };
+    Ok(agents::shared(c, &wanted)?
+        .is_none()
+        .then(|| format!("There is no agent \"{wanted}\" for all projects.")))
+}
+
+/// `validateRoster` on what the database holds, or on a stage that `roles apply` checks before
+/// it writes.
 pub fn check_roster(
-    files: &RoleFiles,
+    c: &Connection,
     product: &Product,
-    overlays: &BTreeMap<String, String>,
+    stage: Option<&BTreeMap<String, String>>,
     brief: Option<&Brief>,
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     let mut failures = Vec::new();
     let roster = &product.roles;
     if roster.is_empty() {
@@ -249,13 +222,13 @@ pub fn check_roster(
         }
     }
     for id in roster.iter().filter(|id| is_agent_id(id)) {
-        if let Some(error) = load_failure(id, &product.id, files, overlays) {
+        if let Some(error) = load_failure(c, &product.id, id, stage)? {
             failures.push(format!("Agent \"{id}\": {error}"));
         }
     }
 
     // `BTreeMap` iterates in byte order, as JavaScript sorts the keys.
-    for (id, body) in overlays {
+    for (id, body) in stage.into_iter().flatten() {
         let file = format!("{id}.md");
         if !is_agent_id(id) {
             failures.push(format!(
@@ -273,7 +246,7 @@ pub fn check_roster(
             .0
             .get("extends")
             .filter(|p| !p.is_empty())
-            && !files.has(parent)
+            && agents::shared(c, parent)?.is_none()
         {
             failures.push(format!(
                 "Overlay \"{file}\" extends \"{parent}\", which is not a global role."
@@ -288,7 +261,7 @@ pub fn check_roster(
                 .map(|f| format!("Brief: {f}")),
         );
     }
-    failures
+    Ok(failures)
 }
 
 /// Used by the audit: the memory of an agent.

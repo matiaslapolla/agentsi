@@ -4,9 +4,7 @@ exit: 1
   "product": "beta",
   "valid": false,
   "failures": [
-    "Agent \"scout\": Unknown role \"scout\" (no role file scout.md)",
-    "Overlay \"ghost.md\" belongs to an agent that is not in the roster.",
-    "Overlay \"ghost.md\" extends \"nobody\", which is not a global role.",
+    "Agent \"scout\": There is no agent \"scout\" in beta.",
     "Brief: product.stage \"dreaming\" is not one of idea, building, launched, growing, maintenance.",
     "Brief: Objective \"b1\" has an invalid due date \"2026-13-40\" (expected YYYY-MM-DD).",
     "Brief: north_stars path \"docs/missing.md\" does not exist under a product path.",
@@ -17,4 +15,5 @@ exit: 1
 }
 
 --- stderr
+agentsi roles is now agentsi agents.
 

@@ -2,5 +2,6 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi roles: Unknown role "ghost" (no role file ghost.md)
+agentsi roles is now agentsi agents.
+agentsi roles: There is no agent "ghost" in alpha.
 

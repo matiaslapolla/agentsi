@@ -122,6 +122,8 @@ pub struct Core {
     pub git_watch: crate::methods::git_watch::Handle,
     /// The desk session of each product.
     pub desks: crate::desk::Desks,
+    /// The last state of the programs that run agents.
+    pub providers: crate::providers::Known,
     /// The folders of the file trees that the clients read.
     pub files: crate::methods::files_watch::FileWatch,
     /// The terminal that Talk is on, if any.
@@ -155,6 +157,7 @@ impl Core {
             activity: Default::default(),
             git_watch: Default::default(),
             desks: crate::desk::Desks::default(),
+            providers: Default::default(),
             files: Default::default(),
             converse: Mutex::default(),
             speech: Default::default(),

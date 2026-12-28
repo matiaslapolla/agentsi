@@ -1,4 +1,4 @@
-//! The desk sessions of the core: at most one `claude` process for each product, its state,
+//! The desk sessions of the core: at most one provider process for each product, its state,
 //! the login check and the desk notes. Spec: `docs/specs/agentsi-desktop-conversation.md`.
 //!
 //! The core never restarts a process by itself. A crash, a hang or a lost session gives a
@@ -6,20 +6,21 @@
 
 mod actor;
 
+use crate::providers;
 use crate::state::{Core, lock};
-use agentsi_agency::desk::args::{DeskCall, DeskContext, owner_text, system_prompt};
+use agentsi_agency::agents::{self, Agent, LEAD};
+use agentsi_agency::desk::args::{DeskContext, mcp_server, owner_text, system_prompt};
 use agentsi_agency::desk::auth::{self, AUTH_TIMEOUT, Auth};
 use agentsi_agency::desk::process::Waker;
 use agentsi_agency::prompt_inputs::brief_xml;
+use agentsi_agency::provider::{Access, CODEX_TURN_TOKENS, Limit, Spec};
 use agentsi_agency::registry::Registry;
-use agentsi_agency::roles::files::RoleFiles;
-use agentsi_agency::roles::load::load_role;
+use agentsi_proto::agents_api::{ProviderId, ProviderState, ProviderStateKind};
 use agentsi_proto::desk_session_api::{
     AuthState, DESK_EFFORTS, DESK_MODELS, DeskChoice, DeskItem, DeskItemEvent, DeskItemParams,
     DeskState, DeskStateEvent, DeskStateParams, View,
 };
 use agentsi_proto::path;
-use agentsi_proto::roles_api::RoleDef;
 use agentsi_proto::rpc::{ErrorKind, RpcError};
 use agentsi_store::{Store, desk};
 use std::collections::HashMap;
@@ -121,8 +122,17 @@ struct Slot {
     commands: Option<Commands>,
     /// A `desk.send` holds the slot, between its check and its delivery.
     sending: bool,
-    /// The model and the effort that the process of the slot runs with.
-    launched: Option<(String, Option<String>)>,
+    /// What the process of the slot runs with.
+    launched: Option<Launched>,
+}
+
+/// What makes a process stale when it changes: the next owner message then starts another one.
+#[derive(Debug, Clone, PartialEq)]
+struct Launched {
+    /// The place of the agent and its version: the prompt and the provider.
+    agent: (String, u32),
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 impl Default for Slot {
@@ -234,6 +244,7 @@ pub fn check_auth(core: &Core) -> Auth {
 }
 
 fn set_auth(core: &Core, result: Auth) {
+    providers::claude_auth(core, &result);
     *lock(&core.desks.auth) = Some(result);
 }
 
@@ -352,27 +363,21 @@ fn socket(core: &Core) -> String {
 /// What a start of the process needs, apart from the session, the desk model and the desk
 /// effort.
 struct Plan {
-    call: DeskCall,
+    agent: Agent,
+    system: String,
     cwd: PathBuf,
     store: Arc<Store>,
-    /// The role default: the model and the effort of the `pm` role.
-    role: (String, Option<String>),
 }
 
-/// The `pm` role of the product, as the desk session and the settings read it.
-fn pm_role(store: &Store, product: &str) -> Result<RoleDef, RpcError> {
-    let id = product.to_string();
-    let (files, overlays) = store
-        .read(move |c| {
-            let overlays = agentsi_agency::roster::read_overlays(c, &id)
-                .map_err(|e| agentsi_store::Error::Other(e.to_string()))?;
-            Ok((RoleFiles::load(c)?, overlays))
-        })
-        .map_err(rpc_store)?;
-    load_role("pm", product, &files, &overlays, &mut Vec::new()).map_err(RpcError::internal)
+/// The agent of the front desk of a product.
+fn lead(store: &Store, product: &str) -> Result<Agent, RpcError> {
+    store
+        .read(|c| Ok(agents::resolve(c, product, LEAD)))
+        .map_err(rpc_store)?
+        .map_err(|e| RpcError::internal(e.to_string()))
 }
 
-/// The `pm` agent of the product, with its persona and its role default, and the folder.
+/// The agent of the front desk with its whole prompt, and the folder.
 fn plan(core: &Core, product: &str) -> Result<Plan, RpcError> {
     let registry = registry(core)?;
     let p = registry
@@ -391,10 +396,10 @@ fn plan(core: &Core, product: &str) -> Result<Plan, RpcError> {
     let brief = store
         .read(move |c| agentsi_store::read::brief(c, &id))
         .map_err(rpc_store)?;
-    let def = pm_role(&store, product)?;
+    let agent = lead(&store, product)?;
     let cwd_text = cwd.to_string_lossy().into_owned();
     let system = system_prompt(
-        &def.body,
+        &agent.content.prompt,
         &DeskContext {
             product: &p.name,
             owner: &registry.owner.name,
@@ -404,19 +409,10 @@ fn plan(core: &Core, product: &str) -> Result<Plan, RpcError> {
         },
     );
     Ok(Plan {
-        call: DeskCall {
-            model: def.model.clone(),
-            effort: def.effort.clone(),
-            system,
-            agentsi: agentsi_program(),
-            socket: socket(core),
-            session: String::new(),
-            resume: false,
-            claude: None,
-        },
+        agent,
+        system,
         cwd,
         store,
-        role: (def.model, def.effort),
     })
 }
 
@@ -428,8 +424,63 @@ fn busy() -> RpcError {
     )
 }
 
+/// The state of a provider, with the words of the desk.
+fn auth_of(state: &ProviderState) -> Auth {
+    let auth = match state.kind {
+        ProviderStateKind::Ready => AuthState::Ready,
+        ProviderStateKind::Missing => AuthState::Missing,
+        ProviderStateKind::SignedOut => AuthState::SignedOut,
+        _ => AuthState::Unknown,
+    };
+    Auth {
+        state: auth,
+        message: state.message.clone(),
+    }
+}
+
+/// The login of the provider that the front desk of `product` uses. `recheck` asks the program
+/// again. No answer of one provider ever stands for the other one.
+pub fn auth(core: &Core, product: Option<&str>, recheck: bool) -> Result<Auth, RpcError> {
+    let provider = match product {
+        Some(p) => {
+            let store = open_store(core)?;
+            lead(&store, p)?.content.provider
+        }
+        None => ProviderId::Claude,
+    };
+    Ok(match provider {
+        ProviderId::Claude => match core.desks.auth() {
+            Some(a) if !recheck => a,
+            _ => check_auth(core),
+        },
+        other => {
+            let known = core.providers.state(other);
+            auth_of(&if known.kind == ProviderStateKind::Unknown || recheck {
+                providers::check(core, other, true)
+            } else {
+                known
+            })
+        }
+    })
+}
+
 /// The login must be `ready`. A state that is not `ready` is checked again first.
-fn require_auth(core: &Core, product: &str) -> Result<(), RpcError> {
+fn require_auth(core: &Core, product: &str, provider: ProviderId) -> Result<(), RpcError> {
+    if !provider.is_claude() {
+        let state = providers::check(core, provider, false);
+        if state.kind == ProviderStateKind::Ready {
+            return Ok(());
+        }
+        let message = state
+            .message
+            .unwrap_or_else(|| format!("{} cannot run now.", provider.label()));
+        set_state(core, product, None, DeskState::Auth, Some(message.clone()));
+        return Err(RpcError::new(
+            ErrorKind::Unavailable,
+            message,
+            "Fix it, then call desk.auth with recheck and the product.",
+        ));
+    }
     let known = core.desks.auth();
     let result = match known {
         Some(a) if a.state == AuthState::Ready => a,
@@ -457,7 +508,8 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
         return Err(RpcError::invalid_params("The message is empty."));
     }
     let plan = plan(core, product)?;
-    require_auth(core, product)?;
+    let provider = plan.agent.content.provider;
+    require_auth(core, product, provider)?;
     {
         let mut slots = lock(&core.desks.slots);
         let slot = slots.entry(product.to_string()).or_default();
@@ -466,14 +518,15 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
         }
         slot.sending = true;
     }
-    let stored = record_owner(core, product, text);
+    let stored = record_owner(core, product, text, provider);
     let mut slots = lock(&core.desks.slots);
     let slot = slots.entry(product.to_string()).or_default();
     slot.sending = false;
     let Recorded {
         seq,
         session,
-        resume,
+        thread,
+        new_id,
         notes,
     } = stored?;
     let (seqs, texts): (Vec<i64>, Vec<String>) = notes.into_iter().unzip();
@@ -489,12 +542,20 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
         .store
         .read(move |c| desk::desk_model_effort(c, &id))
         .map_err(rpc_store)?;
-    let wanted = (
-        model.unwrap_or_else(|| plan.role.0.clone()),
-        effort.or_else(|| plan.role.1.clone()),
-    );
-    // A process that runs another model or effort ends, so the message starts one with the
-    // new values. The session resumes, so the conversation stays whole.
+    // The stored choices are models of Claude.
+    let (model, effort) = if provider.is_claude() {
+        (model, effort)
+    } else {
+        (None, None)
+    };
+    let agent = plan.agent;
+    let wanted = Launched {
+        agent: (agent.product.clone(), agent.version),
+        model: model.or_else(|| agent.content.model.clone()),
+        effort: effort.or_else(|| agent.content.effort.clone()),
+    };
+    // A process that runs another model, effort or version of the agent ends, so the message
+    // starts one with the new values. The session resumes, so the conversation stays whole.
     if slot.launched.as_ref().is_some_and(|l| *l != wanted)
         && let Some(old) = slot.commands.take()
     {
@@ -529,17 +590,30 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
     slot.launched = Some(wanted.clone());
     drop(slots);
     set_state(core, product, None, DeskState::Starting, None);
-    let mut call = plan.call;
-    (call.model, call.effort) = wanted;
-    call.session = session;
-    call.resume = resume;
+    let spec = Spec {
+        cwd: plan.cwd,
+        model: wanted.model,
+        effort: wanted.effort,
+        instructions: plan.system,
+        resume: thread,
+        new_id: Some(new_id),
+        keep: true,
+        access: Access::Read,
+        protected: Vec::new(),
+        mcp: Some(mcp_server(&agentsi_program(), &socket(core), &session)),
+        schema: None,
+        // Claude has no limit for a conversation, as before. Codex has one for each reply.
+        limit: (!provider.is_claude())
+            .then(|| Limit::TurnTokens(agent.content.turn_tokens.unwrap_or(CODEX_TURN_TOKENS))),
+    };
     actor::spawn(
         core.clone(),
         actor::Start {
             product: product.to_string(),
             generation,
-            call,
-            cwd: plan.cwd,
+            provider,
+            session,
+            spec,
             first: message,
             inbox,
             waker,
@@ -553,15 +627,22 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
 struct Recorded {
     seq: i64,
     session: String,
-    /// True when the process resumes the session.
-    resume: bool,
+    /// The conversation of the provider that the process resumes.
+    thread: Option<String>,
+    /// The id of a new conversation, for a provider that takes one.
+    new_id: String,
     /// The seqs and texts of the unsent notes.
     notes: Vec<(i64, String)>,
 }
 
 /// Stores the owner item and reads the unsent notes, in one transaction. Makes the session
 /// when the product has none.
-fn record_owner(core: &Core, product: &str, text: &str) -> Result<Recorded, RpcError> {
+fn record_owner(
+    core: &Core,
+    product: &str,
+    text: &str,
+    provider: ProviderId,
+) -> Result<Recorded, RpcError> {
     let store = open_store(core)?;
     let fresh =
         agentsi_agency::desk::new_session_id().map_err(|e| RpcError::internal(e.to_string()))?;
@@ -571,23 +652,54 @@ fn record_owner(core: &Core, product: &str, text: &str) -> Result<Recorded, RpcE
     let body = serde_json::to_string(&item).map_err(|e| RpcError::internal(e.to_string()))?;
     let at = crate::clock::iso_now();
     let (p, stamp) = (product.to_string(), at.clone());
-    let (seq, session, resume, notes) = store
+    let (moved, seq, session, thread, new_id, notes) = store
         .write(move |tx| {
             let session = match desk::session(tx, &p)? {
                 Some(s) => s,
                 None => {
                     desk::set_session(tx, &p, &fresh, &stamp)?;
-                    fresh
+                    fresh.clone()
                 }
             };
-            // Claude Code saves the session at the end of a reply. Before one, a resume
-            // would find no session.
-            let resume = desk::has_kind(tx, &p, "end")?;
+            // Only the provider that has the conversation can continue it.
+            let (last, thread) = desk::thread(tx, &p)?.unwrap_or_default();
+            let mut moved = None;
+            let thread = if last == provider.key() {
+                thread
+            } else {
+                desk::set_thread(tx, &p, &session, provider.key(), None)?;
+                if thread.is_some() {
+                    let item = DeskItem::Note {
+                        text: format!(
+                            "This agent runs on {} now. It does not know the messages before this one.",
+                            provider.label()
+                        ),
+                    };
+                    let body = serde_json::to_string(&item).unwrap_or_default();
+                    moved = Some((desk::add_item(tx, &p, "note", &body, &stamp)?, item));
+                }
+                None
+            };
+            // Claude refuses an id that it had before, and it had this one if the desk was on
+            // Claude, then on another provider.
+            let new_id = if desk::answered(tx, &p)? {
+                fresh
+            } else {
+                session.clone()
+            };
             let notes = desk::unsent_notes(tx, &p)?;
             let seq = desk::add_item(tx, &p, "owner", &body, &stamp)?;
-            Ok((seq, session, resume, notes))
+            Ok((moved, seq, session, thread, new_id, notes))
         })
         .map_err(rpc_store)?;
+    if let Some((seq, item)) = moved {
+        core.publish::<DeskItemEvent>(&DeskItemParams {
+            product: product.to_string(),
+            seq,
+            at: at.clone(),
+            item,
+        });
+    }
     core.publish::<DeskItemEvent>(&DeskItemParams {
         product: product.to_string(),
         seq,
@@ -604,9 +716,20 @@ fn record_owner(core: &Core, product: &str, text: &str) -> Result<Recorded, RpcE
     Ok(Recorded {
         seq,
         session,
-        resume,
+        thread,
+        new_id,
         notes,
     })
+}
+
+fn choice(model: Option<String>, effort: Option<String>, agent: &Agent) -> DeskChoice {
+    let own = agent.content.model.clone();
+    DeskChoice {
+        model,
+        effort,
+        role_model: own.unwrap_or_else(|| agent.content.provider.label().into()),
+        role_effort: agent.content.effort.clone(),
+    }
 }
 
 /// The stored desk model and desk effort of a product, with its role default.
@@ -619,13 +742,13 @@ pub fn settings(core: &Core, product: &str) -> Result<DeskChoice, RpcError> {
     let (model, effort) = store
         .read(move |c| desk::desk_model_effort(c, &id))
         .map_err(rpc_store)?;
-    let role = pm_role(&store, product)?;
-    Ok(DeskChoice {
-        model,
-        effort,
-        role_model: role.model,
-        role_effort: role.effort,
-    })
+    let agent = lead(&store, product)?;
+    let (model, effort) = if agent.content.provider.is_claude() {
+        (model, effort)
+    } else {
+        (None, None)
+    };
+    Ok(choice(model, effort, &agent))
 }
 
 fn check_value(what: &str, value: Option<&str>, allowed: &[&str]) -> Result<(), RpcError> {
@@ -677,7 +800,15 @@ pub fn configure(
     check_value("model", model.as_deref(), &models)?;
     check_value("effort", effort.as_deref(), &DESK_EFFORTS)?;
     let store = open_store(core)?;
-    let role = pm_role(&store, product)?;
+    let agent = lead(&store, product)?;
+    let provider = agent.content.provider;
+    if !provider.is_claude() && (model.is_some() || effort.is_some()) {
+        return Err(RpcError::invalid_params(format!(
+            "The front desk of {product} runs on {}. Choose its model in the agent {}.",
+            provider.label(),
+            agent.content.name
+        )));
+    }
     let fresh =
         agentsi_agency::desk::new_session_id().map_err(|e| RpcError::internal(e.to_string()))?;
     let (p, at) = (product.to_string(), crate::clock::iso_now());
@@ -689,21 +820,24 @@ pub fn configure(
             Ok(!same)
         })
         .map_err(rpc_store)?;
+    if changed {
+        refresh(core, product);
+    }
+    Ok(choice(model, effort, &agent))
+}
+
+/// Ends an idle process, because its agent changed. A reply that runs keeps its process, and
+/// the next owner message starts one with the new values.
+pub fn refresh(core: &Core, product: &str) {
     // An idle process ends in the same critical section that checks it, so a `desk.send`
     // never finds it half ended and a reply that runs never ends.
     let ended = lock(&core.desks.slots)
         .get_mut(product)
-        .filter(|s| changed && s.state == DeskState::Idle && !s.sending)
+        .filter(|s| s.state == DeskState::Idle && !s.sending)
         .and_then(|s| end_slot(core, s));
     if let Some(ended) = ended {
         finish_end(core, product, ended);
     }
-    Ok(DeskChoice {
-        model,
-        effort,
-        role_model: role.model,
-        role_effort: role.effort,
-    })
 }
 
 /// `desk.stop`: stops the process of a product. False when none ran.

@@ -3,19 +3,25 @@
 //! only the fields in `wire`.
 
 mod config;
+mod once;
 mod rpc;
 mod session;
 #[cfg(test)]
 mod tests;
 mod wire;
 
-use super::{Fault, FaultKind, Health, Limit, Model, Provider, Session, Spec, dotted, version};
+use super::{
+    Answer, Fault, FaultKind, Health, Limit, Model, Provider, ProviderId, Session, Spec, Watch,
+    dotted, version,
+};
+use crate::story::claude::{Call, SessionCall, SessionResult};
 use agentsi_proto::path;
 use config::{Facts, PROFILE, approval_policy, thread_params};
 use rpc::Rpc;
 use serde_json::json;
 use session::CodexSession;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The oldest version that AgentSI was tested with.
 const OLDEST: (u32, u32, u32) = (0, 180, 0);
@@ -42,11 +48,18 @@ impl Codex {
         Codex::default()
     }
 
+    /// Another program that speaks the same protocol, with more variables for it.
+    pub fn at(program: PathBuf, env: Vec<(String, String)>) -> Codex {
+        Codex {
+            program: Some(program),
+            env,
+        }
+    }
+
     fn connect(&self, cwd: &Path) -> Result<Connected, Fault> {
         let program = match &self.program {
             Some(p) => p.clone(),
-            None => path::codex()
-                .map_err(|_| Fault::new(FaultKind::Missing, "Codex is not installed."))?,
+            None => path::codex().map_err(|_| missing())?,
         };
         let mut rpc = Rpc::start(&program, cwd, &self.env)?;
         let hello: wire::Initialized = rpc.call(
@@ -96,7 +109,7 @@ impl Codex {
 
 impl Provider for Codex {
     fn label(&self) -> &'static str {
-        "OpenAI Codex (Experimental)"
+        ProviderId::Codex.label()
     }
 
     fn health(&self) -> Health {
@@ -135,6 +148,37 @@ impl Provider for Codex {
     }
 
     fn open(&self, spec: &Spec) -> Result<Box<dyn Session>, Fault> {
+        Ok(Box::new(self.start(spec)?))
+    }
+
+    fn installed(&self) -> Result<(), Fault> {
+        match &self.program {
+            Some(_) => Ok(()),
+            None => path::codex().map(drop).map_err(|_| missing()),
+        }
+    }
+
+    fn call(&self, call: &Call, watch: &Watch) -> Result<Answer, Fault> {
+        once::call(self, call, watch)
+    }
+
+    fn work(
+        &self,
+        job: &SessionCall,
+        timeout: Duration,
+        on_start: &dyn Fn(Option<u32>),
+    ) -> Result<SessionResult, Fault> {
+        once::work(self, job, timeout, on_start)
+    }
+}
+
+fn missing() -> Fault {
+    Fault::new(FaultKind::Missing, "Codex is not installed.")
+}
+
+impl Codex {
+    /// Starts or resumes a thread, and checks its safety settings.
+    fn start(&self, spec: &Spec) -> Result<CodexSession, Fault> {
         let limit = match spec.limit {
             None => None,
             Some(Limit::TurnTokens(n)) => Some(n),
@@ -179,7 +223,7 @@ impl Provider for Codex {
         })?;
         check_thread(spec, &opened)?;
         check_mcp(rpc, spec, &opened.thread.id)?;
-        Ok(Box::new(CodexSession::new(codex.rpc, spec, limit, opened)))
+        Ok(CodexSession::new(codex.rpc, spec, limit, opened))
     }
 }
 

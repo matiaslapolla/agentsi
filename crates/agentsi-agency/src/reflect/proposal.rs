@@ -2,21 +2,20 @@
 //! strongest evidence, code renders the change, replay judges it on the held-out
 //! half. It writes nothing. The rules copy `proposal.ts`.
 
-use super::curate::CALL_TIMEOUT;
+use super::curate::{CALL_TIMEOUT, of_agent};
 use super::memory::active;
 use super::replay::{
     Budget, COST_RULE, CallFailure, Caller, REPLAY_BUDGET_USD, ReplayCase, ReplayInput, ReplayRun,
     insufficient_cases, replay, replay_cases, split_cases,
 };
 use super::{SYNTHESIS_AGENT, list, text, typed_entry, unified_diff};
+use crate::agents::{self, ALL, Agent};
 use crate::knowledge::memory_text::{MEMORY_MAX_CHARS, render_for_prompt};
 use crate::meeting::check::source_context;
 use crate::meeting::log::{NO_DATA, sha256};
 use crate::prompt_inputs::brief_xml;
 use crate::registry::Product;
-use crate::roles::files::RoleFiles;
-use crate::roles::load::load_role;
-use crate::roster::{parse_agent_file, read_overlays};
+use crate::roster::parse_agent_file;
 use crate::story::claude::Call;
 use agentsi_proto::agency_api::{Owner, ReadyAgent};
 use agentsi_proto::desk_session_api::DESK_EFFORTS;
@@ -55,16 +54,6 @@ pub fn normalize_lesson(s: &str) -> String {
     SPACES.replace_all(&plain, " ").trim().to_string()
 }
 
-/// `agentRole`: the role that an agent of `product` extends.
-fn agent_role(c: &Connection, agent: &str, product: &str) -> agentsi_store::Result<String> {
-    let overlay = read::overlay(c, product, agent)?;
-    let extended = overlay
-        .map(|t| parse_agent_file(&t).0)
-        .and_then(|mut fm| fm.remove("extends"))
-        .filter(|e| !e.is_empty());
-    Ok(extended.unwrap_or_else(|| agent.split('.').next().unwrap_or(agent).to_string()))
-}
-
 /// Every (product, agent) that holds memory, sorted.
 fn all_memory_agents(c: &Connection) -> agentsi_store::Result<Vec<(String, String)>> {
     let mut stmt =
@@ -93,7 +82,7 @@ fn shared_lesson(
     }
     let mut holders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (other, agent) in all_memory_agents(c)? {
-        if other == product || agent_role(c, &agent, &other)? != role {
+        if other == product || agents::base_of_id(c, &other, &agent) != role {
             continue;
         }
         let theirs = read::memory(c, &other, &agent)?;
@@ -120,7 +109,7 @@ fn shared_lesson(
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProposalTarget {
-    /// Relative to the data root.
+    /// The name of the target, in the form that `decision` reads.
     pub path: String,
     pub global: bool,
     pub role: String,
@@ -131,41 +120,48 @@ pub struct ProposalTarget {
     pub shared: Option<SharedLesson>,
 }
 
-/// The overlay of the product (a new one with `extends` when it has none), or the
-/// global role when a lesson holds in two or more products.
+/// The agent of the product (a new one that extends the agent for all when it has none), or the
+/// agent for all when it runs here and a lesson holds in two or more products. An agent of a
+/// product has its whole prompt, so a change of the agent for all would not reach it.
 pub fn choose_target(
     c: &Connection,
     product: &str,
     def: &RoleDef,
     items: &[MemoryItem],
 ) -> agentsi_store::Result<ProposalTarget> {
-    let shared = if def.source == RoleSource::Custom {
-        None
+    // An agent for all can come from a template, and is not that template.
+    let base = if def.source == RoleSource::Global {
+        &def.id
     } else {
-        shared_lesson(c, product, &def.role, items)?
+        &def.role
     };
-    // Only the stored roles can change: the others belong to the build.
-    let files = RoleFiles::load(c)?;
-    let global = shared.is_some() && matches!(files, RoleFiles::Stored(_)) && files.has(&def.role);
+    let shared = if def.source == RoleSource::Global {
+        shared_lesson(c, product, base, items)?
+    } else {
+        None
+    };
+    let live = |a: &Agent| a.archived_at.is_none();
+    let for_all = agents::find(c, ALL, base)?.filter(live);
+    let global = shared.is_some() && for_all.is_some();
     let path = if global {
-        format!("plugin/agents/{}.md", def.role)
+        format!("plugin/agents/{base}.md")
     } else {
         format!("workspace/{product}/agents/{}.md", def.id)
     };
-    let current = if global {
-        files.read(&def.role)
+    let agent = if global {
+        for_all
     } else {
-        read::overlay(c, product, &def.id)?
+        agents::find(c, product, &def.id)?.filter(live)
     };
+    let current = agent.as_ref().map(|a| agents::text_of(c, a)).transpose()?;
     let editable = current
         .as_deref()
-        .filter(|t| !t.is_empty())
         .map(|t| parse_agent_file(t).1)
         .unwrap_or_default();
     Ok(ProposalTarget {
         path,
         global,
-        role: def.role.clone(),
+        role: base.clone(),
         current,
         editable,
         shared: if global { shared } else { None },
@@ -259,24 +255,18 @@ pub fn render_proposal(t: &ProposalTarget, proposed: &str) -> Result<String, Str
     Ok(format!("{head}{body}\n"))
 }
 
-/// The agent as it would load with `content` in its target. It writes nothing that
-/// outlives the call.
+/// The agent as it would run with `content` as the text of its target. It writes nothing.
 fn effective_with(
-    files: &RoleFiles,
+    c: &Connection,
     product: &str,
     agent: &str,
     t: &ProposalTarget,
     content: &str,
-    overlays: &BTreeMap<String, String>,
-    warnings: &mut Vec<String>,
 ) -> Result<RoleDef, String> {
-    if !t.global {
-        let mut with = overlays.clone();
-        with.insert(agent.to_string(), content.to_string());
-        return load_role(agent, product, files, &with, warnings);
-    }
-    let files = RoleFiles::Stored(BTreeMap::from([(t.role.clone(), content.to_string())]));
-    load_role(agent, product, &files, overlays, warnings)
+    let place = if t.global { ALL } else { product };
+    let id = if t.global { &t.role } else { agent };
+    let next = agents::with_text(c, place, id, content).map_err(|e| e.to_string())?;
+    Ok(next.def())
 }
 
 fn body_key(global: bool) -> &'static str {
@@ -555,28 +545,22 @@ fn call_failure(f: CallFailure) -> String {
 }
 
 /// Makes the proposal of the chosen agent. The error ends in a `failed` candidate.
-fn propose(
-    i: &ProposeInput,
-    chosen: &Chosen,
-    budget: &Budget,
-    warnings: &mut Vec<String>,
-) -> Result<Proposal, String> {
+fn propose(i: &ProposeInput, chosen: &Chosen, budget: &Budget) -> Result<Proposal, String> {
     let p = &i.product.id;
     let agent = chosen.ready.agent.as_str();
     let items = (i.items)(agent)?;
-    let (files, overlays, current, target, pm, brief) = reading(i.store, |c| {
-        let files = RoleFiles::load(c).map_err(|e| e.to_string())?;
-        let overlays = read_overlays(c, p).map_err(|e| e.to_string())?;
-        let current = load_role(agent, p, &files, &overlays, warnings)?;
+    let (current, target, pm, brief) = reading(i.store, |c| {
+        let load = |id: &str| agents::load(c, p, id).map_err(|e| e.to_string());
+        let current = load(agent)?;
         let target = choose_target(c, p, &current, &items).map_err(|e| e.to_string())?;
         let pm = if agent == SYNTHESIS_AGENT {
             current.clone()
         } else {
-            load_role(SYNTHESIS_AGENT, p, &files, &overlays, warnings)?
+            load(SYNTHESIS_AGENT)?
         };
         // A brief that does not read counts as none, as `readBriefSafe` does.
         let brief = read::brief(c, p).ok().flatten();
-        Ok::<_, String>((files, overlays, current, target, pm, brief))
+        Ok::<_, String>((current, target, pm, brief))
     })??;
 
     let history = agent_history(i.reflections, agent);
@@ -593,18 +577,20 @@ fn propose(
     let res = budget
         .run(
             i.call,
-            &Call {
-                budget_usd: None,
-                prompt,
-                model: PROPOSAL_MODEL.into(),
-                system: proposal_system(target.global, i.owner),
-                cwd: i.root.to_string_lossy().into_owned(),
-                tools: Vec::new(),
-                schema: Some(proposal_schema(target.global)),
-                effort: Some("high".into()),
-                timeout: CALL_TIMEOUT,
-                mcp: None,
-            },
+            &of_agent(
+                &current,
+                Call {
+                    prompt,
+                    model: PROPOSAL_MODEL.into(),
+                    system: proposal_system(target.global, i.owner),
+                    cwd: i.root.to_string_lossy().into_owned(),
+                    tools: Vec::new(),
+                    schema: Some(proposal_schema(target.global)),
+                    effort: Some("high".into()),
+                    timeout: CALL_TIMEOUT,
+                    ..Call::default()
+                },
+            ),
         )
         .map_err(call_failure)?;
     let field = |k: &str| {
@@ -673,7 +659,7 @@ fn propose(
         });
     }
 
-    let candidate = effective_with(&files, p, agent, &target, &content, &overlays, warnings)?;
+    let candidate = reading(i.store, |c| effective_with(c, p, agent, &target, &content))??;
     let sources = reading(i.store, |c| source_context(c, i.product))?;
     let memory = render_for_prompt(&items, Some(MEMORY_MAX_CHARS));
     let run: ReplayRun = replay(&ReplayInput {
@@ -742,7 +728,7 @@ pub fn propose_for_ready(i: &ProposeInput) -> Result<ProposeResult, String> {
     };
 
     let budget = Budget::new(i.budget_usd.unwrap_or(REPLAY_BUDGET_USD));
-    match propose(i, &chosen, &budget, &mut out.warnings) {
+    match propose(i, &chosen, &budget) {
         Ok(proposal) => out.proposal = Some(proposal),
         Err(e) => {
             out.warnings.push(format!(
@@ -762,7 +748,7 @@ pub fn propose_for_ready(i: &ProposeInput) -> Result<ProposeResult, String> {
 mod tests {
     use super::*;
     use agentsi_store::db::open_writer;
-    use agentsi_store::reflection::{write_memory, write_overlay};
+    use agentsi_store::reflection::write_memory;
 
     fn def(id: &str, source: RoleSource) -> RoleDef {
         RoleDef {
@@ -772,6 +758,9 @@ mod tests {
             model: "sonnet".into(),
             effort: None,
             tools: None,
+            provider: Default::default(),
+            turn_tokens: None,
+            access: Default::default(),
             body: "Body.".into(),
         }
     }
@@ -861,7 +850,8 @@ mod tests {
             [],
         )
         .unwrap();
-        write_overlay(&tx, "p", "dev", "---\nextends: dev\n---\nMine.\n").unwrap();
+        agents::bring::run(&tx).unwrap();
+        agents::save_text(&tx, "p", "dev", "---\nextends: dev\n---\nMine.\n", "x").unwrap();
         write_memory(&tx, "q", "dev", &[lesson("m-1", "Cite sources!")]).unwrap();
         tx.commit().unwrap();
 
@@ -874,6 +864,9 @@ mod tests {
 
         let same = [lesson("m-3", "cite sources")];
         let t = choose_target(&c, "p", &dev, &same).unwrap();
+        assert!(!t.global, "a change for all would not reach this agent");
+        let for_all = def("dev", RoleSource::Global);
+        let t = choose_target(&c, "p", &for_all, &same).unwrap();
         assert_eq!(t.path, "plugin/agents/dev.md");
         assert_eq!(t.editable, "Global.");
         let shared = t.shared.unwrap();
@@ -883,20 +876,6 @@ mod tests {
         let custom = def("dev", RoleSource::Custom);
         let t = choose_target(&c, "p", &custom, &same).unwrap();
         assert!(!t.global, "a custom role never changes a global file");
-    }
-
-    #[test]
-    fn a_root_without_role_files_never_picks_a_global_target() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut c = open_writer(&dir.path().join("agentsi.db")).unwrap();
-        let tx = c.transaction().unwrap();
-        write_memory(&tx, "q", "dev", &[lesson("m-1", "Cite sources")]).unwrap();
-        tx.commit().unwrap();
-        let dev = def("dev", RoleSource::Global);
-        let same = [lesson("m-3", "cite sources")];
-        let t = choose_target(&c, "p", &dev, &same).unwrap();
-        assert_eq!(t.path, "workspace/p/agents/dev.md");
-        assert!(t.shared.is_none() && t.current.is_none());
     }
 
     #[test]

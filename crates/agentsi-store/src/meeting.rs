@@ -70,7 +70,8 @@ pub struct UsageWrite<'a> {
     pub output_tokens: u64,
     pub cache_read: u64,
     pub cache_write: u64,
-    pub cost_usd: f64,
+    /// `None`: the provider says no cost.
+    pub cost_usd: Option<f64>,
     pub duration_ms: u64,
 }
 
@@ -303,7 +304,7 @@ mod tests {
             output_tokens: 2,
             cache_read: 3,
             cache_write: 4,
-            cost_usd: 0.5,
+            cost_usd: Some(0.5),
             duration_ms: 6,
         }];
         store_minutes(&tx, &minutes, &usage, "[]").unwrap();

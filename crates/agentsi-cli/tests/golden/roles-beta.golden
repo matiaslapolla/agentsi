@@ -3,7 +3,8 @@ exit: 0
 Roster de beta:
   pm     pm   global  opus  esfuerzo high
   dev    dev  global  sonnet
-  scout  ERROR Unknown role "scout" (no role file scout.md)
+  scout  ERROR There is no agent "scout" in beta.
 
 --- stderr
+agentsi roles is now agentsi agents.
 

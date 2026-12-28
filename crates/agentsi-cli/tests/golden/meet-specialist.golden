@@ -2,5 +2,5 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi meet: Specialist "dev.api" has no overlay in alpha
+agentsi meet: There is no agent "dev.api" in alpha.
 

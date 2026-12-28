@@ -174,6 +174,10 @@ async fn decision_decide(ctx: Ctx, p: DecideParams) -> Result<DecideResult, RpcE
     if done.minutes_id.is_some() {
         changed(&ctx, &done.product, "minutes");
     }
+    // An approved proposal of a reflection made a version of an agent.
+    if done.minutes_id.is_none() && done.status == Outcome::Approved {
+        changed(&ctx, &done.product, "roles");
+    }
     let note = match done.status {
         Outcome::Approved => format!("The owner approved decision {id}."),
         Outcome::Rejected => format!("The owner rejected decision {id}."),

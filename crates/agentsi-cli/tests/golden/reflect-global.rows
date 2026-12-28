@@ -135,12 +135,14 @@
   "overlays": [
     {
       "agent": "qa",
-      "body": "---\nmodel: haiku\n---\nYou are the QA of Alpha.",
+      "author": "migration",
+      "body": "You are the QA of Alpha.",
       "product": "alpha"
     },
     {
       "agent": "ghost",
-      "body": "---\nextends: nobody\n---\nA lost overlay.",
+      "author": "migration",
+      "body": "A lost overlay.",
       "product": "beta"
     }
   ],
@@ -357,7 +359,7 @@
           },
           "status": "approved",
           "target": "plugin/agents/dev.md",
-          "target_hash": "2b886e90ba178779fca7ca71f780148f72e1badfa8ddb533f912b5500b583d31",
+          "target_hash": "9e4a44a1cdeea7f5aeeb870d8f0e230dc5c31e9dfabdf784a8109f3e7c08e578",
           "trigger": {
             "count": 4,
             "failure_class": "unresolved_source",

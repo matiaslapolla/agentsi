@@ -235,13 +235,16 @@ pub fn role_call(def: &RoleDef, ctx: &RoleContext, meeting: bool) -> Call {
         .tools
         .clone()
         .unwrap_or_else(|| BASE_TOOLS.map(String::from).to_vec());
-    let code_graph: &[String] = if tools.is_empty() {
+    // The code graph has the other projects too, and Codex may read only this one.
+    let code_graph: &[String] = if tools.is_empty() || !def.provider.is_claude() {
         &[]
     } else {
         ctx.code_graph
     };
-    let web = tools.iter().any(|t| t == "WebSearch");
+    let web = def.provider.is_claude() && tools.iter().any(|t| t == "WebSearch");
     Call {
+        provider: def.provider,
+        turn_tokens: def.turn_tokens,
         budget_usd: None,
         prompt: role_prompt(ctx, &def.id, web, meeting, code_graph),
         model: def.model.clone(),
@@ -367,6 +370,8 @@ pub struct SynthesisContext<'a> {
 /// The synthesis call, made with the pm agent of the product as its system prompt.
 pub fn synthesis_call(pm: &RoleDef, ctx: &SynthesisContext, repair: Option<&Repair>) -> Call {
     Call {
+        provider: pm.provider,
+        turn_tokens: pm.turn_tokens,
         budget_usd: None,
         prompt: synthesis_prompt(
             ctx.question,

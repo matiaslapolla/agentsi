@@ -1,6 +1,21 @@
 {
   "components": {
     "schemas": {
+      "Access": {
+        "description": "What an agent may do. Every agent reads the project.",
+        "oneOf": [
+          {
+            "const": "read",
+            "description": "It never changes a file.",
+            "type": "string"
+          },
+          {
+            "const": "work",
+            "description": "It can also write the code of an approved story, in the worktree of that story.",
+            "type": "string"
+          }
+        ]
+      },
       "ActivityEntry": {
         "properties": {
           "actor": {
@@ -372,6 +387,207 @@
         ],
         "type": "string"
       },
+      "AgentContent": {
+        "description": "What the owner edits: the content of one version.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access",
+            "default": "read"
+          },
+          "effort": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "default": null,
+            "description": "Null: the default model of the provider.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name that a person reads, such as `Release watcher`.",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "The whole system prompt of the agent.",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderId",
+            "default": "claude"
+          },
+          "purpose": {
+            "default": "",
+            "description": "What the agent is for, in one line.",
+            "type": "string"
+          },
+          "tools": {
+            "default": null,
+            "description": "The built-in tools: `Read`, `Grep`, `Glob` and `WebSearch`. Null: the three that read.\nAn empty list: no tool. Codex has its own tools and no web search.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "triggers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Trigger"
+            },
+            "type": "array"
+          },
+          "turn_tokens": {
+            "default": null,
+            "description": "The most tokens of one answer, input included. Codex only, because it has no limit in\ndollars. Null: the default limit.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "AgentFull": {
+        "description": "One agent without its prompt.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "archived_at": {
+            "description": "Set: the agent is archived. It runs nowhere, and its versions and memory stay.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory": {
+            "description": "The items that the agent remembers, in each project that has some.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCount"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_in": {
+            "description": "The projects where the agent is on: it takes part in the meetings there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "product": {
+            "description": "Null: the agent works for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProviderState"
+          },
+          "template": {
+            "description": "The template that it comes from, such as `qa`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "triggers": {
+            "items": {
+              "$ref": "#/components/schemas/Trigger"
+            },
+            "type": "array"
+          },
+          "turn_tokens": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/AgentVoice"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "purpose",
+          "provider",
+          "state",
+          "access",
+          "triggers",
+          "voice",
+          "on_in",
+          "memory",
+          "version",
+          "updated_at",
+          "updated_by",
+          "prompt"
+        ],
+        "type": "object"
+      },
       "AgentMeetingStats": {
         "properties": {
           "agent": {
@@ -605,6 +821,236 @@
         ],
         "type": "object"
       },
+      "AgentVersion": {
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "content": {
+            "$ref": "#/components/schemas/AgentContent"
+          },
+          "note": {
+            "description": "One line, such as `Back to version 2`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "at",
+          "author",
+          "content"
+        ],
+        "type": "object"
+      },
+      "AgentView": {
+        "description": "One agent without its prompt.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "archived_at": {
+            "description": "Set: the agent is archived. It runs nowhere, and its versions and memory stay.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory": {
+            "description": "The items that the agent remembers, in each project that has some.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCount"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_in": {
+            "description": "The projects where the agent is on: it takes part in the meetings there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "product": {
+            "description": "Null: the agent works for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProviderState"
+          },
+          "template": {
+            "description": "The template that it comes from, such as `qa`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "triggers": {
+            "items": {
+              "$ref": "#/components/schemas/Trigger"
+            },
+            "type": "array"
+          },
+          "turn_tokens": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Author"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/AgentVoice"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "purpose",
+          "provider",
+          "state",
+          "access",
+          "triggers",
+          "voice",
+          "on_in",
+          "memory",
+          "version",
+          "updated_at",
+          "updated_by"
+        ],
+        "type": "object"
+      },
+      "AgentVoice": {
+        "description": "The voices of an agent. A voice belongs to the id of the agent, so agents with one id in two\nprojects share it. It is the same value as the settings `voices.roles` and the voice of the\nagent in ElevenLabs.",
+        "properties": {
+          "elevenlabs": {
+            "default": null,
+            "description": "The id of the ElevenLabs voice. Null: the default voice.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local": {
+            "default": null,
+            "description": "The local voice, such as `kokoro:af_heart`. Null: the default voice.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AgentsDraftResult": {
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/AgentContent"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/RunCost"
+          },
+          "id": {
+            "description": "A free id for the agent.",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName"
+          }
+        },
+        "required": [
+          "id",
+          "content",
+          "provider",
+          "cost"
+        ],
+        "type": "object"
+      },
+      "AgentsListResult": {
+        "properties": {
+          "agents": {
+            "description": "With a `product`: the ones that are on first, in the order of the meetings.",
+            "items": {
+              "$ref": "#/components/schemas/AgentView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "type": "object"
+      },
+      "AgentsProvidersResult": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "type": "object"
+      },
       "AgentsResult": {
         "properties": {
           "trees": {
@@ -617,6 +1063,54 @@
         },
         "required": [
           "trees"
+        ],
+        "type": "object"
+      },
+      "AgentsTemplatesResult": {
+        "properties": {
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/Template"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates"
+        ],
+        "type": "object"
+      },
+      "AgentsTryResult": {
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/RunCost"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName"
+          }
+        },
+        "required": [
+          "answer",
+          "provider",
+          "cost"
+        ],
+        "type": "object"
+      },
+      "AgentsVersionsResult": {
+        "properties": {
+          "versions": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/AgentVersion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
         ],
         "type": "object"
       },
@@ -912,6 +1406,37 @@
         ]
       },
       "Author": {
+        "description": "Who wrote a version.",
+        "oneOf": [
+          {
+            "enum": [
+              "owner"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "migration",
+            "description": "The upgrade to version 0.3.0 made it from a role.",
+            "type": "string"
+          },
+          {
+            "const": "template",
+            "description": "AgentSI made it from a template.",
+            "type": "string"
+          },
+          {
+            "const": "draft",
+            "description": "The owner saved a draft of AgentSI.",
+            "type": "string"
+          },
+          {
+            "const": "reflection",
+            "description": "The owner approved a change that a reflection proposed.",
+            "type": "string"
+          }
+        ]
+      },
+      "Author2": {
         "description": "The author or the last writer of a ticket.",
         "properties": {
           "by": {
@@ -1232,6 +1757,14 @@
           "line",
           "area",
           "pie"
+        ],
+        "type": "string"
+      },
+      "CiResult": {
+        "enum": [
+          "failed",
+          "passed",
+          "any"
         ],
         "type": "string"
       },
@@ -2130,6 +2663,7 @@
             "description": "The end of a reply.",
             "properties": {
               "cost_usd": {
+                "description": "0 for a provider that gives no cost: see `tokens`.",
                 "format": "double",
                 "type": "number"
               },
@@ -2148,6 +2682,15 @@
               "kind": {
                 "const": "end",
                 "type": "string"
+              },
+              "tokens": {
+                "description": "The tokens of the reply, only for a provider that gives no cost.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -4405,6 +4948,23 @@
         },
         "type": "object"
       },
+      "MemoryCount": {
+        "properties": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "product": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "items"
+        ],
+        "type": "object"
+      },
       "MemoryEntry": {
         "description": "One memory item, as the table holds it.",
         "properties": {
@@ -4899,6 +5459,37 @@
           "license",
           "description",
           "size"
+        ],
+        "type": "object"
+      },
+      "ModelView": {
+        "properties": {
+          "default": {
+            "description": "The provider takes this one when the agent names none.",
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "efforts",
+          "default"
         ],
         "type": "object"
       },
@@ -5688,6 +6279,141 @@
         },
         "type": "object"
       },
+      "ProviderId": {
+        "description": "The program that runs an agent.",
+        "enum": [
+          "claude",
+          "codex"
+        ],
+        "type": "string"
+      },
+      "ProviderName": {
+        "description": "A provider with the words that a screen shows. Show `name` as it is: it carries the label\n\"Experimental\".",
+        "properties": {
+          "experimental": {
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ProviderId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "experimental"
+        ],
+        "type": "object"
+      },
+      "ProviderState": {
+        "description": "Whether the provider can run now. AgentSI never takes the other provider by itself.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderStateKind"
+          },
+          "message": {
+            "description": "One sentence for the owner: what is wrong and what to do. Null when it is ready.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resets_at": {
+            "description": "When a usage limit ends, in Unix seconds, if the provider said so.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The version of the program, when it is ready.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ProviderStateKind": {
+        "oneOf": [
+          {
+            "enum": [
+              "ready",
+              "signed_out",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Nobody asked the program yet. `agents.providers` asks it.",
+            "type": "string"
+          },
+          {
+            "const": "missing",
+            "description": "The program is not installed.",
+            "type": "string"
+          },
+          {
+            "const": "outdated",
+            "description": "The program is too old.",
+            "type": "string"
+          },
+          {
+            "const": "usage_limit",
+            "description": "The usage limit of the account is reached.",
+            "type": "string"
+          }
+        ]
+      },
+      "ProviderView": {
+        "description": "A provider with the words that a screen shows. Show `name` as it is: it carries the label\n\"Experimental\".",
+        "properties": {
+          "experimental": {
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ProviderId"
+          },
+          "models": {
+            "description": "Empty when the program cannot say.",
+            "items": {
+              "$ref": "#/components/schemas/ModelView"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProviderState"
+          },
+          "turn_tokens": {
+            "description": "The limit in tokens of an agent that sets none. Null for a provider with a limit in\ndollars.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "experimental",
+          "state",
+          "models"
+        ],
+        "type": "object"
+      },
       "ReadyAgent": {
         "properties": {
           "agent": {
@@ -6362,6 +7088,10 @@
       "RoleDef": {
         "description": "The resolved definition of one agent.",
         "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access",
+            "description": "Absent for an agent that can write the code of a story."
+          },
           "body": {
             "type": "string"
           },
@@ -6377,6 +7107,10 @@
           "model": {
             "type": "string"
           },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderId",
+            "description": "What runs the agent. Absent for Claude. OpenAI Codex is experimental."
+          },
           "role": {
             "type": "string"
           },
@@ -6390,6 +7124,15 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "turn_tokens": {
+            "description": "The most tokens of one answer of Codex.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -6676,6 +7419,26 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "RunCost": {
+        "description": "What one paid run used.",
+        "properties": {
+          "cost_usd": {
+            "description": "Null: the provider gives no cost. The tokens are in `usage`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "usage": {
+            "$ref": "#/components/schemas/StoryUsage"
+          }
+        },
+        "required": [
+          "usage"
         ],
         "type": "object"
       },
@@ -7611,6 +8374,7 @@
             "type": "integer"
           },
           "cost_usd": {
+            "description": "0 for a provider that gives no cost: see `provider`.",
             "format": "double",
             "type": "number"
           },
@@ -7631,6 +8395,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderId",
+            "description": "What ran. Absent for Claude. Codex gives tokens and no cost."
           },
           "role": {
             "type": "string"
@@ -7672,6 +8440,21 @@
         },
         "required": [
           "pcm"
+        ],
+        "type": "object"
+      },
+      "Template": {
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/AgentContent"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "content"
         ],
         "type": "object"
       },
@@ -7778,7 +8561,7 @@
             ]
           },
           "author": {
-            "$ref": "#/components/schemas/Author"
+            "$ref": "#/components/schemas/Author2"
           },
           "body": {
             "description": "Markdown.",
@@ -7834,7 +8617,7 @@
             "type": "string"
           },
           "updated_by": {
-            "$ref": "#/components/schemas/Author"
+            "$ref": "#/components/schemas/Author2"
           },
           "waiting_on": {
             "description": "Set only in the state `waiting`.",
@@ -8006,6 +8789,83 @@
           "sessions"
         ],
         "type": "object"
+      },
+      "Trigger": {
+        "description": "When an agent could start by itself. This version stores the triggers and starts nothing.",
+        "oneOf": [
+          {
+            "properties": {
+              "at": {
+                "description": "The local time, such as `09:00`.",
+                "type": "string"
+              },
+              "days": {
+                "default": [],
+                "description": "Empty: every day.",
+                "items": {
+                  "$ref": "#/components/schemas/Weekday"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "schedule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "at"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "branch": {
+                "description": "None: the main branch.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "commit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ci",
+                "type": "string"
+              },
+              "result": {
+                "$ref": "#/components/schemas/CiResult"
+              }
+            },
+            "required": [
+              "kind",
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ticket",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "UsageInfo": {
         "description": "The usage of one role in one meeting.",
@@ -8533,6 +9393,18 @@
           "roles"
         ],
         "type": "object"
+      },
+      "Weekday": {
+        "enum": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
+        ],
+        "type": "string"
       },
       "WhoamiResult": {
         "properties": {
@@ -10908,6 +11780,18 @@
       "paramStructure": "by-name",
       "params": [
         {
+          "description": "The product whose front desk needs the login. Its agent can run on another provider than\nClaude. Null: Claude.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The product whose front desk needs the login. Its agent can run on another provider than\nClaude. Null: Claude.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Run `claude auth status --json` again. Else the core gives the last result.",
           "name": "recheck",
           "required": false,
@@ -12925,6 +13809,1059 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/GeneralWriteResult"
+        }
+      }
+    },
+    {
+      "description": "The agents of a project, or all of them, with the state of the provider of each one. A state that nobody asked for yet is `unknown`: `agents.providers` asks the programs, which takes seconds. It never writes.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Also the archived ones.",
+          "name": "archived",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Also the archived ones.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "The agents that this project can use: its own, then the ones for all projects that none\nof its own hides. Null: every agent of every project.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The agents that this project can use: its own, then the ones for all projects that none\nof its own hides. Null: every agent of every project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsListResult"
+        }
+      }
+    },
+    {
+      "description": "One agent with its prompt. It never writes.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "The agents that the owner can start from: pm, social, dev, qa and scout. `agents.create` takes the content of one, with the changes of the owner.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "agents.templates",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsTemplatesResult"
+        }
+      }
+    },
+    {
+      "description": "The providers with their state and their models. The first call and `recheck` start each program, so they take seconds. OpenAI Codex is experimental, and its name says so.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "agents.providers",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Asks the programs again, also when the last state is known.",
+          "name": "recheck",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Asks the programs again, also when the last state is known.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsProvidersResult"
+        }
+      }
+    },
+    {
+      "description": "Saves a new agent as version 1. An id that the place has already, also archived, is `conflict`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.create",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "content",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AgentContent"
+          }
+        },
+        {
+          "description": "True: the content started as an answer of `agents.draft`.",
+          "name": "drafted",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "True: the content started as an answer of `agents.draft`.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Lowercase words joined by single hyphens, with `.` before a specialty. Null: AgentSI makes\none from the name.",
+          "name": "id",
+          "required": false,
+          "schema": {
+            "description": "Lowercase words joined by single hyphens, with `.` before a specialty. Null: AgentSI makes\none from the name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The projects where the agent is on. An agent of one project can be on only there.",
+          "name": "on_in",
+          "required": false,
+          "schema": {
+            "default": [],
+            "description": "The projects where the agent is on. An agent of one project can be on only there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "Null: for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The template that the content started from.",
+          "name": "template",
+          "required": false,
+          "schema": {
+            "description": "The template that the content started from.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "voice",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentVoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "Saves the content as a new version. The same content as the present version makes none. The next message of the front desk uses it.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.update",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The version that the owner edited. Another present version is `conflict`, so no save\nhides the change of someone else.",
+          "name": "base_version",
+          "required": true,
+          "schema": {
+            "description": "The version that the owner edited. Another present version is `conflict`, so no save\nhides the change of someone else.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "content",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AgentContent"
+          }
+        },
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Null: the voice stays. A voice is not a part of a version.",
+          "name": "voice",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: the voice stays. A voice is not a part of a version."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "Copies the present content of an agent to a new one, with version 1 and the same voice. The copy has no memory of its own and is off. A copy with the same id in a project takes the place of the agent for all there, with its memory.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.duplicate",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Null: the same name.",
+          "name": "name",
+          "required": false,
+          "schema": {
+            "description": "Null: the same name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Null: the same id when it is free there, else the id with `-copy`.",
+          "name": "new_id",
+          "required": false,
+          "schema": {
+            "description": "Null: the same id when it is free there, else the id with `-copy`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The place of the copy. Null: for all projects.",
+          "name": "to_product",
+          "required": false,
+          "schema": {
+            "description": "The place of the copy. Null: for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "Archives an agent. It runs nowhere, and nothing of it is deleted. The last agent that is on in a project, and the `pm` that a project uses, are `invalid`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.archive",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "Brings an archived agent back. It is on where it was on.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.restore",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "Turns an agent on or off in a project. The agents that are on take part in the meetings and own stories.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.enable",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The agent of the project with this id, else the one for all. A template that is no agent\nyet becomes one for all.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "description": "The agent of the project with this id, else the one for all. A template that is no agent\nyet becomes one for all.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "on",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsListResult"
+        }
+      }
+    },
+    {
+      "description": "Each saved version of an agent with its time, its author and its text.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.versions",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsVersionsResult"
+        }
+      }
+    },
+    {
+      "description": "Saves the content of an earlier version as a new version. No version is deleted.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.revert",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The project of the agent. Null: the agent for all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "The project of the agent. Null: the agent for all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The version whose content comes back.",
+          "name": "version",
+          "required": true,
+          "schema": {
+            "description": "The version whose content comes back.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentFull"
+        }
+      }
+    },
+    {
+      "description": "Writes the name, the purpose, the prompt and possible triggers of an agent from one sentence and the facts of the project. It is one paid call with no tools. It saves nothing: `agents.create` does.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.draft",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The project whose facts the draft reads.",
+          "name": "product",
+          "required": true,
+          "schema": {
+            "description": "The project whose facts the draft reads.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The provider that writes the draft, and that the draft names.",
+          "name": "provider",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/ProviderId",
+            "default": "claude",
+            "description": "The provider that writes the draft, and that the draft names."
+          }
+        },
+        {
+          "description": "What the owner wants, in one sentence.",
+          "name": "sentence",
+          "required": true,
+          "schema": {
+            "description": "What the owner wants, in one sentence.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsDraftResult"
+        }
+      }
+    },
+    {
+      "description": "Asks the given content one question about a project, read only, and gives the answer and its cost. It saves nothing, also when the content says that the agent can work.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "agents.try",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The content to try, saved or not.",
+          "name": "content",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AgentContent",
+            "description": "The content to try, saved or not."
+          }
+        },
+        {
+          "description": "The id of a saved agent: the run then reads its memory.",
+          "name": "id",
+          "required": false,
+          "schema": {
+            "description": "The id of a saved agent: the run then reads its memory.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "A name for `meeting.cancel` and for the events, as in `meeting.ask`.",
+          "name": "meeting",
+          "required": false,
+          "schema": {
+            "description": "A name for `meeting.cancel` and for the events, as in `meeting.ask`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "question",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentsTryResult"
         }
       }
     },
@@ -16923,7 +18860,7 @@
           "name": "author",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/Author"
+            "$ref": "#/components/schemas/Author2"
           }
         },
         {
@@ -17064,7 +19001,7 @@
           "name": "by",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/Author"
+            "$ref": "#/components/schemas/Author2"
           }
         },
         {
@@ -17192,7 +19129,7 @@
           "name": "by",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/Author"
+            "$ref": "#/components/schemas/Author2"
           }
         },
         {
@@ -17282,7 +19219,7 @@
           "name": "by",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/Author"
+            "$ref": "#/components/schemas/Author2"
           }
         },
         {

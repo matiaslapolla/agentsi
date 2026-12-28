@@ -2,6 +2,7 @@ exit: 2
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 No product matches <WORK>/outside. Pass --product <id>.
 Usage: agentsi roles [agent] [--json] [--product <id>]
        agentsi roles validate [--json] [--product <id>]

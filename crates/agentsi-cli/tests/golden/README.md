@@ -18,7 +18,7 @@ An argument in double quotes keeps its spaces in `cases.tsv`.
 
 `backup`, `voice` and `web` have no golden case. `tests/ops.rs` holds their expected text. The backup test restores the file and compares the rows of each table with the source.
 
-A case with `reflect-rows` in the fifth column has a `.rows` file of another shape. It holds the tables `memory`, `reflections`, `decisions` and `agent_overlays`. It also holds the counts of the tables that a reflection must not touch. `support.rs::reflect_sqlite_rows` reads it. `@reflect-rows` prints the same text in the middle of a case.
+A case with `reflect-rows` in the fifth column has a `.rows` file of another shape. It holds the tables `memory`, `reflections` and `decisions`, and under `overlays` the agents that belong to one product, each with its present prompt and its author. It also holds the counts of the tables that a reflection must not touch. `support.rs::reflect_sqlite_rows` reads it. `@reflect-rows` prints the same text in the middle of a case.
 
 ## What a file holds
 

@@ -6,6 +6,7 @@
 //! The enum-like fields stay strings, because the store can hold an old or a
 //! bad value, and the validation names it.
 
+use crate::agents_api::ProviderId;
 use crate::method::{Catalog, Method};
 use crate::rpc::ErrorKind;
 use schemars::JsonSchema;
@@ -179,8 +180,12 @@ pub struct StoryUsage {
     pub output_tokens: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// 0 for a provider that gives no cost: see `provider`.
     pub cost_usd: f64,
     pub duration_ms: u64,
+    /// What ran. Absent for Claude. Codex gives tokens and no cost.
+    #[serde(default, skip_serializing_if = "ProviderId::is_claude")]
+    pub provider: ProviderId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

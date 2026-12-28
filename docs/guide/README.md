@@ -209,7 +209,7 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 | Tickets | `Ctrl+Shift+I` | Each ticket of the product, with filters by kind, state, assignee and author, and the Planning section |
 | Agents | Palette: "Open the agents of the active product" | The agent trees of the terminals of the product |
 | Memory | `Ctrl+Shift+Y` | What each agent learned, and the reflections |
-| Roles | `Ctrl+Shift+R` | The roster, the overlays and the specialists |
+| Roles | `Ctrl+Shift+R` | The agents of the product, and what is special to each |
 | Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
 | Setup | Palette: "Set up a new product" | Register a product or update its brief |
 | Settings | `Ctrl+,` | Your name, look, voice, keys, health of the tools, backup and data |
@@ -519,7 +519,7 @@ The steps of the learning:
 1. A meeting records its minutes and its log. You mark the priorities.
 2. `agentsi reflect` reads the log and the marks.
 3. The reflection curates the memory, which holds items for each agent. The next meeting uses the memory.
-4. If a role fails often, the reflection proposes a new prompt. It is an overlay of the role.
+4. If a role fails often, the reflection proposes a new prompt. It becomes a new version of the agent, and the old version stays.
 5. A replay tests the prompt on old meetings.
 6. If the replay passes, the prompt waits for your decision. You approve it with `agentsi decide`.
 
@@ -537,11 +537,36 @@ The Memory screen (`Ctrl+Shift+Y`) shows the items of each agent, newest first. 
 
 *The Memory screen. Items, reflections and proposals.*
 
+### Agents
+
+An agent has a name, a purpose, a prompt, a model, a memory, permissions and a voice. It works for one product or for all of them. `pm`, `dev`, `qa`, `scout` and `social` are templates that you can start from.
+
+| To do this | Run |
+|---|---|
+| See the agents of the product | `agentsi agents` |
+| See one with its prompt | `agentsi agents show qa` |
+| Start from a template | `agentsi agents new --name "Release QA" --template qa` |
+| Let AgentSI write a draft, with nothing saved | `agentsi agents draft "Watch the size of the build"` |
+| Try the draft, then save it | `agentsi agents draft "…" --json > draft.json`, `agentsi agents try --draft draft.json "…"`, `agentsi agents new --draft draft.json` |
+| Ask one question, read only, and see the cost | `agentsi agents try qa "What is not tested?"` |
+| Change the prompt | `agentsi agents edit qa --prompt qa.md` |
+| See each version, and bring one back | `agentsi agents versions qa`, `agentsi agents back qa 2` |
+| Turn one on or off in the product | `agentsi agents on scout`, `agentsi agents off scout` |
+| Put one away, and bring it back | `agentsi agents archive scout`, `agentsi agents restore scout` |
+
+- Add `--for-all` to work on the agent of all products.
+- Each save is a new version. No version is deleted.
+- An agent of a product has its own whole prompt. A later change of the agent for all products does not change it.
+- A draft and a try each make a paid call.
+
+**OpenAI Codex (Experimental).** An agent runs on Claude, or on OpenAI Codex if you choose it: `agentsi agents edit qa --provider codex`. You need Codex 0.180.0 or newer, and you must be signed in to it. Codex gives no cost in dollars, so AgentSI shows tokens and stops an answer at a limit of tokens (400,000 if you set none). It reads only the project. `agentsi agents providers` shows the state of both. If a provider is missing, not signed in or too old, the agent says so and does not run. AgentSI never changes to the other provider by itself.
+
 ### Brief, roster and audit
 
 - `/agentsi setup` in Claude Code interviews you and writes the brief and the roster of a product.
-- The Roles screen shows the roster, the specialists and the overlays. "Update the brief" opens the Setup screen. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
-- `agentsi roles` prints the roster. `agentsi reset <agent>` returns an agent to the global roles.
+- The Roles screen shows the agents of the product. "Update the brief" opens the Setup screen. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
+- `agentsi agents` prints the agents. `agentsi reset <agent>` archives the agent of the product, so the agent for all products works there again.
+- [Agents](#agents) says how to make and change one.
 - `agentsi audit` checks the config, the meetings, the marks and the memory. It makes no model call.
 
 ![The Roles screen of Lumen. The roster lists the roles PM, Dev and QA with their model and effort, and each role has a reset button.](img/roles.png)
@@ -716,7 +741,7 @@ The section "Data" of the Settings screen deletes what you select. A backup runs
 | Project | Each row and file of one product, and its registry entry |
 | Meetings | The minutes of one product, all or older than a date, with their marks, decisions and calls |
 | Stories | The stories of one product that are done or rejected. Worktrees and branches stay |
-| What the agents learned | Memory, overlays, briefs and reflections of one product |
+| What the agents learned | Memory, briefs and reflections of one product |
 | Audio of calls | The `audio/` folders. The minutes stay |
 | Transcripts of Talk, Logs, Backups | The files of each kind. Backups keeps the newest, and each backup from before an update |
 
@@ -749,7 +774,8 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi mark`, `agentsi decide` | Mark priorities, approve or reject decisions |
 | `agentsi story` | Propose, approve, run and review stories |
 | `agentsi reflect` | Curates memory and may propose a prompt change |
-| `agentsi roles`, `agentsi reset` | Show the roster, return agents to the global roles |
+| `agentsi agents` | Show, make, edit, copy, archive and try agents, and bring back a version. `agentsi roles` is the old name |
+| `agentsi reset` | Return agents to the ones for all products |
 | `agentsi audit` | Checks the health of a product, with no model call |
 | `agentsi render` | Renders the call of a meeting |
 | `agentsi archive`, `agentsi restore` | Hide an item from the lists, bring it back |
@@ -763,7 +789,7 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 Run `/agentsi` in a product repo. The PM greets you with the state of the product, the pending decisions and the last minutes. From there you can ask, convene a meeting, consult one role, mark, decide and manage stories.
 
 - `/agentsi setup` writes the brief and the roster.
-- `/agentsi audit`, `/agentsi roles`, `/agentsi reset` and `/agentsi reflect` run the matching commands.
+- `/agentsi audit`, `/agentsi agents`, `/agentsi reset` and `/agentsi reflect` run the matching commands.
 
 The plugin also gives Claude Code the roles as subagents and the `agentsi` MCP server. The server has the tools `search`, `get_doc`, `list_minutes`, `pending_decisions` and `role_memory`.
 

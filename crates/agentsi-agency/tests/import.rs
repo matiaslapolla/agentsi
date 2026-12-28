@@ -1,10 +1,10 @@
 //! A full data folder and config folder of version 0.2.0, read into the database: each value is
 //! compared with its file, and no file changes.
 
+use agentsi_agency::agents;
 use agentsi_agency::git_env::GitConfig;
 use agentsi_agency::import::{Sources, problems, run};
 use agentsi_agency::registry::{self, Registry};
-use agentsi_agency::roles::files::RoleFiles;
 use agentsi_proto::settings::CONFIG_SECTIONS;
 use agentsi_store::db::MIGRATIONS;
 use agentsi_store::{Store, folders, paths, settings};
@@ -293,16 +293,23 @@ fn each_value_of_each_old_file_is_in_the_database_and_no_file_changes() {
             assert!(stories.contains(r#""repo":"src/demo""#), "{stories}");
             assert_eq!(extra, r#"{"color":{"deep":[1,2]}}"#);
 
-            let roles = RoleFiles::load(c)?;
-            for name in ["pm", "_shared", "designer"] {
+            let stored = c
+                .prepare("select name, body from role_files order by name")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+            let names: Vec<&str> = stored.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(names, ["_shared", "designer", "pm"]);
+            for (name, body) in &stored {
                 let file = old.at(&format!("data/plugin/agents/{name}.md"));
-                assert_eq!(
-                    roles.read(name),
-                    Some(std::fs::read_to_string(file)?),
-                    "{name}"
-                );
+                assert_eq!(*body, std::fs::read_to_string(file)?, "{name}");
             }
-            assert!(!roles.has("notes") && !roles.has("dev"));
+            let shared = agents::of(c, agents::ALL)?;
+            let ids: Vec<&str> = shared.iter().map(|a| a.id.as_str()).collect();
+            assert!(ids.contains(&"designer") && ids.contains(&"pm"), "{ids:?}");
+            assert!(
+                !ids.contains(&"_shared") && !ids.contains(&"notes"),
+                "{ids:?}"
+            );
             let turn: (String, i64) = c.query_row(
                 "select body, updated_at from voice_transcripts where session = 's-1'",
                 [],
@@ -424,21 +431,29 @@ fn a_first_install_has_no_files_and_no_notes() {
     assert_eq!(run(&store, &from).unwrap(), Vec::<String>::new());
     let r = store.read(Registry::load).unwrap();
     assert_eq!((r.owner.name.as_str(), r.products.len()), ("the owner", 0));
-    assert_eq!(store.read(RoleFiles::load).unwrap(), RoleFiles::Builtin);
+    let ids = store.read(|c| {
+        let all = agents::all(c)?;
+        Ok(all.into_iter().map(|a| a.id).collect::<Vec<_>>())
+    });
+    assert_eq!(ids.unwrap(), ["dev", "pm", "qa", "scout", "social"]);
 }
 
 #[test]
 fn an_unreadable_role_file_keeps_the_role_of_the_build() {
-    use agentsi_agency::roles::files::RoleFiles;
     let old = Old::new();
     std::fs::create_dir_all(old.at("data/plugin/agents")).unwrap();
     std::fs::write(old.at("data/plugin/agents/dev.md"), [0xff, 0xfe]).unwrap();
     let store = old.open();
     assert_eq!(old.import(&store).len(), 1);
-    let roles = store.read(RoleFiles::load).unwrap();
-    assert!(roles.read("dev").unwrap().contains("name: dev"));
+    let agent = |id: &str| {
+        store
+            .read(|c| Ok(agents::find(c, agents::ALL, id)?))
+            .unwrap()
+    };
+    let dev = agents::templates::get("dev").unwrap();
+    assert_eq!(agent("dev").unwrap().content, *dev);
     // The folder has no `qa.md`, and that was a choice.
-    assert!(!roles.has("qa"));
+    assert!(agent("qa").is_none());
 }
 
 #[test]

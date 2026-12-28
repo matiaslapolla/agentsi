@@ -2038,6 +2038,7 @@ mod tests {
                 cache_read: 0,
                 cache_write: 0,
                 cost_usd: 0.0,
+                provider: Default::default(),
                 duration_ms: 0,
             },
             warnings: Vec::new(),

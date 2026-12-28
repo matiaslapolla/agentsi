@@ -243,6 +243,7 @@ async fn ticket_promote(ctx: Ctx, p: TicketPromoteParams) -> Result<TicketPromot
                     place.product,
                     config,
                     place.registry.owner,
+                    crate::providers::watched(&core),
                 );
                 let (ticket, story) = write::promote_story(&ctx, &id, &by, clock::now_ms())
                     .map_err(|e| {
