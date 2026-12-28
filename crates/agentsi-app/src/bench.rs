@@ -4,7 +4,7 @@
 //! running core, and kills their terminals when it quits.
 //!
 //! - `--screen desk|minutes|settings` shows that screen (of the first product) in place of panes, in any
-//!   bench: `--bench idle --screen desk` counts the frames of an idle front desk.
+//!   bench: `--bench idle --screen desk` counts the frames of an idle conversation.
 //! - `--bench scroll`: the minutes list of the first product. The core needs a product with
 //!   about 1,000 minutes, and the bench scrolls the list at `--speed` px per second.
 //! - `--bench idle`: one idle `sh` pane. `--panes 8 --program "<sh command>"` with
@@ -13,7 +13,7 @@
 //! - `--bench attention`: one pane of the first product, whose program turns `blocked`
 //!   and `idle` on a line of input. The bench sends the line and takes the time to the
 //!   paint of both markers: on the pane and on the product.
-//! - `--bench alert`: two panes in one tab group. The second pane is not in view. Its program
+//! - `--bench alert`: two panes in one zone. The second pane is not in view. Its program
 //!   turns `blocked` after the start, the glow runs, and the bench waits 10 s before it counts frames.
 //! - `--bench start --runs 10`: the normal start, with the layout file read only.
 //! - `--bench open --panes 20`: 19 idle `sh` panes. The bench then opens and closes one more
@@ -23,7 +23,7 @@
 //! - `--bench tui --replay nvim --panes 20`: the first pane plays the TUI replay
 //!   `verification/replays/nvim` at its recorded pace after the warm-up, and 19 `sh` panes stay
 //!   idle. `--seconds` must cover the replay.
-//! - `--bench stream --seconds 10`: the front desk of the first product. A Markdown reply of
+//! - `--bench stream --seconds 10`: a conversation of the first product. A Markdown reply of
 //!   40 KB arrives in small parts over the measured time, then its stored item. The events are
 //!   the ones that the core sends, and the core stores nothing.
 //! - `--size WxH` fixes the area of the panes, so that runs on different monitors compare.
@@ -32,16 +32,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use agentsi_proto::desk_session_api::{
-    DeskDelta, DeskDeltaParams, DeskItem, DeskItemEvent, DeskItemParams,
-};
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::terminal_api::{Create, CreateParams, Input, InputParams, Kill, TerminalId};
+use agentsi_proto::threads_api::{
+    ThreadEntry, ThreadItem, ThreadsCreate, ThreadsCreateParams, ThreadsDelta, ThreadsDeltaParams,
+    ThreadsItemEvent, ThreadsItemEventParams,
+};
 use agentsi_ui::bench::{Bench, BenchKind, OPEN_RUNS};
 use gpui_kit::component::dock::{DockLayout, DockPlacement, panel_handle};
 use gpui_kit::*;
 
-use crate::model::{CoreState, DeskNotice};
+use crate::grid::GridId;
+use crate::model::{CoreState, DeskNotice, ProductRef};
 use crate::pane::{AttentionProbe, TerminalPanel};
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::Shell;
@@ -168,26 +170,20 @@ impl BenchPlan {
         }
         if let Some(kind) = self.screen {
             let product = shell.core().read(cx).products.first().map(|p| p.id.clone());
-            match product {
-                Some(product) => {
-                    let bench = shell.bench().cloned();
-                    if let (BenchKind::Stream, Some(bench)) = (self.kind, bench) {
-                        let (core, product) = (shell.core().clone(), product.clone());
-                        cx.spawn(async move |_, cx| drive_stream(product, core, bench, cx).await)
-                            .detach();
-                    }
-                    shell.show_screen(
-                        ScreenSpec {
-                            kind,
-                            product,
-                            arg: None,
-                        },
-                        window,
-                        cx,
-                    )
-                }
-                None => eprintln!("agentsi-app bench: the core has no product to show"),
+            let Some(product) = product else {
+                eprintln!("agentsi-app bench: the core has no project to show");
+                return;
+            };
+            if self.kind == BenchKind::Stream {
+                stream_in_a_chat(product, shell, window, cx);
+                return;
             }
+            let spec = ScreenSpec {
+                kind,
+                product,
+                arg: None,
+            };
+            shell.show_screen(spec, window, cx);
             return;
         }
         let link = shell.core().read(cx).link.clone();
@@ -250,9 +246,8 @@ impl BenchPlan {
                 } else {
                     grid(&panels, cx)
                 };
-                shell
-                    .dock()
-                    .update(cx, |d, cx| d.set_center(grid, window, cx));
+                let id = GridId::of(plan.product(&core, cx));
+                shell.show_layout(id, grid, window, cx);
                 if let Some(p) = panels.first() {
                     window.focus(&p.focus_handle(cx), cx);
                 }
@@ -287,6 +282,12 @@ impl BenchPlan {
         .detach();
     }
 
+    /// The product whose terminals the bench opens: the first one.
+    fn product(&self, core: &Entity<CoreState>, cx: &App) -> Option<ProductRef> {
+        let first = core.read(cx).products.first();
+        first.map(|p| ProductRef { id: p.id.clone() })
+    }
+
     /// Kills the terminals of the bench. Each call is written before this returns.
     pub fn finish(&self, link: &crate::link::Link) {
         for id in self.made.borrow().iter() {
@@ -318,7 +319,7 @@ fn replay_argv(name: &str, delay: f64) -> Vec<String> {
     .to_vec()
 }
 
-/// All the panes as tabs of one group. The first tab is in view.
+/// All the panes in one zone. The first one is in view.
 fn tab_group(panels: &[Entity<TerminalPanel>], cx: &App) -> DockLayout {
     let mut tabs = DockLayout::tabs();
     for p in panels {
@@ -369,7 +370,8 @@ async fn drive_open(
             core.update(cx, |s, _| s.put(info));
             let panel = cx.new(|cx| TerminalPanel::new(id, core, Some(b), None, window, cx));
             shell.open().borrow_mut().terminals.push(panel.downgrade());
-            shell.dock().update(cx, |d, cx| {
+            let dock = shell.dock().expect("the terminals of the bench");
+            dock.update(cx, |d, cx| {
                 d.add_panel_view(
                     panel_handle(panel.clone()),
                     DockPlacement::Center,
@@ -394,16 +396,56 @@ async fn drive_open(
         bench.take_armed();
         // The removal kills the terminal, as a close of the tab does.
         let _ = this.update_in(cx, |shell, window, cx| {
-            shell
-                .dock()
-                .update(cx, |d, cx| d.remove_panel(panel, window, cx))
+            if let Some(dock) = shell.dock() {
+                dock.update(cx, |d, cx| d.remove_panel(panel, window, cx))
+            }
         });
         cx.background_executor().timer(OPEN_GAP).await;
     }
 }
 
-/// Sends the reply of `stream_reply` to the conversation of `product`, as events of the core.
-async fn drive_stream(product: String, core: Entity<CoreState>, bench: Bench, cx: &mut AsyncApp) {
+/// Opens an empty conversation of `product`, and streams a reply into it.
+fn stream_in_a_chat(
+    product: String,
+    shell: &mut Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let (core, bench) = (shell.core().clone(), shell.bench().cloned());
+    let call = core
+        .read(cx)
+        .link
+        .call::<ThreadsCreate>(&ThreadsCreateParams {
+            product,
+            agent: None,
+        });
+    cx.spawn_in(window, async move |this, cx| {
+        let thread = match call.await {
+            Ok(r) => r.thread,
+            Err(e) => {
+                eprintln!("agentsi-app bench: threads.create: {e}");
+                return;
+            }
+        };
+        let (product, id) = (thread.product.clone(), thread.id.clone());
+        core.update(cx, |s, _| s.chats.put(thread));
+        let spec = ScreenSpec::chat(&product, &id);
+        let _ = this.update_in(cx, |this, window, cx| this.show_screen(spec, window, cx));
+        if let Some(bench) = bench {
+            drive_stream(product, id, core, bench, cx).await;
+        }
+    })
+    .detach();
+}
+
+/// Sends the reply of `stream_reply` to the conversation `thread`, as events of the core.
+async fn drive_stream(
+    product: String,
+    thread: String,
+    core: Entity<CoreState>,
+    bench: Bench,
+    cx: &mut AsyncApp,
+) {
     let args = bench.args();
     while !bench.measuring() {
         cx.background_executor()
@@ -422,19 +464,31 @@ async fn drive_stream(product: String, core: Entity<CoreState>, bench: Bench, cx
         let due = from + gap * i as u32;
         let wait = due.saturating_duration_since(Instant::now());
         cx.background_executor().timer(wait).await;
-        let params = DeskDeltaParams {
+        let params = ThreadsDeltaParams {
             product: product.clone(),
+            thread: thread.clone(),
+            agent: String::new(),
+            // The text is ASCII, so each part before this one has the same number of bytes.
+            offset: (i * STREAM_PART) as u64,
             text: text.clone(),
         };
-        send(Notification::of::<DeskDelta>(&params), cx);
+        send(Notification::of::<ThreadsDelta>(&params), cx);
     }
-    let params = DeskItemParams {
+    let params = ThreadsItemEventParams {
         product,
-        seq: i64::MAX,
-        at: String::new(),
-        item: DeskItem::Reply { text: reply },
+        thread,
+        entry: ThreadEntry {
+            seq: i64::MAX,
+            turn: None,
+            at: String::new(),
+            by: None,
+            item: ThreadItem::Reply {
+                text: reply,
+                partial: false,
+            },
+        },
     };
-    send(Notification::of::<DeskItemEvent>(&params), cx);
+    send(Notification::of::<ThreadsItemEvent>(&params), cx);
     bench.stream_done();
 }
 
@@ -558,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_bench_sends_a_whole_reply_of_40_kb_to_the_front_desk() {
+    fn the_stream_bench_sends_a_whole_reply_of_40_kb_to_a_chat() {
         assert_eq!(plan("--bench stream").screen, Some(ScreenKind::Desk));
         let reply = stream_reply();
         assert_eq!(reply.len(), 40 * 1024);

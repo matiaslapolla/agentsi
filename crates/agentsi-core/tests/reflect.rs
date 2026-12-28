@@ -1,11 +1,11 @@
-//! `reflect.*` and `memory.*` on a real core with a fake `claude`: the results, the
+//! `reflect.*` and `learning.delete` on a real core with a fake `claude`: the results, the
 //! errors, the `data.changed` events and the index. The rows against the TypeScript
 //! CLI are in the golden test of `agentsi-cli`.
 
 mod common;
 
 use common::framed::Framed;
-use common::{CoreProc, TempDir};
+use common::{CoreProc, TempDir, cell};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -95,28 +95,16 @@ fn wait_for(file: &Path) {
 }
 
 #[test]
-fn the_list_and_retire_change_the_memory_and_the_index() {
+fn a_delete_of_a_learned_item_changes_the_memory_and_the_index() {
     let dir = TempDir::new();
     let w = setup(&dir);
     let core = start(&dir, &w);
     let mut c = Framed::connect(&core.socket.path);
     c.ok("core.subscribe", json!({"topics": ["data"]}));
 
-    let r = c.ok("memory.list", json!({"product": "alpha"}));
-    let names: Vec<&str> = r["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["agent"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["pm", "dev"]);
-    assert_eq!(r["agents"][1]["items"][0]["id"], "m-a2", "newest first");
-
-    let r = c.ok(
-        "memory.retire",
-        json!({"product": "alpha", "agent": "dev", "id": "m-a1", "why": "Stale."}),
-    );
-    assert_eq!(r["item"]["retired_why"], "Stale.");
+    let item = json!({"product": "alpha", "agent": "dev", "item": "m-a1"});
+    let r = c.ok("learning.delete", item.clone());
+    assert_eq!(r["items"].as_array().unwrap().len(), 1);
     assert_eq!(
         c.next_event("data.changed"),
         json!({"product": "alpha", "kind": "memory"})
@@ -127,12 +115,9 @@ fn the_list_and_retire_change_the_memory_and_the_index() {
         "{doc}"
     );
 
-    let again = json!({"product": "alpha", "agent": "dev", "id": "m-a1", "why": "x"});
-    assert_eq!(kind(&c.call("memory.retire", again)), "conflict");
-    let unknown = json!({"product": "alpha", "agent": "dev", "id": "m-zz", "why": "x"});
-    assert_eq!(kind(&c.call("memory.retire", unknown)), "not_found");
-    let product = json!({"product": "nope"});
-    assert_eq!(kind(&c.call("memory.list", product)), "not_found");
+    assert_eq!(kind(&c.call("learning.delete", item)), "conflict");
+    let unknown = json!({"product": "alpha", "agent": "dev", "item": "m-zz"});
+    assert_eq!(kind(&c.call("learning.delete", unknown)), "not_found");
 }
 
 #[test]
@@ -169,14 +154,11 @@ fn a_reflection_and_its_revert_update_the_index_and_send_events() {
         "{doc}"
     );
 
-    let listed = c.ok("memory.list", json!({"product": "alpha"}));
-    assert_eq!(listed["reflections"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        listed["reflections"][0]["reverts"],
-        json!(id),
-        "newest first"
-    );
-    assert_eq!(listed["reflections"][1]["status"], "reverted");
+    assert_eq!(cell(&w.home, "select count(*) || '' from reflections"), "2");
+    let newest = "select json_extract(entry, '$.reverts') from reflections order by position desc";
+    assert_eq!(cell(&w.home, newest), id);
+    let oldest = "select json_extract(entry, '$.status') from reflections order by position";
+    assert_eq!(cell(&w.home, oldest), "reverted");
 
     let twice = json!({"product": "alpha", "reflection": id});
     assert_eq!(kind(&c.call("reflect.revert", twice)), "conflict");
@@ -212,9 +194,9 @@ fn a_second_reflection_waits_and_a_cancel_writes_nothing() {
 
     let reply = run.join().unwrap();
     assert_eq!(kind(&reply), "conflict", "{reply}");
-    let listed = c.ok("memory.list", json!({"product": "alpha"}));
-    assert_eq!(listed["reflections"], json!([]));
-    assert_eq!(listed["agents"][1]["items"][1]["retired_at"], Value::Null);
+    assert_eq!(cell(&w.home, "select count(*) || '' from reflections"), "0");
+    let retired = "select retired_at from memory where id = 'm-a1'";
+    assert_eq!(cell(&w.home, retired), "");
     std::fs::remove_file(&hold).unwrap();
 }
 

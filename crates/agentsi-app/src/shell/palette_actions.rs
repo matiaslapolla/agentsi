@@ -1,28 +1,24 @@
 //! What the shell does for the entries of `agentsi-desktop-palette-more.md`: the second steps
-//! of the palette, the open tabs, a found file, "Reopen closed tab", the next space, a restart
-//! of the core and a read of the settings.
+//! of the palette, the conversations and the terminals, a found file, the last closed terminal, the
+//! next project, a restart of the core and a read of the settings.
 
 use agentsi_proto::core_api::{Empty, Shutdown};
 use agentsi_proto::git_api::{GitBranches, GitBranchesResult, GitRepoParams};
 use futures::StreamExt as _;
-use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
-use super::{Ask, Shell, shell_argv};
-use crate::favorites::FavoritesGlobal;
-use crate::look::LookGlobal;
+use super::{Ask, Confirmed, Shell, shell_argv};
+use crate::chats;
+use crate::menus::Question;
 use crate::model::{CoreState, ProductRef};
-use crate::palette::{Closed, ClosedTab, Opened};
+use crate::needs::Go;
+use crate::palette::{Closed, Opened};
 use crate::prompt::{Choice, Prompt};
+use crate::screens::ScreenSpec;
 use crate::screens::desk_model::Field as DeskField;
 use crate::screens::git::Tab as GitTab;
 use crate::screens::parts::Live;
 use crate::shelf::{Shelf, ShelfEvent};
-use crate::tabs::SpaceId;
-use crate::tree::ItemKey;
-
-/// The answer of the Confirm of a restart.
-const RESTART: &str = "restart";
 
 fn desk_field(what: &Ask) -> Option<DeskField> {
     match what {
@@ -32,13 +28,11 @@ fn desk_field(what: &Ask) -> Option<DeskField> {
     }
 }
 
-/// One open tab, for the palette.
-pub struct OpenTab {
-    pub space: SpaceId,
-    pub panel: PanelId,
-    /// The title of the tab, without its product.
+/// A conversation or a terminal, for the palette.
+pub struct Place {
+    pub product: Option<ProductRef>,
     pub title: String,
-    pub terminal: bool,
+    pub go: Go,
 }
 
 /// The choices of a switch: the local branches, the current one first and marked, then the
@@ -72,34 +66,28 @@ pub(super) fn installed(exe: std::path::PathBuf) -> std::path::PathBuf {
 }
 
 impl Shell {
-    /// The open tabs of each space, in the order of its bars.
-    pub(crate) fn open_tabs(&self, cx: &App) -> Vec<OpenTab> {
-        let open = self.open.borrow();
-        let rows = self.tab_rows(cx);
-        rows.into_iter()
-            .flat_map(|(space, rows)| rows.into_iter().map(move |r| (space.clone(), r)))
-            .filter_map(|(space, r)| {
-                let (title, terminal) = match &r.key {
-                    ItemKey::Pane(_) => {
-                        let t = open
-                            .terminals
-                            .iter()
-                            .filter_map(WeakEntity::upgrade)
-                            .find(|t| PanelId::from(t.entity_id()) == r.panel)?;
-                        let t = t.read(cx);
-                        (crate::pane::shown(t.core().read(cx), &t.id, cx).title, true)
-                    }
-                    ItemKey::Screen(kind, arg) => (kind.title(arg.as_deref()), false),
-                    _ => return None,
-                };
-                Some(OpenTab {
-                    space,
-                    panel: r.panel,
-                    title,
-                    terminal,
-                })
-            })
-            .collect()
+    /// The conversations and the terminals of each project: the newest conversations first.
+    pub(crate) fn places(&self, cx: &App) -> Vec<Place> {
+        let core = self.core.read(cx);
+        let mut chats: Vec<_> = core
+            .chats
+            .all()
+            .filter(|t| t.archived_at.is_none())
+            .collect();
+        chats.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        let chats = chats.into_iter().map(|t| Place {
+            product: Some(ProductRef {
+                id: t.product.clone(),
+            }),
+            title: chats::title(t),
+            go: Go::Screen(ScreenSpec::chat(&t.product, &t.id)),
+        });
+        let terminals = core.terminals.values().map(|t| Place {
+            product: t.product.clone().map(|id| ProductRef { id }),
+            title: crate::pane::title(core, &t.id),
+            go: Go::Terminal(t.id.clone()),
+        });
+        chats.chain(terminals).collect()
     }
 
     /// Opens a file of a product with the program of the system, as the file tree opens it, and
@@ -115,7 +103,7 @@ impl Shell {
             .folder_of(&product, cx)
             .map(|dir| std::path::Path::new(&dir).join(&path));
         let Some(abs) = abs else {
-            self.notice("This product has no folder on this device.", cx);
+            self.notice("This project has no folder on this computer.", cx);
             return;
         };
         self.opened(Opened::File(product, path), cx);
@@ -171,41 +159,14 @@ impl Shell {
                     .map(|o| Choice::new(o.label, o.value))
                     .collect();
                 let title = match field {
-                    DeskField::Model => "Model of the desk conversation",
-                    DeskField::Effort => "Effort of the desk conversation",
+                    DeskField::Model => "Model of the chat",
+                    DeskField::Effort => "Effort of the chat",
                 };
                 Some(cx.new(|cx| {
                     Prompt::pick(title, choices, at, window, cx).with_hint(
                         "A reply that runs keeps its model. The next message uses the pick.",
                     )
                 }))
-            }
-            Ask::RestartCore => {
-                let core = self.core.read(cx);
-                let running = core.terminals.values().filter(|t| t.running).count();
-                let ends = match running {
-                    _ if core.terminals_unread => {
-                        "This ends each open terminal and the program in it.".to_string()
-                    }
-                    0 => "No terminal is open.".to_string(),
-                    1 => "This ends 1 open terminal and the program in it.".to_string(),
-                    n => format!("This ends {n} open terminals and the programs in them."),
-                };
-                Some(cx.new(|cx| {
-                Prompt::pick(
-                    "Restart the core of this device?",
-                    vec![
-                        Choice::new("Keep the core running", ""),
-                        Choice::new("Restart the core and end each terminal", RESTART),
-                    ],
-                    0,
-                    window,
-                    cx,
-                )
-                .with_hint(format!(
-                    "{ends} Meetings and stories that run stop too. The window then opens again with a new core."
-                ))
-            }))
             }
             _ => None,
         }
@@ -235,11 +196,6 @@ impl Shell {
                     conversation.update(cx, |c, cx| c.pick(field, value, cx));
                 }
             }
-            Ask::RestartCore => {
-                if answer == RESTART {
-                    self.restart_core(cx);
-                }
-            }
             _ => return false,
         }
         true
@@ -249,7 +205,7 @@ impl Shell {
     /// a notice says so.
     pub(super) fn ask_desk_pick(&mut self, what: Ask, window: &mut Window, cx: &mut Context<Self>) {
         if Live::desk(cx).is_none() {
-            self.notice("Open the front desk first.", cx);
+            self.notice("Open a chat first.", cx);
             return;
         }
         self.ask(what, window, cx);
@@ -260,56 +216,69 @@ impl Shell {
         self.ask_product(Ask::SwitchBranch, window, cx);
     }
 
-    /// Opens the tab that closed last in its space: a screen again, or a new terminal with the
-    /// program and the folder of the closed one.
-    pub(super) fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = Closed::pop(cx) else {
-            self.notice("No tab closed since the app started.", cx);
+    /// Opens the terminal that closed last again: a new one with its program and its folder.
+    pub(super) fn reopen_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = Closed::pop(cx) else {
+            self.notice("No terminal closed since the window opened.", cx);
             return;
         };
-        match tab {
-            ClosedTab::Screen(spec) => self.show_screen(spec, window, cx),
-            ClosedTab::Terminal { product, argv, cwd } => {
-                let argv = if argv.is_empty() {
-                    shell_argv(cx)
-                } else {
-                    argv
-                };
-                self.create_terminal(cwd, argv, product, None, window, cx);
-            }
-        }
+        let argv = if t.argv.is_empty() {
+            shell_argv(cx)
+        } else {
+            t.argv
+        };
+        self.create_terminal(t.cwd, argv, t.product, None, window, cx);
     }
 
-    /// Shows the space of the next product of the sidebar, or of the previous one. From Home it
-    /// goes to the first product, or to the last one.
-    pub(super) fn step_space(
+    /// Shows the next project of the sidebar, or the one before.
+    pub(super) fn step_product(
         &mut self,
         forward: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let products = self.products(cx);
-        if products.is_empty() {
+        let n = products.len();
+        if n == 0 {
             return;
         }
-        let at = match &self.shown {
-            SpaceId::Product(p) => products.iter().position(|(r, _)| r == p),
-            SpaceId::Home => None,
-        };
-        let n = products.len();
+        let active = self.core.read(cx).active.clone();
+        let at = products
+            .iter()
+            .position(|(p, _)| Some(p) == active.as_ref());
         let next = match (at, forward) {
             (Some(i), true) => (i + 1) % n,
             (Some(i), false) => (i + n - 1) % n,
-            (None, true) => 0,
-            (None, false) => n - 1,
+            (None, _) => 0,
         };
-        let product = products[next].0.clone();
-        self.select_product(&product, window, cx);
+        self.select_product(&products[next].0, window, cx);
+    }
+
+    /// Asks before the core restarts, and says what ends with it.
+    pub(super) fn ask_restart(&mut self, cx: &mut Context<Self>) {
+        let core = self.core.read(cx);
+        let running = core.terminals.values().filter(|t| t.running).count();
+        let ends = match running {
+            _ if core.terminals_unread => "Each open terminal ends with the program in it.".into(),
+            0 => "No terminal is open.".to_string(),
+            1 => "1 open terminal ends with the program in it.".to_string(),
+            n => format!("{n} open terminals end with the programs in them."),
+        };
+        let question = Question {
+            title: "Restart the core?".into(),
+            text: format!(
+                "{ends} Meetings, stories and chats that run stop too. The window then opens again."
+            )
+            .into(),
+            yes: "Restart",
+            danger: true,
+        };
+        self.ask_yes(question, Confirmed::RestartCore, cx);
     }
 
     /// Stops the core of this device and starts the app again, which starts a new core. The
     /// layout saves first, and the panes of the old terminals drop at the next start.
-    fn restart_core(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restart_core(&mut self, cx: &mut Context<Self>) {
         // A verdict that waits goes to this core, not to none after it.
         crate::delayed::flush(cx);
         // The core takes the last settings before it stops.
@@ -354,12 +323,10 @@ impl Shell {
     }
 }
 
-/// Makes `shelf` the settings of the window. With `save`, each change goes to the core.
+/// Makes `shelf` the settings of the window. With `save`, each change goes to the core. The shell
+/// reads the settings when the link comes up.
 pub fn keep_settings(shelf: &Shelf, core: &Entity<CoreState>, save: bool, cx: &mut App) {
     cx.set_global(shelf.clone());
-    if !shelf.is_ready() {
-        read_settings(core, cx);
-    }
     if !save {
         return;
     }
@@ -399,17 +366,6 @@ pub(super) fn apply_settings(sections: &[String], cx: &mut App) {
             "appearance" => crate::appearance::reload(cx),
             "terminal" => crate::terminal_settings::reload(cx),
             "alerts" => crate::alerts_file::reload(cx),
-            "features" => crate::features::reload(cx),
-            "look" => {
-                if let Some(look) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
-                    look.update(cx, |l, cx| l.reload(cx));
-                }
-            }
-            "favorites" => {
-                if let Some(list) = FavoritesGlobal::get(cx) {
-                    list.update(cx, |l, cx| l.reload(cx));
-                }
-            }
             _ => {}
         }
     }

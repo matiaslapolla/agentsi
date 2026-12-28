@@ -1,12 +1,15 @@
 //! What the app knows about the core: the products, and the terminals with their
-//! program state. One `CoreState` entity holds it, and each screen and pane reads it.
+//! program state. One `CoreState` entity holds it, and each screen and terminal reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use agentsi_proto::Event as _;
+use agentsi_proto::activity_api::{ActivityLine, ActivityLineEvent, ActivityLines};
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::desk_api::{ProductDesk, ProductDeskParams, ProductInfo, ProductList};
+use agentsi_proto::desk_api::{
+    PendingDecision, ProductDesk, ProductDeskParams, ProductInfo, ProductList,
+};
 use agentsi_proto::events::{
     DataChanged, Lagged, ProgramState, TerminalAgents, TerminalExit, TerminalState,
     TerminalStateParams, TerminalTitle, VoiceMic,
@@ -15,11 +18,16 @@ use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::{PlayState, VoiceState};
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
 use agentsi_proto::terminal_api::{AgentRecord, AgentTree, Agents, List, TerminalInfo};
+use agentsi_proto::threads_api::{
+    LIST_MAX, ThreadView, ThreadsChanged, ThreadsList, ThreadsListParams, ThreadsRemoved,
+};
+use agentsi_proto::triggers_api::{TriggerRun, TriggersListParams, TriggersNeedsYou};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter};
 
 use crate::alerts::{Alerts, Name};
+use crate::chats::Chats;
 use crate::git_marks::GitMarks;
 use crate::link::{CallError, Link};
 use crate::screens::meeting::MeetingFeed;
@@ -109,11 +117,6 @@ impl StorySessionItem {
             })
             .collect()
     }
-
-    /// The session still works: it is neither ready for review nor failed.
-    pub fn running(&self) -> bool {
-        !matches!(self.state.as_str(), "ready" | "failed")
-    }
 }
 
 /// One `story.list` call for one product, and the product.
@@ -137,19 +140,8 @@ pub enum Applied {
 pub enum LinkState {
     Connecting,
     Up,
-    /// The link to the core broke, with the reason.
+    /// There is no core, with the reason. What the app shows can be old.
     Off(String),
-}
-
-impl LinkState {
-    /// The word of the state in the sidebar.
-    pub fn word(&self) -> &'static str {
-        match self {
-            LinkState::Connecting => "connecting",
-            LinkState::Up => "connected",
-            LinkState::Off(_) => "device off",
-        }
-    }
 }
 
 /// One product, by its id.
@@ -165,12 +157,14 @@ pub enum CoreEvent {
     DataChanged,
     /// The product list changed: a product was archived or restored.
     Products,
+    /// A triggered run started, ended or got a mark: the screens of the agents read again.
+    Runs,
 }
 
 impl EventEmitter<CoreEvent> for CoreState {}
 
-/// A `desk.*`, `data.changed` or `lagged` notification, for the desk conversations of this
-/// core. Each conversation keeps the events of its own product.
+/// A `threads.*`, `data.changed` or `lagged` notification, for the open conversations. Each one
+/// keeps its own events.
 #[derive(Debug, Clone)]
 pub struct DeskNotice(pub Notification);
 
@@ -183,7 +177,7 @@ pub struct GitNotice(pub Notification);
 
 impl EventEmitter<GitNotice> for CoreState {}
 
-/// A `files.changed` or `lagged` notification, for the file tree of the sidebar.
+/// A `files.changed` or `lagged` notification, for the file tree.
 #[derive(Debug, Clone)]
 pub struct FilesNotice(pub Notification);
 
@@ -193,8 +187,10 @@ pub struct CoreState {
     pub link: Arc<Link>,
     pub link_state: LinkState,
     pub products: Vec<ProductInfo>,
-    /// The archived products of `product.list`. The sidebar shows them on request.
+    /// The archived products of `product.list`. The palette restores them.
     pub archived_products: Vec<ProductInfo>,
+    /// The core gave the product list at least once.
+    pub products_read: bool,
     /// Why the product list is missing, for the sidebar.
     pub products_error: Option<String>,
     pub terminals: BTreeMap<String, Term>,
@@ -202,15 +198,24 @@ pub struct CoreState {
     pub terminals_unread: bool,
     /// The agent tree of each terminal that has agent records, by terminal id.
     pub agents: BTreeMap<String, Vec<AgentRecord>>,
-    /// Notices for the owner, newest last. For example: panes that the app dropped at start.
-    pub notices: Vec<String>,
-    /// The product of the sidebar selection: `Ctrl+T` opens a terminal in its folder.
+    /// The conversations of all products, with the archive.
+    pub chats: Chats,
+    /// The line of live activity of each product.
+    pub lines: BTreeMap<String, ActivityLine>,
+    /// The decisions that wait for the owner, by product.
+    pub decisions: BTreeMap<String, Vec<PendingDecision>>,
+    /// The results of triggered runs that wait for the owner, newest first.
+    pub runs: Vec<TriggerRun>,
+    /// What the core said about the data at its start, for example an old file that it could not
+    /// read. The window shows each one until the owner closes it.
+    pub data_notices: Vec<String>,
+    /// The product of the sidebar selection: a new terminal opens in its folder.
     pub active: Option<ProductRef>,
-    /// The terminal of the focused pane, as the app last reported it with `focus.report`.
+    /// The focused terminal, as the app last reported it with `focus.report`.
     pub focused: Option<String>,
     /// The meetings of this core.
     pub meetings: Option<Entity<MeetingFeed>>,
-    /// Terminals whose tab the owner closed. The core lists them until the program stops,
+    /// Terminals that the owner closed. The core lists them until the program stops,
     /// so a later `terminal.list` must not add them again.
     pub gone: BTreeSet<String>,
     /// The story sessions that are not done, by product. A story has no progress event, so
@@ -230,11 +235,16 @@ impl CoreState {
             link_state: LinkState::Connecting,
             products: Vec::new(),
             archived_products: Vec::new(),
+            products_read: false,
             products_error: None,
             terminals: BTreeMap::new(),
             terminals_unread: false,
             agents: BTreeMap::new(),
-            notices: Vec::new(),
+            chats: Chats::default(),
+            lines: BTreeMap::new(),
+            decisions: BTreeMap::new(),
+            runs: Vec::new(),
+            data_notices: Vec::new(),
             active: None,
             focused: None,
             meetings: None,
@@ -285,7 +295,7 @@ impl CoreState {
         let core = self.link.core_version.as_deref()?;
         (core != APP).then(|| {
             format!(
-                "The core runs version {core}, and this app is version {APP}. Restart the core to use one version."
+                "The core runs version {core}, and this window is version {APP}. Restart the core to use one version."
             )
         })
     }
@@ -317,13 +327,19 @@ impl CoreState {
             .map(|p| ProductRef { id: p.id.clone() })
     }
 
-    /// The products that have a terminal that waits for the owner.
-    pub fn products_with_attention(&self) -> BTreeSet<String> {
-        self.terminals
-            .values()
-            .filter(|t| t.attention().is_some())
-            .filter_map(|t| t.product.clone())
-            .collect()
+    /// The link is up, so what the app knows is current.
+    pub fn is_up(&self) -> bool {
+        self.link_state == LinkState::Up
+    }
+
+    /// Takes the terminals of the core in place of each one that the app knows. A core that
+    /// started again has none of the earlier ones.
+    pub fn set_terminals(&mut self, terminals: Vec<TerminalInfo>) {
+        self.terminals.clear();
+        for info in terminals {
+            self.put(info);
+        }
+        self.terminals_unread = false;
     }
 
     /// Takes one event of the core.
@@ -392,7 +408,7 @@ impl CoreState {
         }
     }
 
-    /// The owner closed the tab of `id`: the app forgets the terminal for good.
+    /// The owner closed terminal `id`: the app forgets it for good.
     pub fn close(&mut self, id: &str) {
         self.terminals.remove(id);
         self.agents.remove(id);
@@ -403,13 +419,14 @@ impl CoreState {
     pub fn set_products(&mut self, products: Vec<ProductInfo>, cx: &mut Context<CoreState>) {
         self.archived_products = products.iter().filter(|p| p.archived).cloned().collect();
         self.products = listed(products);
+        self.products_read = true;
         self.products_error = None;
         cx.emit(CoreEvent::Products);
         cx.notify();
     }
 
-    /// Adds or replaces a terminal from `terminal.create` or `terminal.list`. A terminal whose
-    /// tab the owner closed stays out.
+    /// Adds or replaces a terminal from `terminal.create` or `terminal.list`. A terminal that the
+    /// owner closed stays out.
     pub fn put(&mut self, info: TerminalInfo) {
         if self.gone.contains(&info.id) {
             return;
@@ -425,6 +442,29 @@ impl CoreState {
 /// meetings of that core only, so no other view draws.
 pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp) {
     raise_alerts(core, n, cx);
+    let triggers = n.method.starts_with("triggers.")
+        || n.method == Lagged::NAME
+        || (n.method == DataChanged::NAME
+            && n.params.get("kind").and_then(|k| k.as_str()) == Some("triggers"));
+    if triggers {
+        read_runs(core, cx);
+    }
+    if n.method.starts_with("triggers.") {
+        core.update(cx, |_, cx| cx.emit(CoreEvent::Runs));
+        return;
+    }
+    if n.method.starts_with("threads.") {
+        take_thread(core, n, cx);
+        return;
+    }
+    if let Some(line) = n.parse::<ActivityLineEvent>() {
+        core.update(cx, |s, cx| {
+            if s.lines.insert(line.product.clone(), line.clone()) != Some(line) {
+                cx.notify();
+            }
+        });
+        return;
+    }
     let meeting = n.method.starts_with("meeting.");
     // An archive, a restore or a clear of a product changes the list of the sidebar.
     let products = (n.method == DataChanged::NAME
@@ -438,6 +478,9 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
         cx.spawn(async move |cx| {
             if let Ok(list) = call.await {
                 core.update(cx, |s, cx| s.set_products(list.products, cx));
+                // A clear takes the conversations of its product with no event for each one.
+                read_chats(&core, cx).await;
+                read_facts(&core, cx).await;
             }
         })
         .detach();
@@ -457,6 +500,12 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
     take_sessions(core, sessions, cx);
     if n.method == Lagged::NAME {
         read_agents(core, cx);
+        let core = core.clone();
+        cx.spawn(async move |cx| {
+            read_chats(&core, cx).await;
+            read_facts(&core, cx).await;
+        })
+        .detach();
     }
     let decisions = n.method == DataChanged::NAME
         && matches!(
@@ -464,7 +513,9 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
             Some("decision" | "minutes")
         );
     if decisions && let Some(product) = n.params.get("product").and_then(|p| p.as_str()) {
-        read_desk(core, product, cx);
+        let (core, product) = (core.clone(), product.to_string());
+        cx.spawn(async move |cx| read_desk(&core, &product, cx).await)
+            .detach();
     }
     if n.method.starts_with("files.") || n.method == Lagged::NAME {
         core.update(cx, |_, cx| cx.emit(FilesNotice(n.clone())));
@@ -476,13 +527,9 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
         core.update(cx, |_, cx| cx.emit(GitNotice(n.clone())));
         return;
     }
-    let desk = n.method.starts_with("desk.");
     let refresh = core.update(cx, |s, cx| {
-        if desk || n.method == DataChanged::NAME || n.method == Lagged::NAME {
+        if n.method == DataChanged::NAME || n.method == Lagged::NAME {
             cx.emit(DeskNotice(n.clone()));
-        }
-        if desk {
-            return None;
         }
         if (meeting || n.method == Lagged::NAME)
             && let Some(feed) = &s.meetings
@@ -559,25 +606,129 @@ pub fn raise_alerts(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncAp
     center.update(cx, |c, cx| c.take(n, &|_| name.clone(), cx));
 }
 
+/// Takes one event of a conversation. Only a change of its row draws the sidebar again, and not
+/// the text that streams.
+fn take_thread(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp) {
+    core.update(cx, |s, cx| {
+        let changed = if let Some(p) = n.parse::<ThreadsChanged>() {
+            s.chats.put(p.thread)
+        } else if let Some(p) = n.parse::<ThreadsRemoved>() {
+            s.chats.remove(&p.thread)
+        } else {
+            false
+        };
+        cx.emit(DeskNotice(n.clone()));
+        if changed {
+            cx.notify();
+        }
+    });
+}
+
+/// Every conversation, page by page: the ones in the archive too.
+async fn all_threads(link: &Link) -> Result<Vec<ThreadView>, CallError> {
+    let mut rows = Vec::new();
+    for archived in [false, true] {
+        let mut before = None;
+        loop {
+            let page = link
+                .call::<ThreadsList>(&ThreadsListParams {
+                    archived,
+                    before: before.take(),
+                    limit: Some(LIST_MAX),
+                    ..Default::default()
+                })
+                .await?;
+            rows.extend(page.threads);
+            match page.next {
+                Some(next) => before = Some(next),
+                None => break,
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// Reads the conversations of all projects.
+pub async fn read_chats(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    let link = core.read_with(cx, |s, _| s.link.clone());
+    core.update(cx, |s, _| s.chats.read_starts());
+    let rows = all_threads(&link).await.ok();
+    core.update(cx, |s, cx| {
+        s.chats.read_ended(rows);
+        cx.notify();
+    });
+}
+
+/// Reads the line of activity of each project, and then the decisions that wait. Each part shows
+/// when it comes.
+pub async fn read_facts(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    // On its own task, so it holds up no other read.
+    read_runs(core, cx);
+    let link = core.read_with(cx, |s, _| s.link.clone());
+    if let Ok(r) = link.call::<ActivityLines>(&Empty {}).await {
+        core.update(cx, |s, cx| {
+            s.lines = r
+                .lines
+                .into_iter()
+                .map(|l| (l.product.clone(), l))
+                .collect();
+            cx.notify();
+        });
+    }
+    // One read of the store for each project, one after the other.
+    let products: Vec<String> =
+        core.read_with(cx, |s, _| s.products.iter().map(|p| p.id.clone()).collect());
+    for product in products {
+        read_desk(core, &product, cx).await;
+    }
+}
+
+/// Reads the results of triggered runs that wait for the owner.
+fn read_runs(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    let call = core.read_with(cx, |s, _| {
+        s.link
+            .call::<TriggersNeedsYou>(&TriggersListParams { product: None })
+    });
+    let core = core.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(r) = call.await {
+            core.update(cx, |s, cx| {
+                if s.runs != r.runs {
+                    s.runs = r.runs;
+                    cx.notify();
+                }
+            });
+        }
+    })
+    .detach();
+}
+
 /// Reads the pending decisions of `product` and tells the alert center.
-fn read_desk(core: &Entity<CoreState>, product: &str, cx: &mut AsyncApp) {
-    let Some(center) = cx.update(|cx| Alerts::try_get(cx)) else {
-        return;
-    };
+async fn read_desk(core: &Entity<CoreState>, product: &str, cx: &mut AsyncApp) {
     let call = core.read_with(cx, |s, _| {
         s.link.call::<ProductDesk>(&ProductDeskParams {
             product: product.to_string(),
         })
     });
-    let product = product.to_string();
-    cx.spawn(async move |cx| {
-        if let Ok(desk) = call.await {
-            center.update(cx, |c, cx| {
-                c.take_desk(&product, &desk.pending_decisions, cx)
-            });
+    let Ok(desk) = call.await else {
+        return;
+    };
+    let pending = desk.pending_decisions;
+    if let Some(center) = cx.update(|cx| Alerts::try_get(cx)) {
+        center.update(cx, |c, cx| c.take_desk(product, &pending, cx));
+    }
+    core.update(cx, |s, cx| {
+        let old = if pending.is_empty() {
+            s.decisions.remove(product).unwrap_or_default()
+        } else {
+            s.decisions
+                .insert(product.to_string(), pending.clone())
+                .unwrap_or_default()
+        };
+        if old != pending {
+            cx.notify();
         }
-    })
-    .detach();
+    });
 }
 
 /// Takes the answers of `read_sessions`. A product for which stories mode is off, or that the
@@ -622,7 +773,7 @@ fn read_agents(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     .detach();
 }
 
-/// The products that the sidebar lists. An archived product stays out, as on the web page.
+/// The products that the sidebar lists. An archived product stays out.
 /// A core that sends no `archived` field has no archived product.
 pub fn listed(products: Vec<ProductInfo>) -> Vec<ProductInfo> {
     products.into_iter().filter(|p| !p.archived).collect()
@@ -724,11 +875,10 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_state_with_a_permission_marks_the_terminal_and_its_product() {
+    fn a_blocked_state_with_a_permission_marks_the_terminal() {
         let mut s = state();
         s.put(info("t1-a", Some("demo")));
         s.put(info("t2-a", None));
-        assert!(s.products_with_attention().is_empty());
         assert_eq!(
             s.apply(&note(
                 "terminal.state",
@@ -737,10 +887,6 @@ mod tests {
             Applied::Changed
         );
         assert_eq!(s.terminals["t1-a"].attention().as_deref(), Some("Bash"));
-        assert_eq!(
-            s.products_with_attention().into_iter().collect::<Vec<_>>(),
-            ["demo"]
-        );
         // A blocked state of another kind, or without a kind, is no attention.
         s.apply(&note(
             "terminal.state",
@@ -759,7 +905,6 @@ mod tests {
             "terminal.state",
             json!({"id": "t1-a", "state": "working"}),
         ));
-        assert!(s.products_with_attention().is_empty());
     }
 
     #[test]
@@ -838,7 +983,8 @@ mod tests {
             &mut cx.to_async(),
         );
         cx.run_until_parked();
-        assert_eq!(methods(&mut t.sent), Vec::<String>::new());
+        // The minutes can hold a decision that waits for the owner.
+        assert_eq!(methods(&mut t.sent), ["product.desk"]);
         take_event(
             &t.core,
             &note("data.changed", "stories"),
@@ -877,8 +1023,11 @@ mod tests {
             story("S4", "not_implemented", Some("ready"), true),
             story("S5", "not_implemented", Some("failed"), false),
         ]);
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.running())).collect();
-        assert_eq!(got, [("S1", true), ("S5", false)]);
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.state.as_str()))
+            .collect();
+        assert_eq!(got, [("S1", "work"), ("S5", "failed")]);
         assert_eq!(items[0].title, "Title S1");
     }
 
@@ -972,7 +1121,7 @@ mod product_tests {
         };
         take_event(&t.core, &note("minutes"), &mut cx.to_async());
         cx.run_until_parked();
-        assert_eq!(methods(&mut t.sent), Vec::<String>::new());
+        assert_eq!(methods(&mut t.sent), ["product.desk"]);
         take_event(&t.core, &note("product"), &mut cx.to_async());
         cx.run_until_parked();
         assert_eq!(methods(&mut t.sent), ["product.list"]);

@@ -8,13 +8,16 @@ use super::scale;
 pub enum Icon {
     Add,
     Agent,
+    Archive,
     Attach,
+    Back,
     Book,
     Branch,
     Chart,
     Check,
     Close,
     Copy,
+    Detail,
     Done,
     Edit,
     Eye,
@@ -36,6 +39,8 @@ pub enum Icon {
     Search,
     Send,
     Settings,
+    Sidebar,
+    Smaller,
     Stop,
     Table,
     Terminal,
@@ -43,6 +48,7 @@ pub enum Icon {
     Trash,
     TryAgain,
     Undo,
+    Wider,
 }
 
 impl Icon {
@@ -50,13 +56,16 @@ impl Icon {
         match self {
             Icon::Add => IconName::Plus,
             Icon::Agent => IconName::Bot,
+            Icon::Archive => IconName::Archive,
             Icon::Attach => IconName::AtSign,
+            Icon::Back => IconName::ArrowLeft,
             Icon::Book => IconName::BookOpen,
             Icon::Branch => IconName::GitBranch,
             Icon::Chart => IconName::ChartColumn,
             Icon::Check => IconName::Check,
             Icon::Close => IconName::Close,
             Icon::Copy => IconName::Copy,
+            Icon::Detail => IconName::PanelRight,
             Icon::Done => IconName::CircleCheck,
             Icon::Edit => IconName::Pencil,
             Icon::Eye => IconName::Eye,
@@ -78,6 +87,8 @@ impl Icon {
             Icon::Search => IconName::Search,
             Icon::Send => IconName::ArrowUp,
             Icon::Settings => IconName::Settings,
+            Icon::Sidebar => IconName::PanelLeft,
+            Icon::Smaller => IconName::Minimize2,
             Icon::Stop => IconName::Square,
             Icon::Table => IconName::Table,
             Icon::Terminal => IconName::SquareTerminal,
@@ -85,6 +96,7 @@ impl Icon {
             Icon::Trash => IconName::Trash,
             Icon::TryAgain => IconName::RotateCw,
             Icon::Undo => IconName::Undo2,
+            Icon::Wider => IconName::Maximize2,
         }
     }
 
@@ -118,6 +130,8 @@ impl RenderOnce for Drawn {
 icon_assets!(
     OwnIcons,
     [
+        Archive,
+        ArrowLeft,
         ArrowUpRight,
         AtSign,
         ChartColumn,
@@ -125,7 +139,11 @@ icon_assets!(
         CircleDot,
         GitBranch,
         GitMerge,
+        Maximize2,
         MessageSquare,
+        Minimize2,
+        PanelLeft,
+        PanelRight,
         Pencil,
         Table,
         Ticket,

@@ -1,5 +1,7 @@
 # AgentSI desktop: sidebar tree, tabs and context menus
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
 
 **Status:** approved 2026-11-07 · **Source:** owner decisions of 2026-11-07 (log "Owner decisions after the first owner checks")

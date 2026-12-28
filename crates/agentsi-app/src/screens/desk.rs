@@ -22,8 +22,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::form::{Form, FormEvent};
-use super::memory::decision_flash;
 use super::minutes::cursor_after;
+use super::parts::decision_flash;
 use super::parts::{
     Flash, Live, Load, Writes, column, first_screen_ready, flash_line, minutes_meta,
     minutes_status, mono, notice, section, stat, stats, write_through, write_through_with,
@@ -78,14 +78,19 @@ fn applied(id: i64, reply: &DecideResult) -> Result<(), CallError> {
 }
 
 impl DeskScreen {
-    pub fn new(product: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        product: String,
+        thread: String,
+        core: Entity<CoreState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let tickets = {
             let (product, core) = (product.clone(), core.clone());
             cx.new(|cx| super::desk_tickets::DeskTickets::new(product, core, cx))
         };
         let conversation = {
             let (product, core) = (product.clone(), core.clone());
-            cx.new(|cx| super::desk_conversation::DeskConversation::new(product, core, cx))
+            cx.new(|cx| super::desk_conversation::DeskConversation::new(product, thread, core, cx))
         };
         let mut screen = DeskScreen {
             _agent_subs: super::agent_row::watch(&core, cx),
@@ -1004,7 +1009,8 @@ mod tests {
         cx.update(agentsi_ui::init);
         let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         screen.update(cx, |s, cx| {
             s.data = data;
             cx.notify();
@@ -1036,7 +1042,7 @@ mod tests {
     fn is_part_read(method: &str) -> bool {
         matches!(
             method,
-            "ticket.list" | "decision.pending" | "desk.history" | "desk.settings" | "decision.get"
+            "ticket.list" | "decision.pending" | "threads.get" | "decision.get"
         )
     }
 
@@ -1070,7 +1076,8 @@ mod tests {
         cx.update(agentsi_ui::init);
         let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         // The new screen asks for its data first.
         assert_eq!(sent(&mut other).unwrap()["method"], "product.desk");
         screen.update(cx, |s, cx| {
@@ -1106,7 +1113,8 @@ mod tests {
         cx.update(agentsi_ui::init);
         let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         sent(&mut other);
         let mut desk: DeskResult = serde_json::from_str(DESK).unwrap();
         desk.pending_decisions[1].kind = "reflection".into();
@@ -1161,20 +1169,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_palette_action_follows_the_tab_that_the_owner_selected(cx: &mut TestAppContext) {
+    fn a_palette_action_follows_the_chat_in_view(cx: &mut TestAppContext) {
         use crate::model::test_core::test_core;
         use crate::screens::{ScreenPanel, ScreenSpec};
-        use gpui_kit::component::dock::BasePanel as _;
         cx.update(agentsi_ui::init);
         cx.update(crate::actions::bind);
         let mut t = test_core(cx);
         let core = t.core.clone();
-        let spec = |id: &str| ScreenSpec::desk(&crate::model::ProductRef { id: id.into() });
+        let spec = |id: &str| ScreenSpec::chat(id, "t1");
         let demo = spec("demo");
         let c = core.clone();
-        let (first, cx) = cx.add_window_view(|_, cx| ScreenPanel::new(demo, c, cx));
+        let (first, cx) = cx.add_window_view(|window, cx| ScreenPanel::new(demo, c, window, cx));
         let other = spec("other");
-        let second = cx.update(|_, cx| cx.new(|cx| ScreenPanel::new(other, core, cx)));
+        let second = cx.update(|window, cx| cx.new(|cx| ScreenPanel::new(other, core, window, cx)));
         let desks: Vec<Entity<DeskScreen>> = [&first, &second]
             .iter()
             .map(|p| p.read_with(cx, |p, _| p.desk().unwrap()))
@@ -1183,14 +1190,14 @@ mod tests {
             d.update(cx, |s, _| load(s, serde_json::from_str(DESK).unwrap()));
         }
         methods(&mut t.sent);
-        // The owner uses the second desk, then selects a tab that is no desk: no desk is in
+        // The owner uses the second desk, then opens a terminal: no desk is in
         // view, so a palette write does nothing.
-        second.update_in(cx, |p, window, cx| p.set_active(true, window, cx));
-        second.update_in(cx, |p, window, cx| p.set_active(false, window, cx));
+        second.update(cx, |p, cx| p.set_shown(true, cx));
+        second.update(cx, |p, cx| p.set_shown(false, cx));
         cx.dispatch_action(crate::actions::ApproveDecision);
         assert_eq!(methods(&mut t.sent), Vec::<String>::new());
         // The second desk was used last, but the first one is the one in view.
-        first.update_in(cx, |p, window, cx| p.set_active(true, window, cx));
+        first.update(cx, |p, cx| p.set_shown(true, cx));
         cx.dispatch_action(crate::actions::ApproveDecision);
         assert_eq!(methods(&mut t.sent), ["decision.decide"]);
         assert!(desks[0].read_with(cx, |s, _| s.busy));
@@ -1203,7 +1210,8 @@ mod tests {
         cx.update(agentsi_ui::init);
         let mut t = test_core(cx);
         let core = t.core.clone();
-        let (_screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (_screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         assert_eq!(methods(&mut t.sent), ["product.desk"]);
         cx.update(|_, cx| crate::screens::parts::Live::reload_all(cx));
         assert_eq!(methods(&mut t.sent), ["product.desk"]);
@@ -1216,7 +1224,8 @@ mod tests {
         cx.update(crate::actions::bind);
         let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         sent(&mut other);
         screen.update(cx, |s, cx| {
             load(s, serde_json::from_str(DESK).unwrap());
@@ -1245,7 +1254,8 @@ mod tests {
         cx.update(crate::actions::bind);
         let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         // The desk reads the pending decisions with its data.
         other.set_nonblocking(true).unwrap();
         let mut asked = Vec::new();
@@ -1355,7 +1365,8 @@ mod tests {
         cx.update(agentsi_ui::init);
         let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         screen.update(cx, |s, cx| {
             load(s, serde_json::from_str(DESK).unwrap());
             cx.notify();

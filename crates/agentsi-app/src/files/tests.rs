@@ -67,7 +67,7 @@ fn ui(cx: &mut TestAppContext) -> Ui<'_> {
     });
     let (files, cx) = {
         let core = core.clone();
-        cx.add_window_view(|window, cx| FileTree::new(core, window, cx))
+        cx.add_window_view(|window, cx| FileTree::new(mine(), core, window, cx))
     };
     let mut ui = Ui {
         files,
@@ -331,11 +331,11 @@ fn the_setting_hides_the_ignored_entries_and_a_row_says_its_state(cx: &mut TestA
     assert_eq!(git_tone(git("target")), (Tone::Faint, Some("ignored")));
     assert_eq!(git_tone(git("docs")), (Tone::Warn, Some("changed")));
     assert_eq!(git_tone(Some(FileGit::New)), (Tone::Ok, Some("new")));
-    ui.files
-        .update(ui.cx, |f, cx| f.set_show_ignored(false, cx));
+    ui.files.update(ui.cx, |f, cx| f.set_hide_ignored(true, cx));
     ui.draw();
     assert_eq!(ui.names(), ["docs", "README.md"]);
-    ui.files.update(ui.cx, |f, cx| f.set_show_ignored(true, cx));
+    ui.files
+        .update(ui.cx, |f, cx| f.set_hide_ignored(false, cx));
     ui.draw();
     assert_eq!(ui.names(), ["docs", "target", "README.md"]);
 }
@@ -460,9 +460,9 @@ fn a_click_selects_and_a_double_click_opens_a_file(cx: &mut TestAppContext) {
     ui.root();
     let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = opened.clone();
-    let files = ui.files.clone();
     let _sub = ui.cx.update(|_, cx| {
-        cx.subscribe(&files, move |_, e: &super::RunFile, _| {
+        let hub = crate::menus::install(cx);
+        cx.subscribe(&hub, move |_, e: &crate::menus::RunRequest, _| {
             log.borrow_mut().push(e.1)
         })
     });

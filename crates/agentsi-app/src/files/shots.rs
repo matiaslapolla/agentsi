@@ -51,7 +51,7 @@ fn tree(
         );
         s.active = Some(mine());
     });
-    let files = cx.new(|cx| FileTree::new(core.clone(), window, cx));
+    let files = cx.new(|cx| FileTree::new(mine(), core.clone(), window, cx));
     files.update(cx, |f, cx| f.set_shown(true, cx));
     (files, core, other)
 }

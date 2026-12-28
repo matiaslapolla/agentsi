@@ -140,6 +140,11 @@ impl Touch {
         }
     }
 
+    /// The pointer is over the control.
+    pub(super) fn is_hovered(&self, cx: &App) -> bool {
+        *self.hovered.read(cx)
+    }
+
     /// The control has the focus, and the keyboard is in use.
     pub(super) fn shows_focus(&self) -> bool {
         self.ring.is_some()

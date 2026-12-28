@@ -24,7 +24,7 @@ pub(super) mod support {
     use gpui_kit::{AppContext as _, Entity};
     use serde_json::Value;
 
-    use crate::actions::{NewTerminal, OpenRoles};
+    use crate::actions::{NewClaude, NewTerminal};
     use crate::link::Link;
     use crate::model::CoreState;
     use crate::screens::settings::dictation::{DictationEnv, DictationGlobal};
@@ -37,7 +37,7 @@ pub(super) mod support {
         pub panel: Option<Entity<crate::screens::ScreenPanel>>,
         pub file: PathBuf,
         pub terminals: Rc<Cell<usize>>,
-        pub roles: Rc<Cell<usize>>,
+        pub claudes: Rc<Cell<usize>>,
         // The core side of the link: it must stay open.
         pub core_end: std::os::unix::net::UnixStream,
     }
@@ -132,7 +132,7 @@ pub(super) mod support {
     }
 
     /// A settings screen in a window, on a key file in a folder of its own. `NewTerminal` and
-    /// `OpenRoles` count their runs.
+    /// `NewClaude` count their runs.
     pub fn setup<'a>(
         cx: &'a mut TestAppContext,
         file_text: Option<&str>,
@@ -184,7 +184,7 @@ pub(super) mod support {
         if let Some(text) = file_text {
             std::fs::write(&file, text).unwrap();
         }
-        let (terminals, roles) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (terminals, claudes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         cx.update(agentsi_ui::init);
         cx.update(|cx| {
             if let Some(env) = dictation {
@@ -197,8 +197,8 @@ pub(super) mod support {
             );
             let t = terminals.clone();
             cx.on_action(move |_: &NewTerminal, _| t.set(t.get() + 1));
-            let r = roles.clone();
-            cx.on_action(move |_: &OpenRoles, _| r.set(r.get() + 1));
+            let r = claudes.clone();
+            cx.on_action(move |_: &NewClaude, _| r.set(r.get() + 1));
         });
         let (end, core_end) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
@@ -207,7 +207,7 @@ pub(super) mod support {
         let (_, cx) = cx.add_window_view(move |window, cx| {
             let (panel, screen, view) = if in_panel {
                 let spec = crate::screens::ScreenSpec::settings();
-                let panel = cx.new(|cx| crate::screens::ScreenPanel::new(spec, core, cx));
+                let panel = cx.new(|cx| crate::screens::ScreenPanel::new(spec, core, window, cx));
                 let screen = panel.read(cx).settings().unwrap();
                 (Some(panel.clone()), screen, panel.into())
             } else {
@@ -227,7 +227,7 @@ pub(super) mod support {
                 panel,
                 file,
                 terminals,
-                roles,
+                claudes,
                 core_end,
             },
             cx,
@@ -358,7 +358,7 @@ fn the_tab_key_reaches_each_control_and_brings_it_into_view(cx: &mut TestAppCont
 fn the_page_keys_scroll_the_section_from_the_page_and_from_the_list(cx: &mut TestAppContext) {
     let (t, cx) = setup(cx, None);
     t.open(cx, Section::Keys);
-    let size = gpui::size(gpui::Pixels::from(1280.), gpui::Pixels::from(500.));
+    let size = gpui::size(gpui::Pixels::from(1280.), gpui::Pixels::from(360.));
     cx.simulate_resize(size);
     draw(cx);
     let at = |cx: &mut gpui::VisualTestContext| {
@@ -369,7 +369,7 @@ fn the_page_keys_scroll_the_section_from_the_page_and_from_the_list(cx: &mut Tes
     cx.update(|window, cx| window.focus(&focus, cx));
     support::keys(cx, "pagedown");
     let page = at(cx);
-    assert!(page > 300., "{page}");
+    assert!(page > 160., "{page}");
     support::keys(cx, "end");
     let end = at(cx);
     assert!(end > page);
@@ -509,9 +509,10 @@ fn a_word_of_an_older_layout_opens_the_section_that_has_its_settings() {
         ("voices", Section::Voice),
         ("vocabulary", Section::Talk),
         ("dictation-key", Section::Talk),
-        ("features", Section::OldLayout),
     ] {
         assert_eq!(Section::from_id(id), Some(section), "{id}");
     }
-    assert_eq!(Section::from_id("guide"), None);
+    for gone in ["guide", "features", "old-layout"] {
+        assert_eq!(Section::from_id(gone), None, "{gone}");
+    }
 }

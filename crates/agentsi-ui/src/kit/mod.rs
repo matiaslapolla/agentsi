@@ -12,6 +12,7 @@ mod composer;
 mod cursor;
 mod decision;
 mod field;
+mod frame;
 mod header;
 mod icon;
 pub mod layout;
@@ -46,6 +47,7 @@ pub use code::Code;
 pub use composer::{Composer, Composing};
 pub use decision::{Decision, DecisionBlock, Verdict};
 pub use field::{Area, Field, Line, area, line, secret};
+pub use frame::{Frame, WidthDrag};
 pub use header::Header;
 pub use icon::{Assets, Icon};
 pub use message::{Body, CopyButton, Message, Reply};
@@ -70,6 +72,9 @@ pub use touch::restart_probes;
 
 /// What runs when the owner presses a control, with the pointer or with a key.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What runs at a place of the window: it opens a menu there.
+type Spot = Rc<dyn Fn(gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App)>;
 
 /// What runs when the owner chooses one of a list, with its place.
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;

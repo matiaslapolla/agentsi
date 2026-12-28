@@ -341,7 +341,7 @@ mod tests {
         let meta = ui
             .screen
             .read_with(ui.cx, |s, cx| s.live(cx).unwrap().stage);
-        assert_eq!(meta, "Reading the product");
+        assert_eq!(meta, "Reading the project");
         ui.cx.simulate_click(row.center(), gpui::Modifiers::none());
         assert_eq!(
             requests.try_recv().unwrap(),

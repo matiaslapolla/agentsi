@@ -1,5 +1,7 @@
 # AgentSI desktop: a space for each product, pinned tabs and favorites
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Status:** approved 2026-11-21 · **Source:** owner request and decisions of 2026-11-21 ("agrupar las pestañas del top bar y accederlas desde el sidebar por proyecto, tipo Chrome"; "favoritos y pinned tabs")
 
 ## Problem

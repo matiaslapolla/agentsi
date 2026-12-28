@@ -9,7 +9,16 @@ use raw_values::{Rule, find_in};
 /// The files that moved, from `src/`. A unit that moves a screen adds its files here.
 const MOVED: &[&str] = &[
     "files.rs",
+    "grid.rs",
     "minutes_list.rs",
+    "screens/agent/definition.rs",
+    "screens/agent/draft.rs",
+    "screens/agent/learning.rs",
+    "screens/agent/mod.rs",
+    "screens/agent/triggers.rs",
+    "screens/agent/versions.rs",
+    "screens/agent/words.rs",
+    "screens/agent_list.rs",
     "screens/detail.rs",
     "screens/git.rs",
     "screens/git/branches.rs",
@@ -31,7 +40,6 @@ const MOVED: &[&str] = &[
     "screens/settings/keep.rs",
     "screens/settings/keys.rs",
     "screens/settings/models.rs",
-    "screens/settings/old_layout.rs",
     "screens/settings/sample.rs",
     "screens/settings/terminal.rs",
     "screens/settings/vocabulary.rs",
@@ -41,6 +49,10 @@ const MOVED: &[&str] = &[
     "screens/story.rs",
     "screens/ticket.rs",
     "screens/tickets.rs",
+    "shell/detail.rs",
+    "shell/link.rs",
+    "shell/palette_actions.rs",
+    "sidebar.rs",
 ];
 
 #[test]

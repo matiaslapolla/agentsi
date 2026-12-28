@@ -1,8 +1,6 @@
 //! A small question over the window: one line of text, or one choice from a short list.
 //!
-//! The palette entries "Label the active product", "Color the active product", "Move the active
-//! product to a group", "Rename the active pane" and "Color the active pane" use it. The context
-//! menus of unit N8 use the same prompt, so a menu entry and its palette entry ask alike. An
+//! The palette and the context menus use it, so a menu entry and its palette entry ask alike. An
 //! entry of the palette that asks opens the prompt as the second step of the palette.
 //!
 //! A text prompt has an input, and an optional list of suggestions under it. `Enter` answers with
@@ -10,8 +8,7 @@
 //! only. `Escape` and a click outside cancel.
 
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{control, line, radius, shadow, size, space, surface, text, weight};
+use agentsi_ui::tokens::{control, radius, shadow, size, space, surface, text, weight};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,9 +17,8 @@ use gpui_kit::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub label: SharedString,
-    /// The answer. An empty value clears: no label, no color, no group.
+    /// The answer.
     pub value: String,
-    pub hue: Option<Hue>,
 }
 
 impl Choice {
@@ -30,20 +26,7 @@ impl Choice {
         Choice {
             label: label.into(),
             value: value.into(),
-            hue: None,
         }
-    }
-
-    pub fn hue(mut self, hue: Hue) -> Choice {
-        self.hue = Some(hue);
-        self
-    }
-
-    /// "No color" and the 8 colors, with `Hue::key` as the value.
-    pub fn colors() -> Vec<Choice> {
-        std::iter::once(Choice::new("No color", ""))
-            .chain(Hue::ALL.map(|h| Choice::new(h.name(), h.key()).hue(h)))
-            .collect()
     }
 }
 
@@ -159,11 +142,6 @@ impl Prompt {
         self.choices.iter().map(|c| c.label.to_string()).collect()
     }
 
-    #[cfg(test)]
-    pub fn hint_text(&self) -> String {
-        self.hint.clone().unwrap_or_default().to_string()
-    }
-
     /// The text in the input, or none for a choice prompt.
     pub fn text_value(&self, cx: &App) -> Option<String> {
         self.input.as_ref().map(|i| i.read(cx).value().to_string())
@@ -227,17 +205,6 @@ impl Prompt {
     }
 }
 
-fn swatch(hue: Option<Hue>) -> Div {
-    div()
-        .flex_none()
-        .size(control::icon_sm())
-        .rounded(radius::sm())
-        .when_some(hue, |el, h| el.bg(h.color()))
-        .when(hue.is_none(), |el| {
-            el.border_1().border_color(line::strong())
-        })
-}
-
 impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown(cx);
@@ -268,9 +235,6 @@ impl Render for Prompt {
                     .text_color(text::primary())
                     .when(on, |el| el.bg(surface::raised()))
                     .hover(|el| el.bg(surface::raised()))
-                    .when(c.hue.is_some() || self.input.is_none(), |el| {
-                        el.child(swatch(c.hue))
-                    })
                     .child(c.label.clone())
                     .on_click(
                         cx.listener(move |_, _, _, cx| cx.emit(PromptEvent::Answer(value.clone()))),

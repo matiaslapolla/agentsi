@@ -2,6 +2,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::Button;
+use super::overlay::Menu;
 use super::scale::{Gap, ink, measure};
 use super::status::{Status, Work};
 use super::text::Text;
@@ -13,7 +14,8 @@ pub struct Header {
     title: SharedString,
     meta: Option<SharedString>,
     status: Option<Work>,
-    actions: Vec<Button>,
+    lead: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
 }
 
 impl Header {
@@ -22,6 +24,7 @@ impl Header {
             title: title.into(),
             meta: None,
             status: None,
+            lead: Vec::new(),
             actions: Vec::new(),
         }
     }
@@ -35,7 +38,17 @@ impl Header {
     }
     /// Put the main action last. An area has one primary button.
     pub fn action(mut self, button: Button) -> Header {
-        self.actions.push(button);
+        self.actions.push(button.into_any_element());
+        self
+    }
+    /// More actions, behind "…" or a word.
+    pub fn menu(mut self, menu: Menu) -> Header {
+        self.actions.push(menu.into_any_element());
+        self
+    }
+    /// A button before the title: the way back, or to the sidebar.
+    pub fn lead(mut self, button: Button) -> Header {
+        self.lead.push(button.into_any_element());
         self
     }
 }
@@ -46,6 +59,7 @@ impl RenderOnce for Header {
             .flex_wrap()
             .flex_none()
             .w_full()
+            .flex_none()
             .min_h(measure::HEADER)
             .pl(Gap::Large.px())
             .pr(Gap::Large.px())
@@ -53,6 +67,10 @@ impl RenderOnce for Header {
             .pb(Gap::Tight.px())
             .border_b(measure::LINE)
             .border_color(ink().line)
+            .when(!self.lead.is_empty(), |el| {
+                el.pl(Gap::Small.px())
+                    .child(bar(Gap::Tight).flex_none().children(self.lead))
+            })
             .child(
                 bar(Gap::Small)
                     .flex_wrap()

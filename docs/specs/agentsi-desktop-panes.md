@@ -1,5 +1,7 @@
 # AgentSI desktop: panes and the pane bar
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Status:** approved 2026-11-22 · **Source:** owner request of 2026-11-22 ("resize y draggear los panes, y colapsar todo lo que se pueda en iconos, o esconder, lo que sea mejor"; "botones en la top bar que cambian su estado si la herramienta está abierta o no, como el FL Studio")
 
 ## Problem

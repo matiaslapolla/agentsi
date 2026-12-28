@@ -1,25 +1,23 @@
 //! The context menus: what each object offers, and the popup that shows it.
 //!
-//! One module holds the menu of each object, so that a tab and an item row show the same pane
-//! menu. `items` is a plain function of the target and of some facts about it, so a test can
-//! read each menu without a window. The shell runs a chosen entry (`shell/menu_actions.rs`).
+//! One module holds the menu of each object, so that a row, a header and a palette entry do the
+//! same. `items` is a plain function of the target and of some facts about it, so a test can read
+//! each menu without a window. The shell runs a chosen entry (`shell/menu_actions.rs`).
 //!
 //! Each entry has a palette entry. `palette` names it. The palette entry acts on the active
-//! product, the focused pane, the story screen in view, or the group of the active product,
-//! and then runs the same code as the menu entry.
+//! project, the conversation in the centre, the focused terminal, or the screen in view, and then
+//! runs the same code as the menu entry.
 //!
-//! A row, a tab or a screen asks for a menu with `request`. The shell draws the popup, so no
-//! view keeps menu state, and an idle window draws nothing for a closed menu.
+//! A view asks for a menu with `request`, and for one command with `run`. The shell draws the
+//! popup, so no view keeps menu state, and an idle window draws nothing for a closed menu.
 
 use std::rc::Rc;
 
-use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use agentsi_proto::ticket_api::TicketState;
 
-use crate::features::{Feature, Features};
 use crate::files::FileRef;
 use crate::model::ProductRef;
 use crate::shell::PaneRef;
@@ -28,42 +26,29 @@ use crate::shell::PaneRef;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Product(ProductRef),
-    /// A terminal: its item row and, for the tab bar, its tab.
+    /// A conversation, by its id.
+    Chat(ProductRef, String),
+    /// A terminal: its row and the header of its zone.
     Pane(PaneRef),
-    /// The meeting of a product.
-    Meeting(ProductRef),
-    /// The reflection of a product.
-    Reflection(ProductRef),
+    /// Something of "Needs you", by its id.
+    Need(String),
     /// A story with a session, by story id.
     Story(ProductRef, String),
-    /// A product group, by its name.
-    Group(String),
-    /// A tab group of the tab bar of the shown space, by id.
-    TabGroup(u32),
-    /// A screen tab: its tab and its sidebar row. A terminal tab is a `Pane`.
-    Tab(PanelId),
-    /// A favorite, by its place in the list.
-    Favorite(usize),
     /// A ticket, by id, with its state when the menu opened.
     Ticket(ProductRef, String, TicketState),
-    /// A file or a folder of the file tree of the sidebar.
+    /// A file or a folder of the file tree.
     File(FileRef),
 }
 
 /// The kind of a target, to find the target of a palette entry.
-#[cfg_attr(not(test), allow(dead_code))] // the tests check `palette` for each kind
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Product,
+    Chat,
     Pane,
-    Meeting,
-    Reflection,
+    Need,
     Story,
-    Group,
-    TabGroup,
     Ticket,
-    Tab,
-    Favorite,
     File,
     Folder,
 }
@@ -73,15 +58,11 @@ impl Target {
     pub fn kind(&self) -> Kind {
         match self {
             Target::Product(_) => Kind::Product,
+            Target::Chat(..) => Kind::Chat,
             Target::Pane(_) => Kind::Pane,
-            Target::Meeting(_) => Kind::Meeting,
-            Target::Reflection(_) => Kind::Reflection,
+            Target::Need(_) => Kind::Need,
             Target::Story(..) => Kind::Story,
-            Target::Group(..) => Kind::Group,
-            Target::TabGroup(_) => Kind::TabGroup,
             Target::Ticket(..) => Kind::Ticket,
-            Target::Tab(_) => Kind::Tab,
-            Target::Favorite(_) => Kind::Favorite,
             Target::File(f) if f.folder => Kind::Folder,
             Target::File(_) => Kind::File,
         }
@@ -91,56 +72,48 @@ impl Target {
 /// One thing that a menu entry does. The target tells on what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
-    // A product.
+    // A project.
+    NewChat,
     NewTerminal,
-    OpenDesk,
+    OpenFiles,
+    OpenGit,
+    OpenTickets,
+    OpenStories,
+    OpenMeetings,
+    OpenRunning,
+    OpenAgents,
     StartMeeting,
+    CancelMeeting,
     NewStory,
     Suggest,
     NewTicket,
-    OpenTickets,
     Reflect,
     CancelReflect,
-    OpenGit,
     UpdateBrief,
-    Label,
-    Color,
-    MoveToGroup,
+    ToggleArchive,
+    MoveUp,
+    MoveDown,
     CopyPath,
     OpenFolder,
     DeleteData,
     Archive,
-    RestoreProduct,
-    // A pane.
+    // A conversation.
+    RenameChat,
+    ArchiveChat,
+    RestoreChat,
+    DeleteChat,
+    // A terminal.
     OpenLink,
     CopyLink,
-    Rename,
-    ColorPane,
     TalkToPane,
     SplitRight,
     SplitDown,
     CopyFolder,
     ClosePane,
-    // The tab of a pane.
-    NewTabGroup,
-    AddToTabGroup,
-    LeaveTabGroup,
-    CloseOthers,
-    CloseToRight,
-    PinTab,
-    UnpinTab,
-    AddToFavorites,
-    MoveToProduct,
-    CloseTab,
-    // A favorite.
-    RenameFavorite,
-    RemoveFavorite,
-    // An item row of the Products tree: a terminal, a story, the meeting or the reflection.
-    NewItemFolder,
-    MoveToFolder,
-    // A meeting, a reflection and a story session.
+    // Something of "Needs you", a conversation, a story, a ticket or a file.
     Open,
-    CancelMeeting,
+    Dismiss,
+    // A story session.
     Review,
     Accept,
     Reject,
@@ -160,48 +133,47 @@ pub enum Cmd {
     NewFile,
     NewFolder,
     OpenInEditor,
+    Rename,
     MoveToTrash,
     TerminalHere,
     CopyFilePath,
     Reveal,
-    // A product group.
-    RenameGroup,
-    ColorGroup,
-    RemoveGroup,
-    // A tab group.
-    TabGroupRename,
-    TabGroupColor,
-    Ungroup,
-    CloseGroup,
 }
+
+/// The screens of a project that open in the detail, with their names in its menus.
+pub const DETAILS: [(Cmd, &str); 7] = [
+    (Cmd::OpenFiles, "Files"),
+    (Cmd::OpenGit, "Git"),
+    (Cmd::OpenTickets, "Tickets"),
+    (Cmd::OpenStories, "Stories"),
+    (Cmd::OpenMeetings, "Meetings"),
+    (Cmd::OpenRunning, "Running agents"),
+    (Cmd::OpenAgents, "Agents"),
+];
 
 /// What decides which entries are on: facts about the target that the shell reads from the core.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Facts {
-    /// A program runs in the pane.
+    /// A program runs in the terminal, or an agent works in the conversation.
     pub running: bool,
-    /// The product or the pane has a folder.
+    /// The project or the terminal has a folder.
     pub folder: bool,
-    /// A meeting runs on the product.
+    /// A meeting runs on the project.
     pub meeting: bool,
-    /// A reflection of this window runs on the product.
+    /// A reflection of this window runs on the project.
     pub reflecting: bool,
     /// The story has a session.
     pub session: bool,
     /// The session is ready to accept.
     pub ready: bool,
-    /// The pane has a tab in the dock.
-    pub tabbed: bool,
-    /// The tab of the pane is in a tab group.
-    pub grouped: bool,
-    /// The tab is pinned.
-    pub pinned: bool,
+    /// The conversation is in the archive.
+    pub archived: bool,
     /// The state of the ticket.
     pub ticket: Option<TicketState>,
-    /// The product is archived: its menu holds Restore only.
-    pub archived: bool,
-    /// The menu of a pane opened with the pointer on a link.
+    /// The menu of a terminal opened with the pointer on a link.
     pub link: bool,
+    /// The item can leave the list with no answer.
+    pub dismiss: bool,
 }
 
 impl Facts {
@@ -209,18 +181,16 @@ impl Facts {
     #[cfg(test)]
     pub fn all() -> Facts {
         Facts {
-            running: true,
+            running: false,
             folder: true,
             meeting: true,
             reflecting: false,
             session: true,
             ready: true,
-            tabbed: true,
-            grouped: true,
-            pinned: false,
-            ticket: Some(TicketState::Open),
             archived: false,
+            ticket: Some(TicketState::Open),
             link: true,
+            dismiss: true,
         }
     }
 }
@@ -230,7 +200,6 @@ pub struct Entry {
     pub cmd: Cmd,
     pub label: &'static str,
     pub enabled: bool,
-    pub checked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,12 +209,7 @@ pub enum Item {
 }
 
 fn on(cmd: Cmd, label: &'static str) -> Item {
-    Item::Entry(Entry {
-        cmd,
-        label,
-        enabled: true,
-        checked: false,
-    })
+    when(cmd, label, true)
 }
 
 fn when(cmd: Cmd, label: &'static str, enabled: bool) -> Item {
@@ -253,68 +217,59 @@ fn when(cmd: Cmd, label: &'static str, enabled: bool) -> Item {
         cmd,
         label,
         enabled,
-        checked: false,
     })
-}
-
-/// The entries of a tab: for a terminal its pin and its move to a product, then its favorite. A
-/// screen tab does not pin.
-fn tab_entries(f: &Facts, terminal: bool) -> Vec<Item> {
-    use Cmd::*;
-    let mut v = Vec::new();
-    if terminal {
-        v.push(if f.pinned {
-            when(UnpinTab, "Unpin tab", f.tabbed)
-        } else {
-            when(PinTab, "Pin tab", f.tabbed)
-        });
-        v.push(when(MoveToProduct, "Move to product…", f.tabbed));
-    }
-    v.push(on(AddToFavorites, "Add to favorites"));
-    v
-}
-
-/// The tab group entries of a tab. A pinned tab joins no group.
-fn group_entries(f: &Facts) -> Vec<Item> {
-    use Cmd::*;
-    let mut v = vec![
-        when(NewTabGroup, "New tab group", f.tabbed && !f.pinned),
-        when(AddToTabGroup, "Add to tab group", f.tabbed && !f.pinned),
-    ];
-    if f.grouped {
-        v.push(when(LeaveTabGroup, "Remove from tab group", f.tabbed));
-    }
-    v
 }
 
 /// The entries of the menu of `target`.
 pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
     use Cmd::*;
     match target {
-        Target::Product(_) if f.archived => vec![on(RestoreProduct, "Restore")],
-        Target::Product(_) => vec![
-            on(NewTerminal, "New terminal"),
-            on(OpenDesk, "Open desk"),
-            when(StartMeeting, "Start meeting", !f.meeting),
-            on(NewStory, "New story"),
-            on(Suggest, "Suggest stories"),
-            on(NewTicket, "New ticket"),
-            on(OpenTickets, "Open tickets"),
-            when(Reflect, "Reflect", !f.reflecting),
-            when(CancelReflect, "Cancel the reflection", f.reflecting),
-            on(OpenGit, "Open the git panel"),
-            on(UpdateBrief, "Update the brief"),
-            Item::Separator,
-            on(Label, "Label"),
-            on(Color, "Color"),
-            on(MoveToGroup, "Move to group"),
-            Item::Separator,
-            when(CopyPath, "Copy path", f.folder),
-            when(OpenFolder, "Open folder", f.folder),
-            Item::Separator,
-            on(DeleteData, "Delete product data"),
-            on(Archive, "Archive"),
-        ],
+        Target::Product(_) => {
+            let mut v = vec![
+                on(NewChat, "New chat"),
+                on(NewTerminal, "New terminal"),
+                Item::Separator,
+            ];
+            v.extend(DETAILS.map(|(cmd, name)| on(cmd, name)));
+            v.extend([
+                Item::Separator,
+                if f.meeting {
+                    on(CancelMeeting, "Cancel the meeting")
+                } else {
+                    on(StartMeeting, "Start a meeting")
+                },
+                on(NewTicket, "New ticket"),
+                on(NewStory, "New story"),
+                on(Suggest, "Suggest stories"),
+                if f.reflecting {
+                    on(CancelReflect, "Cancel the reflection")
+                } else {
+                    on(Reflect, "Reflect")
+                },
+                on(UpdateBrief, "Update the brief"),
+                Item::Separator,
+                on(ToggleArchive, "Archived chats"),
+                on(MoveUp, "Move up"),
+                on(MoveDown, "Move down"),
+                when(CopyPath, "Copy path", f.folder),
+                when(OpenFolder, "Open folder", f.folder),
+                Item::Separator,
+                on(Archive, "Archive the project"),
+                on(DeleteData, "Delete data"),
+            ]);
+            v
+        }
+        Target::Chat(..) => {
+            let mut v = vec![on(Open, "Open"), on(RenameChat, "Rename")];
+            v.push(if f.archived {
+                on(RestoreChat, "Restore")
+            } else {
+                when(ArchiveChat, "Archive", !f.running)
+            });
+            v.extend([Item::Separator, on(DeleteChat, "Delete")]);
+            v
+        }
+        Target::Need(_) => vec![on(Open, "Open"), when(Dismiss, "Dismiss", f.dismiss)],
         Target::Pane(_) => {
             let mut v = Vec::new();
             if f.link {
@@ -325,27 +280,13 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
                 ]);
             }
             v.extend([
-                on(Rename, "Rename"),
-                on(ColorPane, "Color"),
-                Item::Separator,
-            ]);
-            v.extend(tab_entries(f, true));
-            v.push(Item::Separator);
-            v.extend(group_entries(f));
-            v.extend([
-                Item::Separator,
-                when(TalkToPane, "Talk to this pane", f.running),
-                Item::Separator,
                 on(SplitRight, "Split right"),
                 on(SplitDown, "Split down"),
+                Item::Separator,
+                on(TalkToPane, "Talk to this terminal"),
                 when(CopyFolder, "Copy folder", f.folder),
                 Item::Separator,
-                on(NewItemFolder, "New folder…"),
-                on(MoveToFolder, "Move to folder…"),
-                Item::Separator,
                 on(ClosePane, "Close"),
-                when(CloseOthers, "Close others", f.tabbed),
-                when(CloseToRight, "Close to the right", f.tabbed),
             ]);
             v
         }
@@ -360,27 +301,6 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
             on(ArchiveStory, "Archive"),
             on(RestoreStory, "Restore"),
             on(RecordMerge, "Record a merge"),
-            Item::Separator,
-            on(NewItemFolder, "New folder…"),
-            on(MoveToFolder, "Move to folder…"),
-        ],
-        Target::Meeting(_) => vec![
-            on(Open, "Open"),
-            when(CancelMeeting, "Cancel", f.meeting),
-            Item::Separator,
-            on(NewItemFolder, "New folder…"),
-            on(MoveToFolder, "Move to folder…"),
-        ],
-        Target::Reflection(_) => vec![
-            on(Open, "Open"),
-            Item::Separator,
-            on(NewItemFolder, "New folder…"),
-            on(MoveToFolder, "Move to folder…"),
-        ],
-        Target::Group(..) => vec![
-            on(RenameGroup, "Rename"),
-            on(ColorGroup, "Color"),
-            on(RemoveGroup, "Remove group"),
         ],
         Target::Ticket(..) => {
             let open = |act| {
@@ -406,33 +326,7 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
                 on(CopyId, "Copy id"),
             ]
         }
-        Target::TabGroup(_) => vec![
-            on(TabGroupRename, "Rename"),
-            on(TabGroupColor, "Color"),
-            on(Ungroup, "Ungroup"),
-            on(CloseGroup, "Close the group"),
-        ],
-        Target::Tab(_) => {
-            let mut v = tab_entries(f, false);
-            v.push(Item::Separator);
-            v.extend(group_entries(f));
-            v.extend([
-                Item::Separator,
-                when(SplitRight, "Split right", f.tabbed),
-                when(SplitDown, "Split down", f.tabbed),
-                Item::Separator,
-                on(CloseTab, "Close"),
-                on(CloseOthers, "Close others"),
-                on(CloseToRight, "Close to the right"),
-            ]);
-            v
-        }
-        Target::Favorite(_) => vec![
-            on(Open, "Open"),
-            on(RenameFavorite, "Rename"),
-            on(RemoveFavorite, "Remove"),
-        ],
-        // The folder of the product itself keeps its name and its place.
+        // The folder of the project itself keeps its name and its place.
         Target::File(file) if file.folder => {
             let mut v = vec![on(NewFile, "New file"), on(NewFolder, "New folder")];
             if !file.path.is_empty() {
@@ -447,7 +341,6 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
                 on(TerminalHere, "Open terminal here"),
                 on(CopyFilePath, "Copy path"),
                 on(Reveal, "Reveal in system"),
-                on(AddToFavorites, "Add to favorites"),
             ]);
             v
         }
@@ -464,98 +357,61 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
     }
 }
 
-/// The feature page of `cmd`, or `None` for a command of no feature page.
-fn feature_of(cmd: Cmd) -> Option<Feature> {
-    match cmd {
-        Cmd::OpenDesk => Some(Feature::Desk),
-        Cmd::OpenGit => Some(Feature::Git),
-        Cmd::UpdateBrief => Some(Feature::Setup),
-        Cmd::TalkToPane => Some(Feature::Voice),
-        _ => None,
-    }
-}
-
-/// `items` without the entries of a feature page whose toggle is off, and without a separator
-/// that would stand first, last or next to another.
-pub fn with_features(items: Vec<Item>, features: Features) -> Vec<Item> {
-    let mut out: Vec<Item> = Vec::new();
-    for item in items {
-        match item {
-            Item::Entry(e) if feature_of(e.cmd).is_some_and(|f| !features.on(f)) => {}
-            Item::Separator if matches!(out.last(), None | Some(Item::Separator)) => {}
-            item => out.push(item),
-        }
-    }
-    if matches!(out.last(), Some(Item::Separator)) {
-        out.pop();
-    }
-    out
-}
-
 /// The label of the palette entry that does what `cmd` does on a target of `kind`. The tests
-/// check that each menu entry has one.
+/// check that each menu entry has one. `None`: "Needs you" is a list of the sidebar only.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn palette(kind: Kind, cmd: Cmd) -> &'static str {
+pub fn palette(kind: Kind, cmd: Cmd) -> Option<&'static str> {
     use Cmd::*;
-    match (kind, cmd) {
-        (_, NewTerminal) => "New terminal in the active product",
-        (_, OpenDesk) => "Open the front desk of the active product",
+    Some(match (kind, cmd) {
+        (Kind::Need, _) => return None,
+        (_, NewChat) => "New chat in the project",
+        (_, NewTerminal) => "New terminal in the project",
+        (_, OpenFiles) => "Open the files of the project",
+        (_, OpenGit) => "Open Git of the project",
+        (_, OpenTickets) => "Open the tickets of the project",
+        (_, OpenStories) => "Open the stories of the project",
+        (_, OpenMeetings) => "Open the meetings of the project",
+        (_, OpenRunning) => "Open the running agents of the project",
+        (_, OpenAgents) => "Open the agents of the project",
         (_, StartMeeting) => "Start the meeting in the question field (meeting)",
-        (_, NewStory) => "New story in the active product",
-        (_, Suggest) => "Suggest stories for the active product",
+        (_, CancelMeeting) => "Cancel the meeting of the project",
+        (_, NewStory) => "New story in the project",
+        (_, Suggest) => "Suggest stories for the project",
+        (_, NewTicket) => "New ticket for the project",
+        (_, Reflect) => "Reflect on the project",
+        (_, CancelReflect) => "Cancel the reflection of the project",
+        (_, UpdateBrief) => "Update the brief of the project",
+        (_, ToggleArchive) => "Show or hide the archived chats of the project",
+        (_, MoveUp) => "Move the project up",
+        (_, MoveDown) => "Move the project down",
+        (_, CopyPath) => "Copy the folder of the project",
+        (_, OpenFolder) => "Open the folder of the project",
+        (_, DeleteData) => "Delete the data of the project",
+        (_, Archive) => "Archive the project",
+        (Kind::Chat, Open) => "Go to a chat or a terminal…",
+        (_, RenameChat) => "Rename the chat",
+        (_, ArchiveChat) => "Archive the chat",
+        (_, RestoreChat) => "Restore the chat",
+        (_, DeleteChat) => "Delete the chat",
+        (_, OpenLink) => "Open the link under the mouse in the terminal",
+        (_, CopyLink) => "Copy the link under the mouse in the terminal",
+        (_, TalkToPane) => "Talk to this terminal",
+        (_, SplitRight) => "Split the terminal to the right",
+        (_, SplitDown) => "Split the terminal down",
+        (_, CopyFolder) => "Copy the folder of the terminal",
+        (_, ClosePane) => "Close the terminal",
         (_, ArchiveStory) => "Archive the story",
         (_, RestoreStory) => "Restore the story",
         (_, RecordMerge) => "Record a merge of the story",
-        (_, NewTicket) => "New ticket for the active product",
-        (_, OpenTickets) => "Open the tickets of the active product",
-        (_, Reflect) => "Reflect on the active product",
-        (_, CancelReflect) => "Cancel the reflection of the active product",
-        (_, OpenGit) => "Open the git panel of the active product",
-        (_, UpdateBrief) => "Update the brief of the active product",
-        (_, Label) => "Label the active product",
-        (_, Color) => "Color the active product",
-        (_, MoveToGroup) => "Move the active product to a group",
-        (_, CopyPath) => "Copy the folder of the active product",
-        (_, OpenFolder) => "Open the folder of the active product",
-        (_, DeleteData) => "Delete the data of the active product",
-        (_, Archive) => "Archive the active product",
-        (_, RestoreProduct) => "Restore the archived product",
         (_, NewFile) => "New file",
         (_, NewFolder) => "New folder",
         (Kind::File | Kind::Folder, Open) => "Open the selected file",
         (_, OpenInEditor) => "Open the selected file with $EDITOR in a terminal",
-        (Kind::File | Kind::Folder, Rename) => "Rename the selected file or folder",
+        (_, Rename) => "Rename the selected file or folder",
         (_, MoveToTrash) => "Move the selected file or folder to the trash",
         (_, TerminalHere) => "Open a terminal in the selected folder",
         (_, CopyFilePath) => "Copy the path of the selected file or folder",
         (_, Reveal) => "Reveal the selected file or folder in the system",
-        (Kind::Folder, AddToFavorites) => "Add the selected folder to the favorites",
-        (_, OpenLink) => "Open the link under the mouse in the focused pane",
-        (_, CopyLink) => "Copy the link under the mouse in the focused pane",
-        (_, Rename) => "Rename the active pane",
-        (_, ColorPane) => "Color the active pane",
-        (_, TalkToPane) => "Talk to this pane",
-        (_, SplitRight) => "Split the focused pane to the right",
-        (_, SplitDown) => "Split the focused pane down",
-        (_, CopyFolder) => "Copy the folder of the focused pane",
-        (_, ClosePane) => "Close the focused pane",
-        (_, NewTabGroup) => "New tab group with the active tab",
-        (_, AddToTabGroup) => "Add the active tab to a tab group",
-        (_, LeaveTabGroup) => "Remove the active tab from its tab group",
-        (_, CloseOthers) => "Close the other tabs of the bar",
-        (_, CloseToRight) => "Close the tabs to the right of the active tab",
-        (_, CloseTab) => "Close the active tab",
-        (_, PinTab) => "Pin the active tab",
-        (_, UnpinTab) => "Unpin the active tab",
-        (_, AddToFavorites) => "Add the active tab to the favorites",
-        (_, MoveToProduct) => "Move the active tab to a product",
-        (Kind::Favorite, Open) => "Open a favorite",
-        (_, RenameFavorite) => "Rename a favorite",
-        (_, RemoveFavorite) => "Remove a favorite",
-        (_, TabGroupRename) => "Rename the tab group of the active tab",
-        (_, TabGroupColor) => "Color the tab group of the active tab",
-        (_, Ungroup) => "Ungroup the tab group of the active tab",
-        (_, CloseGroup) => "Close the tab group of the active tab",
         (Kind::Ticket, Open) => "Open the ticket under the cursor (tickets)",
         (_, TicketDone) => "Mark the ticket done (tickets)",
         (_, TicketWait) => "Mark the ticket waiting (tickets)",
@@ -564,74 +420,86 @@ pub fn palette(kind: Kind, cmd: Cmd) -> &'static str {
         (_, PromoteStory) => "Promote the ticket to a story (tickets)",
         (_, PromoteDecision) => "Promote the ticket to a decision (tickets)",
         (_, CopyId) => "Copy the id of the ticket (tickets)",
-        (Kind::Meeting, Open) => "Open the meeting of the active product",
-        (Kind::Reflection, Open) => "Open the memory of the active product",
         (_, Open) => "Open the story session",
-        (_, CancelMeeting) => "Cancel the meeting of the active product",
         (_, Review) => "Review the story session",
         (_, Accept) => "Accept the story session",
         (_, Reject) => "Reject the story session",
         (_, StoryTerminal) => "Open a terminal in the worktree of the story session",
-        (_, RenameGroup) => "Rename the product group of the active product",
-        (_, ColorGroup) => "Color the product group of the active product",
-        (_, RemoveGroup) => "Remove the product group of the active product",
-        (_, NewItemFolder) => "New sidebar folder with the focused pane",
-        (_, MoveToFolder) => "Move the focused pane to a sidebar folder",
-    }
+        (_, Dismiss) => return None,
+    })
 }
 
-/// A command that asks one Confirm before it runs: it stops a program, spends money, or hides
-/// a product. Accept and Reject of a story keep the Confirm of the story screen.
-pub fn confirms(cmd: Cmd, f: &Facts) -> bool {
-    match cmd {
-        Cmd::Archive
-        | Cmd::Reflect
-        | Cmd::Suggest
-        | Cmd::CancelMeeting
-        | Cmd::PromoteStory
-        | Cmd::RemoveFavorite
-        | Cmd::MoveToTrash => true,
-        // A pane with a tab closes through the tab, which has its own Confirm.
-        Cmd::ClosePane => f.running && !f.tabbed,
-        _ => false,
-    }
+/// The question of a command that deletes, stops a program, spends money or hides a project.
+/// Accept and Reject of a story keep the question of the story screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub title: String,
+    pub text: SharedString,
+    pub yes: &'static str,
+    /// The command deletes or stops something.
+    pub danger: bool,
 }
 
-/// The title and the verb of the Confirm of `cmd`.
-pub fn confirm_text(cmd: Cmd, name: &str) -> (String, &'static str) {
+/// What `cmd` asks before it runs on the thing `name`, or `None` when it asks nothing.
+pub fn question(cmd: Cmd, name: &str, f: &Facts) -> Option<Question> {
+    let ask = |title: String, text: &'static str, yes, danger| {
+        Some(Question {
+            title,
+            text: text.into(),
+            yes,
+            danger,
+        })
+    };
     match cmd {
-        Cmd::Archive => (
-            format!("Archive {name}? It leaves the lists and the counts. Nothing is deleted."),
+        Cmd::Archive => ask(
+            format!("Archive {name}?"),
+            "It leaves the sidebar and the counts. Nothing is deleted.",
             "Archive",
+            false,
         ),
-        Cmd::Reflect => (
-            format!("Reflect on {name}? Each agent calls the model, which costs money."),
+        Cmd::DeleteChat => ask(
+            format!("Delete the chat \u{201c}{name}\u{201d}?"),
+            "Its messages, its queue and its images go. Nothing brings them back.",
+            "Delete",
+            true,
+        ),
+        Cmd::Reflect => ask(
+            format!("Reflect on {name}?"),
+            "Each agent calls its model, which costs money.",
             "Reflect",
+            false,
         ),
-        Cmd::Suggest => (
-            format!("Suggest stories for {name}? The PM calls the model, which costs money."),
+        Cmd::Suggest => ask(
+            format!("Suggest stories for {name}?"),
+            "The agent calls its model, which costs money.",
             "Suggest",
+            false,
         ),
-        Cmd::CancelMeeting => (
-            format!("Cancel the meeting of {name}? The roles stop."),
+        Cmd::CancelMeeting => ask(
+            format!("Cancel the meeting of {name}?"),
+            "The agents stop, and the meeting has no result.",
             "Cancel the meeting",
+            true,
         ),
-        Cmd::PromoteStory => (
-            format!("Promote {name} to a story? The PM calls the model, which costs money."),
-            "Promote to story",
+        Cmd::PromoteStory => ask(
+            format!("Promote {name} to a story?"),
+            "The agent calls its model, which costs money.",
+            "Promote",
+            false,
         ),
-        Cmd::RemoveFavorite => (
-            format!("Remove the favorite {name}? What it opens stays as it is."),
-            "Remove",
-        ),
-        Cmd::MoveToTrash => (
-            format!("Move {name} to the trash? The system trash keeps it."),
+        Cmd::MoveToTrash => ask(
+            format!("Move {name} to the trash?"),
+            "The trash of the system keeps it.",
             "Move to trash",
+            true,
         ),
-        _ => (
-            format!("Close {name}? The program in it stops."),
-            "Close the pane",
+        Cmd::ClosePane if f.running => ask(
+            format!("Close {name}?"),
+            "The program in it stops.",
+            "Close",
+            true,
         ),
+        _ => None,
     }
 }
 
@@ -648,6 +516,12 @@ pub struct MenuHub;
 
 impl EventEmitter<MenuRequest> for MenuHub {}
 
+/// A command that a view runs with no menu, as a double click on a file does.
+#[derive(Debug, Clone)]
+pub struct RunRequest(pub Target, pub Cmd);
+
+impl EventEmitter<RunRequest> for MenuHub {}
+
 struct MenuHubGlobal(Entity<MenuHub>);
 
 impl Global for MenuHubGlobal {}
@@ -663,6 +537,13 @@ pub fn install(cx: &mut App) -> Entity<MenuHub> {
 pub fn request(cx: &mut App, target: Target, position: Point<Pixels>) {
     if let Some(hub) = cx.try_global::<MenuHubGlobal>().map(|g| g.0.clone()) {
         hub.update(cx, |_, cx| cx.emit(MenuRequest { target, position }));
+    }
+}
+
+/// Asks the shell to run `cmd` on `target`. Without a shell nothing happens.
+pub fn run(cx: &mut App, target: Target, cmd: Cmd) {
+    if let Some(hub) = cx.try_global::<MenuHubGlobal>().map(|g| g.0.clone()) {
+        hub.update(cx, |_, cx| cx.emit(RunRequest(target, cmd)));
     }
 }
 
@@ -685,7 +566,6 @@ pub fn popup(
                     menu.item(
                         PopupMenuItem::new(e.label)
                             .disabled(!e.enabled)
-                            .checked(e.checked)
                             .on_click(move |_, window, cx| run(e.cmd, window, cx)),
                     )
                 }
@@ -698,9 +578,8 @@ pub fn popup(
 #[cfg(test)]
 mod tests {
     // No glob import: `super` brings `gpui::test` in as `test`, and `#[test]` then loops.
-    use super::{Cmd, Facts, Item, Target, confirms, items, palette, with_features};
+    use super::{Cmd, Facts, Item, Target, items, palette, question};
     use crate::actions::ENTRIES;
-    use crate::features::{Feature, Features};
     use crate::model::ProductRef;
     use crate::shell::PaneRef;
     use agentsi_proto::ticket_api::TicketState;
@@ -709,297 +588,154 @@ mod tests {
         ProductRef { id: "a".into() }
     }
 
-    fn targets() -> Vec<Target> {
-        vec![
-            Target::Product(product()),
-            Target::Pane(PaneRef { id: "t1-a".into() }),
-            Target::Meeting(product()),
-            Target::Reflection(product()),
-            Target::Story(product(), "S1".into()),
-            Target::Group("Work".into()),
-            Target::TabGroup(1),
-            Target::Ticket(product(), "C001".into(), TicketState::Open),
-            Target::Tab(gpui_kit::component::dock::PanelId::from_u64(1)),
-            Target::Favorite(0),
-            Target::File(file("docs", true)),
-            Target::File(file("docs/a.md", false)),
-            Target::File(file("", true)),
-        ]
-    }
-
-    fn file(path: &str, folder: bool) -> crate::files::FileRef {
-        crate::files::FileRef {
+    fn file(path: &str, folder: bool) -> Target {
+        Target::File(crate::files::FileRef {
             product: product(),
             path: path.into(),
             folder,
-        }
+        })
     }
 
-    fn labels(target: &Target) -> Vec<&'static str> {
-        items(target, &Facts::all())
+    fn targets() -> Vec<Target> {
+        vec![
+            Target::Product(product()),
+            Target::Chat(product(), "c1".into()),
+            Target::Pane(PaneRef { id: "t1-a".into() }),
+            Target::Need("chat:c1".into()),
+            Target::Story(product(), "S1".into()),
+            Target::Ticket(product(), "C001".into(), TicketState::Open),
+            file("docs", true),
+            file("docs/a.md", false),
+            file("", true),
+        ]
+    }
+
+    fn entries(target: &Target, f: &Facts) -> Vec<(Cmd, &'static str, bool)> {
+        items(target, f)
             .into_iter()
             .filter_map(|i| match i {
-                Item::Entry(e) => Some(e.label),
+                Item::Entry(e) => Some((e.cmd, e.label, e.enabled)),
                 Item::Separator => None,
             })
             .collect()
     }
 
-    #[test]
-    fn each_menu_lists_the_entries_of_the_table_of_the_spec() {
-        let t = targets();
-        assert_eq!(
-            labels(&t[0]),
-            [
-                "New terminal",
-                "Open desk",
-                "Start meeting",
-                "New story",
-                "Suggest stories",
-                "New ticket",
-                "Open tickets",
-                "Reflect",
-                "Cancel the reflection",
-                "Open the git panel",
-                "Update the brief",
-                "Label",
-                "Color",
-                "Move to group",
-                "Copy path",
-                "Open folder",
-                "Delete product data",
-                "Archive",
-            ]
-        );
-        assert_eq!(
-            labels(&t[1]),
-            [
-                "Open link",
-                "Copy link",
-                "Rename",
-                "Color",
-                "Pin tab",
-                "Move to product…",
-                "Add to favorites",
-                "New tab group",
-                "Add to tab group",
-                "Remove from tab group",
-                "Talk to this pane",
-                "Split right",
-                "Split down",
-                "Copy folder",
-                "New folder…",
-                "Move to folder…",
-                "Close",
-                "Close others",
-                "Close to the right",
-            ]
-        );
-        assert_eq!(
-            labels(&t[4]),
-            [
-                "Open",
-                "Review",
-                "Accept",
-                "Reject",
-                "Open a terminal in the worktree",
-                "Archive",
-                "Restore",
-                "Record a merge",
-                "New folder…",
-                "Move to folder…",
-            ]
-        );
-        assert_eq!(
-            labels(&t[2]),
-            ["Open", "Cancel", "New folder…", "Move to folder…"]
-        );
-        assert_eq!(labels(&t[5]), ["Rename", "Color", "Remove group"]);
-        assert_eq!(
-            labels(&t[6]),
-            ["Rename", "Color", "Ungroup", "Close the group"]
-        );
-        assert_eq!(
-            labels(&t[8]),
-            [
-                "Add to favorites",
-                "New tab group",
-                "Add to tab group",
-                "Remove from tab group",
-                "Split right",
-                "Split down",
-                "Close",
-                "Close others",
-                "Close to the right",
-            ]
-        );
-        assert_eq!(labels(&t[9]), ["Open", "Rename", "Remove"]);
-        assert_eq!(
-            labels(&t[10]),
-            [
-                "New file",
-                "New folder",
-                "Rename",
-                "Move to trash",
-                "Open terminal here",
-                "Copy path",
-                "Reveal in system",
-                "Add to favorites",
-            ]
-        );
-        assert_eq!(
-            labels(&t[11]),
-            [
-                "Open",
-                "Open with $EDITOR in a terminal",
-                "Rename",
-                "Move to trash",
-                "Copy path",
-                "Reveal in system",
-            ]
-        );
-        // The folder of the product keeps its name and its place.
-        assert!(!labels(&t[12]).contains(&"Rename"));
-        assert!(!labels(&t[12]).contains(&"Move to trash"));
-        // A pinned terminal offers Unpin, and its tab joins no tab group.
-        let pinned = Facts {
-            pinned: true,
-            grouped: false,
-            link: false,
-            ..Facts::all()
-        };
-        let entries: Vec<(&str, bool)> = items(&t[1], &pinned)
-            .into_iter()
-            .filter_map(|i| match i {
-                Item::Entry(e) => Some((e.label, e.enabled)),
-                Item::Separator => None,
-            })
-            .collect();
-        assert_eq!(entries[2], ("Unpin tab", true));
-        assert!(entries.contains(&("New tab group", false)));
-        assert!(entries.contains(&("Add to tab group", false)));
-        assert_eq!(
-            labels(&t[7]),
-            [
-                "Open",
-                "Done",
-                "Wait",
-                "Drop",
-                "Reopen",
-                "Promote to story",
-                "Promote to decision",
-                "Copy id",
-            ]
-        );
+    fn has(target: &Target, f: &Facts, cmd: Cmd) -> Option<bool> {
+        let found = entries(target, f).into_iter().find(|e| e.0 == cmd);
+        found.map(|e| e.2)
     }
 
     #[test]
-    fn each_entry_has_a_palette_entry() {
-        for target in targets() {
-            for item in items(&target, &Facts::all()) {
-                let Item::Entry(e) = item else { continue };
-                let label = palette(target.kind(), e.cmd);
+    fn each_menu_entry_has_a_palette_entry() {
+        for t in targets() {
+            for f in [
+                Facts::all(),
+                Facts::default(),
+                Facts {
+                    archived: true,
+                    reflecting: true,
+                    ..Facts::default()
+                },
+            ] {
+                for (cmd, ..) in entries(&t, &f) {
+                    let Some(label) = palette(t.kind(), cmd) else {
+                        continue;
+                    };
+                    assert!(
+                        ENTRIES.iter().any(|e| e.label == label),
+                        "{cmd:?} of {t:?}: no palette entry {label:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_menu_starts_or_ends_with_a_line_or_has_two_together() {
+        for t in targets() {
+            for f in [Facts::all(), Facts::default()] {
+                let v = items(&t, &f);
+                assert!(!matches!(v.first(), None | Some(Item::Separator)), "{t:?}");
+                assert_ne!(v.last(), Some(&Item::Separator), "{t:?}");
                 assert!(
-                    ENTRIES.iter().any(|p| p.label == label),
-                    "{:?} of {:?} has no palette entry {label:?}",
-                    e.cmd,
-                    target.kind()
+                    !v.windows(2)
+                        .any(|w| w == [Item::Separator, Item::Separator])
                 );
             }
         }
     }
 
     #[test]
-    fn feature_pages_that_are_off_take_their_entries_out_of_the_menus() {
-        let t = targets();
-        let cmds = |items: &[Item]| -> Vec<Cmd> {
-            items
-                .iter()
-                .filter_map(|i| match i {
-                    Item::Entry(e) => Some(e.cmd),
-                    Item::Separator => None,
-                })
-                .collect()
+    fn a_chat_that_runs_cannot_go_to_the_archive_and_an_archived_one_comes_back() {
+        let chat = &targets()[1];
+        let at = |running, archived| Facts {
+            running,
+            archived,
+            ..Facts::default()
         };
-        let off = Features::default();
-        let product = with_features(items(&t[0], &Facts::all()), off);
-        for cmd in [Cmd::OpenDesk, Cmd::OpenGit, Cmd::UpdateBrief] {
-            assert!(!cmds(&product).contains(&cmd), "{cmd:?}");
-        }
-        let pane = with_features(items(&t[1], &Facts::all()), off);
-        assert!(!cmds(&pane).contains(&Cmd::TalkToPane));
-        let doubled = pane
-            .windows(2)
-            .any(|w| matches!(w, [Item::Separator, Item::Separator]));
-        assert!(!doubled, "no separator next to another");
-        assert!(!matches!(pane.first(), Some(Item::Separator)));
-        assert!(!matches!(pane.last(), Some(Item::Separator)));
-        // Git on gives its entry back, and the others stay out.
-        let mut git = off;
-        git.set(Feature::Git, true);
-        let product = cmds(&with_features(items(&t[0], &Facts::all()), git));
-        assert!(product.contains(&Cmd::OpenGit));
-        assert!(!product.contains(&Cmd::OpenDesk));
+        assert_eq!(has(chat, &at(false, false), Cmd::ArchiveChat), Some(true));
+        assert_eq!(has(chat, &at(true, false), Cmd::ArchiveChat), Some(false));
+        assert_eq!(has(chat, &at(false, true), Cmd::ArchiveChat), None);
+        assert_eq!(has(chat, &at(false, true), Cmd::RestoreChat), Some(true));
+        assert_eq!(has(chat, &at(true, true), Cmd::DeleteChat), Some(true));
     }
 
     #[test]
-    fn an_entry_that_cannot_run_is_off() {
-        let off = Facts::default();
-        let enabled = |t: &Target, f: &Facts| -> Vec<(Cmd, bool)> {
-            items(t, f)
-                .into_iter()
-                .filter_map(|i| match i {
-                    Item::Entry(e) => Some((e.cmd, e.enabled)),
-                    Item::Separator => None,
-                })
-                .collect()
-        };
-        let t = targets();
-        let product_off = enabled(&t[0], &off);
-        assert!(product_off.contains(&(Cmd::CopyPath, false)));
-        assert!(product_off.contains(&(Cmd::OpenFolder, false)));
-        assert!(product_off.contains(&(Cmd::StartMeeting, true)));
-        // A meeting that runs cannot start again, and a reflection too.
-        let busy = Facts {
-            meeting: true,
-            reflecting: true,
-            ..Facts::default()
-        };
-        let product_busy = enabled(&t[0], &busy);
-        assert!(product_busy.contains(&(Cmd::StartMeeting, false)));
-        assert!(product_busy.contains(&(Cmd::Reflect, false)));
-        let story_off = enabled(&t[4], &off);
-        assert!(story_off.contains(&(Cmd::Open, true)));
-        assert!(story_off.contains(&(Cmd::Accept, false)));
-        assert!(story_off.contains(&(Cmd::Reject, false)));
-    }
-
-    #[test]
-    fn only_a_destructive_command_asks_a_confirm_and_a_pane_asks_only_while_it_runs() {
-        let idle = Facts::default();
-        let running = Facts {
-            running: true,
-            ..Facts::default()
-        };
+    fn a_delete_a_stop_a_cost_and_an_archive_of_a_project_ask_and_the_rest_does_not() {
+        let asks = |cmd, f: &Facts| question(cmd, "X", f).is_some();
+        let none = Facts::default();
         for cmd in [
+            Cmd::DeleteChat,
             Cmd::Archive,
             Cmd::Reflect,
+            Cmd::Suggest,
             Cmd::CancelMeeting,
             Cmd::PromoteStory,
             Cmd::MoveToTrash,
         ] {
-            assert!(confirms(cmd, &idle), "{cmd:?}");
+            assert!(asks(cmd, &none), "{cmd:?}");
         }
-        assert!(confirms(Cmd::ClosePane, &running));
-        assert!(!confirms(Cmd::ClosePane, &idle));
-        // A pane with a tab closes through the Confirm of the tabs.
-        let tabbed = Facts {
-            tabbed: true,
-            ..running
+        for cmd in [Cmd::ArchiveChat, Cmd::Accept, Cmd::NewChat, Cmd::ClosePane] {
+            assert!(!asks(cmd, &none), "{cmd:?}");
+        }
+        let running = Facts {
+            running: true,
+            ..none
         };
-        assert!(!confirms(Cmd::ClosePane, &tabbed));
-        for cmd in [Cmd::Label, Cmd::Accept, Cmd::Reject, Cmd::RemoveGroup] {
-            assert!(!confirms(cmd, &running), "{cmd:?}");
+        assert!(asks(Cmd::ClosePane, &running));
+        assert!(question(Cmd::DeleteChat, "X", &none).unwrap().danger);
+    }
+
+    #[test]
+    fn the_folder_of_the_project_keeps_its_name_and_its_place() {
+        let f = Facts::all();
+        assert_eq!(has(&targets()[6], &f, Cmd::Rename), Some(true));
+        for cmd in [Cmd::Rename, Cmd::MoveToTrash] {
+            assert_eq!(has(&targets()[8], &f, cmd), None);
         }
+    }
+
+    #[test]
+    fn the_state_of_a_ticket_and_of_a_story_decides_what_is_on() {
+        let f = |state| Facts {
+            ticket: Some(state),
+            ..Facts::default()
+        };
+        let ticket = &targets()[5];
+        assert_eq!(
+            has(ticket, &f(TicketState::Open), Cmd::TicketDone),
+            Some(true)
+        );
+        assert_eq!(
+            has(ticket, &f(TicketState::Done), Cmd::TicketDone),
+            Some(false)
+        );
+        assert_eq!(
+            has(ticket, &f(TicketState::Done), Cmd::TicketReopen),
+            Some(true)
+        );
+        let story = &targets()[4];
+        assert_eq!(has(story, &Facts::default(), Cmd::Accept), Some(false));
+        assert_eq!(has(story, &Facts::all(), Cmd::Accept), Some(true));
     }
 }

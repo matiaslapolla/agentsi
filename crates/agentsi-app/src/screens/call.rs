@@ -845,7 +845,7 @@ impl Render for CallScreen {
         let figures = stats(vec![
             stat("Segments", c.segments.len().to_string()),
             stat("Length", clock(total)),
-            stat("Roles", participants(&c.segments).len().to_string()),
+            stat("Agents", participants(&c.segments).len().to_string()),
             stat("Listened", if c.heard { "yes" } else { "no" }),
         ]);
 

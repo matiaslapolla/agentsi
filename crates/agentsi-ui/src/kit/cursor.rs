@@ -42,12 +42,28 @@ pub(super) fn step(at: usize, movement: Move, enabled: &[bool]) -> usize {
 
 struct State {
     at: usize,
+    /// The row of `at`, and the selected row, of a list whose rows have names.
+    here: Option<ElementId>,
+    chosen: Option<ElementId>,
     /// The selected row when the cursor last went to it.
     selected: Option<usize>,
     /// The search text when the list was last drawn.
     query: SharedString,
     focus: FocusHandle,
     scroll: ScrollHandle,
+}
+
+impl State {
+    /// Moves the cursor off a row that is gone or off.
+    fn keep_on(&mut self, enabled: &[bool]) {
+        if enabled.get(self.at).copied().unwrap_or(false) {
+            return;
+        }
+        let near = self.at.min(enabled.len());
+        let before = enabled[..near].iter().rposition(|on| *on);
+        let first = || enabled.iter().position(|on| *on);
+        self.at = before.or_else(first).unwrap_or(0);
+    }
 }
 
 /// The cursor of the list `id`, kept between frames.
@@ -63,24 +79,58 @@ impl Cursor {
         window: &mut Window,
         cx: &mut App,
     ) -> Cursor {
-        let state = window.use_keyed_state((id.clone(), "cursor"), cx, |_, cx| State {
-            at: 0,
-            selected: None,
-            query: SharedString::default(),
-            focus: cx.focus_handle().tab_stop(true),
-            scroll: ScrollHandle::new(),
-        });
-        state.update(cx, |s, _| {
+        let cursor = Cursor::kept(id, window, cx);
+        cursor.0.update(cx, |s, _| {
             if s.selected != selected {
                 s.selected = selected;
                 s.at = selected.unwrap_or(s.at);
             }
-            // The list can get shorter, or its row can go off.
-            if !enabled.get(s.at).copied().unwrap_or(false) {
-                s.at = enabled.iter().position(|e| *e).unwrap_or(0);
-            }
+            s.keep_on(enabled);
         });
-        Cursor(state)
+        cursor
+    }
+
+    /// The cursor of a list whose rows come and go. It stays on its row when others come above
+    /// it, and goes to the selected row only when another row is selected.
+    pub(super) fn of_rows(
+        id: &ElementId,
+        selected: Option<usize>,
+        rows: &[ElementId],
+        enabled: &[bool],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Cursor {
+        let cursor = Cursor::kept(id, window, cx);
+        cursor.0.update(cx, |s, _| {
+            if let Some(here) = &s.here
+                && let Some(at) = rows.iter().position(|r| r == here)
+            {
+                s.at = at;
+            }
+            let chosen = selected.and_then(|i| rows.get(i)).cloned();
+            if s.chosen != chosen {
+                s.at = selected.unwrap_or(s.at);
+                s.chosen = chosen;
+                s.scroll.scroll_to_item(s.at);
+            }
+            s.keep_on(enabled);
+            s.here = rows.get(s.at).cloned();
+        });
+        cursor
+    }
+
+    fn kept(id: &ElementId, window: &mut Window, cx: &mut App) -> Cursor {
+        Cursor(
+            window.use_keyed_state((id.clone(), "cursor"), cx, |_, cx| State {
+                at: 0,
+                here: None,
+                chosen: None,
+                selected: None,
+                query: SharedString::default(),
+                focus: cx.focus_handle().tab_stop(true),
+                scroll: ScrollHandle::new(),
+            }),
+        )
     }
 
     /// Puts the cursor on the first match when the search text changes, and back on the selected
@@ -114,10 +164,25 @@ impl Cursor {
         self.0.read(cx).focus.clone()
     }
 
+    /// The list takes the focus of `focus`, which its screen keeps.
+    pub(super) fn use_focus(&self, focus: FocusHandle, cx: &mut App) {
+        self.0.update(cx, |s, _| s.focus = focus.tab_stop(true));
+    }
+
+    /// Where a menu of the row of the cursor opens: under its name. The list must track
+    /// [`Cursor::scroll`].
+    pub(super) fn spot(&self, cx: &App) -> Point<Pixels> {
+        let s = self.0.read(cx);
+        let row = s.scroll.bounds_for_item(s.at).unwrap_or(s.scroll.bounds());
+        let (across, up) = (super::scale::Gap::Page.px(), super::scale::Gap::Tight.px());
+        point(row.left() + across, row.bottom() - up)
+    }
+
     pub(super) fn set(&self, at: usize, cx: &mut App) {
         self.0.update(cx, |s, cx| {
             if s.at != at {
                 s.at = at;
+                s.here = None;
                 cx.notify();
             }
         });

@@ -11,7 +11,8 @@ use serde_json::{Map, Value};
 /// The settings by key, as the core stores them.
 pub type Values = Map<String, Value>;
 
-/// The sections of the old files in the config folder. `layout` was JSON, the others TOML.
+/// The sections of the old files in the config folder. `layout` was JSON, the others TOML. The
+/// window no longer uses `look`, `favorites` and `features`. Their values stay as they came.
 pub const CONFIG_SECTIONS: [&str; 13] = [
     "layout",
     "look",
@@ -113,12 +114,6 @@ pub const SETTINGS: &[Setting] = &[
         "The font of the terminals",
     ),
     s(
-        "appearance.navigation",
-        Choice(&["sidebar", "top"]),
-        "\"sidebar\"",
-        "Where the terminals are listed",
-    ),
-    s(
         "terminal.font_size",
         Whole(9, 24),
         "13",
@@ -178,13 +173,6 @@ pub const SETTINGS: &[Setting] = &[
         "\"ctrl\"",
         "The key for a click on a link",
     ),
-    s("features.desk", Bool, "false", "Show the desk"),
-    s("features.git", Bool, "false", "Show Git"),
-    s("features.voice", Bool, "false", "Show Voice"),
-    s("features.setup", Bool, "false", "Show Setup"),
-    s("features.roles", Bool, "false", "Show Roles"),
-    s("features.memory", Bool, "false", "Show Memory"),
-    s("features.guide", Bool, "false", "Show the guide"),
     s("alerts.mute", Bool, "false", "No tones"),
     s(
         "alerts.volume",
@@ -309,17 +297,10 @@ pub const SETTINGS: &[Setting] = &[
         "The terms that dictation corrects",
     ),
     s(
-        "look.*",
-        Window,
-        "null",
-        "The labels, colors and groups of the window",
-    ),
-    s("favorites.*", Window, "null", "The favorites of the window"),
-    s(
         "layout.*",
         Window,
         "null",
-        "The panes and tabs of the window",
+        "What the window shows, and where",
     ),
 ];
 

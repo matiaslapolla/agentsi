@@ -1,5 +1,4 @@
-//! `reflect.run`, `reflect.revert`, `reflect.cancel`, `memory.list` and
-//! `memory.retire`: the methods of `agentsi reflect` and of the Memory screen. The
+//! `reflect.run`, `reflect.revert` and `reflect.cancel`: the methods of `agentsi reflect`. The
 //! logic is in `agentsi_agency::reflect`. A reflection takes minutes, so it runs off
 //! the event loop. After a write of memory, the core updates the index of the
 //! product, because the `documents` rows hold the memory.
@@ -10,17 +9,15 @@ use crate::state::Core;
 use agentsi_agency::knowledge::index_product;
 use agentsi_agency::meeting::running::{self, Entry, Refused};
 use agentsi_agency::reflect::{
-    self, Env, Error as ReflectError, Options, ReflectOutcome, memory, reflect as run_reflection,
-    revert,
+    self, Env, Error as ReflectError, Options, ReflectOutcome, reflect as run_reflection, revert,
 };
 use agentsi_agency::registry::{Product, Registry};
 use agentsi_agency::{Error as AgencyError, clock};
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::reflect_api::{
-    MemoryList, MemoryListParams, MemoryListResult, MemoryRetire, MemoryRetireParams,
-    MemoryRetireResult, ReflectCancel, ReflectCancelParams, ReflectCancelResult, ReflectRevert,
-    ReflectRevertParams, ReflectRevertResult, ReflectRun, ReflectRunParams, ReflectRunResult,
+    ReflectCancel, ReflectCancelParams, ReflectCancelResult, ReflectRevert, ReflectRevertParams,
+    ReflectRevertResult, ReflectRun, ReflectRunParams, ReflectRunResult,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::Store;
@@ -53,8 +50,6 @@ pub fn register(r: Router) -> Router {
     r.add(ReflectRun, run)
         .add(ReflectRevert, revert_reflection)
         .add(ReflectCancel, cancel)
-        .add(MemoryList, memory_list)
-        .add(MemoryRetire, memory_retire)
 }
 
 fn rpc(e: ReflectError) -> RpcError {
@@ -63,7 +58,7 @@ fn rpc(e: ReflectError) -> RpcError {
             RpcError::new(
                 ErrorKind::NotFound,
                 m,
-                "Use memory.list for the items and the reflections that exist.",
+                "Use `agentsi reflect` to see the reflections that exist.",
             )
         }
         ReflectError::Agency(AgencyError::Unavailable(m)) => {
@@ -72,7 +67,7 @@ fn rpc(e: ReflectError) -> RpcError {
         ReflectError::Conflict(m) => RpcError::new(
             ErrorKind::Conflict,
             m,
-            "Read the state again with memory.list, then decide what to do.",
+            "Read what the agent learned again, then decide what to do.",
         ),
         ReflectError::Invalid(m) => RpcError::invalid_params(m),
         ReflectError::Failed(m) => RpcError::internal(m),
@@ -190,32 +185,4 @@ async fn cancel(_ctx: Ctx, p: ReflectCancelParams) -> Result<ReflectCancelResult
     Ok(ReflectCancelResult {
         canceled: running::cancel(&running_name(&p.product)),
     })
-}
-
-async fn memory_list(ctx: Ctx, p: MemoryListParams) -> Result<MemoryListResult, RpcError> {
-    blocking(&ctx, move |w| {
-        let product = product_of(&w, &p.product)?;
-        w.store.read(|c| Ok(memory::list(c, &product)))?
-    })
-    .await
-}
-
-async fn memory_retire(ctx: Ctx, p: MemoryRetireParams) -> Result<MemoryRetireResult, RpcError> {
-    let id = p.product.clone();
-    let item = blocking(&ctx, move |w| {
-        let product = product_of(&w, &p.product)?;
-        let at = clock::iso(clock::now_ms());
-        let (agent, item_id, why) = (p.agent, p.id, p.why);
-        let owner = product.id.clone();
-        let item = w
-            .store
-            .try_write(move |tx| memory::retire_item(tx, &owner, &agent, &item_id, &why, &at))??;
-        if let Some(warning) = reindex(&w, &product) {
-            eprintln!("{warning}");
-        }
-        Ok(item)
-    })
-    .await?;
-    changed(&ctx, &id, "memory");
-    Ok(MemoryRetireResult { item })
 }

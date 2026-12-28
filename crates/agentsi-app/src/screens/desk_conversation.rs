@@ -1,5 +1,4 @@
-//! The desk conversation: the right column of the front desk. The owner asks Claude about the
-//! product. A reply streams in as Markdown. A tool use or a desk note is one muted line.
+//! One conversation of a product, with its agent in charge. A reply streams in as Markdown. A tool use or a desk note is one muted line.
 //! A view that Claude shows is a native part that reads the stored objects from the core.
 //!
 //! The conversation holds no decision text that Claude wrote. The decisions view keeps the ids
@@ -13,10 +12,7 @@ use std::collections::HashMap;
 
 use agentsi_proto::Event as _;
 use agentsi_proto::desk_session_api::{
-    DeskAuth, DeskAuthParams, DeskAuthResult, DeskChoice, DeskConfigure, DeskConfigureParams,
-    DeskDelta, DeskEntry, DeskHistory, DeskHistoryParams, DeskHistoryResult, DeskItem,
-    DeskItemEvent, DeskProductParams, DeskReset, DeskResetResult, DeskSend, DeskSendParams,
-    DeskSettings, DeskState, DeskStateEvent, DeskStop, View,
+    DeskAuth, DeskAuthParams, DeskAuthResult, DeskChoice, DeskEntry, DeskItem, DeskState, View,
 };
 use agentsi_proto::events::{DataChanged, Lagged};
 use agentsi_proto::marks_api::{
@@ -24,6 +20,11 @@ use agentsi_proto::marks_api::{
     Verdict,
 };
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::threads_api::{
+    Message, ThreadIdParams, ThreadResult, ThreadsConfigure, ThreadsConfigureParams, ThreadsCreate,
+    ThreadsCreateParams, ThreadsGet, ThreadsGetParams, ThreadsGetResult, ThreadsSend,
+    ThreadsSendParams, ThreadsStop,
+};
 use agentsi_ui::components::{Button, Card, StateMark, neutral_tag};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{WorkState, font, radius, shadow, size, space, surface, text, weight};
@@ -33,7 +34,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::memory::decision_flash;
+use super::parts::decision_flash;
 use super::parts::{Flash, Live, Load, failed_text, flash_line, mono, notice};
 use crate::format;
 use crate::link::CallError;
@@ -44,6 +45,9 @@ mod desk_views;
 use desk_views as views;
 
 use super::desk_model::{self as model, Field, Selects};
+use super::desk_thread::{self, Event};
+use crate::nav::Nav;
+use crate::screens::ScreenSpec;
 
 /// The text of the first suggestion in an empty conversation.
 const ASK_PENDING: &str = "What waits for me?";
@@ -72,18 +76,12 @@ enum Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Decide(i64, Verdict),
-    NewConversation,
-}
-
-/// An event that came before the history: the conversation applies it after the history.
-enum Early {
-    State(DeskState, Option<String>),
-    Delta(String),
-    Item(i64, DeskItem),
 }
 
 pub struct DeskConversation {
     product: String,
+    /// The id of the conversation.
+    thread: String,
     core: Entity<CoreState>,
     history: Load<()>,
     state: DeskState,
@@ -92,8 +90,10 @@ pub struct DeskConversation {
     rows: Vec<Row>,
     /// The index in `rows` of the reply that streams.
     open: Option<usize>,
+    /// The bytes of the open reply. A part that is in it already comes again after a read.
+    streamed: u64,
     last_seq: i64,
-    early: Vec<Early>,
+    early: Vec<Event>,
     scroller: Entity<MessageScrollerState>,
     input: Option<Entity<InputState>>,
     /// The next draw focuses the input.
@@ -110,7 +110,7 @@ pub struct DeskConversation {
     confirm: Option<Confirm>,
     /// A write or a login check waits for the core.
     busy: bool,
-    /// `desk.send` waits for the core.
+    /// `threads.send` waits for the core.
     sending: bool,
     flash: Option<Flash>,
     /// The desk model, the desk effort and the role default, as the core stores them, with the
@@ -123,7 +123,7 @@ pub struct DeskConversation {
     settings_error: Option<String>,
     /// A pick came while a reply runs: the note says which model the next message uses.
     picked_while_working: bool,
-    /// A `desk.configure` waits for the core. The core runs two calls at once, so the next
+    /// A `threads.configure` waits for the core. The core runs two calls at once, so the next
     /// pair waits in `queued`, and the store ends with the last pick.
     configuring: bool,
     queued: Option<(Option<String>, Option<String>)>,
@@ -131,17 +131,24 @@ pub struct DeskConversation {
 }
 
 impl DeskConversation {
-    pub fn new(product: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        product: String,
+        thread: String,
+        core: Entity<CoreState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let notices = cx.subscribe(&core, |this, _, e: &DeskNotice, cx| this.take(&e.0, cx));
         let mut me = DeskConversation {
             product,
+            thread,
             core,
             history: Load::Loading,
             state: DeskState::Stopped,
             message: None,
             rows: Vec::new(),
             open: None,
+            streamed: 0,
             last_seq: 0,
             early: Vec::new(),
             scroller,
@@ -190,9 +197,10 @@ impl DeskConversation {
             .core
             .read(cx)
             .link
-            .call::<DeskHistory>(&DeskHistoryParams {
-                product: self.product.clone(),
+            .call::<ThreadsGet>(&ThreadsGetParams {
+                thread: self.thread.clone(),
                 before: None,
+                after: None,
                 limit: None,
             });
         cx.spawn(async move |this, cx| {
@@ -200,56 +208,26 @@ impl DeskConversation {
             let _ = this.update(cx, |this, cx| this.history_done(result, cx));
         })
         .detach();
-        self.read_settings(cx);
     }
 
-    fn read_settings(&mut self, cx: &mut Context<Self>) {
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<DeskSettings>(&DeskProductParams {
-                product: self.product.clone(),
-            });
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| this.settings_done(result, cx));
-        })
-        .detach();
-    }
-
-    pub(crate) fn settings_done(
-        &mut self,
-        result: Result<DeskChoice, CallError>,
-        cx: &mut Context<Self>,
-    ) {
-        match result {
-            // A pick that waits for the core is newer than the settings.
-            Ok(_) if self.configuring => {}
-            Ok(settings) => {
-                self.desk_settings = Some(settings);
-                self.settings_error = None;
-                self.selects_stale = true;
-            }
-            Err(e) => {
-                self.settings_error = Some(format!(
-                    "The desk model and the desk effort did not load: {e}"
-                ))
-            }
+    fn take_choice(&mut self, choice: DeskChoice) {
+        // A pick that waits for the core is newer.
+        if !self.configuring && self.desk_settings.as_ref() != Some(&choice) {
+            self.desk_settings = Some(choice);
+            self.settings_error = None;
+            self.selects_stale = true;
         }
-        cx.notify();
     }
 
     /// A pick of a select: the core stores it, and the select shows what the core answers.
     pub(crate) fn pick(&mut self, field: Field, value: String, cx: &mut Context<Self>) {
         let value = (!value.is_empty()).then_some(value);
-        // `desk.configure` replaces both fields, so a pick needs the stored pair.
+        // `threads.configure` replaces both fields, so a pick needs the stored pair.
         let Some(settings) = self.desk_settings.as_mut() else {
-            self.settings_error = Some(
-                "The desk model and the desk effort are loading. Pick again in a moment.".into(),
-            );
+            self.settings_error =
+                Some("The model and the effort are loading. Pick again in a moment.".into());
             self.selects_stale = true;
-            self.read_settings(cx);
+            self.reload(cx);
             cx.notify();
             return;
         };
@@ -267,7 +245,7 @@ impl DeskConversation {
         }
     }
 
-    /// `desk.configure`. A pick while a reply runs does not wait: the reply keeps its process.
+    /// `threads.configure`. A pick while a reply runs does not wait: the reply keeps its process.
     pub fn configure(
         &mut self,
         model: Option<String>,
@@ -279,8 +257,8 @@ impl DeskConversation {
             .core
             .read(cx)
             .link
-            .call::<DeskConfigure>(&DeskConfigureParams {
-                product: self.product.clone(),
+            .call::<ThreadsConfigure>(&ThreadsConfigureParams {
+                thread: self.thread.clone(),
                 model,
                 effort,
             });
@@ -293,25 +271,27 @@ impl DeskConversation {
 
     pub(crate) fn configure_done(
         &mut self,
-        result: Result<DeskChoice, CallError>,
+        result: Result<ThreadResult, CallError>,
         cx: &mut Context<Self>,
     ) {
         self.configuring = false;
         let queued = self.queued.take();
         match result {
-            Ok(settings) => {
+            Ok(r) => {
                 self.settings_error = None;
                 self.picked_while_working |=
                     matches!(self.state, DeskState::Working | DeskState::Starting);
                 if queued.is_none() {
-                    self.desk_settings = Some(settings);
+                    self.desk_settings = Some(desk_thread::choice(&r.thread));
                 }
             }
             Err(e) => {
                 self.settings_error = Some(e.to_string());
-                // The pair of a refused pick is not stored: read what the core holds.
-                if queued.is_none() {
-                    self.read_settings(cx);
+                // The pair of a refused pick is not stored: show what the core holds.
+                if queued.is_none()
+                    && let Some(row) = self.core.read(cx).chats.get(&self.thread)
+                {
+                    self.desk_settings = Some(desk_thread::choice(row));
                 }
             }
         }
@@ -333,19 +313,22 @@ impl DeskConversation {
 
     pub(crate) fn history_done(
         &mut self,
-        result: Result<DeskHistoryResult, CallError>,
+        result: Result<ThreadsGetResult, CallError>,
         cx: &mut Context<Self>,
     ) {
-        let r = match result {
-            Ok(r) => r,
-            Err(e) => {
-                self.history = Load::Failed(e.to_string());
-                cx.notify();
-                return;
-            }
-        };
+        let (choice, (r, live)) =
+            match result.map(|r| (desk_thread::choice(&r.thread), desk_thread::history(r))) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.history = Load::Failed(e.to_string());
+                    cx.notify();
+                    return;
+                }
+            };
+        self.take_choice(choice);
         self.rows.clear();
         self.open = None;
+        self.streamed = 0;
         self.last_seq = 0;
         for DeskEntry { seq, item, .. } in r.items {
             self.last_seq = self.last_seq.max(seq);
@@ -357,12 +340,11 @@ impl DeskConversation {
         self.history = Load::Ready(());
         let n = self.rows.len();
         self.scroller.update(cx, |s, cx| s.reset(n, cx));
+        if let Some(text) = live {
+            self.delta(0, &text, cx);
+        }
         for early in std::mem::take(&mut self.early) {
-            match early {
-                Early::State(state, message) => self.set_state(state, message, cx),
-                Early::Delta(text) => self.delta(&text, cx),
-                Early::Item(seq, item) => self.item(seq, item, cx),
-            }
+            self.apply(early, cx);
         }
         self.read_decisions(cx);
         self.read_objects(views::Reads::All, cx);
@@ -447,25 +429,25 @@ impl DeskConversation {
             }
             return;
         }
-        if let Some(p) = n.parse::<DeskStateEvent>() {
-            self.when_loaded(Early::State(p.state, p.message), cx);
-        } else if let Some(p) = n.parse::<DeskDelta>() {
-            self.when_loaded(Early::Delta(p.text), cx);
-        } else if let Some(p) = n.parse::<DeskItemEvent>() {
-            self.when_loaded(Early::Item(p.seq, p.item), cx);
+        let Some(event) = desk_thread::event(n, &self.thread) else {
+            return;
+        };
+        // An event before the history waits for it.
+        if matches!(self.history, Load::Ready(())) {
+            self.apply(event, cx);
+        } else {
+            self.early.push(event);
         }
     }
 
-    /// Applies the event now, or after the history when the history has not come.
-    fn when_loaded(&mut self, e: Early, cx: &mut Context<Self>) {
-        if !matches!(self.history, Load::Ready(())) {
-            self.early.push(e);
-            return;
-        }
-        match e {
-            Early::State(state, message) => self.set_state(state, message, cx),
-            Early::Delta(text) => self.delta(&text, cx),
-            Early::Item(seq, item) => self.item(seq, item, cx),
+    fn apply(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Row(row) => {
+                self.take_choice(desk_thread::choice(&row));
+                self.set_state(desk_thread::state(row.state), row.message, cx);
+            }
+            Event::Delta(at, text) => self.delta(at, &text, cx),
+            Event::Item(seq, item) => self.item(seq, item, cx),
         }
     }
 
@@ -491,8 +473,12 @@ impl DeskConversation {
         });
     }
 
-    /// One text delta of the reply that streams.
-    pub(crate) fn delta(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// The part of the reply that streams after its first `at` bytes.
+    pub(crate) fn delta(&mut self, at: u64, text: &str, cx: &mut Context<Self>) {
+        if self.open.is_some() && at < self.streamed {
+            return;
+        }
+        self.streamed = at + text.len() as u64;
         let i = match self.open {
             Some(i) => i,
             None => {
@@ -605,7 +591,7 @@ impl DeskConversation {
             && !self.sending
     }
 
-    /// Sends one owner message. The core stores it and sends it back as a `desk.item`.
+    /// Sends one owner message. The core stores it and sends it back as a `threads.item`.
     pub fn send(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
         if text.is_empty() || !self.can_send() {
@@ -613,10 +599,17 @@ impl DeskConversation {
         }
         self.sending = true;
         self.flash = None;
-        let call = self.core.read(cx).link.call::<DeskSend>(&DeskSendParams {
-            product: self.product.clone(),
-            text,
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsSend>(&ThreadsSendParams {
+                thread: self.thread.clone(),
+                message: Message {
+                    text,
+                    attachments: Vec::new(),
+                },
+            });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -638,8 +631,8 @@ impl DeskConversation {
             .core
             .read(cx)
             .link
-            .call::<DeskStop>(&DeskProductParams {
-                product: self.product.clone(),
+            .call::<ThreadsStop>(&ThreadIdParams {
+                thread: self.thread.clone(),
             });
         cx.spawn(async move |_, _| {
             let _ = call.await;
@@ -694,11 +687,6 @@ impl DeskConversation {
         cx.notify();
     }
 
-    pub fn ask_reset(&mut self, cx: &mut Context<Self>) {
-        self.confirm = Some(Confirm::NewConversation);
-        cx.notify();
-    }
-
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.confirm = None;
         cx.notify();
@@ -708,7 +696,6 @@ impl DeskConversation {
     pub fn confirmed(&mut self, cx: &mut Context<Self>) {
         match self.confirm.take() {
             Some(Confirm::Decide(id, verdict)) => self.decide(id, verdict, cx),
-            Some(Confirm::NewConversation) => self.reset(cx),
             None => {}
         }
         cx.notify();
@@ -755,42 +742,25 @@ impl DeskConversation {
         cx.notify();
     }
 
-    fn reset(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<DeskReset>(&DeskProductParams {
-                product: self.product.clone(),
-            });
+    /// Opens a new conversation with the same agent. This one stays in the list.
+    pub fn new_chat(&mut self, cx: &mut Context<Self>) {
+        let core = self.core.read(cx);
+        let agent = core.chats.get(&self.thread).map(|t| t.agent.id.clone());
+        let call = core.link.call::<ThreadsCreate>(&ThreadsCreateParams {
+            product: self.product.clone(),
+            agent,
+        });
         cx.spawn(async move |this, cx| {
             let result = call.await;
-            let _ = this.update(cx, |this, cx| this.reset_done(result, cx));
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(r) => Nav::open(cx, ScreenSpec::chat(&r.thread.product, &r.thread.id)),
+                Err(e) => {
+                    this.flash = Some(Flash::Failed(e.to_string()));
+                    cx.notify();
+                }
+            });
         })
         .detach();
-    }
-
-    pub(crate) fn reset_done(
-        &mut self,
-        result: Result<DeskResetResult, CallError>,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = false;
-        match result {
-            Ok(_) => {
-                self.decisions.clear();
-                self.decisions_read = false;
-                self.objects = views::Objects::default();
-                self.flash = None;
-                self.reload(cx);
-            }
-            Err(e) => self.flash = Some(Flash::Failed(e.to_string())),
-        }
-        cx.notify();
     }
 
     /// Makes the selects at the first draw, and shows the desk settings after a change of them.
@@ -1054,43 +1024,6 @@ impl DeskConversation {
             DeskState::Stopped | DeskState::Idle => None,
         }
     }
-
-    fn confirm_bar(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .p(space(3))
-            .rounded(radius::md())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child("Start a new conversation? This one stays in the project."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(space(2))
-                    .child(
-                        Button::new("deskc-reset-confirm")
-                            .primary()
-                            .small()
-                            .label("Confirm")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.confirmed(cx))),
-                    )
-                    .child(
-                        Button::new("deskc-reset-cancel")
-                            .ghost()
-                            .small()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                    ),
-            )
-    }
 }
 
 impl Render for DeskConversation {
@@ -1142,7 +1075,7 @@ impl Render for DeskConversation {
                             .small()
                             .label("New conversation")
                             .disabled(self.busy || self.rows.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_reset(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))),
                     ),
             );
         let next_note = self
@@ -1301,9 +1234,6 @@ impl Render for DeskConversation {
             .p(space(3))
             .bg(surface::panel())
             .child(header)
-            .when(self.confirm == Some(Confirm::NewConversation), |el| {
-                el.child(self.confirm_bar(cx))
-            })
             .child(div().flex_1().min_h_0().child(body))
             .children(self.flash.as_ref().map(flash_line))
             .child(footer)
@@ -1315,8 +1245,8 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
 
-    use agentsi_proto::desk_session_api::{DeskDeltaParams, DeskItemParams, DeskStateParams};
     use agentsi_proto::marks_api::{DecisionGetResult, Outcome};
+    use agentsi_proto::threads_api::{ThreadResult, ThreadsGetResult};
     use gpui::{TestAppContext, VisualTestContext};
     use serde_json::{Value, json};
 
@@ -1324,8 +1254,7 @@ mod tests {
     // the `#[test]` that `#[gpui::test]` writes would expand again and again.
     use super::{
         CallError, DecideResult, DecisionInfo, DeskAuthResult, DeskChoice, DeskConversation,
-        DeskDelta, DeskHistoryResult, DeskItem, DeskItemEvent, DeskResetResult, DeskState,
-        DeskStateEvent, Flash, Notification, Row, Verdict,
+        DeskItem, DeskState, Flash, Notification, Row, Verdict,
     };
     use crate::link::Link;
     use crate::model::CoreState;
@@ -1360,7 +1289,8 @@ mod tests {
         let (end, other) = UnixStream::pair().unwrap();
         other.set_nonblocking(true).unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (conv, cx) = cx.add_window_view(|_, cx| DeskConversation::new("demo".into(), core, cx));
+        let (conv, cx) =
+            cx.add_window_view(|_, cx| DeskConversation::new("demo".into(), "t1".into(), core, cx));
         (conv, other, cx)
     }
 
@@ -1368,11 +1298,10 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    /// The requests that the core received, without the read of the model settings.
+    /// The requests that the core received.
     pub(super) fn methods_sent(other: &mut UnixStream) -> Vec<(String, Value)> {
         received(other)
             .into_iter()
-            .filter(|r| r["method"] != "desk.settings")
             .map(|r| {
                 (
                     r["method"].as_str().unwrap_or_default().to_string(),
@@ -1382,11 +1311,26 @@ mod tests {
             .collect()
     }
 
-    pub(super) fn history(state: &str, message: Option<&str>, items: Value) -> DeskHistoryResult {
+    /// The row of the conversation, with the state and the choices of the owner.
+    fn row(state: &str, message: Option<&str>, model: Option<&str>, effort: Option<&str>) -> Value {
+        json!({"id": "t1", "product": "demo", "title": "T", "state": state, "message": message,
+            "agent": {"id": "pm", "name": "PM", "model": "claude-opus-5-5", "effort": null,
+                "provider": {"id": "claude", "name": "Claude", "experimental": false}},
+            "created_at": "2026-11-09T10:00:00.000Z", "updated_at": "2026-11-09T10:00:00.000Z",
+            "archived_at": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "parent": null, "queued": 0, "model": model, "effort": effort})
+    }
+
+    pub(super) fn history(state: &str, message: Option<&str>, items: Value) -> ThreadsGetResult {
         serde_json::from_value(json!({
-            "session": "s1", "state": state, "message": message, "items": items
+            "thread": row(state, message, None, None), "items": items, "more_before": false,
+            "more_after": false, "live": null, "queue": [], "draft": {}
         }))
         .unwrap()
+    }
+
+    /// The answer of `threads.configure`.
+    fn configured(model: Option<&str>, effort: Option<&str>) -> ThreadResult {
+        serde_json::from_value(json!({"thread": row("idle", None, model, effort)})).unwrap()
     }
 
     fn full_items() -> Vec<Value> {
@@ -1406,27 +1350,36 @@ mod tests {
     }
 
     pub(super) fn entry(seq: i64, item: Value) -> Value {
-        json!({"seq": seq, "at": "2026-11-09T10:00:00.000Z", "item": item})
+        json!({"seq": seq, "turn": null, "at": "2026-11-09T10:00:00.000Z", "by": null, "item": item})
     }
 
-    pub(super) fn note<E: agentsi_proto::Event>(params: &E::Params) -> Notification {
-        Notification::of::<E>(params)
+    fn event(method: &str, params: Value) -> Notification {
+        serde_json::from_value(json!({"jsonrpc": "2.0", "method": method, "params": params}))
+            .unwrap()
     }
 
     pub(super) fn item_event(seq: i64, item: DeskItem) -> Notification {
-        note::<DeskItemEvent>(&DeskItemParams {
-            product: "demo".into(),
-            seq,
-            at: "2026-11-09T10:00:00.000Z".into(),
-            item,
-        })
+        let entry = entry(seq, serde_json::to_value(item).unwrap());
+        event(
+            "threads.item",
+            json!({"product": "demo", "thread": "t1", "entry": entry}),
+        )
     }
 
-    fn delta_event(text: &str) -> Notification {
-        note::<DeskDelta>(&DeskDeltaParams {
-            product: "demo".into(),
-            text: text.into(),
-        })
+    /// The part of a reply after its first `at` bytes.
+    fn delta_event(at: u64, text: &str) -> Notification {
+        event(
+            "threads.delta",
+            json!({"product": "demo", "thread": "t1", "agent": "pm",
+            "offset": at, "text": text}),
+        )
+    }
+
+    fn state_event(state: &str) -> Notification {
+        event(
+            "threads.changed",
+            json!({"thread": row(state, None, None, None)}),
+        )
     }
 
     fn decision(id: i64, status: &str) -> DecisionInfo {
@@ -1451,8 +1404,8 @@ mod tests {
         let (conv, mut other, cx) = setup(cx);
         let sent = methods_sent(&mut other);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].0, "desk.history");
-        assert_eq!(sent[0].1, json!({"product": "demo"}));
+        assert_eq!(sent[0].0, "threads.get");
+        assert_eq!(sent[0].1, json!({"thread": "t1"}));
         draw(cx);
         conv.update(cx, |c, cx| {
             c.history_done(Ok(history("idle", None, Value::Array(full_items()))), cx)
@@ -1473,8 +1426,10 @@ mod tests {
         conv.update(cx, |c, cx| {
             c.history_done(Ok(history("idle", None, json!([]))), cx);
             c.take(&item_event(1, DeskItem::Owner { text: "Q".into() }), cx);
-            c.take(&delta_event("Hel"), cx);
-            c.take(&delta_event("lo"), cx);
+            c.take(&delta_event(0, "Hel"), cx);
+            c.take(&delta_event(3, "lo"), cx);
+            // A read of the history can bring a part that came already.
+            c.take(&delta_event(3, "lo"), cx);
         });
         draw(cx);
         conv.read_with(cx, |c, _| assert_eq!(c.kinds(), ["owner", "reply:-"]));
@@ -1489,7 +1444,7 @@ mod tests {
                 cx,
             );
             // A second text block of the same reply opens its own row.
-            c.take(&delta_event("More"), cx);
+            c.take(&delta_event(0, "More"), cx);
             c.take(
                 &item_event(
                     3,
@@ -1533,15 +1488,15 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_reply_without_a_delta_is_a_row_and_an_event_of_another_product_is_ignored(
+    fn a_reply_without_a_delta_is_a_row_and_an_event_of_another_chat_is_ignored(
         cx: &mut TestAppContext,
     ) {
         let (conv, _other, cx) = setup(cx);
         conv.update(cx, |c, cx| {
             c.history_done(Ok(history("idle", None, json!([]))), cx);
             c.take(&item_event(1, DeskItem::Reply { text: "Hi".into() }), cx);
-            let mut other = delta_event("x");
-            other.params["product"] = json!("other");
+            let mut other = delta_event(0, "x");
+            other.params["thread"] = json!("t2");
             c.take(&other, cx);
         });
         conv.read_with(cx, |c, _| assert_eq!(c.kinds(), ["reply:1"]));
@@ -1553,14 +1508,7 @@ mod tests {
         conv.update(cx, |c, cx| {
             c.take(&item_event(2, DeskItem::Reply { text: "Hi".into() }), cx);
             c.take(&item_event(3, DeskItem::Note { text: "n".into() }), cx);
-            c.take(
-                &note::<DeskStateEvent>(&DeskStateParams {
-                    product: "demo".into(),
-                    state: DeskState::Working,
-                    message: None,
-                }),
-                cx,
-            );
+            c.take(&state_event("working"), cx);
         });
         conv.read_with(cx, |c, _| assert!(c.rows.is_empty()));
         conv.update(cx, |c, cx| {
@@ -1596,24 +1544,17 @@ mod tests {
             "no send while a reply runs"
         );
         conv.update(cx, |c, cx| {
-            c.take(
-                &note::<DeskStateEvent>(&DeskStateParams {
-                    product: "demo".into(),
-                    state: DeskState::Idle,
-                    message: None,
-                }),
-                cx,
-            );
+            c.take(&state_event("idle"), cx);
             c.send("  What waits for me?  ", cx);
             // The first message has no reply yet, so a second one waits.
             c.send("Again", cx);
         });
         let sent = methods_sent(&mut other);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].0, "desk.send");
+        assert_eq!(sent[0].0, "threads.send");
         assert_eq!(
             sent[0].1,
-            json!({"product": "demo", "text": "What waits for me?"})
+            json!({"thread": "t1", "text": "What waits for me?"})
         );
     }
 
@@ -1679,7 +1620,7 @@ mod tests {
                 cx,
             )
         });
-        assert_eq!(methods_sent(&mut other)[0].0, "desk.history");
+        assert_eq!(methods_sent(&mut other)[0].0, "threads.get");
     }
 
     fn view_history(cx: &mut VisualTestContext, conv: &Entity<DeskConversation>) {
@@ -1839,34 +1780,16 @@ mod tests {
     }
 
     #[gpui::test]
-    fn new_conversation_asks_a_confirm_then_resets_and_reads_the_empty_history(
-        cx: &mut TestAppContext,
-    ) {
+    fn new_chat_makes_another_conversation_and_keeps_this_one(cx: &mut TestAppContext) {
         let (conv, mut other, cx) = setup(cx);
-        methods_sent(&mut other);
         view_history(cx, &conv);
         methods_sent(&mut other);
-        conv.update(cx, |c, cx| c.ask_reset(cx));
-        draw(cx);
-        assert!(methods_sent(&mut other).is_empty());
-        conv.update(cx, |c, cx| c.confirmed(cx));
-        assert_eq!(methods_sent(&mut other)[0].0, "desk.reset");
-        conv.update(cx, |c, cx| {
-            c.reset_done(
-                Ok(DeskResetResult {
-                    session: "s2".into(),
-                }),
-                cx,
-            )
-        });
-        assert_eq!(methods_sent(&mut other)[0].0, "desk.history");
-        conv.update(cx, |c, cx| {
-            c.history_done(Ok(history("stopped", None, json!([]))), cx)
-        });
-        draw(cx);
-        conv.read_with(cx, |c, _| {
-            assert!(c.rows.is_empty() && c.decisions.is_empty())
-        });
+        conv.update(cx, |c, cx| c.new_chat(cx));
+        let sent = methods_sent(&mut other);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "threads.create");
+        assert_eq!(sent[0].1, json!({"product": "demo"}));
+        conv.read_with(cx, |c, _| assert!(!c.rows.is_empty()));
     }
 
     #[gpui::test]
@@ -1876,7 +1799,8 @@ mod tests {
         let (end, mut other) = UnixStream::pair().unwrap();
         other.set_nonblocking(true).unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (desk, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
+        let (desk, cx) =
+            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
         draw(cx);
         desk.update(cx, |d, cx| d.ask(cx));
         draw(cx);
@@ -1921,8 +1845,12 @@ mod tests {
             .iter()
             .map(|r| r["method"].as_str().unwrap_or_default().to_string())
             .collect();
-        assert_eq!(asked, ["desk.history", "desk.settings"]);
-        conv.update(cx, |c, cx| c.settings_done(Ok(choice(None, None)), cx));
+        assert_eq!(
+            asked,
+            ["threads.get"],
+            "it has the model and the effort too"
+        );
+        conv.update(cx, |c, _| c.take_choice(choice(None, None)));
         draw(cx);
         conv.read_with(cx, |c, _| {
             assert_eq!(
@@ -1957,21 +1885,19 @@ mod tests {
         use super::Field;
         let (conv, mut other, cx) = setup(cx);
         conv_ready(cx, &conv);
-        conv.update(cx, |c, cx| {
-            c.settings_done(Ok(choice(Some("opus"), Some("high"))), cx)
-        });
+        conv.update(cx, |c, _| c.take_choice(choice(Some("opus"), Some("high"))));
         draw(cx);
         methods_sent(&mut other);
         conv.update(cx, |c, cx| c.pick(Field::Model, "sonnet".into(), cx));
         let sent = methods_sent(&mut other);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].0, "desk.configure");
+        assert_eq!(sent[0].0, "threads.configure");
         assert_eq!(
             sent[0].1,
-            json!({"product": "demo", "model": "sonnet", "effort": "high"})
+            json!({"thread": "t1", "model": "sonnet", "effort": "high"})
         );
         conv.update(cx, |c, cx| {
-            c.configure_done(Ok(choice(Some("sonnet"), Some("high"))), cx)
+            c.configure_done(Ok(configured(Some("sonnet"), Some("high"))), cx)
         });
         draw(cx);
         conv.read_with(cx, |c, _| {
@@ -1983,7 +1909,7 @@ mod tests {
         conv.update(cx, |c, cx| c.pick(Field::Effort, String::new(), cx));
         assert_eq!(
             methods_sent(&mut other)[0].1,
-            json!({"product": "demo", "model": "sonnet", "effort": null})
+            json!({"thread": "t1", "model": "sonnet", "effort": null})
         );
     }
 
@@ -1993,7 +1919,7 @@ mod tests {
         let (conv, _other, cx) = setup(cx);
         conv_ready(cx, &conv);
         conv.update(cx, |c, cx| {
-            c.settings_done(Ok(choice(Some("opus"), None)), cx);
+            c.take_choice(choice(Some("opus"), None));
             c.configure_done(Err(CallError::Link("Unknown model \"x\".".into())), cx);
         });
         draw(cx);
@@ -2013,25 +1939,23 @@ mod tests {
         use super::Field;
         let (conv, mut other, cx) = setup(cx);
         conv_ready(cx, &conv);
-        conv.update(cx, |c, cx| {
-            c.settings_done(Err(CallError::Link("gone".into())), cx)
-        });
+        conv.update(cx, |c, _| c.desk_settings = None);
         received(&mut other);
         conv.update(cx, |c, cx| c.pick(Field::Model, "opus".into(), cx));
         let asked: Vec<Value> = received(&mut other)
             .into_iter()
             .map(|r| r["method"].clone())
             .collect();
-        assert_eq!(asked, [json!("desk.settings")], "no pair to send yet");
+        assert_eq!(asked, [json!("threads.get")], "no pair to send yet");
         conv.read_with(cx, |c, _| {
             assert!(c.settings_error.as_deref().unwrap().contains("loading"))
         });
-        conv.update(cx, |c, cx| c.settings_done(Ok(choice(None, None)), cx));
+        conv.update(cx, |c, _| c.take_choice(choice(None, None)));
         conv.read_with(cx, |c, _| assert!(c.settings_error.is_none()));
         conv.update(cx, |c, cx| c.pick(Field::Model, "opus".into(), cx));
         assert_eq!(
             methods_sent(&mut other)[0].1,
-            json!({"product": "demo", "model": "opus", "effort": null})
+            json!({"thread": "t1", "model": "opus", "effort": null})
         );
     }
 
@@ -2040,7 +1964,7 @@ mod tests {
         use super::Field;
         let (conv, mut other, cx) = setup(cx);
         conv_ready(cx, &conv);
-        conv.update(cx, |c, cx| c.settings_done(Ok(choice(None, None)), cx));
+        conv.update(cx, |c, _| c.take_choice(choice(None, None)));
         methods_sent(&mut other);
         conv.update(cx, |c, cx| {
             c.pick(Field::Model, "sonnet".into(), cx);
@@ -2051,11 +1975,11 @@ mod tests {
         assert_eq!(sent.len(), 1, "the next pick waits for the answer");
         assert_eq!(
             sent[0].1,
-            json!({"product": "demo", "model": "sonnet", "effort": null})
+            json!({"thread": "t1", "model": "sonnet", "effort": null})
         );
         // The answer of the first call does not undo the picks that wait.
         conv.update(cx, |c, cx| {
-            c.configure_done(Ok(choice(Some("sonnet"), None)), cx)
+            c.configure_done(Ok(configured(Some("sonnet"), None)), cx)
         });
         conv.read_with(cx, |c, _| {
             assert_eq!(c.options(Field::Model).1, "haiku");
@@ -2065,10 +1989,10 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(
             sent[0].1,
-            json!({"product": "demo", "model": "haiku", "effort": "max"})
+            json!({"thread": "t1", "model": "haiku", "effort": "max"})
         );
         conv.update(cx, |c, cx| {
-            c.configure_done(Ok(choice(Some("haiku"), Some("max"))), cx)
+            c.configure_done(Ok(configured(Some("haiku"), Some("max"))), cx)
         });
         draw(cx);
         assert!(methods_sent(&mut other).is_empty());
@@ -2084,8 +2008,8 @@ mod tests {
         let (conv, _other, cx) = setup(cx);
         conv.update(cx, |c, cx| {
             c.history_done(Ok(history("working", None, json!([]))), cx);
-            c.settings_done(Ok(choice(None, None)), cx);
-            c.configure_done(Ok(choice(Some("sonnet"), None)), cx);
+            c.take_choice(choice(None, None));
+            c.configure_done(Ok(configured(Some("sonnet"), None)), cx);
         });
         draw(cx);
         conv.read_with(cx, |c, _| {
@@ -2096,16 +2020,7 @@ mod tests {
                 "The next message uses Sonnet."
             );
         });
-        conv.update(cx, |c, cx| {
-            c.take(
-                &note::<DeskStateEvent>(&DeskStateParams {
-                    product: "demo".into(),
-                    state: DeskState::Idle,
-                    message: None,
-                }),
-                cx,
-            )
-        });
+        conv.update(cx, |c, cx| c.take(&state_event("idle"), cx));
         conv.read_with(cx, |c, _| assert!(!c.picked_while_working));
     }
 
@@ -2115,7 +2030,7 @@ mod tests {
     ) {
         let (conv, _other, cx) = setup(cx);
         conv_ready(cx, &conv);
-        conv.update(cx, |c, cx| c.settings_done(Ok(choice(None, None)), cx));
+        conv.update(cx, |c, _| c.take_choice(choice(None, None)));
         draw(cx);
         conv.read_with(cx, |c, _| assert!(!c.selects_stale && c.selects.is_some()));
         // A draw with nothing new sets nothing stale, so it asks for no new frame.

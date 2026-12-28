@@ -1,106 +1,92 @@
-//! The recent targets of the palette, saved in the saved layout, and the tabs that closed in this
-//! run, for "Reopen closed tab".
+//! The recent targets of the palette, which the saved layout keeps, and the terminals that closed
+//! in this run.
 
 use gpui_kit::{App, Global};
 
-use crate::favorites::{self, Favorite, Saved};
 use crate::layout::RecentSave;
 use crate::model::ProductRef;
 use crate::screens::{ScreenKind, ScreenSpec};
 
 /// The most recent targets that the palette keeps.
 pub const RECENT_MAX: usize = 20;
-/// The most closed tabs that "Reopen closed tab" keeps.
+/// The most closed terminals that the app keeps.
 pub const CLOSED_MAX: usize = 20;
 
 /// A target that the owner opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
-    /// A screen, a folder or a command, as a favorite keeps it.
-    Saved(Favorite),
-    /// A file of a product, by its path from the folder of the product.
+    Screen(ScreenSpec),
+    /// A file of a project, by its path from the folder of the project.
     File(ProductRef, String),
 }
 
 impl Opened {
-    /// The recent target of a screen. The guide and a setup are no target to go back to.
+    /// The recent target of a screen. The guide and a setup are no target to go back to, and the
+    /// palette lists each chat already.
     pub fn screen(spec: &ScreenSpec) -> Option<Opened> {
-        if matches!(spec.kind, ScreenKind::Guide | ScreenKind::Setup) {
-            return None;
-        }
-        let product = (!spec.kind.of_no_product()).then(|| ProductRef {
-            id: spec.product.clone(),
-        });
-        let saved = Saved::Screen(spec.kind, spec.arg.clone());
-        Some(Opened::Saved(Favorite {
-            label: favorites::default_label(&saved),
-            product,
-            saved,
-        }))
+        let other = matches!(
+            spec.kind,
+            ScreenKind::Guide | ScreenKind::Setup | ScreenKind::Desk
+        );
+        (!other).then(|| Opened::Screen(spec.clone()))
     }
 
-    pub fn product(&self) -> Option<&ProductRef> {
+    /// The id of the project, or `None` for a screen of no project.
+    pub fn product(&self) -> Option<&str> {
         match self {
-            Opened::Saved(f) => f.product.as_ref(),
-            Opened::File(p, _) => Some(p),
+            Opened::Screen(s) => Some(s.product.as_str()).filter(|p| !p.is_empty()),
+            Opened::File(p, _) => Some(&p.id),
         }
     }
 
-    /// The text of the palette row, before the product name.
+    /// The text of the palette row, before the name of the project.
     pub fn label(&self) -> String {
         match self {
-            Opened::Saved(f) => f.label.clone(),
+            Opened::Screen(s) => s.kind.title(s.arg.as_deref()),
             Opened::File(_, path) => path.clone(),
         }
     }
 
     fn save(&self) -> RecentSave {
-        let product = self.product().map(|p| p.id.clone());
-        match self {
-            Opened::Saved(f) => {
-                let (kind, target, folder) = f.fields();
-                RecentSave {
-                    label: f.label.clone(),
-                    product,
-                    kind: kind.into(),
-                    target,
-                    folder,
-                }
-            }
-            Opened::File(_, path) => RecentSave {
-                label: path.rsplit('/').next().unwrap_or(path).to_string(),
-                product,
-                kind: "file".into(),
-                target: path.clone(),
-                folder: None,
-            },
+        let (kind, target) = match self {
+            Opened::Screen(s) => (
+                "screen",
+                match &s.arg {
+                    Some(arg) => format!("{}:{arg}", s.kind.name()),
+                    None => s.kind.name().to_string(),
+                },
+            ),
+            Opened::File(_, path) => ("file", path.clone()),
+        };
+        RecentSave {
+            label: self.label(),
+            product: self.product().map(String::from),
+            kind: kind.into(),
+            target,
         }
     }
 
     fn load(s: &RecentSave) -> Option<Opened> {
-        if s.kind == "file" {
-            let product = ProductRef {
-                id: s.product.clone()?,
-            };
-            return Some(Opened::File(product, s.target.clone()));
-        }
-        favorites::from_fields(|k| match k {
-            "label" => Some(s.label.as_str()),
-            "product" => s.product.as_deref(),
-            "kind" => Some(s.kind.as_str()),
-            "target" => Some(s.target.as_str()),
-            "folder" => s.folder.as_deref(),
+        match s.kind.as_str() {
+            "file" => Some(Opened::File(
+                ProductRef {
+                    id: s.product.clone()?,
+                },
+                s.target.clone(),
+            )),
+            "screen" => {
+                let (name, arg) = match s.target.split_once(':') {
+                    Some((name, arg)) => (name, Some(arg.to_string())),
+                    None => (s.target.as_str(), None),
+                };
+                let kind = ScreenKind::parse(name)?;
+                let product = s.product.clone().unwrap_or_default();
+                if product.is_empty() != kind.of_no_product() {
+                    return None;
+                }
+                Opened::screen(&ScreenSpec { kind, product, arg })
+            }
             _ => None,
-        })
-        .ok()
-        .map(Opened::Saved)
-    }
-
-    /// The same target: a screen or a file opened again replaces its older row.
-    fn same(&self, other: &Opened) -> bool {
-        match (self, other) {
-            (Opened::Saved(a), Opened::Saved(b)) => a.product == b.product && a.saved == b.saved,
-            (a, b) => a == b,
         }
     }
 }
@@ -112,10 +98,10 @@ pub struct Recent(pub Vec<Opened>);
 impl Recent {
     /// Puts `target` first. An older row of the same target goes, and the list keeps 20.
     pub fn push(&mut self, target: Opened) -> bool {
-        if self.0.first().is_some_and(|t| t.same(&target)) {
+        if self.0.first() == Some(&target) {
             return false;
         }
-        self.0.retain(|t| !t.same(&target));
+        self.0.retain(|t| *t != target);
         self.0.insert(0, target);
         self.0.truncate(RECENT_MAX);
         true
@@ -135,35 +121,31 @@ impl Recent {
     }
 }
 
-/// A tab that closed: what opens it again in its space.
+/// A terminal that the owner closed. It opens again as a new terminal with the same program in
+/// the same folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClosedTab {
-    Screen(ScreenSpec),
-    /// A terminal tab kills its terminal, so it opens again as a new terminal with the same
-    /// program in the same folder.
-    Terminal {
-        product: Option<String>,
-        argv: Vec<String>,
-        cwd: String,
-    },
+pub struct ClosedTerminal {
+    pub product: Option<String>,
+    pub argv: Vec<String>,
+    pub cwd: String,
 }
 
-/// The tabs that the owner closed in this run, newest last.
+/// The terminals that the owner closed in this run, newest last.
 #[derive(Default)]
-pub struct Closed(pub Vec<ClosedTab>);
+pub struct Closed(pub Vec<ClosedTerminal>);
 
 impl Global for Closed {}
 
 impl Closed {
-    pub fn push(cx: &mut App, tab: ClosedTab) {
+    pub fn push(cx: &mut App, terminal: ClosedTerminal) {
         let list = &mut cx.default_global::<Closed>().0;
-        list.push(tab);
+        list.push(terminal);
         if list.len() > CLOSED_MAX {
             list.remove(0);
         }
     }
 
-    pub fn pop(cx: &mut App) -> Option<ClosedTab> {
+    pub fn pop(cx: &mut App) -> Option<ClosedTerminal> {
         cx.default_global::<Closed>().0.pop()
     }
 }
@@ -172,12 +154,8 @@ impl Closed {
 mod tests {
     use super::*;
 
-    fn product(id: &str) -> ProductRef {
-        ProductRef { id: id.into() }
-    }
-
     fn file(path: &str) -> Opened {
-        Opened::File(product("a"), path.into())
+        Opened::File(ProductRef { id: "a".into() }, path.into())
     }
 
     #[test]
@@ -197,44 +175,25 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_of_a_new_label_is_the_same_target_and_the_guide_is_none() {
-        let mut r = Recent::default();
-        let desk = Opened::screen(&ScreenSpec::desk(&product("a"))).unwrap();
-        r.push(desk.clone());
-        r.push(file("x"));
-        let Opened::Saved(mut renamed) = desk.clone() else {
-            unreachable!()
-        };
-        renamed.label = "Desk".into();
-        r.push(Opened::Saved(renamed));
-        assert_eq!(r.0.len(), 2);
-        assert_eq!(Opened::screen(&ScreenSpec::guide()), None);
-    }
-
-    #[test]
-    fn the_list_round_trips_through_the_layout_rows_and_a_bad_row_is_skipped() {
+    fn the_list_round_trips_and_a_row_that_this_version_does_not_know_is_skipped() {
         let mut r = Recent::default();
         r.push(Opened::screen(&ScreenSpec::git("a")).unwrap());
-        r.push(Opened::Saved(Favorite {
-            label: "Build".into(),
-            product: Some(product("a")),
-            saved: Saved::Command {
-                argv: vec!["cargo".into(), "build".into()],
-                folder: "/w/a".into(),
-            },
-        }));
+        r.push(Opened::screen(&ScreenSpec::ticket("a", "C001")).unwrap());
         r.push(file("src/main.rs"));
         let mut saved = r.save();
-        assert_eq!(saved[0].kind, "file");
-        assert_eq!(saved[0].label, "main.rs");
-        assert_eq!(saved[2].product.as_deref(), Some("a"));
-        saved.push(RecentSave {
-            label: "x".into(),
-            product: None,
-            kind: "nope".into(),
-            target: "x".into(),
-            folder: None,
-        });
+        for (kind, target) in [
+            ("command", "cargo build"),
+            ("folder", "/w"),
+            ("screen", "map"),
+        ] {
+            saved.push(RecentSave {
+                label: "x".into(),
+                product: Some("a".into()),
+                kind: kind.into(),
+                target: target.into(),
+            });
+        }
         assert_eq!(Recent::load(&saved), r);
+        assert_eq!(Opened::screen(&ScreenSpec::guide()), None);
     }
 }

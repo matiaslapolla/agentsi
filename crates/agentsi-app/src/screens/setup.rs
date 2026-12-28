@@ -16,8 +16,9 @@ use agentsi_proto::registry_api::{
     ProductChange, RegistryGet, RegistryResult, RegistryUpdate, RegistryUpdateParams,
 };
 use agentsi_proto::roles_api::{
-    ApplyPlan, BriefView, Registration, RoleDef, RoleSource, RolesApply, RolesApplyParams,
-    RolesApplyResult, RolesBrief, RolesBriefParams, RolesList, RolesListParams, RolesListResult,
+    ApplyPlan, BriefView, ChangeStatus, Registration, RoleDef, RoleSource, RolesApply,
+    RolesApplyParams, RolesApplyResult, RolesBrief, RolesBriefParams, RolesList, RolesListParams,
+    RolesListResult,
 };
 use agentsi_proto::setup_api::{
     SetupDraft, SetupDraftParams, SetupDraftResult, SetupOutcome, SetupOutcomeParams, SetupScan,
@@ -33,12 +34,44 @@ use gpui_kit::*;
 
 use super::ScreenSpec;
 use super::parts::{column, failed_text, mono, section};
-use super::roles::apply_lines;
 use super::setup_stage::{
     Extra, Fields, Form, GLOBAL_ROLES, Model, Objective, Problem, STAGES, Source, Stories,
 };
 use crate::model::CoreState;
 use crate::nav::Nav;
+
+/// The lines that describe an apply plan.
+fn apply_lines(plan: &ApplyPlan) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Roster: {} → {}",
+        if plan.roster_before.is_empty() {
+            "(none)".to_string()
+        } else {
+            plan.roster_before.join(", ")
+        },
+        plan.roster_after.join(", ")
+    )];
+    if plan.stories_changed {
+        let on = |s: &Option<serde_json::Value>| if s.is_some() { "on" } else { "off" };
+        lines.push(format!(
+            "Stories: {} → {}",
+            on(&plan.stories_before),
+            on(&plan.stories_after)
+        ));
+    }
+    if plan.changes.is_empty() {
+        lines.push("The brief and the overlays do not change.".into());
+    }
+    lines.extend(plan.changes.iter().map(|c| {
+        let verb = match c.status {
+            ChangeStatus::New => "New",
+            ChangeStatus::Changed => "Changed",
+            ChangeStatus::Removed => "Removed",
+        };
+        format!("{verb} {}", c.path)
+    }));
+    lines
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -1026,7 +1059,7 @@ impl SetupScreen {
         self.applied_id = Some(id.clone());
         self.message = Some(Ok(format!("{id} is set up.")));
         cx.notify();
-        Nav::open(cx, ScreenSpec::front_desk(&id));
+        Nav::open(cx, ScreenSpec::desk(&id));
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
@@ -1713,7 +1746,7 @@ impl SetupScreen {
                         .small()
                         .label("Open the front desk")
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            Nav::open(cx, ScreenSpec::front_desk(&id))
+                            Nav::open(cx, ScreenSpec::desk(&id))
                         })),
                 ),
             )

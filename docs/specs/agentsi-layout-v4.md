@@ -1,5 +1,7 @@
 # AgentSI layout v4: pane stacks, three columns and the terminal navigation
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Status:** approved 2026-12-04 · **Source:** brief `docs/ideas/agentsi-terminal-first.md`, grilling of 2026-12-04 (decisions 4, 5, 7)
 
 ## Problem

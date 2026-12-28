@@ -89,136 +89,102 @@ The plugin gives Claude Code the `/agentsi` front desk. The install command adds
 
 ## The window
 
-The window has the top row at the top, a sidebar at each side, and the main area in the middle. The main area shows open things: terminals and pages. A page is a screen of a product, such as Agents, Meetings or Tickets. The main area splits into four zones at most.
+The window has a sidebar at the left, one thing in the middle, and at most one detail at the right. The middle shows a chat of a project, or the terminals of a project. The detail shows a screen of the project beside it: its files, its git state, a ticket, a story or the minutes of a meeting.
 
-### The sidebar tree
+### The sidebar
 
-The sidebar lists your products. The header "This device" shows the link to the core.
+- **Search** opens the command palette.
+- **Needs you** lists what waits for you in all projects: first what is blocked, then what failed, then the decisions, then the work that is ready to review. A click opens the place where you answer. An item leaves when it has its answer, also when you answer it in a terminal. With nothing that waits, the list is not there. You can put aside something that failed, with "Dismiss" in its menu.
+- **Projects** lists each project with one line about what happens in it now. Under a project are its chats, the newest first, then its terminals and its archived chats.
+- **Settings** is at the bottom.
 
-Each product opens like a folder. Under it you see what runs or stays open:
+A mark shows the state of a chat or a terminal: it works, it needs you, it failed or it is done. A number at the end of a project is its key.
 
-- the pinned terminals first, then each open terminal and page of the product,
-- each terminal pane of the product, with its status dot,
-- each running meeting, with its phase,
-- each story session that is not done, with its state,
-- a running reflection.
+A click on a project shows it as you left it. The arrow before its name opens or closes it. The menu of a project has "Move up" and "Move down". `Ctrl+Shift+B` opens and closes the sidebar. In a narrow window the sidebar is closed, and it opens over the rest.
 
-A closed page has no row. A click on a row shows the open thing, or opens it. A closed product shows a count of its running items. The tree stays open or closed after a restart.
+The keyboard is enough: `Up` and `Down` move, `Enter` opens, `Left` and `Right` close and open a project, and `Shift+F10` opens the menu of the row.
 
-You give a label and a color to a product, a pane or a tab. You put products into named groups. AgentSI keeps them in its database.
+### Chats
 
-![The app window. The sidebar lists the products Harbor, Lumen and Orchard. Lumen and Orchard sit in the group Clinics with labels and colors. Under Lumen, three terminals, a running meeting and a story session show. The tab bar has a colored tab group for Lumen and a collapsed group for Orchard.](img/window-tree.png)
+A project has as many chats as you want. "New chat" is the plus of the project and an entry of its menu. The menu of a chat has Rename, Archive and Delete. An archived chat leaves the list and stays under "Archived chats", where its menu has Restore. Delete removes the messages for good, and asks first.
 
-*The sidebar tree. A product shows its terminals, its meeting and its story sessions.*
+### Terminals
 
-This tree is the Products pane. The app has three panes: Products, Files and Alerts. The ☰ button at the right end of the top row opens the app menu. Its first three entries open or hide the panes, and a check marks each open pane. The ☰ button shows the count of the alerts of every product that you did not see. The app menu also holds New terminal, Settings, the Guide, the terminal navigation and Quit.
+- `Ctrl+Shift+N` opens a terminal in the folder of the project. `Ctrl+Shift+T` opens Claude Code there.
+- A project shows up to four of its terminals side by side. "Split right" and "Split down" in the menu of a terminal open a new one beside it. Drag the line between two terminals to resize them, and drag the header of one to move it.
+- The other terminals of the project are in the sidebar, and a click shows one.
+- When you close a terminal, its program stops, so the window asks first. When you close the window, the terminals keep running.
 
-The focused product is the product of the space on screen. Files and Alerts follow it, whether you show the space from the main area, the Products pane, the top bar, the palette or a pinned terminal.
+### The detail
 
-- A pane entry of the app menu opens or hides its pane. The keys are `Ctrl+Shift+O` for Products, `Ctrl+Shift+J` for Files and `Ctrl+Shift+N` for Alerts. `Ctrl+Shift+H` hides each open pane, and the next press shows the same panes again.
-- Files shows the folders and files of the focused product. `Ctrl+Shift+E` opens Files and puts the focus in the tree. On Home, Files keeps the last product.
-- Alerts shows the alerts of the focused product. Turn on "All products" to see the alerts of every product. On Home, Alerts shows every alert.
-- The window has two sidebars for panes: left and right.
-- The button at the end of the tab strip collapses a sidebar to a rail: one icon for each open pane. A click on an icon expands the sidebar with that pane in front. `Ctrl+Alt+B` collapses or expands the left sidebar, and `Ctrl+Alt+Shift+B` the right one. The app keeps the collapsed sidebars after a restart.
-- Drag the inner edge of a sidebar to resize it. A sidebar is 180 px wide at least, and half the window at most. A double click on the edge sets it back to 248 px.
-- A sidebar holds pane stacks. A stack holds one pane, or more panes as tabs. A click on a tab brings its pane to the front. Two stacks in one sidebar share its height. Drag the edge between them to resize them.
-- Each stack shows a tab for each of its panes, also a stack of one pane. Drag the tab of a pane to move it. Drop it on a stack to add it as a tab. A line shows each other place where it can go: between the stacks of a sidebar, and at the edge of an empty sidebar. Escape ends the drag and changes nothing.
-- The side columns inside a screen resize the same way: the section list of Settings, the list and the commit list of Git, and the desk conversation. A double click on the edge sets the first width again.
-- The app keeps the panes, their stacks, their places and their sizes for the next start. A pane of the old bottom column opens on the right. An older `layout.json` goes to `layout.v3.json.bak`, and the app starts with the default panes.
+"Details" at the top of the middle lists the screens of the project. `Ctrl+Shift+D` opens the detail at its last screen, and closes it. Drag its left edge to resize it. The two arrows at its top give it the place of the middle, and the arrow at its left goes back to the screen before. When the window has no room for both, the detail covers the middle, and it leaves when you choose a chat.
 
-"Terminal navigation" in the menu ☰ of the top row chooses where the terminals show. The change applies at once.
+### The connection
 
-- Products pane (the default): the tree lists the terminals of each product.
-- Top bar: the top row has the product select, the pinned terminals, one tab for each open terminal and page of the focused product, and a + button for a new terminal. The tree lists no terminal.
-- With one zone, the main area shows no header. With two zones or more, each zone shows a thin header with the title of what it shows. Drag the header to move it, use its button to close it, and right-click it for its menu.
+The programs behind the window run in the core of AgentSI. The window opens also when the core does not run, and connects again by itself. Until then a line at the top says since when there is no connection, and what you see can be old. "Try again" tries at once, and starts the core when it does not run.
 
-To pin a terminal, use "Pin tab" in the menu of its row or its tab. A pinned terminal shows from every product. Only a terminal pins, not a screen.
+When the core stops, the terminals stop with it. The window says how many.
 
-- Products pane: the section "Pinned" comes first in the tree, and lists the pinned terminals of every product in pin order.
-- Top bar: the pinned terminals come right after the product select. They stay when you select another product.
-- A click on a pinned terminal of another product shows the space of that product and focuses the terminal. The terminal does not move.
-- A pinned terminal has no close button. A close from its menu asks one Confirm, and the pin goes with it.
-- `layout.json` keeps the pinned terminals. At start, a pinned terminal that the core does not know goes.
-
-You can put the rows of a product into folders. A folder row shows an arrow, a name and the count of its rows. A click on it opens or closes it.
-
-- "New folder…" in the menu of a row makes a folder with that row.
-- "Move to folder…" moves the row to a folder that exists, or makes a new one. "No folder" takes it out. A folder with no rows goes away.
-- Drag a row onto a folder row of the same product to move it there.
-- `layout.json` keeps the folders.
+At a start, the window shows the project, the chat, the terminals and the detail that were open the last time.
 
 ### The Tickets page
 
-The Tickets page shows the tickets and the stories of one product. `Ctrl+Shift+I` opens it for the active product. When it is open for that product already, the key shows it and opens no second one. The palette entry "Open the tickets of the active product" does the same.
+The Tickets page shows the tickets and the stories of one project. Open it with "Details", or with "Open the tickets of the project" in the palette.
 
 - Write a title in the field and press `Enter` or "Add". The page adds a note with you as the author.
 - The tickets come first: Open, Waiting, and Done of the last 14 days. Dropped tickets show with their filter.
 - The section "Planning" lists the stories and tasks that are not implemented and not archived.
 - A click or `Enter` on a row opens the Ticket screen or the Story screen. The arrow keys move the cursor over the tickets and the stories. A right click on a ticket row opens the ticket menu.
-- A ticket that a Claude pane adds shows at once.
-- In a narrow zone, a row drops its meta line first, then its tags. The title stays on one line.
+- A ticket that Claude Code adds in a terminal shows at once.
+- In a narrow detail, a row drops its meta line first, then its tags. The title stays on one line.
 
-The Agents page lists the agent trees of the terminals of one product, the focused terminal first. A click on a row shows its terminal. The palette entry "Open the agents of the active product" opens it.
+The page "Running agents" lists the agents that the terminals of one project started. A click on a row shows its terminal.
 
-In the Files pane:
+In the files of a project:
 
 - A folder reads its entries when you open it. A file that a terminal makes shows within a second.
 - A name that git sees as changed, new or ignored says so with a word and a color. The eye button shows or hides the ignored entries.
 - Keys: the arrows move and open or close folders, `Home` and `End` go to the ends, and `Enter` opens a file.
 - The field at the top filters the names that the tree read.
-- The menu of a folder has New file, New folder, Rename, Move to trash, Open terminal here, Copy path, Reveal in system and Add to favorites. The menu of a file has Open, Open with `$EDITOR` in a terminal, Rename, Move to trash, Copy path and Reveal in system.
+- The menu of a folder has New file, New folder, Rename, Move to trash, Open terminal here, Copy path and Reveal in system. The menu of a file has Open, Open with `$EDITOR` in a terminal, Rename, Move to trash, Copy path and Reveal in system.
 - New file, New folder and Rename show a name field in the tree. `Enter` makes the change. `Escape` cancels. A name such as `docs/tmp` makes each folder on the way.
 - Move to trash asks one Confirm and moves to the system trash. Nothing deletes for good.
 
-### Zones
-
-- A zone shows one open thing. It has no tab bar, and a thin header when the main area has two zones or more. Choose what it shows from the Products pane, the top bar or the palette.
-- "Split right" and "Split down" in the menu of a terminal open a new terminal beside it. In the menu of a page they move the page to a new zone beside its zone.
-- Drag the header of a zone to the edge of another zone to make a zone there.
-- The main area holds four zones at most. A fifth split does not happen, and a notice says why.
-- When you close a terminal, it stops. When you close the window, the core and its terminals keep running.
-
 ### Context menus
 
-A right-click on an object opens a menu with its actions. Each action also has a palette entry.
+A right click on an object opens a menu with its actions. Each action also has an entry in the palette.
 
 | Object | Some of its actions |
 |---|---|
-| Product | New terminal, Open desk, Start meeting, New story, Reflect, Label and color, Move to group, Archive |
-| Pane or tab | Rename, Color, Add to tab group, Talk to this pane, Split right, Split down, Close others |
-| Page | Add to favorites, Add to tab group, Split right, Split down, Close |
+| Project | New chat, New terminal, each screen of the detail, Start a meeting, New ticket, New story, Reflect, Archive |
+| Chat | Open, Rename, Archive or Restore, Delete |
+| Terminal | Talk to this terminal, Split right, Split down, Close |
 | Story session | Open, Review, Accept, Reject, Open a terminal in the worktree |
 | Meeting | Open, Cancel |
 
 ### The command palette
 
-Press `Ctrl+K`. The palette lists every action of the app. Type a few letters and press `Enter`. The palette shows the key of each action.
+Press `Ctrl+Shift+P`. The palette lists every action of the app. Type a few letters and press `Enter`. `@` limits it to the chats and the terminals, `#` to the settings, and `/` to the files of the project.
 
 ![The command palette with the letters "meet" typed. It lists the actions that open the minutes, open or start a meeting and cancel it, each with its key.](img/palette.png)
 
-*The command palette. It finds each action by its name or its key words.*
+*The command palette. It finds each action by its name or its key words. This shot is from an older version.*
 
 ### The screens
 
-| Screen | Key | What it shows |
+| Screen | Where it opens | What it shows |
 |---|---|---|
-| Front desk | `Ctrl+Shift+D` | State of the product, pending items, last minutes |
-| Meetings | `Ctrl+Shift+G` or `Ctrl+Shift+L` | The running meeting, the start row and the list of minutes |
-| Minutes | Click a row of the Meetings page | One minutes |
-| Meeting | Palette: "Open the meeting of the active product" | A live meeting, one role card for each role |
-| Call | `Ctrl+Shift+P` | The player of a meeting call |
-| Stories | `Ctrl+Shift+S` | The stories of the product and their review |
-| Tickets | `Ctrl+Shift+I` | Each ticket of the product, with filters by kind, state, assignee and author, and the Planning section |
-| Agents | Palette: "Open the agents of the active product" | The agent trees of the terminals of the product |
-| Memory | `Ctrl+Shift+Y` | What each agent learned, and the reflections |
-| Roles | `Ctrl+Shift+R` | The agents of the product, and what is special to each |
-| Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
-| Setup | Palette: "Set up a new product" | Register a product or update its brief |
+| Files | Detail | The folders and the files of the project |
+| Git | Detail | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
+| Tickets | Detail | Each ticket of the project, with filters, and the Planning section |
+| Stories | Detail | The stories of the project and their review |
+| Meetings | Detail | The running meeting, the start row and the list of minutes |
+| Minutes, Meeting, Call | Detail | One minutes, a live meeting, and the player of a meeting call |
+| Running agents | Detail | The agents that the terminals of the project started |
+| Memory | Detail | What each agent learned, and the reflections |
+| Agents | Detail | The agents of the project, and what is special to each |
+| Setup | "Add a project" | A new project, or a change of its brief |
 | Settings | `Ctrl+,` | Your name, look, voice, keys, health of the tools, backup and data |
-
-Other keys: `Ctrl+T` opens a terminal in the active product. `Ctrl+Shift+T` opens `claude`. `Ctrl+1` to `Ctrl+9` select a product. On macOS, `Cmd` takes the place of `Ctrl`.
-
-The app binds no key that a terminal program needs, such as `Ctrl+C` or `Ctrl+W`. The exceptions are `Ctrl+K` and `Ctrl+T`.
 
 ### Settings and the look
 
@@ -240,19 +206,12 @@ A choice applies at once, and there is no Save button. A text field applies when
 | GitHub | The switch of the checks and the pull requests |
 | Health | The programs that AgentSI needs |
 | Data | The data folder, the backups and the delete. See [Data](#data) |
-| Old layout | One switch for each feature page |
 
 The section "Terminal" changes each open terminal at once. The history and the program apply to new terminals. If the program does not exist, a new terminal uses `$SHELL`, else `/bin/sh`, and the section says so.
 
 With the switch in the section "GitHub" on, AgentSI starts the program `gh` with your account: when a project opens, after a push, and each minute while a check runs. With the switch off, it does not start `gh` for this.
 
 The section "Health" shows first what is missing or does not work, and what that stops. "Check again" runs the checks of `agentsi doctor` again. In the section "Data", "Back up now" copies the database into the backups folder and shows the path of the copy.
-
-The section "Old layout" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start.
-
-- When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice, ElevenLabs, and Dictate and Talk.
-- A tab of the page that is open stays open until you close it.
-- The palette opens each page always. Type "Page:" and the name, for example "Page: Git".
 
 AgentSI keeps each setting in its database. You can also change one with a command, and the window shows the change at once:
 
@@ -263,7 +222,7 @@ agentsi settings set terminal.font_size 15
 agentsi settings set terminal.font_size --default
 ```
 
-`agentsi settings list` prints each name and its value. A star marks a value that differs from the default. `set` refuses a value that the setting cannot have, and says which values it takes. The labels, the colors, the groups, the favorites, the layout and the dictation key change only in the window.
+`agentsi settings list` prints each name and its value. A star marks a value that differs from the default. `set` refuses a value that the setting cannot have, and says which values it takes. The layout and the dictation key change only in the window.
 
 ![The Settings screen. The section Owner shows the name and the language, and the section Appearance shows Density, Corners and Text size below it.](img/settings.png)
 
@@ -316,7 +275,7 @@ In the app:
 3. Optional: click "Draft with Claude". The button shows the cap of 0.50 USD. Click it again to confirm. Claude reads up to 15 files and fills the forms.
 4. Check the five forms: Product, Objectives, Roster, Models and Stories mode. A field with the mark "no data" is empty because the files do not answer it.
 5. Click "Review". The screen shows the plan. Nothing is written yet.
-6. Click "Confirm". The app registers the product, writes the brief and the roster, and opens the front desk.
+6. Click "Confirm". The app registers the product, writes the brief and the roster, and opens a chat.
 
 The Setup screen writes nothing into your repo. In the Claude Code plugin, `/agentsi setup` does the same by interview.
 
@@ -507,7 +466,7 @@ Each meeting leaves a log: which checks failed, which sources a role invented, a
 
 ### Reflect
 
-`agentsi reflect` reads the log and your verdicts. The Memory screen has the same action: the button "Reflect" asks one Confirm, the box "Memory only" skips the prompt proposal, and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
+`agentsi reflect` reads the log and your verdicts. In the app, the menu of a project has "Reflect", and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
 
 If a role fails often, the reflection proposes a new prompt. A replay tests the prompt on old meetings. The prompt passes only if no metric gets worse, and it waits for your decision.
 
@@ -522,21 +481,33 @@ The steps of the learning:
 
 *How the roles learn.*
 
-### Memory
+### Learning
 
-The Memory screen (`Ctrl+Shift+Y`) shows the items of each agent, newest first. Each item shows how often it helped or hurt.
+Open an agent and choose "Learning". It shows what the agent learned in this project: each item with its date and the meeting or the decision that it comes from, with a button that opens it. "Edit" changes one item and "Delete" removes it. "Your changes" keeps the old texts. An item that you took away does not come back.
 
-- Retire an item with `X`. The screen shows the item first and writes after you press Confirm.
-- Revert a reflection that changed memory. The screen shows what it undoes first.
-- Approve or reject a pending prompt proposal.
+The switch "Learning in this project" turns it off for one agent. Off: the agent writes nothing new, and no meeting, chat, question or trigger gets its stored notes. Nothing is deleted, and On uses them again.
 
-![The Memory screen of Lumen. Memory items are grouped by role, PM, Dev and QA, each with a Retire button.](img/memory.png)
+"Your verdicts" says how many of its decisions you approved, with the counts. Under 5 verdicts it says that they are too few to tell.
 
-*The Memory screen. Items, reflections and proposals.*
+A prompt proposal of a reflection waits with your other decisions. Approve or reject it there.
 
 ### Agents
 
 An agent has a name, a purpose, a prompt, a model, a memory, permissions and a voice. It works for one product or for all of them. `pm`, `dev`, `qa`, `scout` and `social` are templates that you can start from.
+
+#### On the screen
+
+"Agents" in the menu of a project lists the agents of the project and the agents for all projects, with provider, model, permission, triggers and last run. "New agent" starts one. The "…" button of an agent has Duplicate, Turn off and Delete. A deleted agent can come back: "Show the deleted agents".
+
+A new agent can start from a template, or from one sentence: "Draft (costs money)" writes a name, a prompt and triggers that you edit. "Try (costs money)" asks it one question. Nothing is saved before Save. Changes that you did not save stay until you save or discard them.
+
+The permission is Read or Work. Read: the agent reads the files of the project and changes nothing. Work: it can also write the code of a story that you approved, in a separate copy of the project.
+
+"Versions" shows each save, how it differs from the present one, and "Bring back version".
+
+"Triggers" sets when the agent starts by itself: at a time, on a commit, on a check or on a new ticket. Each trigger is off until you turn it on. An automatic run only reads. The screen has the limits (6 starts a day if you set none), "Try (costs money)" and the last runs with their state, cost and answer. An answer that waits for you is in "Needs you". The switch "All triggers" turns each trigger of all agents off.
+
+#### From the terminal
 
 | To do this | Run |
 |---|---|
@@ -561,14 +532,10 @@ An agent has a name, a purpose, a prompt, a model, a memory, permissions and a v
 ### Brief, roster and audit
 
 - `/agentsi setup` in Claude Code interviews you and writes the brief and the roster of a product.
-- The Roles screen shows the agents of the product. "Update the brief" opens the Setup screen. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
+- "Update the brief" in the menu of a project opens the Setup screen.
 - `agentsi agents` prints the agents. `agentsi reset <agent>` archives the agent of the product, so the agent for all products works there again.
 - [Agents](#agents) says how to make and change one.
 - `agentsi audit` checks the config, the meetings, the decisions and the memory. It makes no model call.
-
-![The Roles screen of Lumen. The roster lists the roles PM, Dev and QA with their model and effort, and each role has a reset button.](img/roles.png)
-
-*The Roles screen.*
 
 ## Voice
 
@@ -651,12 +618,28 @@ Edit it in Settings, section "Dictate and Talk", "Words that dictation corrects"
 
 ## Keys
 
+The window has 17 keys. On macOS, `Cmd` takes the place of `Ctrl`.
+
+| Key | Action |
+|---|---|
+| `Ctrl+Shift+P` | Search: the command palette |
+| `Ctrl+Shift+N` | New terminal |
+| `Ctrl+Shift+T` | New Claude session |
+| `Ctrl+Shift+B` | Open or close the sidebar |
+| `Ctrl+Shift+D` | Open or close the detail |
+| `Ctrl+,` | Settings |
+| `Shift+F10` | Menu of the row or of the terminal |
+| `Ctrl+Tab` | Next project, and with `Shift` the previous one |
+| `Ctrl+1` to `Ctrl+9` | Go to a project |
+
+The window takes no key that a terminal program needs, so `Ctrl+K` and `Ctrl+T` reach the terminal. A key that you changed in an earlier version stays, if its action still exists.
+
 The section "Keys" of the Settings screen lists each action with its key. Press Change, then press the new key. Press Escape to cancel. Press "Use default" to go back to the default.
 
 The editor refuses a key and says why in these cases:
 
 - the key has no `Ctrl`, `Alt` or `Super` (a function key is fine),
-- the key belongs to the pane (`Ctrl+Shift+C` and `Ctrl+Shift+V`),
+- the key belongs to the terminal (`Ctrl+Shift+C` and `Ctrl+Shift+V`),
 - the key is `Ctrl` with one letter, which terminal programs read,
 - another action has the key. The message names that action.
 

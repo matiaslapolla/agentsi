@@ -1360,8 +1360,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_dictation_capture_ends_when_the_tab_is_hidden_and_writes_nothing(cx: &mut TestAppContext) {
-        use gpui_kit::component::dock::BasePanel as _;
+    fn a_dictation_capture_ends_when_the_screen_is_hidden_and_writes_nothing(
+        cx: &mut TestAppContext,
+    ) {
         let opts = Opts {
             panel: true,
             ..Opts::default()
@@ -1370,13 +1371,13 @@ mod tests {
         cx.run_until_parked();
         let (bind_before, keys_before) = (bind_file(&r), read(&r.t.file));
         let panel = r.t.panel.clone().unwrap();
-        panel.update_in(cx, |p, window, cx| p.set_active(true, window, cx));
+        panel.update(cx, |p, cx| p.set_shown(true, cx));
         begin(&r, cx);
         assert!(
             r.t.screen
                 .read_with(cx, |s, _| s.dictation.as_ref().unwrap().waiting())
         );
-        panel.update_in(cx, |p, window, cx| p.set_active(false, window, cx));
+        panel.update(cx, |p, cx| p.set_shown(false, cx));
         assert!(
             !r.t.screen
                 .read_with(cx, |s, _| s.dictation.as_ref().unwrap().waiting())
@@ -1397,9 +1398,12 @@ mod tests {
         let (bind_before, keys_before) = (bind_file(&r), read(&r.t.file));
         for (pressed, reason) in [
             ("ctrl-c", "key of terminal programs"),
-            ("ctrl-shift-c", "key of the terminal pane"),
-            ("ctrl-shift-d", "already the key of \"Front desk\""),
-            ("ctrl-k", "already the key of \"Command palette\""),
+            ("ctrl-shift-c", "key of the terminal ("),
+            (
+                "ctrl-shift-d",
+                "already the key of \"Open or close the detail\"",
+            ),
+            ("ctrl-shift-p", "already the key of \"Search\""),
         ] {
             begin(&r, cx);
             cx.simulate_keystrokes(pressed);

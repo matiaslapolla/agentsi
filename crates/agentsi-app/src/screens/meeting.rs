@@ -119,7 +119,7 @@ pub struct LiveMeeting {
     pub warnings: Vec<String>,
     /// The cost at the end of the meeting.
     pub cost_usd: Option<f64>,
-    /// The core dropped events for this app, so a role card can miss lines.
+    /// The core dropped events for this app, so an agent card can miss lines.
     pub lost_events: bool,
     /// The check of the minutes runs: the PM card shows "Checking".
     pub checking: bool,
@@ -165,7 +165,7 @@ impl LiveMeeting {
         let ended = p.phase == "end";
         match p.stage.as_str() {
             "start" => self.question = p.note.clone().unwrap_or_default(),
-            "index" if !ended => self.stage = "Reading the product".into(),
+            "index" if !ended => self.stage = "Reading the project".into(),
             "check" => {
                 self.checking = !ended;
                 if !ended {
@@ -175,7 +175,7 @@ impl LiveMeeting {
             "warning" => self.warnings.extend(p.note.clone()),
             "role" | "synthesis" => {
                 if p.stage == "role" {
-                    self.stage = "The roles answer".into();
+                    self.stage = "The agents answer".into();
                 } else {
                     self.stage = "The PM writes the minutes".into();
                 }
@@ -575,7 +575,7 @@ pub struct MeetingScreen {
     asking: Option<String>,
     /// The agents of the roster and whether each attends. `pm` always attends.
     roster: Vec<(String, bool)>,
-    /// The question field of "Ask one role", and the role it asks.
+    /// The question field of "Ask one agent", and the role it asks.
     ask_input: Option<Entity<InputState>>,
     ask_role: usize,
     /// The owner clicked "Ask" and the screen waits for the Confirm.
@@ -820,7 +820,7 @@ impl MeetingScreen {
             return input.clone();
         }
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("What should the roles answer?"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("What should the agents answer?"));
         self._subscriptions
             .push(cx.subscribe(&input, |this, _, e: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = e {
@@ -847,7 +847,7 @@ impl MeetingScreen {
         )
     }
 
-    /// Moves the focus to the question field of "Ask one role".
+    /// Moves the focus to the question field of "Ask one agent".
     pub fn focus_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_field(window, cx);
         if let Some(input) = &self.ask_input {
@@ -860,7 +860,8 @@ impl MeetingScreen {
         if self.ask_input.is_some() {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask one role a question"));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Ask one agent a question"));
         self._subscriptions
             .push(cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
                 InputEvent::PressEnter { .. } => this.ask_role(cx),
@@ -1024,7 +1025,7 @@ impl MeetingScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::tertiary())
-                    .child("A meeting runs one Claude call for each role, then the synthesis. It costs money and takes minutes."),
+                    .child("A meeting runs one Claude call for each agent, then the synthesis. It costs money and takes minutes."),
             )
             .when_some(self.message.clone(), |el, m| {
                 el.child(div().text_size(size::sm()).text_color(text::secondary()).child(m))
@@ -1056,7 +1057,7 @@ impl MeetingScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("Roles that attend"),
+                    .child("Agents that attend"),
             )
             .children(self.roster.iter().enumerate().map(|(i, (id, on))| {
                 let pm = id == "pm";
@@ -1088,7 +1089,7 @@ impl MeetingScreen {
                         div()
                             .text_size(size::sm())
                             .text_color(text::secondary())
-                            .child("Ask one role"),
+                            .child("Ask one agent"),
                     )
                     .children(self.roster.iter().enumerate().map(|(i, (id, _))| {
                         let b = Button::new(("meeting-ask-role", i))
@@ -1309,13 +1310,13 @@ impl Render for MeetingScreen {
             .flex_col()
             .bg(surface::panel())
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                menus::request(cx, Target::Meeting(product.clone()), e.position)
+                menus::request(cx, Target::Product(product.clone()), e.position)
             })
             .child(self.toolbar(run.as_ref(), cx))
             .when(!running, |el| el.child(self.form(&input, cx)));
         let Some(run) = run else {
             return root.child(notice(
-                "No meeting on this product since the app started.",
+                "No meeting on this project since the app started.",
                 Some("Write a question above, or run agentsi meet in a terminal.".into()),
             ));
         };
@@ -1329,7 +1330,7 @@ impl Render for MeetingScreen {
         }
         notes.extend(run.warnings.iter().cloned());
         if run.lost_events {
-            notes.push("The core dropped some events, so a role card can miss lines.".into());
+            notes.push("The core dropped some events, so an agent card can miss lines.".into());
         }
         root.child(
             div()
@@ -1746,7 +1747,7 @@ mod tests {
         let mut m = Meetings::default();
         assert!(m.apply(&progress("start", "start", |p| p.note = Some("Why?".into()))));
         m.apply(&progress("index", "start", |_| {}));
-        assert_eq!(m.live("alpha").unwrap().stage, "Reading the product");
+        assert_eq!(m.live("alpha").unwrap().stage, "Reading the project");
         m.apply(&progress("role", "start", |p| p.role = Some("dev".into())));
         assert!(m.apply(&line("dev", "Hello")));
         m.apply(&progress("role", "end", |p| {
@@ -1764,7 +1765,7 @@ mod tests {
         assert_eq!(run.role_cards[0].state, RoleState::Done);
         assert_eq!(card_figures(&run.role_cards[0]), "12 s · $0.0300");
         assert_eq!(run.role_cards[1].state, RoleState::Failed("boom".into()));
-        assert_eq!(status_line(run), "The roles answer · $0.0300 so far");
+        assert_eq!(status_line(run), "The agents answer · $0.0300 so far");
         m.apply(&progress("done", "end", |p| {
             p.note = Some("2026-a".into());
             p.cost_usd = Some(0.5);

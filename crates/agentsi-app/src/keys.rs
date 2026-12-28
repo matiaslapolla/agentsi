@@ -14,18 +14,23 @@
 //! ```
 //!
 //! - No setting means the defaults. An unknown id or a refused key is skipped, with one
-//!   line in [`Keys::problems`]. The app starts anyway.
+//!   line in [`Keys::problems`]. The app starts anyway. An id of an action that is gone
+//!   ([`GONE`]) is skipped with no line.
+//! - A key of the owner wins over the default of another action, which then has no key: a new
+//!   version can give a default that the owner already uses.
 //! - [`change`] and [`reset`] save one key and bind it at once, with no restart.
 //! - [`capture`] waits for the next key press. The settings screen uses it for the app keys, and
 //!   the dictation section uses it with its own rules.
 
 use std::collections::{BTreeMap, HashSet};
 
-use agentsi_ui::components::{Kbd, key_hint_for};
-use gpui_kit::{App, Context, Global, KeyBinding, Keystroke, Subscription, WeakEntity, Window};
+use agentsi_ui::components::Kbd;
+use gpui_kit::{
+    Action as _, App, Context, Global, KeyBinding, Keystroke, Subscription, WeakEntity, Window,
+};
 use toml_edit::{DocumentMut, Item, value};
 
-use crate::actions::{BINDINGS, KEY_ACTIONS};
+use crate::actions::{BINDINGS, KEY_ACTIONS, PreviousProduct};
 use crate::dictation_bind::Mode;
 use crate::shelf::Doc;
 
@@ -33,12 +38,41 @@ pub use gpui_kit::OperatingSystem;
 
 /// The id of the key that opens the command palette.
 pub const PALETTE: &str = "palette";
+/// The id of the key that shows the next project. The same key with Shift shows the previous one.
+const NEXT: &str = "next-space";
+/// The key of the previous project, when an earlier version saved one.
+const PREVIOUS: &str = "previous-space";
+
+/// The ids of the actions that had a key before 0.3.0 and have none now.
+pub const GONE: [&str; 18] = [
+    "desk",
+    "minutes",
+    "roles",
+    "stories",
+    "git",
+    "files",
+    "memory",
+    "call",
+    "reopen-tab",
+    "toggle-products",
+    "toggle-files",
+    "meetings",
+    "tickets",
+    "toggle-alerts",
+    "toggle-panes",
+    "collapse-left",
+    "collapse-right",
+    // Its key now follows the one of the next project.
+    PREVIOUS,
+];
 
 /// What the settings hold, before any rule applies.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct KeyFile {
     /// The key of each action in `[app]`, by id.
     pub app: BTreeMap<String, String>,
+    /// The key of the previous project in `[app]`, from an earlier version.
+    pub previous: Option<String>,
     /// `key` of `[dictation]`.
     pub dictation: Option<String>,
     /// `mode` of `[dictation]`.
@@ -56,7 +90,10 @@ impl KeyFile {
             None => {}
             Some(Item::Table(t)) => {
                 for (id, item) in t.iter() {
-                    if !KEY_ACTIONS.iter().any(|a| a.id == id) {
+                    if id == PREVIOUS {
+                        file.previous = item.as_str().map(String::from);
+                    } else if GONE.contains(&id) {
+                    } else if !KEY_ACTIONS.iter().any(|a| a.id == id) {
                         problems.push(format!("[app] {id}: no action has this id. Skipped."));
                     } else if let Some(keys) = item.as_str() {
                         file.app.insert(id.to_string(), keys.to_string());
@@ -192,7 +229,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::PaneKey { key } => write!(
                 f,
-                "{key} is a key of the terminal pane (copy, paste and scroll)."
+                "{key} is a key of the terminal (copy, paste and scroll)."
             ),
             Refusal::ProgramKey { key } => write!(
                 f,
@@ -219,7 +256,7 @@ pub fn is_function_key(key: &str) -> bool {
 }
 
 /// The rules that need no other key: a modifier, and not a key of the pane or of the programs.
-/// The default of an action is exempt for that action (`Ctrl+K` and `Ctrl+T` are defaults).
+/// The default of an action is exempt for that action.
 pub fn check_rules(ks: &Keystroke) -> Result<(), Refusal> {
     let key = display(ks);
     if ks.is_modifier_key() {
@@ -267,7 +304,8 @@ pub fn key_text(ks: &Keystroke, os: OperatingSystem) -> String {
 pub struct Row {
     pub id: &'static str,
     pub label: &'static str,
-    pub keystroke: Keystroke,
+    /// `None`: the owner gave its default key to another action.
+    pub keystroke: Option<Keystroke>,
     /// The key differs from the default.
     pub changed: bool,
 }
@@ -278,6 +316,8 @@ pub struct Keys {
     os: OperatingSystem,
     /// The keys of the file that passed each rule, by id.
     overrides: BTreeMap<&'static str, Keystroke>,
+    /// The key of the previous project that an earlier version saved.
+    previous: Option<Keystroke>,
     dictation: Option<String>,
     dictation_mode: Mode,
     conversation: Option<String>,
@@ -294,6 +334,7 @@ impl Keys {
             doc,
             os,
             overrides: BTreeMap::new(),
+            previous: None,
             dictation: file.dictation,
             dictation_mode: file.dictation_mode.unwrap_or_default(),
             conversation: file.conversation,
@@ -319,42 +360,61 @@ impl Keys {
                     .push(format!("[app] {}: {why} Skipped.", a.id)),
             }
         }
-        // A key that two actions share would run the first only. The file loses to the default
-        // and to the actions before it. Two swapped keys are no conflict.
+        // Two actions of the file with one key: the first one keeps it. Two swapped keys are no
+        // conflict.
         while let Some((i, other)) = keys.conflict() {
             keys.problems.push(format!(
                 "[app] {}: {} is already the key of \"{}\". Skipped.",
                 KEY_ACTIONS[i].id,
-                display(&keys.effective(i)),
+                display(&keys.overrides[KEY_ACTIONS[i].id]),
                 KEY_ACTIONS[other].label
             ));
             keys.overrides.remove(KEY_ACTIONS[i].id);
         }
+        keys.previous = file
+            .previous
+            .and_then(|text| parse_key(&text, os).ok())
+            .filter(|ks| check_rules(ks).is_ok() && keys.action_of(ks).is_none());
         keys
     }
 
-    /// The last action of the file that has the key of another action, and that other action.
+    /// The last action of the file that has the key of another one of the file, and that other one.
     fn conflict(&self) -> Option<(usize, usize)> {
-        (0..KEY_ACTIONS.len())
-            .rev()
-            .filter(|i| self.overrides.contains_key(KEY_ACTIONS[*i].id))
-            .find_map(|i| {
-                let mine = self.effective(i);
-                (0..KEY_ACTIONS.len())
-                    .find(|j| *j != i && same(&self.effective(*j), &mine))
-                    .map(|j| (i, j))
-            })
+        let of = |i: usize| self.overrides.get(KEY_ACTIONS[i].id);
+        (0..KEY_ACTIONS.len()).rev().find_map(|i| {
+            let mine = of(i)?;
+            (0..i)
+                .find(|j| of(*j).is_some_and(|other| same(other, mine)))
+                .map(|j| (i, j))
+        })
+    }
+
+    /// The action that runs with `ks`.
+    fn action_of(&self, ks: &Keystroke) -> Option<usize> {
+        (0..KEY_ACTIONS.len()).find(|i| self.effective(*i).is_some_and(|k| same(&k, ks)))
+    }
+
+    /// The key of the previous project: the one of the next project, with Shift.
+    fn previous(&self) -> Option<Keystroke> {
+        if let Some(ks) = &self.previous {
+            return Some(ks.clone());
+        }
+        let mut ks = self.keystroke(NEXT).filter(|ks| !ks.modifiers.shift)?;
+        ks.modifiers.shift = true;
+        self.action_of(&ks).is_none().then_some(ks)
     }
 
     fn default_of(&self, i: usize) -> Keystroke {
         Keystroke::parse_with_os(BINDINGS[i].0, self.os).expect("a valid default key")
     }
 
-    fn effective(&self, i: usize) -> Keystroke {
-        self.overrides
-            .get(KEY_ACTIONS[i].id)
-            .cloned()
-            .unwrap_or_else(|| self.default_of(i))
+    fn effective(&self, i: usize) -> Option<Keystroke> {
+        if let Some(ks) = self.overrides.get(KEY_ACTIONS[i].id) {
+            return Some(ks.clone());
+        }
+        let default = self.default_of(i);
+        let taken = self.overrides.values().any(|ks| same(ks, &default));
+        (!taken).then_some(default)
     }
 
     fn index(id: &str) -> usize {
@@ -364,8 +424,8 @@ impl Keys {
             .unwrap_or_else(|| panic!("no key action {id:?}"))
     }
 
-    /// The key in effect for action `id`.
-    pub fn keystroke(&self, id: &str) -> Keystroke {
+    /// The key in effect for action `id`, if it has one.
+    pub fn keystroke(&self, id: &str) -> Option<Keystroke> {
         self.effective(Self::index(id))
     }
 
@@ -420,8 +480,9 @@ impl Keys {
     /// The label of the action, the dictation key or the conversation key that holds `ks`.
     /// `skip` is an action that does not count.
     fn holder(&self, ks: &Keystroke, skip: Option<usize>) -> Option<&'static str> {
-        let action = (0..KEY_ACTIONS.len())
-            .find(|j| Some(*j) != skip && same(&self.effective(*j), ks))
+        let action = self
+            .action_of(ks)
+            .filter(|j| Some(*j) != skip)
             .map(|j| KEY_ACTIONS[j].label);
         action
             .or_else(|| {
@@ -455,7 +516,7 @@ impl Keys {
     /// Whether `ks` may be the dictation key. The compositor takes the key from every window,
     /// so no action of the app may hold it, and the rules of the app keys apply.
     pub fn check_dictation(&self, ks: &Keystroke) -> Result<(), Refusal> {
-        if let Some(j) = (0..KEY_ACTIONS.len()).find(|j| same(&self.effective(*j), ks)) {
+        if let Some(j) = self.action_of(ks) {
             return Err(Refusal::Taken {
                 key: display(ks),
                 label: KEY_ACTIONS[j].label,
@@ -473,7 +534,7 @@ impl Keys {
     /// Whether `ks` may be the conversation key: the same rules as the dictation key, and it
     /// differs from the dictation key.
     pub fn check_conversation(&self, ks: &Keystroke) -> Result<(), Refusal> {
-        if let Some(j) = (0..KEY_ACTIONS.len()).find(|j| same(&self.effective(*j), ks)) {
+        if let Some(j) = self.action_of(ks) {
             return Err(Refusal::Taken {
                 key: display(ks),
                 label: KEY_ACTIONS[j].label,
@@ -509,24 +570,11 @@ pub fn with<R>(cx: &App, f: impl FnOnce(&Keys) -> R) -> R {
     }
 }
 
-/// The key in effect for action `id`.
-pub fn keystroke(cx: &App, id: &str) -> Keystroke {
-    with(cx, |k| k.keystroke(id))
-}
-
-/// The key in effect for action `id`, as the owner reads it: `Ctrl+K`.
+/// The key in effect for action `id`, as the owner reads it: `Ctrl+Shift+P`. Empty with no key.
 pub fn text(cx: &App, id: &str) -> String {
-    display(&keystroke(cx, id))
-}
-
-/// The key hint of action `id`.
-pub fn hint(cx: &App, id: &str) -> Kbd {
-    hint_for(&keystroke(cx, id))
-}
-
-/// The key hint of a key.
-pub fn hint_for(ks: &Keystroke) -> Kbd {
-    key_hint_for(ks.clone())
+    with(cx, |k| k.keystroke(id))
+        .map(|ks| display(&ks))
+        .unwrap_or_default()
 }
 
 /// Replaces the bindings of the app with the keys in effect. The bindings of the components
@@ -536,9 +584,14 @@ fn apply(cx: &mut App) {
         BINDINGS
             .iter()
             .zip(KEY_ACTIONS)
-            .map(|((_, make), a)| {
-                let text = key_text(&keys.keystroke(a.id), keys.os);
-                KeyBinding::load(&text, make(), None, false, None, cx).expect("a valid key binding")
+            .filter_map(|((_, make), a)| Some((keys.keystroke(a.id)?, make())))
+            .chain(
+                keys.previous()
+                    .map(|ks| (ks, Box::new(PreviousProduct) as _)),
+            )
+            .map(|(ks, action)| {
+                let text = key_text(&ks, keys.os);
+                KeyBinding::load(&text, action, None, false, None, cx).expect("a valid key binding")
             })
             .collect()
     });
@@ -549,7 +602,8 @@ fn apply(cx: &mut App) {
         crate::actions::OpenContextMenu,
         None,
     ));
-    let ours: HashSet<&'static str> = BINDINGS.iter().map(|(_, make)| make().name()).collect();
+    let mut ours: HashSet<&'static str> = BINDINGS.iter().map(|(_, make)| make().name()).collect();
+    ours.insert(PreviousProduct.name());
     let keymap = cx.key_bindings();
     let others: Vec<KeyBinding> = keymap
         .borrow()
@@ -686,7 +740,7 @@ mod tests {
             assert!(keys.problems().is_empty());
             for (a, (default, _)) in KEY_ACTIONS.iter().zip(BINDINGS) {
                 let want = Keystroke::parse_with_os(default, OS).unwrap();
-                assert_eq!(keys.keystroke(a.id), want, "{}", a.id);
+                assert_eq!(keys.keystroke(a.id), Some(want), "{}", a.id);
             }
             assert!(keys.rows().iter().all(|r| !r.changed));
             assert_eq!(keys.dictation(), None);
@@ -698,8 +752,10 @@ mod tests {
         let keys = Keys::load(None, OS);
         let rows = keys.rows();
         for r in &rows {
-            assert_eq!(keys.check(r.id, &r.keystroke), Ok(()), "{}", r.id);
-            let others = rows.iter().filter(|o| same(&o.keystroke, &r.keystroke));
+            let mine = r.keystroke.clone().unwrap();
+            assert_eq!(keys.check(r.id, &mine), Ok(()), "{}", r.id);
+            let same_key = |o: &&Row| same(o.keystroke.as_ref().unwrap(), &mine);
+            let others = rows.iter().filter(same_key);
             assert_eq!(others.count(), 1, "{} shares its key", r.id);
         }
     }
@@ -708,8 +764,8 @@ mod tests {
     fn a_file_changes_a_key_and_keeps_the_others() {
         let keys = keys_of("[app]\nnew-terminal = \"ctrl-alt-y\"\n");
         assert!(keys.problems().is_empty(), "{:?}", keys.problems());
-        assert_eq!(keys.keystroke("new-terminal"), ks("ctrl-alt-y"));
-        assert_eq!(keys.keystroke("palette"), ks("ctrl-k"));
+        assert_eq!(keys.keystroke("new-terminal"), Some(ks("ctrl-alt-y")));
+        assert_eq!(keys.keystroke("palette"), Some(ks("ctrl-shift-p")));
         let row = keys.rows().into_iter().find(|r| r.id == "new-terminal");
         assert!(row.unwrap().changed);
     }
@@ -717,69 +773,100 @@ mod tests {
     #[test]
     fn each_bad_entry_is_skipped_with_one_line_and_the_good_ones_stay() {
         let keys = keys_of(
-            "[app]\nno-such-action = \"ctrl-alt-y\"\nroles = \"not a key\"\nstories = \"ctrl-alt-s\"\n\
-             desk = 7\ncall = \"ctrl-shift-c\"\nmemory = \"y\"\nsettings = \"ctrl-shift-d\"\n",
+            "[app]\nno-such-action = \"ctrl-alt-y\"\nnew-claude = \"not a key\"\nsidebar = \"ctrl-alt-s\"\n\
+             detail = 7\nnew-terminal = \"ctrl-shift-c\"\ncontext-menu = \"y\"\n",
         );
-        assert_eq!(keys.keystroke("stories"), ks("ctrl-alt-s"));
-        for id in ["roles", "desk", "call", "memory", "settings"] {
+        assert_eq!(keys.keystroke("sidebar"), Some(ks("ctrl-alt-s")));
+        let bad = ["new-claude", "detail", "new-terminal", "context-menu"];
+        for id in bad {
             let default = Keys::load(None, OS).keystroke(id);
             assert_eq!(keys.keystroke(id), default, "{id}");
         }
         let lines = keys.problems();
-        assert_eq!(lines.len(), 6, "{lines:#?}");
+        assert_eq!(lines.len(), 5, "{lines:#?}");
         assert!(lines[0].starts_with("[app] no-such-action"), "{lines:?}");
-        for (i, id) in ["roles", "desk", "call", "memory", "settings"]
-            .iter()
-            .enumerate()
-        {
+        for id in bad {
             assert!(
                 lines.iter().any(|l| l.starts_with(&format!("[app] {id}:"))),
-                "{id} {i}: {lines:?}"
+                "{id}: {lines:?}"
             );
         }
-        let taken = lines.iter().find(|l| l.contains("settings")).unwrap();
-        assert!(taken.contains("\"Front desk\""), "{taken}");
+    }
+
+    #[test]
+    fn a_key_of_an_earlier_version_stays_and_a_gone_action_says_nothing() {
+        // The owner had these keys in 0.2.0. Two are defaults of other actions now.
+        let keys = keys_of(
+            "[app]\nnew-claude = \"ctrl-shift-n\"\nsettings = \"ctrl-shift-p\"\n\
+             git = \"ctrl-alt-g\"\ntoggle-alerts = \"f8\"\nprevious-space = \"ctrl-alt-left\"\n",
+        );
+        assert!(keys.problems().is_empty(), "{:?}", keys.problems());
+        assert_eq!(keys.keystroke("new-claude"), Some(ks("ctrl-shift-n")));
+        assert_eq!(keys.keystroke("settings"), Some(ks("ctrl-shift-p")));
+        assert_eq!(keys.keystroke("new-terminal"), None);
+        assert_eq!(keys.keystroke("palette"), None);
+        assert_eq!(keys.previous(), Some(ks("ctrl-alt-left")));
+        assert_eq!(
+            keys_of("").previous(),
+            Some(ks("ctrl-shift-tab")),
+            "Shift and the key of the next project"
+        );
+        assert_eq!(
+            keys_of("[app]\nnext-space = \"f7\"\n").previous(),
+            Some(ks("shift-f7"))
+        );
+    }
+
+    #[test]
+    fn ctrl_k_and_ctrl_t_reach_the_terminal() {
+        let keys = Keys::load(None, OS);
+        for key in ["ctrl-k", "ctrl-t"] {
+            assert_eq!(keys.action_of(&ks(key)), None, "{key}");
+        }
+        assert_eq!(KEY_ACTIONS.len(), 17);
+        let projects = KEY_ACTIONS.iter().filter(|a| a.id.starts_with("product-"));
+        assert_eq!(projects.count(), 9);
     }
 
     #[test]
     fn two_actions_may_swap_their_keys() {
-        let keys = keys_of("[app]\nroles = \"ctrl-shift-s\"\nstories = \"ctrl-shift-r\"\n");
+        let keys = keys_of("[app]\nnew-claude = \"ctrl-shift-b\"\nsidebar = \"ctrl-shift-t\"\n");
         assert!(keys.problems().is_empty(), "{:?}", keys.problems());
-        assert_eq!(keys.keystroke("roles"), ks("ctrl-shift-s"));
-        assert_eq!(keys.keystroke("stories"), ks("ctrl-shift-r"));
+        assert_eq!(keys.keystroke("new-claude"), Some(ks("ctrl-shift-b")));
+        assert_eq!(keys.keystroke("sidebar"), Some(ks("ctrl-shift-t")));
     }
 
     #[test]
     fn two_entries_with_one_key_keep_the_first() {
-        let keys = keys_of("[app]\nroles = \"ctrl-alt-j\"\nstories = \"ctrl-alt-j\"\n");
-        assert_eq!(keys.keystroke("roles"), ks("ctrl-alt-j"));
-        assert_eq!(keys.keystroke("stories"), ks("ctrl-shift-s"));
+        let keys = keys_of("[app]\nnew-claude = \"ctrl-alt-j\"\nsidebar = \"ctrl-alt-j\"\n");
+        assert_eq!(keys.keystroke("new-claude"), Some(ks("ctrl-alt-j")));
+        assert_eq!(keys.keystroke("sidebar"), Some(ks("ctrl-shift-b")));
         assert_eq!(keys.problems().len(), 1);
     }
 
     #[test]
     fn the_editor_refuses_each_kind_of_key_with_its_reason() {
         let keys = Keys::load(None, OS);
-        let no_modifier = keys.check("roles", &ks("y")).unwrap_err();
+        let no_modifier = keys.check("new-claude", &ks("y")).unwrap_err();
         assert!(matches!(no_modifier, Refusal::NoModifier { .. }));
         assert!(no_modifier.to_string().contains("needs Ctrl, Alt"));
-        assert!(keys.check("roles", &ks("shift-y")).is_err());
-        let pane = keys.check("roles", &ks("ctrl-shift-c")).unwrap_err();
+        assert!(keys.check("new-claude", &ks("shift-y")).is_err());
+        let pane = keys.check("new-claude", &ks("ctrl-shift-c")).unwrap_err();
         assert!(matches!(pane, Refusal::PaneKey { .. }), "{pane}");
-        assert!(pane.to_string().contains("terminal pane"));
+        assert!(pane.to_string().contains("key of the terminal "));
         assert!(matches!(
-            keys.check("roles", &ks("ctrl-shift-v")),
+            keys.check("new-claude", &ks("ctrl-shift-v")),
             Err(Refusal::PaneKey { .. })
         ));
-        let taken = keys.check("roles", &ks("ctrl-k")).unwrap_err();
+        let taken = keys.check("new-claude", &ks("ctrl-shift-p")).unwrap_err();
         assert_eq!(
             taken.to_string(),
-            "Ctrl+K is already the key of \"Command palette\"."
+            "Ctrl+Shift+P is already the key of \"Search\"."
         );
         // The action's own key is no conflict, and a function key stands alone.
-        assert_eq!(keys.check("palette", &ks("ctrl-k")), Ok(()));
-        assert_eq!(keys.check("roles", &ks("f9")), Ok(()));
-        assert_eq!(keys.check("roles", &ks("alt-y")), Ok(()));
+        assert_eq!(keys.check("palette", &ks("ctrl-shift-p")), Ok(()));
+        assert_eq!(keys.check("new-claude", &ks("f9")), Ok(()));
+        assert_eq!(keys.check("new-claude", &ks("alt-y")), Ok(()));
         assert!(matches!(
             parse_key("ctrl-k ctrl-j", OS),
             Err(Refusal::NotAKey { .. })
@@ -789,10 +876,10 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_with_one_letter_is_refused_except_as_the_default_of_the_same_action() {
+    fn ctrl_with_one_letter_is_refused() {
         let keys = Keys::load(None, OS);
         for key in ["ctrl-c", "ctrl-d", "ctrl-w", "ctrl-z", "ctrl-a", "ctrl-r"] {
-            let refusal = keys.check("roles", &ks(key)).unwrap_err();
+            let refusal = keys.check("new-claude", &ks(key)).unwrap_err();
             assert!(
                 matches!(refusal, Refusal::ProgramKey { .. }),
                 "{key}: {refusal}"
@@ -811,26 +898,23 @@ mod tests {
             "alt-c",
             "super-c",
         ] {
-            assert_eq!(keys.check("minutes", &ks(key)), Ok(()), "{key}");
+            assert_eq!(keys.check("settings", &ks(key)), Ok(()), "{key}");
         }
-        // Two defaults are Ctrl and one letter. They stay, and each stays valid on its action.
-        assert_eq!(keys.check("palette", &ks("ctrl-k")), Ok(()));
-        assert_eq!(keys.check("new-terminal", &ks("ctrl-t")), Ok(()));
-        let from_file = keys_of("[app]\npalette = \"ctrl-k\"\ndesk = \"ctrl-d\"\n");
+        let from_file = keys_of("[app]\ndetail = \"ctrl-d\"\n");
         assert_eq!(from_file.problems().len(), 1, "{:?}", from_file.problems());
-        assert!(from_file.problems()[0].starts_with("[app] desk:"));
+        assert!(from_file.problems()[0].starts_with("[app] detail:"));
         assert!(from_file.problems()[0].contains("terminal programs"));
-        assert_eq!(from_file.keystroke("desk"), keys.keystroke("desk"));
+        assert_eq!(from_file.keystroke("detail"), keys.keystroke("detail"));
     }
 
     #[test]
     fn a_key_that_parses_to_an_empty_key_is_an_invalid_entry() {
-        let keys = keys_of("[app]\ndesk = \"ctrl-\"\nroles = \"alt-\"\n");
+        let keys = keys_of("[app]\ndetail = \"ctrl-\"\nnew-claude = \"alt-\"\n");
         assert_eq!(keys.problems().len(), 2, "{:?}", keys.problems());
-        assert!(keys.problems()[0].starts_with("[app] desk:"));
+        assert!(keys.problems()[1].starts_with("[app] detail:"));
         assert_eq!(
-            keys.keystroke("desk"),
-            Keys::load(None, OS).keystroke("desk")
+            keys.keystroke("detail"),
+            Keys::load(None, OS).keystroke("detail")
         );
         assert!(parse_key("ctrl-", OS).is_err());
     }
@@ -849,10 +933,10 @@ mod tests {
         let held = keys.check_dictation(&ks("ctrl-shift-d")).unwrap_err();
         assert_eq!(
             held.to_string(),
-            "Ctrl+Shift+D is already the key of \"Front desk\"."
+            "Ctrl+Shift+D is already the key of \"Open or close the detail\"."
         );
         // The default of an action is not exempt here: the compositor would take it.
-        assert!(keys.check_dictation(&ks("ctrl-k")).is_err());
+        assert!(keys.check_dictation(&ks("ctrl-shift-p")).is_err());
         for ok in ["super-f10", "f9", "ctrl-alt-v", "super-v"] {
             assert_eq!(keys.check_dictation(&ks(ok)), Ok(()), "{ok}");
         }
@@ -864,12 +948,12 @@ mod tests {
         let path = dir.join("keys.toml");
         KeyFile::write_dictation(&Doc::file(&path), Some("SUPER + F10")).unwrap();
         let keys = Keys::load(Some(Doc::file(&path)), OS);
-        let refusal = keys.check("roles", &ks("super-f10")).unwrap_err();
+        let refusal = keys.check("new-claude", &ks("super-f10")).unwrap_err();
         assert!(
             refusal.to_string().contains("\"Dictation key\""),
             "{refusal}"
         );
-        assert_eq!(keys.check("roles", &ks("super-f9")), Ok(()));
+        assert_eq!(keys.check("new-claude", &ks("super-f9")), Ok(()));
     }
 
     #[test]
@@ -895,7 +979,7 @@ mod tests {
                 .contains("\"Conversation key\"")
         );
         assert!(
-            keys.check("roles", &ks("super-f9"))
+            keys.check("new-claude", &ks("super-f9"))
                 .unwrap_err()
                 .to_string()
                 .contains("\"Conversation key\"")
@@ -923,14 +1007,14 @@ mod tests {
 
         std::fs::write(
             &path,
-            "[app]\nzzz = \"x\"\nroles = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"SUPER + F10\"\n",
+            "[app]\nzzz = \"x\"\nnew-claude = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"SUPER + F10\"\n",
         )
         .unwrap();
-        KeyFile::write_app(&Doc::file(&path), "desk", Some("ctrl-alt-d")).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "detail", Some("ctrl-alt-d")).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let (file, problems) = KeyFile::read(&Doc::text("keys", &text));
-        assert_eq!(file.app["roles"], "ctrl-alt-r");
-        assert_eq!(file.app["desk"], "ctrl-alt-d");
+        assert_eq!(file.app["new-claude"], "ctrl-alt-r");
+        assert_eq!(file.app["detail"], "ctrl-alt-d");
         assert_eq!(file.dictation.as_deref(), Some("SUPER + F10"));
         assert_eq!(problems.len(), 1);
     }
@@ -941,29 +1025,32 @@ mod tests {
         let path = dir.join("keys.toml");
         std::fs::write(
             &path,
-            "[app]\nroles = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"F9\"\n",
+            "[app]\nnew-claude = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"F9\"\n",
         )
         .unwrap();
-        KeyFile::write_app(&Doc::file(&path), "roles", None).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "new-claude", None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("roles") && !text.contains("[app]"), "{text}");
+        assert!(
+            !text.contains("new-claude") && !text.contains("[app]"),
+            "{text}"
+        );
         assert!(text.contains("key = \"F9\""), "{text}");
         KeyFile::write_dictation(&Doc::file(&path), None).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "");
         // Removing from a missing file or a missing entry is no error.
-        KeyFile::write_app(&Doc::file(&path), "roles", None).unwrap();
-        KeyFile::write_app(&Doc::text("keys", ""), "roles", None).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "new-claude", None).unwrap();
+        KeyFile::write_app(&Doc::text("keys", ""), "new-claude", None).unwrap();
     }
 
     #[test]
     fn the_dictation_key_is_read_and_written_with_the_app_keys_kept() {
         let dir = tempdir("dictation");
         let path = dir.join("keys.toml");
-        std::fs::write(&path, "[app]\nroles = \"ctrl-alt-r\"\n").unwrap();
+        std::fs::write(&path, "[app]\nnew-claude = \"ctrl-alt-r\"\n").unwrap();
         KeyFile::write_dictation(&Doc::file(&path), Some("SUPER + F10")).unwrap();
         let keys = Keys::load(Some(Doc::file(&path)), OS);
         assert_eq!(keys.dictation(), Some("SUPER + F10"));
-        assert_eq!(keys.keystroke("roles"), ks("ctrl-alt-r"));
+        assert_eq!(keys.keystroke("new-claude"), Some(ks("ctrl-alt-r")));
         KeyFile::write_dictation(&Doc::file(&path), Some("SUPER + F11")).unwrap();
         let (file, _) = KeyFile::read(&Doc::file(&path));
         assert_eq!(file.dictation.as_deref(), Some("SUPER + F11"));

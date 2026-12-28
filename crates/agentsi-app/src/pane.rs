@@ -1,9 +1,9 @@
-//! The terminal panel: one pane of the dock, attached to one terminal of the core.
+//! The terminal panel: one terminal of the core, in the dock of its project.
 //!
 //! The panel attaches with `terminal.attach`, feeds the stream into a
 //! `TerminalPane` and returns a CREDIT for each DATA frame. The pane's input,
-//! replies, size and focus go back as frames on the same channel. The zone header shows the
-//! title and the program state. A notice row over the pane shows a stream that ended and the
+//! replies, size and focus go back as frames on the same channel. After a new connection the panel
+//! attaches again, with an empty pane. A notice row over the pane shows a stream that ended and the
 //! attention marker, and takes no room otherwise.
 //!
 //! The panel holds the entity of the core.
@@ -22,14 +22,13 @@ use agentsi_proto::voice_api::{
 };
 use agentsi_term_view::{Link as PaneLink, PaneEvent, PaneOptions, PaneOutput, TerminalPane};
 use agentsi_ui::bench::Bench;
-use agentsi_ui::components::{ChangesDot, StateMark, StatusDot, state_icon, status_tag};
+use agentsi_ui::components::{StateMark, status_tag};
+use agentsi_ui::kit::{self, Gap, Work};
 use agentsi_ui::style::{self, StyleExt as _};
 use agentsi_ui::tokens::WorkState;
-use agentsi_ui::tokens::label::Hue;
-use agentsi_ui::tokens::{Status, control, radius, size, space, surface, text};
+use agentsi_ui::tokens::{Status, control, size, space, surface};
 use futures::StreamExt;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -37,9 +36,8 @@ use crate::alerts::{AlertTarget, Alerts, Name};
 use crate::git_marks::{self, MarkChanged, Source};
 use crate::layout::{TERMINAL_PANEL, terminal_info};
 use crate::link::{CallError, Link, StreamItem};
-use crate::look::LookGlobal;
 use crate::model::{CoreState, Term};
-use crate::palette::{Closed, ClosedTab};
+use crate::palette::{Closed, ClosedTerminal};
 
 fn resize_of(item: &StreamItem) -> Option<(u16, u16)> {
     match item {
@@ -88,9 +86,15 @@ pub fn work_state_of(t: Option<&Term>) -> WorkState {
     }
 }
 
-/// The status color of a program state.
-pub fn status_of(t: Option<&Term>) -> Status {
-    work_state_of(t).status()
+/// The state that a row of the terminal shows. A program that rests shows none.
+pub fn work(t: &Term) -> Option<Work> {
+    match work_state_of(Some(t)) {
+        WorkState::Working => Some(Work::Running),
+        WorkState::Blocked => Some(Work::NeedsYou),
+        WorkState::Failed => Some(Work::Failed),
+        WorkState::Done => Some(Work::Done),
+        _ => None,
+    }
 }
 
 /// The state that makes a pane glow: only a program that asks for the owner.
@@ -113,53 +117,19 @@ pub fn pane_target(id: &str) -> AlertTarget {
     AlertTarget::Pane { id: id.to_string() }
 }
 
-/// What the tab and the zone header of a pane show: the label of the owner, else the program title.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shown {
-    pub title: String,
-    /// The program title that a label replaced.
-    pub tooltip: Option<String>,
-    /// The color of the pane, else the color of its product.
-    pub hue: Option<Hue>,
-}
-
-/// Names terminal `id` of `core` for the tab, the zone header and the tree.
-pub fn shown(core: &CoreState, id: &str, cx: &App) -> Shown {
-    let term = core.terminals.get(id);
-    let program = term
-        .map(|t| t.title.clone())
+/// The name of terminal `id`: the title that its program set, else its program.
+pub fn title(core: &CoreState, id: &str) -> String {
+    let Some(t) = core.terminals.get(id) else {
+        return id.to_string();
+    };
+    let program = || {
+        let program = t.argv.first()?.rsplit('/').next()?;
+        (!program.is_empty()).then(|| program.to_string())
+    };
+    Some(t.title.trim().to_string())
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| id.to_string());
-    let product = term.and_then(|t| t.product.clone());
-    let (label, pane_hue, product_hue) = LookGlobal::with(cx, |look| {
-        let pane = look.pane(id);
-        let product = product.map(|p| look.product(&p).hue);
-        (pane.label, pane.hue, product.flatten())
-    })
-    .unwrap_or((None, None, None));
-    match label {
-        Some(label) => Shown {
-            title: label,
-            tooltip: Some(program),
-            hue: pane_hue.or(product_hue),
-        },
-        None => Shown {
-            title: program,
-            tooltip: None,
-            hue: pane_hue.or(product_hue),
-        },
-    }
-}
-
-/// The 3 px bar of a color at the start of a tab title.
-pub fn tab_bar(hue: Hue, selector: String) -> impl IntoElement {
-    div()
-        .debug_selector(|| selector)
-        .flex_none()
-        .w(control::COLOR_BAR)
-        .h(control::icon_sm())
-        .rounded(radius::FULL)
-        .bg(hue.color())
+        .or_else(program)
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// The attention bench: the time when the bench asked for a `blocked` state.
@@ -237,11 +207,13 @@ pub struct TerminalPanel {
     /// When this panel last took the focus, or 0. The palette takes the focus while it is
     /// open, and its actions act on the panel with the highest number.
     pub last_use: u64,
-    /// True while the dock displays this tab. A hidden pane takes no keys.
+    /// True while the terminal is in view. A hidden pane takes no keys.
     pub shown: bool,
-    /// The tab moves to another space: its removal lets the terminal go and does not end it.
-    kept: bool,
+    /// The terminal ended with its core, so the removal of the panel ends nothing.
+    ended: bool,
+    bench: Option<Bench>,
     notice: Entity<PaneNotice>,
+    _pane: Subscription,
     _subscriptions: Vec<Subscription>,
     _stream: Option<Task<()>>,
 }
@@ -255,23 +227,8 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let scrollback_bytes = crate::terminal_settings::scrollback_bytes(cx);
-        let pane = cx.new(|cx| {
-            TerminalPane::new(
-                PaneOptions {
-                    scrollback_bytes,
-                    bench,
-                },
-                window,
-                cx,
-            )
-        });
-        let subscriptions = vec![
-            cx.subscribe_in(&pane, window, |this, _, event, window, cx| {
-                this.on_pane(event, window, cx)
-            }),
-        ];
-        let mut subscriptions = subscriptions;
+        let (pane, on_pane) = Self::new_pane(bench.clone(), window, cx);
+        let mut subscriptions = Vec::new();
         if let Some(center) = Alerts::try_get(cx) {
             subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
         }
@@ -293,8 +250,10 @@ impl TerminalPanel {
             focused: false,
             last_use: 0,
             shown: false,
-            kept: false,
+            ended: false,
+            bench,
             notice,
+            _pane: on_pane,
             _subscriptions: subscriptions,
             _stream: None,
         };
@@ -302,27 +261,42 @@ impl TerminalPanel {
         panel
     }
 
+    fn new_pane(
+        bench: Option<Bench>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TerminalPane>, Subscription) {
+        let options = PaneOptions {
+            scrollback_bytes: crate::terminal_settings::scrollback_bytes(cx),
+            bench,
+        };
+        let pane = cx.new(|cx| TerminalPane::new(options, window, cx));
+        let events = cx.subscribe_in(&pane, window, |this, _, event, window, cx| {
+            this.on_pane(event, window, cx)
+        });
+        (pane, events)
+    }
+
+    /// Attaches on the present link: the core sends its screen to an empty pane.
+    pub fn attach_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.pane.focus_handle(cx).is_focused(window);
+        (self.pane, self._pane) = Self::new_pane(self.bench.clone(), window, cx);
+        self.size = None;
+        if focused {
+            window.focus(&self.pane.focus_handle(cx), cx);
+        }
+        self.attach(window, cx);
+        cx.notify();
+    }
+
     /// This panel shows terminal `id`.
     pub fn is(&self, id: &str) -> bool {
         self.id == id
     }
 
-    pub fn core(&self) -> &Entity<CoreState> {
-        &self.core
-    }
-
-    /// The next removal of this tab keeps the terminal: a new tab attaches to it.
-    pub fn keep_terminal(&mut self) {
-        self.kept = true;
-    }
-
-    /// A program runs in the terminal: closing the tab stops it.
-    pub fn running(&self, cx: &App) -> bool {
-        self.core
-            .read(cx)
-            .terminals
-            .get(&self.id)
-            .is_some_and(|t| t.running)
+    /// The core no longer has the terminal: the removal of the panel ends nothing.
+    pub fn set_ended(&mut self) {
+        self.ended = true;
     }
 
     /// The link under the pointer in the pane, for its context menu.
@@ -438,7 +412,7 @@ impl TerminalPanel {
                 let why: String = match reason {
                     Some(CloseReason::Exit { code: Some(c) }) => format!("exited with code {c}"),
                     Some(CloseReason::Exit { code: None }) => "stopped by a signal".into(),
-                    None => "the core is gone".into(),
+                    None => "no connection to the core".into(),
                 };
                 self.set_closed(why, cx);
                 false
@@ -661,23 +635,23 @@ impl BasePanel for TerminalPanel {
         true
     }
 
-    /// The pane of the displayed tab takes the keys, also after a restore.
+    /// The pane in view takes the keys, also after a restore.
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let active = active && !crate::tabs::hidden(cx.entity_id(), cx);
+        let active = active && !crate::grid::hidden(cx.entity_id(), cx);
         self.shown = active;
         if active {
             window.focus(&self.pane.focus_handle(cx), cx);
         }
     }
 
-    /// The owner closed the tab: the terminal ends too. A quit keeps it.
+    /// The owner closed the terminal, so its program ends too. A quit keeps it.
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let link = self.core.read(cx).link.clone();
         if let Some((c, open)) = self.channel() {
             open.send(&Frame::close(c, ""));
         }
         self.stream = Stream::Closed;
-        if QUITTING.load(Ordering::Relaxed) || self.kept {
+        if QUITTING.load(Ordering::Relaxed) || self.ended {
             return;
         }
         let id = self.id.clone();
@@ -686,13 +660,13 @@ impl BasePanel for TerminalPanel {
             .read(cx)
             .terminals
             .get(&id)
-            .map(|t| ClosedTab::Terminal {
+            .map(|t| ClosedTerminal {
                 product: t.product.clone(),
                 argv: t.argv.clone(),
                 cwd: t.cwd.clone(),
             });
-        if let Some(tab) = closed {
-            Closed::push(cx, tab);
+        if let Some(terminal) = closed {
+            Closed::push(cx, terminal);
         }
         let was_focused = self.core.update(cx, |s, cx| {
             s.close(&id);
@@ -718,112 +692,22 @@ impl BasePanel for TerminalPanel {
     }
 }
 
-impl TerminalPanel {
-    /// What the tab shows while it is pinned: the terminal icon and the state of the program,
-    /// with the title as the tooltip.
-    pub fn mark(&self, cx: &App) -> AnyElement {
-        let core = self.core.read(cx);
-        let term = core.terminals.get(&self.id);
-        let git = git_marks::of_terminal(core, &self.id, cx);
-        let dirty = git.is_some_and(|g| g.changed > 0);
-        let title = tooltip_lines([
-            Some(shown(core, &self.id, cx).title),
-            git.map(git_marks::tooltip),
-        ]);
-        let glow = glow_with_alert(term, &self.id, cx);
-        let glow_key = format!("tab-glow:{}:{}", self.id, glow.map_or(0, |g| g.1));
-        div()
-            .id(SharedString::from(format!("tab-mark:{}", self.id)))
-            .flex()
-            .items_center()
-            .gap(space(1))
-            .glow(glow_key, glow.map(|g| g.0))
-            .child(
-                Icon::new(IconName::SquareTerminal)
-                    .flex_none()
-                    .size(control::icon_sm())
-                    .text_color(Hsla::from(text::secondary())),
-            )
-            .child(StatusDot(status_of(term)))
-            .when(dirty, |el| el.child(changes_dot(&self.id)))
-            .children(
-                crate::agents::badge_of(core, &self.id)
-                    .map(|b| crate::agents::badge_mark(b, &self.id)),
-            )
-            .when_some(title, |el, title| {
-                el.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                })
-            })
-            .into_any_element()
-    }
-}
-
-/// The tree of the terminal folder has changes.
-fn changes_dot(id: &str) -> impl IntoElement {
-    let selector = format!("tab-git-dot:{id}");
-    div().debug_selector(move || selector).child(ChangesDot)
-}
-
-/// The lines that are there, one under the other, or `None` with no line.
-fn tooltip_lines<const N: usize>(lines: [Option<String>; N]) -> Option<String> {
-    let lines: Vec<String> = lines.into_iter().flatten().collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 impl Panel for TerminalPanel {
+    /// The title in the header of a zone, with the state of the program and of its folder.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let core = self.core.read(cx);
-        let term = core.terminals.get(&self.id);
-        let shown = shown(core, &self.id, cx);
-        let title = shown.title.clone();
-        let work = work_state_of(term);
-        let git = git_marks::of_terminal(core, &self.id, cx);
-        let dirty = git.is_some_and(|g| g.changed > 0);
-        let tooltip = tooltip_lines([shown.tooltip, git.map(git_marks::tooltip)]);
-        let glow = glow_with_alert(term, &self.id, cx);
-        let glow_key = format!("tab-glow:{}:{}", self.id, glow.map_or(0, |g| g.1));
-        div()
-            .flex()
-            .items_center()
-            .gap(space(2))
-            .min_w_0()
-            .glow(glow_key, glow.map(|g| g.0))
-            .when_some(shown.hue, |el, h| {
-                el.child(tab_bar(h, format!("tab-color:{}", self.id)))
-            })
-            .child(StatusDot(status_of(term)))
-            .when_some(
-                matches!(work, WorkState::Blocked | WorkState::Failed)
-                    .then(|| state_icon(work))
-                    .flatten(),
-                |el, icon| {
-                    el.child(
-                        Icon::new(icon)
-                            .flex_none()
-                            .size(control::icon_sm())
-                            .text_color(Hsla::from(work.color())),
-                    )
-                },
-            )
-            .child(
+        let state = core.terminals.get(&self.id).and_then(work);
+        let git = git_marks::of_terminal(core, &self.id, cx).map(git_marks::meta);
+        kit::layout::line(Gap::Small)
+            .flex_nowrap()
+            .debug_selector(|| format!("terminal-title:{}", self.id))
+            .children(state.map(|w| kit::Status::mark(w).into_any_element()))
+            .child(kit::Text::ui(title(core, &self.id)).one_line())
+            .children(git.map(|g| {
                 div()
-                    .id(SharedString::from(format!("tab-title:{}", self.id)))
-                    .min_w_0()
-                    .truncate()
-                    .when_some(tooltip, |el, tooltip| {
-                        el.tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
-                                .build(window, cx)
-                        })
-                    })
-                    .child(title),
-            )
-            .when(dirty, |el| el.child(changes_dot(&self.id)))
-            .children(
-                crate::agents::badge_of(core, &self.id)
-                    .map(|b| crate::agents::badge_mark(b, &self.id)),
-            )
+                    .debug_selector(|| format!("terminal-git:{}:{g}", self.id))
+                    .child(kit::Text::meta(g.clone()).one_line())
+            }))
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -930,7 +814,7 @@ mod tests {
     use crate::link::Link;
     use crate::model::CoreState;
 
-    /// The tab title of a panel, as the tab bar draws it.
+    /// The title of a panel, as the header of its zone draws it.
     struct TitleOf(Entity<TerminalPanel>);
 
     impl gpui_kit::Render for TitleOf {
@@ -947,7 +831,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_tab_shows_a_dot_when_the_tree_of_its_folder_has_changes(cx: &mut TestAppContext) {
+    fn the_title_shows_the_branch_and_the_changes_of_its_folder(cx: &mut TestAppContext) {
         use crate::git_marks::{GitMarks, Source};
         use agentsi_proto::git_api::GitSummaryInfo;
         cx.update(agentsi_ui::init);
@@ -981,17 +865,17 @@ mod tests {
                 ..Default::default()
             }))
         };
-        let dot = |cx: &mut gpui::VisualTestContext| {
+        let git = |cx: &mut gpui::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.debug_bounds("tab-git-dot:t1-a").is_some()
+            cx.debug_bounds("terminal-git:t1-a:main ·2").is_some()
         };
-        assert!(!dot(cx));
+        assert!(!git(cx));
         marks.update(cx, |m, cx| {
             m.loaded(Source::Folder("/w/sub".into()), summary(2), cx)
         });
         assert_eq!(told.get(), 1);
-        assert!(dot(cx));
-        // A summary of another source does not redraw the tab.
+        assert!(git(cx));
+        // A summary of another source does not redraw the title.
         marks.update(cx, |m, cx| {
             m.loaded(Source::Product("a".into()), summary(5), cx)
         });
@@ -1000,7 +884,7 @@ mod tests {
             m.loaded(Source::Folder("/w/sub".into()), summary(0), cx)
         });
         assert_eq!(told.get(), 2);
-        assert!(!dot(cx));
+        assert!(!git(cx));
     }
 
     #[test]

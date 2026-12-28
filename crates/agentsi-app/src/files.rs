@@ -1,4 +1,4 @@
-//! The Files mode of the sidebar: the folder tree of the selected product.
+//! The Files screen: the folder tree of one product.
 //! Spec: `docs/specs/agentsi-desktop-files.md`.
 //!
 //! The tree reads one folder at a time with `files.list`: the folder of the product when the
@@ -69,16 +69,11 @@ struct Naming {
     _sub: Subscription,
 }
 
-/// The view asks the shell to run a menu command, as a double click on a file does.
-#[derive(Debug, Clone)]
-pub struct RunFile(pub Target, pub Cmd);
+/// The trees hide the entries that git ignores. The saved layout keeps it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HideIgnored(pub bool);
 
-/// The owner changed what the layout saves: the ignored entries show or hide.
-#[derive(Debug, Clone, Copy)]
-pub struct FilesSettingChanged;
-
-impl EventEmitter<RunFile> for FileTree {}
-impl EventEmitter<FilesSettingChanged> for FileTree {}
+impl Global for HideIgnored {}
 
 #[derive(Clone)]
 struct Entry {
@@ -126,13 +121,11 @@ fn flatten(nodes: Vec<Node>, depth: usize, out: &mut Vec<Shown>) {
 
 pub struct FileTree {
     core: Entity<CoreState>,
-    /// The focused product that the shell gave, or the active product at the start. Home keeps
-    /// the last one: it has no folder of its own.
-    focused: Option<ProductRef>,
-    /// The product of the tree on screen. Its folder can come after the focus.
-    product: Option<ProductRef>,
+    product: ProductRef,
     /// The absolute folder of the product.
     root: Option<PathBuf>,
+    /// The tree leaves out the entries that git ignores.
+    hide: bool,
     /// The folders that the tree read, by path.
     folders: BTreeMap<String, Result<FilesListResult, String>>,
     /// The reads that run, and the folders to read again when their read ends.
@@ -144,7 +137,6 @@ pub struct FileTree {
     select_later: Option<String>,
     /// The open folders.
     open: BTreeSet<String>,
-    pub show_ignored: bool,
     shown: bool,
     filter: Entity<InputState>,
     naming: Option<Naming>,
@@ -188,7 +180,12 @@ pub fn git_tone(git: Option<FileGit>) -> (Tone, Option<&'static str>) {
 }
 
 impl FileTree {
-    pub fn new(core: Entity<CoreState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        product: ProductRef,
+        core: Entity<CoreState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter names"));
         let subs = vec![
             cx.subscribe(&filter, |this, _, e: &InputEvent, cx| {
@@ -202,19 +199,17 @@ impl FileTree {
                 this.follow_link(cx);
             }),
         ];
-        let focused = core.read(cx).active.clone();
         let mut t = FileTree {
             core,
-            focused,
-            product: None,
+            product,
             root: None,
+            hide: Self::hides_ignored(cx),
             folders: BTreeMap::new(),
             loading: BTreeSet::new(),
             again: BTreeSet::new(),
             stale: BTreeSet::new(),
             select_later: None,
             open: BTreeSet::new(),
-            show_ignored: true,
             shown: false,
             filter,
             naming: None,
@@ -234,16 +229,15 @@ impl FileTree {
         t
     }
 
-    /// The shown space changed: the tree reads the folder of its product. Home keeps the tree.
-    pub fn set_focused(&mut self, product: Option<ProductRef>, cx: &mut Context<Self>) {
-        if product.is_some() && product != self.focused {
-            self.focused = product;
-            self.follow(cx);
-        }
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
-    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
+    /// Reads the folders in sight again, after a new connection.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        for path in self.folders.keys().cloned().collect::<Vec<_>>() {
+            self.refresh(path, cx);
+        }
     }
 
     /// The point where the menu key opens the menu of the selected entry: inside the tree,
@@ -326,27 +320,26 @@ impl FileTree {
         }
     }
 
-    pub fn set_show_ignored(&mut self, show: bool, cx: &mut Context<Self>) {
-        if self.show_ignored != show {
-            self.show_ignored = show;
-            cx.emit(FilesSettingChanged);
-            self.rebuild(cx);
-        }
+    fn hides_ignored(cx: &App) -> bool {
+        cx.try_global::<HideIgnored>().is_some_and(|h| h.0)
     }
 
-    /// Takes the focused product.
+    fn set_hide_ignored(&mut self, hide: bool, cx: &mut Context<Self>) {
+        self.hide = hide;
+        cx.set_global(HideIgnored(hide));
+        self.rebuild(cx);
+    }
+
+    /// Takes the folder of the product, which can come after the tree or change.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let core = self.core.read(cx);
-        let active = self.focused.clone();
-        // The product list can come after the selection.
-        let root = active.as_ref().and_then(|p| {
-            let path = core.product(&p.id)?.path.as_deref()?;
-            Some(PathBuf::from(crate::format::expand_home(path)))
-        });
-        if active == self.product && root == self.root {
+        let path = core
+            .product(&self.product.id)
+            .and_then(|p| p.path.as_deref());
+        let root = path.map(|p| PathBuf::from(crate::format::expand_home(p)));
+        if root == self.root {
             return;
         }
-        self.product = active;
         self.root = root;
         self.folders.clear();
         self.loading.clear();
@@ -366,7 +359,7 @@ impl FileTree {
 
     /// The product, when its tree can be read: it is on this device and has a folder.
     fn local(&self) -> Option<&ProductRef> {
-        self.product.as_ref().filter(|_| self.root.is_some())
+        self.root.is_some().then_some(&self.product)
     }
 
     /// The absolute path of `path`.
@@ -381,9 +374,7 @@ impl FileTree {
 
     fn take(&mut self, n: &agentsi_proto::rpc::Notification, cx: &mut Context<Self>) {
         if n.method == Lagged::NAME {
-            for path in self.folders.keys().cloned().collect::<Vec<_>>() {
-                self.refresh(path, cx);
-            }
+            self.reload(cx);
             return;
         }
         if n.method != FilesChanged::NAME {
@@ -443,7 +434,7 @@ impl FileTree {
         result: Result<FilesListResult, String>,
         cx: &mut Context<Self>,
     ) {
-        if self.product.as_ref() != Some(product) {
+        if self.product != *product {
             return;
         }
         self.loading.remove(&path);
@@ -559,13 +550,13 @@ impl FileTree {
             .is_some_and(|r| !r.note && r.kind == FileKind::Folder)
     }
 
-    /// Asks the shell to open the file, as a double click does.
+    /// Asks the shell to open the file.
     fn open_file(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = SharedString::from(id.to_string());
         if self.rows.get(&id).is_some_and(|r| !r.note)
             && let Some(t) = self.target(&id)
         {
-            cx.emit(RunFile(t, Cmd::Open));
+            menus::run(cx, t, Cmd::Open);
         }
     }
 
@@ -745,7 +736,7 @@ impl FileTree {
         result: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
-        if self.product.as_ref() != Some(product) {
+        if self.product != *product {
             return;
         }
         if let Err(e) = result {
@@ -883,7 +874,7 @@ impl FileTree {
             }
         };
         for e in &list.entries {
-            if !self.show_ignored && e.git == Some(FileGit::Ignored) {
+            if self.hide && e.git == Some(FileGit::Ignored) {
                 continue;
             }
             let path = join(folder, &e.name);
@@ -976,11 +967,6 @@ impl FileTree {
             path: id.to_string(),
             folder: row.kind == FileKind::Folder,
         }))
-    }
-
-    #[cfg(test)]
-    pub fn product(&self) -> Option<&ProductRef> {
-        self.product.as_ref()
     }
 
     /// The names on screen, top to bottom, indented by depth. For the tests.
@@ -1109,21 +1095,10 @@ impl FileTree {
         )
     }
 
-    /// What shows in place of the rows: no product, no folder, loading, an error or nothing to list.
+    /// What shows in place of the rows: no folder, loading, an error or nothing to list.
     fn in_place(&self, cx: &mut Context<Self>) -> Option<Notice> {
-        let Some(product) = &self.product else {
-            let new =
-                Button::secondary("files-new-project", "New project").on_press(|window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::NewProduct), cx)
-                });
-            return Some(Notice::empty(
-                "files-none",
-                "Pick a project to see its files.",
-                new,
-            ));
-        };
         if self.root.is_none() {
-            let id = product.id.clone();
+            let id = self.product.id.clone();
             let edit = Button::secondary("files-edit-project", "Edit project")
                 .on_press(move |_, cx| Nav::open(cx, ScreenRequest::setup(&id)));
             return Some(Notice::empty(
@@ -1194,7 +1169,7 @@ impl FileTree {
 impl Render for FileTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shows_cursor = self.list_focus.is_focused(window) && window.last_input_was_keyboard();
-        let ignored = self.show_ignored;
+        let ignored = !self.hide;
         let (icon, name) = if ignored {
             (Icon::Eye, "Hide ignored files")
         } else {
@@ -1227,7 +1202,7 @@ impl Render for FileTree {
                             .child(Button::icon("files-ignored", icon, name).on_press(
                                 move |_, cx| {
                                     let _ =
-                                        toggle.update(cx, |t, cx| t.set_show_ignored(!ignored, cx));
+                                        toggle.update(cx, |t, cx| t.set_hide_ignored(ignored, cx));
                                 },
                             )),
                     )

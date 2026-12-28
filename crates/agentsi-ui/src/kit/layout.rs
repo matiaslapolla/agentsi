@@ -4,7 +4,7 @@ use gpui_kit::*;
 use super::scale::{Gap, Type, ink, measure, radius};
 use super::status::Work;
 use super::text::Text;
-use super::touch::{bar, first_line, stack};
+use super::touch::{bar, first_line, floating, stack};
 use crate::tokens::font;
 
 /// The ground of a window or of the sidebar, with the text style of the app.
@@ -133,6 +133,64 @@ pub fn area() -> Div {
         .bg(c.canvas)
         .border_r(measure::LINE)
         .border_color(c.line)
+}
+
+/// A part of the sidebar: rows, with a little space around them.
+pub fn side_part() -> Div {
+    stack(Gap::Tight).w_full().flex_none().p(Gap::Small.px())
+}
+
+/// A line across an area, over its content: something about all of it.
+pub fn band() -> Div {
+    let c = ink();
+    bar(Gap::Medium)
+        .w_full()
+        .flex_none()
+        .flex_wrap()
+        .pl(Gap::Large.px())
+        .pr(Gap::Large.px())
+        .pt(Gap::Tight.px())
+        .pb(Gap::Tight.px())
+        .min_h(measure::HEADER)
+        .bg(c.canvas)
+        .border_b(measure::LINE)
+        .border_color(c.line)
+}
+
+/// The line over one of several terminals.
+pub fn zone_line() -> Div {
+    let c = ink();
+    bar(Gap::Small)
+        .w_full()
+        .flex_none()
+        .min_h(measure::ROW)
+        .pl(Gap::Medium.px())
+        .pr(Gap::Tight.px())
+        .bg(c.canvas)
+        .text_color(c.text)
+        .font_family(font::ui())
+        .text_size(Type::UI.size())
+        .line_height(Type::UI.line())
+        .border_b(measure::LINE)
+        .border_color(c.line)
+}
+
+/// What follows the pointer while a thing moves.
+pub fn preview() -> Div {
+    floating()
+        .max_w(measure::TAB_MAX)
+        .overflow_hidden()
+        .pl(Gap::Medium.px())
+        .pr(Gap::Medium.px())
+        .pt(Gap::Tight.px())
+        .pb(Gap::Tight.px())
+        .font_family(font::ui())
+        .text_size(Type::UI.size())
+}
+
+/// The size of a [`preview`], for the place where a thing can go.
+pub fn preview_size() -> Size<Pixels> {
+    size(measure::TAB_MAX, measure::ROW)
 }
 
 /// The place of something that draws itself in a fixed height: a terminal.

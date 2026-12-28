@@ -5,23 +5,19 @@ use gpui_kit::*;
 
 use super::{Kind, Opened, PaletteItem, PaletteSource, Run};
 use crate::actions::{self, ENTRIES, OpenSettingsSection};
-use crate::favorites::{FavoritesGlobal, Saved};
-use crate::features::Feature;
 use crate::model::ProductRef;
+use crate::needs::Go;
 use crate::screens::settings::Section;
 use crate::shell::Shell;
-use crate::tabs::SpaceId;
 
 /// The source of `kind`.
 pub fn source(kind: Kind) -> &'static dyn PaletteSource {
     match kind {
         Kind::Recent => &Recents,
         Kind::Actions => &Actions,
-        Kind::Tabs => &Tabs,
+        Kind::Places => &Places,
         Kind::Settings => &Settings,
-        Kind::Pages => &Pages,
         Kind::Files => &Files,
-        Kind::Favorites => &Favorites,
     }
 }
 
@@ -62,65 +58,72 @@ impl PaletteSource for Actions {
                     IconName::ArrowRight,
                     run,
                 )
-                .keywords(["product", "select"])
+                .keywords(["project", "select"])
             });
+        let archived = shell.core.read(cx).archived_products.iter().map(|p| {
+            PaletteItem::new(
+                Kind::Actions,
+                format!("Restore the project {}", p.name),
+                IconName::Undo2,
+                Run::Restore(ProductRef { id: p.id.clone() }),
+            )
+            .keywords(["project", "archive"])
+        });
         entries
             .chain(products)
+            .chain(archived)
             .filter(|i| i.matches(query))
             .collect()
     }
 
     fn run(&self, run: Run, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
-        if let Run::Product(p) = run {
-            shell.select_product(&p, window, cx);
+        match run {
+            Run::Product(p) => shell.select_product(&p, window, cx),
+            Run::Restore(p) => shell.restore_product(p, cx),
+            _ => {}
         }
     }
 }
 
-/// The open tabs of each space, with the name of the product of the space.
-struct Tabs;
+/// The conversations and the terminals, with the name of their project.
+struct Places;
 
-impl PaletteSource for Tabs {
+impl PaletteSource for Places {
     fn items(&self, query: &str, shell: &Shell, cx: &App) -> Vec<PaletteItem> {
         let products = shell.products(cx);
         shell
-            .open_tabs(cx)
+            .places(cx)
             .into_iter()
-            .map(|t| {
-                let space = match &t.space {
-                    SpaceId::Home => "Home".to_string(),
-                    SpaceId::Product(p) => name_of(&products, p),
+            .map(|place| {
+                let project = place.product.as_ref().map(|p| name_of(&products, p));
+                let (icon, word) = match place.go {
+                    Go::Terminal(_) => (IconName::SquareTerminal, "terminal"),
+                    Go::Screen(_) => (IconName::Bot, "chat"),
                 };
-                let icon = if t.terminal {
-                    IconName::SquareTerminal
-                } else {
-                    IconName::LayoutDashboard
+                let label = match &project {
+                    Some(project) => format!("{} · {project}", place.title),
+                    None => place.title.clone(),
                 };
-                PaletteItem::new(
-                    Kind::Tabs,
-                    format!("{} · {space}", t.title),
-                    icon,
-                    Run::Tab(t.panel),
-                )
-                .keywords(["tab".to_string(), t.title, space])
+                PaletteItem::new(Kind::Places, label, icon, Run::Go(place.go))
+                    .keywords([word.to_string()])
             })
             .filter(|i| i.matches(query))
             .collect()
     }
 
     fn run(&self, run: Run, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
-        if let Run::Tab(panel) = run {
-            shell.select_tab(panel, window, cx);
+        if let Run::Go(go) = run {
+            shell.go(go, window, cx);
         }
     }
 }
 
-/// Each settings section that the app shows.
+/// Each section of the settings.
 struct Settings;
 
 impl PaletteSource for Settings {
-    fn items(&self, query: &str, _: &Shell, cx: &App) -> Vec<PaletteItem> {
-        Section::shown(cx)
+    fn items(&self, query: &str, _: &Shell, _: &App) -> Vec<PaletteItem> {
+        Section::ALL
             .into_iter()
             .map(|section| {
                 PaletteItem::new(
@@ -130,48 +133,6 @@ impl PaletteSource for Settings {
                     Run::Action(Box::new(OpenSettingsSection { section })),
                 )
                 .keywords(["settings", "section", "preferences"])
-            })
-            .filter(|i| i.matches(query))
-            .collect()
-    }
-
-    fn run(&self, _: Run, _: &mut Shell, _: &mut Window, _: &mut Context<Shell>) {}
-}
-
-/// Each feature page, whatever its toggle: the palette is the way to a page that is off.
-struct Pages;
-
-/// The icon of a feature page and the action that opens it.
-fn page(f: Feature) -> (IconName, Box<dyn Action>) {
-    match f {
-        Feature::Desk => (IconName::LayoutDashboard, Box::new(actions::OpenDesk)),
-        Feature::Git => (IconName::Github, Box::new(actions::OpenGit)),
-        Feature::Voice => (
-            IconName::Mic,
-            Box::new(OpenSettingsSection {
-                section: Section::Voice,
-            }),
-        ),
-        Feature::Setup => (IconName::Plus, Box::new(actions::NewProduct)),
-        Feature::Roles => (IconName::User, Box::new(actions::OpenRoles)),
-        Feature::Memory => (IconName::Bot, Box::new(actions::OpenMemory)),
-        Feature::Guide => (IconName::BookOpen, Box::new(actions::OpenGuide)),
-    }
-}
-
-impl PaletteSource for Pages {
-    fn items(&self, query: &str, _: &Shell, _: &App) -> Vec<PaletteItem> {
-        Feature::ALL
-            .into_iter()
-            .map(|f| {
-                let (icon, action) = page(f);
-                PaletteItem::new(
-                    Kind::Pages,
-                    format!("Page: {}", f.title()),
-                    icon,
-                    Run::Action(action),
-                )
-                .keywords(["page", "feature", f.key()])
             })
             .filter(|i| i.matches(query))
             .collect()
@@ -212,43 +173,6 @@ impl PaletteSource for Files {
     }
 }
 
-/// The favorites of the sidebar.
-struct Favorites;
-
-impl PaletteSource for Favorites {
-    fn items(&self, query: &str, shell: &Shell, cx: &App) -> Vec<PaletteItem> {
-        let Some(list) = FavoritesGlobal::get(cx) else {
-            return Vec::new();
-        };
-        let products = shell.products(cx);
-        list.read(cx)
-            .list
-            .iter()
-            .enumerate()
-            .map(|(at, f)| {
-                let place = match &f.product {
-                    Some(p) => name_of(&products, p),
-                    None => "Home".into(),
-                };
-                PaletteItem::new(
-                    Kind::Favorites,
-                    format!("{} · {place}", f.label),
-                    IconName::Star,
-                    Run::Favorite(at),
-                )
-                .keywords(["favorite"])
-            })
-            .filter(|i| i.matches(query))
-            .collect()
-    }
-
-    fn run(&self, run: Run, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
-        if let Run::Favorite(at) = run {
-            shell.open_favorite(at, window, cx);
-        }
-    }
-}
-
 /// The targets that the owner opened last, newest first.
 struct Recents;
 
@@ -263,28 +187,22 @@ impl PaletteSource for Recents {
             .iter()
             .filter(|t| {
                 t.product()
-                    .is_none_or(|p| products.iter().any(|(r, _)| r == p))
+                    .is_none_or(|p| products.iter().any(|(r, _)| r.id == p))
             })
             .map(|t| {
-                let place = match t.product() {
-                    Some(p) => name_of(&products, p),
-                    None => "Home".into(),
-                };
                 let icon = match t {
                     Opened::File(..) => IconName::File,
-                    Opened::Saved(f) => match f.saved {
-                        Saved::Screen(..) => IconName::LayoutDashboard,
-                        Saved::Folder(_) => IconName::Folder,
-                        Saved::Command { .. } => IconName::SquareTerminal,
-                    },
+                    Opened::Screen(_) => IconName::LayoutDashboard,
                 };
-                PaletteItem::new(
-                    Kind::Recent,
-                    format!("{} · {place}", t.label()),
-                    icon,
-                    Run::Recent(t.clone()),
-                )
-                .keywords(["recent"])
+                let label = match t.product() {
+                    Some(p) => {
+                        let p = ProductRef { id: p.to_string() };
+                        format!("{} · {}", t.label(), name_of(&products, &p))
+                    }
+                    None => t.label(),
+                };
+                PaletteItem::new(Kind::Recent, label, icon, Run::Recent(t.clone()))
+                    .keywords(["recent"])
             })
             .filter(|i| i.matches(query))
             .collect()
