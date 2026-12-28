@@ -16,7 +16,7 @@ use gpui_kit::{App, Global};
 
 use crate::alerts::Alert;
 use crate::alerts_file::{AlertsConfig, Minute};
-use crate::screens::call::player::{self, Player, RATE};
+use crate::sound::{self, RATE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -91,29 +91,13 @@ pub trait Sound {
     fn close(&mut self);
 }
 
-/// The output device. It opens at the first tone.
-pub struct Speaker(Player);
-
-impl Speaker {
-    pub fn new() -> Speaker {
-        Speaker(Player::tones())
-    }
-}
-
-impl Sound for Speaker {
+impl Sound for sound::Speaker {
     fn play(&mut self, tone: Tone, gain: f32) -> Result<(), String> {
-        let samples: Vec<i16> = render(tone, RATE, gain)
-            .into_iter()
-            .map(|s| (s * f32::from(i16::MAX)) as i16)
-            .collect();
-        self.0.shared.clear();
-        self.0.shared.append(&samples);
-        self.0.shared.finish_loading();
-        self.0.play()
+        sound::Speaker::play(self, render(tone, RATE, gain))
     }
 
     fn close(&mut self) {
-        self.0.close();
+        sound::Speaker::close(self);
     }
 }
 
@@ -126,7 +110,6 @@ pub enum Skip {
     Quiet,
     /// The target is visible in the active window.
     Visible,
-    Call,
     /// The pill speaks.
     Speaking,
     /// The microphone is open.
@@ -157,7 +140,6 @@ pub struct Scene {
     pub minute: Minute,
     /// The target is visible in the active window.
     pub visible: bool,
-    pub call_playing: bool,
 }
 
 impl Global for ChimeGlobal {}
@@ -220,9 +202,6 @@ impl Chime {
         if scene.visible {
             return Err(Skip::Visible);
         }
-        if scene.call_playing {
-            return Err(Skip::Call);
-        }
         if self.play.is_some() {
             return Err(Skip::Speaking);
         }
@@ -265,11 +244,6 @@ impl Chime {
             _ => false,
         }
     }
-}
-
-/// `call_playing()` of the player, for the scene.
-pub fn call_playing() -> bool {
-    player::call_playing()
 }
 
 /// Closes the device once [`IDLE`] has passed with no tone. Call it after each tone or preview.
@@ -331,7 +305,6 @@ mod tests {
             now,
             minute: 12 * 60,
             visible: false,
-            call_playing: false,
         }
     }
 
@@ -413,17 +386,6 @@ mod tests {
         assert_eq!(
             chime.consider(&a, &c, Scene { visible: true, ..s }),
             Err(Skip::Visible)
-        );
-        assert_eq!(
-            chime.consider(
-                &a,
-                &c,
-                Scene {
-                    call_playing: true,
-                    ..s
-                }
-            ),
-            Err(Skip::Call)
         );
         let mute = AlertsConfig { mute: true, ..c };
         assert_eq!(chime.consider(&a, &mute, s), Err(Skip::Mute));

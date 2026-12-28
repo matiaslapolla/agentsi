@@ -1,8 +1,10 @@
 use gpui_kit::base;
+use gpui_kit::component::chart::LineChart;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::icon::Icon;
+use super::message::CopyButton;
 use super::notice::Notice;
 use super::scale::{self, Gap, ink, measure, radius};
 use super::scroll::ScrollArea;
@@ -27,8 +29,14 @@ pub enum Object {
         status: Work,
         text: SharedString,
     },
+    /// The parts of a whole, each with its state: the steps of a plan, the checks of a commit.
+    Parts(Vec<(Work, SharedString)>),
+    /// Only the children show.
+    Own(Icon),
     /// One bar for each name.
     Chart(Vec<(SharedString, f64)>),
+    /// A line from the first name to the last, for values over time.
+    Trend(Vec<(SharedString, f64)>),
     Loading,
     Failed {
         why: SharedString,
@@ -57,6 +65,8 @@ pub struct ObjectBlock {
     note: Option<SharedString>,
     object: Object,
     on_open: Option<Handler>,
+    children: Vec<AnyElement>,
+    copy: Option<SharedString>,
 }
 
 impl ObjectBlock {
@@ -70,7 +80,9 @@ impl ObjectBlock {
             Object::Diff(_) => Icon::File,
             Object::Ticket { .. } => Icon::Ticket,
             Object::Story { .. } => Icon::Book,
-            Object::Chart(_) => Icon::Chart,
+            Object::Chart(_) | Object::Trend(_) => Icon::Chart,
+            Object::Parts(_) => Icon::Check,
+            Object::Own(icon) => *icon,
             Object::Loading => Icon::File,
             Object::Failed { .. } => Icon::File,
         };
@@ -81,6 +93,8 @@ impl ObjectBlock {
             note: None,
             object,
             on_open: None,
+            children: Vec::new(),
+            copy: None,
         }
     }
     /// A short fact beside the title: "+120 -14".
@@ -88,9 +102,21 @@ impl ObjectBlock {
         self.note = Some(note.into());
         self
     }
+    /// A button that copies the data as text.
+    pub fn copies(mut self, text: impl Into<SharedString>) -> ObjectBlock {
+        self.copy = Some(text.into());
+        self
+    }
     pub fn on_open(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> ObjectBlock {
         self.on_open = Some(handler(f));
         self
+    }
+}
+
+/// The children show under the object: its actions, its rows.
+impl ParentElement for ObjectBlock {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
     }
 }
 
@@ -151,6 +177,16 @@ impl RenderOnce for ObjectBlock {
                 .child(Text::ui(text).quiet())
                 .into_any_element(),
             Object::Chart(bars) => chart(bars).into_any_element(),
+            Object::Trend(points) => trend(&self.id, points).into_any_element(),
+            Object::Parts(parts) => stack(Gap::Tight)
+                .children(parts.into_iter().map(|(work, text)| {
+                    bar(Gap::Small)
+                        .items_start()
+                        .child(Status::mark(work))
+                        .child(div().flex_1().min_w_0().child(Text::ui(text)))
+                }))
+                .into_any_element(),
+            Object::Own(_) => div().into_any_element(),
             Object::Loading => Notice::loading((self.id.clone(), "loading"), "Loading\u{2026}")
                 .inline()
                 .into_any_element(),
@@ -169,7 +205,14 @@ impl RenderOnce for ObjectBlock {
             .border_color(c.line)
             .pt(Gap::Tight.px())
             .pb(Gap::Small.px())
-            .child(head)
+            .child(
+                bar(Gap::Tight)
+                    .child(div().flex_1().min_w_0().child(head))
+                    .children(
+                        self.copy
+                            .map(|t| CopyButton::new((self.id.clone(), "copy"), t)),
+                    ),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -177,6 +220,14 @@ impl RenderOnce for ObjectBlock {
                     .pr(Gap::Small.px())
                     .child(body),
             )
+            .when(!self.children.is_empty(), |el| {
+                el.child(
+                    stack(Gap::Small)
+                        .pl(Gap::Small.px())
+                        .pr(Gap::Small.px())
+                        .children(self.children),
+                )
+            })
     }
 }
 
@@ -250,6 +301,27 @@ fn diff(id: &ElementId, name: SharedString, text: &str) -> ScrollArea {
         name,
         div().flex().flex_col().children(lines.collect::<Vec<_>>()),
     )
+}
+
+/// A line in ink. Each value is in a table of the screen reader, as the names of the bars are.
+fn trend(id: &ElementId, points: Vec<(SharedString, f64)>) -> impl IntoElement {
+    let said: Vec<String> = points.iter().map(|(n, v)| format!("{n} {v}")).collect();
+    div()
+        .id((id.clone(), "trend"))
+        .role(Role::Image)
+        .aria_label(said.join(", "))
+        .w_full()
+        .h(measure::CHART_HEIGHT)
+        .child(
+            LineChart::new(points)
+                .id((id.clone(), "line"))
+                .x(|p: &(SharedString, f64)| p.0.clone())
+                .y(|p: &(SharedString, f64)| p.1)
+                .stroke(ink().text_2)
+                // A curve would show values that nobody measured.
+                .linear()
+                .dot(),
+        )
 }
 
 /// Bars in ink: the length says the value, and the number is beside it.

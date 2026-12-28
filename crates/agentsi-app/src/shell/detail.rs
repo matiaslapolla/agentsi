@@ -57,10 +57,11 @@ fn has_title(kind: ScreenKind) -> bool {
             | ScreenKind::Minutes
             | ScreenKind::Minute
             | ScreenKind::Meeting
-            | ScreenKind::Call
             | ScreenKind::Project
             | ScreenKind::Activity
             | ScreenKind::Sessions
+            | ScreenKind::Changes
+            | ScreenKind::Decisions
             | ScreenKind::Roles
             | ScreenKind::Agent
     )

@@ -1,6 +1,6 @@
-"""Drives the core of the guide shots for the desk conversation.
+"""Drives the core of the guide shots for the shot of a conversation.
 
-  desk.py <socket> desk <product>                 one owner question, a streamed reply and a few views
+  desk.py <socket> desk <product>                 one owner question, a streamed reply and a few components
 """
 import json
 import socket
@@ -32,9 +32,10 @@ def call(method, params):
 
 if action == "desk":
     product = sys.argv[3]
-    call("desk.send", {"product": product, "text": "What waits for me this week, and how are we doing?"})
+    thread = call("threads.create", {"product": product})["thread"]["id"]
+    call("threads.send", {"thread": thread, "text": "What waits for me this week, and how are we doing?"})
     time.sleep(4)  # the stub streams for about 1.5 s
-    session = call("desk.history", {"product": product})["session"]
+    # The first agent of a conversation has its id as the session.
     views = [
         {"kind": "decisions", "ids": [1]},
         {"kind": "table", "title": "Cost by role this week", "columns": ["Role", "Runs", "Cost"],
@@ -42,4 +43,4 @@ if action == "desk":
         {"kind": "tickets", "ids": ["C001"]},
     ]
     for v in views:
-        call("desk.show", {"session": session, "view": v})
+        call("threads.show", {"session": thread, "view": v})

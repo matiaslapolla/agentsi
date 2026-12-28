@@ -241,8 +241,3 @@ reflect-global	alpha	@sql-reflect ;; @sql-reflect-shared ;; @scenario-rglobal ;;
 decide-reflection-reject	alpha	decide 7 reject	fresh	reflect-rows
 reflect-bad-role	alpha	@sql-reflect ;; @sql-reflect-badrole ;; @scenario-rcurate ;; reflect --memory-only	fresh	reflect-rows
 reflect-no-proposal	alpha	@sql-reflect ;; @sql-reflect-no-proposal ;; decide 30 approve ;; decide 31 reject	fresh	reflect-rows
-render-missing	alpha	render
-render-bad-id	alpha	render "a b"
-render-unknown	alpha	render nope-001
-render-empty-script	alpha	render alpha-001
-render-no-body	alpha	render alpha-000

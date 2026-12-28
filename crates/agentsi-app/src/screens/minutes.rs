@@ -1,6 +1,6 @@
 //! The Meetings page (the screen of kind `Minutes`): a toolbar with the count of the minutes, the
 //! live row while a meeting of the product runs, the start row of a new meeting, and the minutes
-//! list of `minutes_list.rs`. A row opens its Meeting, Minute or Call screen in the dock.
+//! list of `minutes_list.rs`. A row opens its Meeting or Minute screen in the dock.
 
 use agentsi_proto::meeting_api::{MeetingStart, MeetingStartParams, MeetingStartResult};
 use agentsi_ui::kit::{self, Button, Field, Gap, Header, Row, Text, Work, layout};

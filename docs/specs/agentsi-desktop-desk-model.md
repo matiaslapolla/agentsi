@@ -1,6 +1,6 @@
 # AgentSI desktop: the model and the effort of the desk conversation
 
-**Status:** approved 2026-11-22 · **Source:** owner request of 2026-11-22 ("En ask the front desk, tener los ids de los modelos de memoria es complicado. Podría haber un <select> para ello")
+**Status:** approved 2026-11-22 · **Source:** owner request of 2026-11-22 ("En ask the front desk, tener los ids de los modelos de memoria es complicado. Podría haber un <select> para ello") · **Replaced in 0.3.0:** `desk.settings` and `desk.configure`, by `threads.configure` (`redesign-c1-threads.md`)
 
 ## Problem
 

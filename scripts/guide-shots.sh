@@ -19,7 +19,7 @@
 # (scripts/guide-shots/*-stub.sh). They call no service. A shell with a short prompt runs the terminals.
 # Before the shots, a first run of the app opens the terminals. The script then writes the labels and the
 # tab groups into the settings with the terminal ids, and starts the app again.
-# The script stops its processes by pid at the end. It needs: Hyprland, hyprctl, grim, wtype, jq, sqlite3, ffmpeg, git.
+# The script stops its processes by pid at the end. It needs: Hyprland, hyprctl, grim, wtype, jq, sqlite3, git.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,7 +30,7 @@ only=""
 keep=0
 
 # The shots in page order. Each name is the file name of an image in docs/guide/README.md.
-SHOTS="window-tree palette front-desk minutes-list minute call meeting stories story memory roles git settings settings-voice settings-keys settings-dictation settings-data tickets ticket front-desk-new setup meeting-roles story-forms settings-health settings-alerts settings-appearance alert-toast-glow alert-log desk-conversation tickets-light ticket-light front-desk-light settings-appearance-light desk-conversation-light agent-cards agent-cards-light"
+SHOTS="window-tree palette front-desk minutes-list minute meeting stories story memory roles git settings settings-voice settings-keys settings-dictation settings-data tickets ticket front-desk-new setup meeting-roles story-forms settings-health settings-alerts settings-appearance alert-toast-glow alert-log desk-conversation tickets-light ticket-light front-desk-light settings-appearance-light desk-conversation-light agent-cards agent-cards-light"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "guide-shots: $*" >&2; exit 1; }
-for tool in Hyprland hyprctl grim wtype jq sqlite3 ffmpeg git; do
+for tool in Hyprland hyprctl grim wtype jq sqlite3 git; do
   command -v "$tool" >/dev/null || die "$tool is not installed."
 done
 for p in agentsi agentsi-core agentsi-app; do
@@ -138,20 +138,6 @@ cat > "$home/data/agentsi.config.json" <<EOF
       "roles": ["pm", "dev"] }
   ]
 }
-EOF
-
-# One call of 24 s: a tone, and the times of its 4 segments (the text is in seed.sql).
-call_dir=$home/data/workspace/lumen/audio/lumen-001
-mkdir -p "$call_dir"
-ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=220:sample_rate=24000:duration=24" \
-  -ac 1 -c:a libopus -b:a 32k -f ogg "$call_dir/call.opus"
-cat > "$call_dir/timings.json" <<'EOF'
-[
-  { "idx": 0, "role": "pm", "text": "Good morning. The goal is the first paying clinic. Three items matter this week.", "start": 0.0, "end": 5.5 },
-  { "idx": 1, "role": "dev", "text": "The reminder queue drops a job after one failure. I propose one retry rule.", "start": 5.85, "end": 11.5 },
-  { "idx": 2, "role": "qa", "text": "Two paths have no test. A late reminder and a canceled booking.", "start": 11.85, "end": 17.5 },
-  { "idx": 3, "role": "pm", "text": "I rank the retry rule first. Then the two tests. Then the launch note.", "start": 17.85, "end": 23.5 }
-]
 EOF
 
 # Throwaway environment for each AgentSI process. Nothing of the owner's passes through.
@@ -364,13 +350,9 @@ key ctrl+shift+d; sleep 1
 shot front-desk
 key ctrl+shift+l; sleep 2
 shot minutes-list
-# The list is newest first: the second row is lumen-001, which has the call.
+# The list is newest first: the second row is lumen-001.
 key Down; key Return; sleep 2
 shot minute
-key ctrl+shift+p; sleep 2
-# The null audio device plays at once: the shot comes while the first role still speaks.
-nested wtype " "; sleep 0.3
-shot call
 key ctrl+shift+s; sleep 2
 shot stories
 key Return; sleep 2

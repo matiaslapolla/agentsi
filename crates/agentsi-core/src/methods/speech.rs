@@ -4,13 +4,12 @@ use super::{Ctx, Router};
 use crate::speech::Voicing;
 use crate::voice_config;
 use agentsi_proto::RpcError;
-use agentsi_proto::call_api::encode_pcm;
 use agentsi_proto::core_api::{Empty, Topic};
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::speech_api::{
     Engine, Play, PlayParams, PlayResult, Report, ReportParams, SPEED_MAX, SPEED_MIN, Skip,
     SkipParams, SpeakPart, Speed, SpeedParams, SpeedResult, Status, StatusResult, Stop, StopParams,
-    Synthesize, SynthesizeParams, SynthesizeResult,
+    Synthesize, SynthesizeParams, SynthesizeResult, encode_pcm,
 };
 
 pub fn register(r: Router) -> Router {
@@ -104,8 +103,8 @@ async fn status(ctx: Ctx, _: Empty) -> Result<StatusResult, RpcError> {
         let voicing = Voicing::read(&core);
         StatusResult {
             pill: core.has_subscriber(Topic::Dictation),
-            local_voice: core.models.is_downloaded(agentsi_voice::tts::MODEL_ID),
-            espeak: agentsi_voice::tts::Espeak::find(voicing.spoken().espeak()).is_some(),
+            local_voice: core.models.is_downloaded(agentsi_voice::LOCAL_VOICE),
+            espeak: agentsi_voice::espeak().is_some(),
             language: voicing.spoken().code().into(),
             language_note: voicing.note(),
             engine: voicing.config.engine(),

@@ -23,7 +23,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config clang cmake \
+            build-essential pkg-config clang \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
             libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev
       - uses: dtolnay/rust-toolchain@master

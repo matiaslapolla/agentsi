@@ -26,6 +26,8 @@ pub enum Decision {
     Saving(Verdict),
     Approved,
     Rejected,
+    /// The owner approved it, but what it changes was another one by then.
+    Stale,
     /// The verdict did not apply, and why.
     Failed(Verdict, SharedString),
 }
@@ -105,6 +107,7 @@ impl RenderOnce for DecisionBlock {
             Decision::Saving(Verdict::Reject) => Status::word(Work::Running).text("Rejecting"),
             Decision::Approved => Status::word(Work::Done).text("Approved"),
             Decision::Rejected => Status::word(Work::Idle).text("Rejected"),
+            Decision::Stale => Status::word(Work::Idle).text("Out of date"),
             Decision::Failed(Verdict::Approve, _) => {
                 Status::word(Work::Failed).text("Not approved")
             }
@@ -166,10 +169,13 @@ impl RenderOnce for DecisionBlock {
                         ),
                 )
             }
-            Decision::Approved | Decision::Rejected => None,
+            Decision::Approved | Decision::Rejected | Decision::Stale => None,
         };
         let why = match &self.now {
             Decision::Failed(_, why) => Some(why.clone()),
+            Decision::Stale => Some(
+                "You approved it, but what it changes had changed before. Nothing applied.".into(),
+            ),
             _ => None,
         };
         let about = match &self.from {

@@ -1,6 +1,0 @@
-exit: 1
---- stdout
-
---- stderr
-agentsi render: Minutes have an empty script
-

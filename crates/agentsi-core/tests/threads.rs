@@ -103,7 +103,7 @@ impl World {
         env.extend(more.iter().map(|(k, v)| (*k, Path::new(*v))));
         let core = CoreProc::start_with(&self.dir, &env);
         let mut c = Framed::connect(&core.socket.path);
-        c.ok("core.subscribe", json!({"topics": ["threads", "desk"]}));
+        c.ok("core.subscribe", json!({"topics": ["threads"]}));
         (core, c)
     }
 
@@ -364,8 +364,6 @@ fn a_conversation_waits_for_a_place_and_one_at_rest_gives_its_place() {
     let waiting = get(&mut c, &b);
     assert_eq!(waiting["thread"]["state"], "waiting");
     assert_eq!(queue(&waiting), ["second"]);
-    let r = c.call("desk.send", json!({"product": "beta", "text": "x"}));
-    assert_eq!(kind(&r), "busy", "{r}");
     c.ok("threads.stop", json!({"thread": d}));
     wait_within("b takes the place", Duration::from_secs(15), || {
         texts(&get(&mut c, &b), "owner").len() == 2
@@ -719,11 +717,6 @@ fn a_name_in_a_message_opens_a_conversation_with_a_link_in_both() {
         got.contains("The owner asked Developer in another conversation"),
         "{got}"
     );
-    // The present front desk keeps the words as they are.
-    c.ok("threads.archive", json!({"thread": child}));
-    c.ok("desk.send", json!({"product": "alpha", "text": "@dev hi"}));
-    until(&mut c, &a, "idle");
-    assert_eq!(ids(&c.ok("threads.list", json!({}))).len(), 1);
 }
 
 #[test]
@@ -992,49 +985,42 @@ fn an_item_of_an_unknown_kind_shows_as_text() {
     let t = get(&mut c, &a);
     assert_eq!(kinds(&t)[3..], ["text", "text"]);
     assert_eq!(texts(&t, "text")[0], "Which one?");
-    let h = c.ok("desk.history", json!({"product": "alpha"}));
-    assert_eq!(
-        h["items"][3]["item"],
-        json!({"kind": "reply", "text": "Which one?"})
-    );
-    assert!(
-        h["items"][4]["item"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Rome")
-    );
 }
 
 #[test]
-fn the_front_desk_follows_the_newest_conversation() {
+fn the_views_of_an_old_conversation_still_read() {
     let w = World::new();
-    let (_core, mut c) = w.start(&[]);
-    let a = new_thread(&mut c, "alpha", "pm");
-    say(&mut c, &a, "old");
-    let b = new_thread(&mut c, "alpha", "pm");
-    let product = json!({"product": "alpha"});
-    let session = |c: &mut Framed| c.ok("desk.history", product.clone())["session"].clone();
-    assert_eq!(session(&mut c), b.as_str());
-    c.ok("desk.send", json!({"product": "alpha", "text": "new"}));
-    until(&mut c, &b, "idle");
-    // An event of another conversation never reaches the screen.
-    say(&mut c, &a, "other");
-    c.ok("threads.archive", json!({"thread": b}));
-    let mut seen = Vec::new();
-    while seen.len() < 6 {
-        let e = c.next_event("desk.item");
-        seen.push(e["item"]["text"].as_str().unwrap_or_default().to_string());
+    let a = {
+        let (_core, mut c) = w.start(&[]);
+        let a = new_thread(&mut c, "alpha", "pm");
+        say(&mut c, &a, "one");
+        a
+    };
+    let old = [
+        json!({"kind": "view", "view": {"kind": "priorities", "minutes_id": "m1"}}),
+        json!({"kind": "view", "view": {"kind": "diff", "story_id": "S001"}}),
+        json!({"kind": "view", "checked": [0, 1],
+               "view": {"kind": "checklist", "title": "Launch", "items": ["tag", "post", "mail"]}}),
+        json!({"kind": "view", "view": {"kind": "page", "title": "Report", "html": "<h1>Hi</h1>"}}),
+    ];
+    for (n, body) in old.iter().enumerate() {
+        w.sql(&format!(
+            "insert into thread_items (thread, seq, kind, body, at) values ('{a}', {}, 'view', '{body}', 't')",
+            n + 4
+        ));
     }
-    assert_eq!(seen, ["old", "Answer 1", "", "new", "Answer 1", ""]);
-    assert_eq!(session(&mut c), a.as_str());
-    // "New conversation" of the screen deletes nothing any more.
-    let new = c.ok("desk.reset", product.clone())["session"].clone();
-    assert_eq!(session(&mut c), new);
-    assert_eq!(get(&mut c, &a)["items"].as_array().unwrap().len(), 6);
+    let (_core, mut c) = w.start(&[]);
+    let items = get(&mut c, &a)["items"].clone();
+    for (n, body) in old[..3].iter().enumerate() {
+        assert_eq!(&items[n + 3]["item"], body);
+    }
     assert_eq!(
-        cell(&w.home, "select cast(count(*) as text) from threads"),
-        "3"
+        items[6]["item"],
+        json!({"kind": "view", "view": {"kind": "page", "title": "Report", "html": ""},
+               "html_len": 11})
     );
+    let r = c.ok("threads.item", json!({"thread": a, "seq": 7}));
+    assert_eq!(r["entry"]["item"]["view"]["html"], "<h1>Hi</h1>");
 }
 
 #[test]

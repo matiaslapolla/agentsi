@@ -1,11 +1,11 @@
 //! The items of a conversation: how they are stored, and how a client gets them.
 
-use super::{Inner, ThreadState, gone, is_newest, open_store, rpc_store};
+use super::{Inner, ThreadState, gone, open_store, rpc_store};
 use crate::state::{Core, lock};
 use agentsi_agency::agents;
 use agentsi_proto::agents_api::ProviderId;
-use agentsi_proto::desk_session_api::{DeskItemEvent, DeskItemParams, View};
 use agentsi_proto::rpc::RpcError;
+use agentsi_proto::show_api::View;
 use agentsi_proto::threads_api::{
     ThreadEntry, ThreadItem, ThreadsItemEvent, ThreadsItemEventParams, WrittenBy,
 };
@@ -103,9 +103,8 @@ fn short(item: ThreadItem) -> ThreadItem {
     }
 }
 
-/// Publishes the stored items `seqs`. `fresh`: the present front desk gets them too. It knows
-/// no item that changes.
-pub(super) fn publish(core: &Core, id: &str, seqs: &[i64], fresh: bool) {
+/// Publishes the stored items `seqs`.
+pub(super) fn publish(core: &Core, id: &str, seqs: &[i64]) {
     let Ok(Some(store)) = core.store() else {
         return;
     };
@@ -130,16 +129,7 @@ pub(super) fn publish(core: &Core, id: &str, seqs: &[i64], fresh: bool) {
             return;
         }
     };
-    let desk = fresh && is_newest(core, &product, id);
     for entry in entries {
-        if desk && let Some(item) = crate::desk::item_of(&entry.item) {
-            core.publish::<DeskItemEvent>(&DeskItemParams {
-                product: product.clone(),
-                seq: entry.seq,
-                at: entry.at.clone(),
-                item,
-            });
-        }
         core.publish::<ThreadsItemEvent>(&ThreadsItemEventParams {
             product: product.clone(),
             thread: id.to_string(),
@@ -192,7 +182,7 @@ pub(super) fn add(
     {
         slot.live = None;
     }
-    publish(core, id, &[seq], true);
+    publish(core, id, &[seq]);
     Ok(seq)
 }
 
@@ -208,12 +198,17 @@ pub(super) fn replace(
     open_store(core)?
         .write(move |tx| rows::set_item(tx, &thread, seq, &body, output.as_deref()))
         .map_err(rpc_store)?;
-    publish(core, id, &[seq], false);
+    publish(core, id, &[seq]);
     Ok(())
 }
 
 /// Stores an item that no run writes, and gives its `seq`.
-fn outside_run(core: &Core, id: &str, item: &ThreadItem, by: Option<By>) -> Result<i64, RpcError> {
+pub(super) fn outside_run(
+    core: &Core,
+    id: &str,
+    item: &ThreadItem,
+    by: Option<By>,
+) -> Result<i64, RpcError> {
     let mut inner = lock(&core.threads.inner);
     // A message with `@name` can come during a run, so the last item can be of another one.
     let turn = inner.slots.get(id).and_then(|s| s.turn);
@@ -223,21 +218,6 @@ fn outside_run(core: &Core, id: &str, item: &ThreadItem, by: Option<By>) -> Resu
         output: None,
     };
     add(core, &mut inner, id, item, put)
-}
-
-/// Stores a view that the agent of a session of `agentsi mcp` shows.
-pub fn show(core: &Core, member: &rows::Member, view: View) -> Result<i64, RpcError> {
-    let item = ThreadItem::View {
-        view,
-        checked: Vec::new(),
-        html_len: None,
-    };
-    let by = By {
-        agent: member.agent.clone(),
-        provider: Some(member.provider.clone()),
-        model: None,
-    };
-    outside_run(core, &member.thread, &item, Some(by))
 }
 
 /// Stores one line about a write of data of a project. It goes into the newest conversation
@@ -267,54 +247,6 @@ fn stored(core: &Core, id: &str, text: &str, only_here: bool) {
     if let Err(e) = outside_run(core, id, &item, None) {
         eprintln!("core: a note of the conversation {id} was not stored: {e}");
     }
-}
-
-/// Stores the checked items of a checklist, and a note that the next message carries.
-pub fn store_checked(core: &Core, id: &str, seq: i64, checked: Vec<u32>) -> Result<(), RpcError> {
-    let found = super::item(core, id, seq)?;
-    let ThreadItem::View {
-        view: View::Checklist { title, items },
-        ..
-    } = found.entry.item
-    else {
-        return Err(RpcError::invalid_params(format!(
-            "Item {seq} is not a checklist."
-        )));
-    };
-    let mut checked = checked;
-    checked.sort_unstable();
-    checked.dedup();
-    if let Some(bad) = checked.iter().find(|i| **i as usize >= items.len()) {
-        return Err(RpcError::invalid_params(format!(
-            "The checklist has {} items. Index {bad} is out of range.",
-            items.len()
-        )));
-    }
-    let names: Vec<&str> = checked
-        .iter()
-        .map(|i| items[*i as usize].as_str())
-        .collect();
-    let mut text = format!(
-        "The owner checked {} of {} items of {title}",
-        checked.len(),
-        items.len()
-    );
-    if names.is_empty() {
-        text.push('.');
-    } else {
-        text.push_str(&format!(": {}.", names.join(", ")));
-    }
-    let item = ThreadItem::View {
-        view: View::Checklist { title, items },
-        checked,
-        html_len: None,
-    };
-    {
-        let _inner = lock(&core.threads.inner);
-        replace(core, id, seq, &item, None)?;
-    }
-    note_here(core, id, &text);
-    Ok(())
 }
 
 /// True while the conversation could still write an item.

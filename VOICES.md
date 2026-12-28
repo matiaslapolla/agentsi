@@ -1,6 +1,6 @@
 # Voices
 
-AgentSI speaks messages and replies, and renders a call, with a text-to-speech model. The repo ships no model weights. The user downloads them.
+AgentSI speaks messages and replies with a text-to-speech model. The repo ships no model weights. The user downloads them.
 
 License readings here are not legal advice. Each source link was checked on 2026-10-21.
 

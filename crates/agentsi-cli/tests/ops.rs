@@ -178,7 +178,7 @@ missing  bwrap (stories)                 Not found. It blocks story sessions (ag
 ok       gh (optional)                   gh version 2.80.0, <WORK>/bin/gh
 missing  codebase-memory-mcp (optional)  Not found. It blocks the code graph of meetings and story sessions.
 ok       espeak-ng (optional)            eSpeak NG text-to-speech: 1.52, <WORK>/bin/espeak-ng
-fail     voice models (optional)         0 of <N> downloaded. Download them in the app. It blocks the voice and calls.
+fail     voice models (optional)         0 of <N> downloaded. Download them in the app. It blocks the voice.
 ok       audio devices (optional)        1 output(s) (pactl)
 fail     claude version (optional)       2.1.0 (Claude Code) is older than 2.1.257. Update it with `claude update`. It blocks the option that gives a resumed desk conversation its present instructions.
 

@@ -391,7 +391,7 @@ impl Bench {
                 }
                 let input = |b: Bench| {
                     move |phase: DispatchPhase| {
-                        if phase == DispatchPhase::Bubble {
+                        if phase == DispatchPhase::Bubble && !b.0.borrow().driving {
                             b.0.borrow_mut().inputs.push(Instant::now());
                         }
                     }
@@ -470,8 +470,8 @@ impl Bench {
         self.0.borrow_mut().armed.take()
     }
 
-    /// Runs `send`, which sends a key event of the bench into the window. The marker does
-    /// not count the key event as input of the owner.
+    /// Runs `send`, which sends a key or a turn of the wheel of the bench into the window. The marker
+    /// does not count it as input of the owner.
     pub fn drive<R>(&self, send: impl FnOnce() -> R) -> R {
         self.0.borrow_mut().driving = true;
         let r = send();

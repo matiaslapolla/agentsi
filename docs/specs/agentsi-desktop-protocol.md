@@ -90,14 +90,14 @@ Each method that the CLI uses returns the same JSON as the `--json` output of th
 
 ### Events
 
-`core.subscribe {topics}` starts notifications on channel 0. The topics are the event namespaces: `terminal`, `data`, `meeting`, `voice`, `dictation`, `models`, `desk`, `git`, `files` and `activity`. A second call adds topics. The events are:
+`core.subscribe {topics}` starts notifications on channel 0. The topics are the event namespaces: `terminal`, `data`, `meeting`, `voice`, `dictation`, `models`, `threads`, `git`, `files`, `settings`, `activity` and `triggers`. A second call adds topics. The events are:
 
 - `terminal.state {id, state, kind?, msg?}`, `terminal.exit {id, code}`, `terminal.title {id, title}`.
 - `data.changed {product, kind}` after each write. The kind `tickets` follows each write of a ticket. `ticket.promote` sends `stories` or `decision` first.
 - `meeting.event {meeting, role, line}` carries each stream-json line of each role. `meeting.progress` carries the stages (U22).
 - `voice.speak {terminal, role, text}` and `voice.stop {terminal}`.
 - `dictation.target {terminal?}`, `dictation.start {at_us}` and `dictation.stop {at_us}` (U14). `at_us` is when the key edge happened, in microseconds since the Unix epoch.
-- `desk.state {product, state, message?}`, `desk.delta {product, text}` and `desk.item {product, seq, at, item}` (desk conversation).
+- `threads.changed`, `threads.removed`, `threads.item`, `threads.delta` and `threads.queue` (conversations, `redesign-c1-threads.md`).
 - `models.progress {id, bytes, total, verifying}`, `models.done {id}` and `models.error {id, error, message, file?}` (U15c).
 - `files.changed {product, path}` names a folder that `files.list` read and whose entries changed. The core watches no folder that git ignores (file tree).
 - `core.lagged {missed}` goes to each subscriber. The core keeps 1024 events of the topics of each connection. Past that, it drops the events, and then sends `core.lagged` where they are missing. Then the client must read the state again.
@@ -350,18 +350,6 @@ These additions are also part of protocol 1. A meeting runs one `claude -p` for 
   - `conflict`: an archived product in `meeting.start`, a name that runs, or a cancel. `meeting.ask` works on an archived product, as today.
   - `unavailable`: `agentsi.db` does not exist.
   - `internal`: a failed run of `meeting.ask`. A failed run of a role in a meeting is no error. Its answer holds the concern, as today.
-
-#### Calls (U26)
-
-These additions are also part of protocol 1. The rules and the audio format are in `agentsi-desktop-calls.md`.
-
-- `call.get {product, minutes_id}` returns `{product, minutes_id, question, segments, timed, audio?, heard, render?}`. `segments` are `{idx, role, text, start, end}`. `audio` is `{format, bytes}`, with `format` `opus` or `webm`. `render` is `{render, done, of}` while a render runs in this core.
-- `call.audio {product, minutes_id, from, count}` returns `{from, total, pcm}`. `pcm` is base64 of 16-bit little-endian samples, mono, at 24 kHz. The core returns at most 2 minutes. It decodes the file at each request, whatever its format.
-- `call.render {product, minutes_id, render?}` returns `{render, out, duration, bytes, segments}` at the end. It takes minutes. The errors are `not_found` (unknown minutes), `invalid` (no script), `conflict` (this call renders already, a name that runs, or a cancel) and `unavailable` (no database, no Kokoro model, no `espeak-ng`).
-- `call.cancel {render}` returns `{canceled}`. A canceled render writes nothing. `agentsi render` calls it on `Ctrl+C`, through `meeting.cancel`, which finds a render by its name too.
-- `call.heard {product, minutes_id, heard}` returns `{changed}`. A call with no audio file cannot be marked.
-- `meeting.render {render, product, minutes_id, stage, done, of, error?, note?}` tells the steps `start`, `segment`, `encode` and `done`. A subscriber of the topic `meeting` gets it.
-- A write sends `data.changed {product, kind: "call"}`. A core that stops cancels each render, as it does for meetings.
 
 ### Errors
 

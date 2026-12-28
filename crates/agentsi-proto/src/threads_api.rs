@@ -7,11 +7,11 @@
 
 use crate::agents_api::ProviderName;
 use crate::core_api::Empty;
-use crate::desk_session_api::View;
 use crate::meeting_api::{BriefAsk, MeetingAnswer, MeetingCard, MeetingRun};
 use crate::method::{Catalog, Event, Method};
 use crate::permission_api::{ModeView, Permission, WorkCopy, WorkLeft};
 use crate::rpc::ErrorKind;
+use crate::show_api::View;
 use crate::ticket_api::TicketState;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,6 @@ pub fn register(c: &mut Catalog) {
         .method::<ThreadsConfigure>()
         .method::<ThreadsGet>()
         .method::<ThreadsItem>()
-        .method::<ThreadsCheck>()
         .method::<ThreadsSend>()
         .method::<ThreadsStop>()
         .method::<ThreadsQueueEdit>()
@@ -243,11 +242,11 @@ pub enum ThreadItem {
     },
     /// A step of a version before 0.3.0, as one line.
     Tool { line: String },
-    /// A view that an agent showed. A page has an empty `html` here, and `threads.item` gives
-    /// it.
+    /// A component that an agent showed. The page of an old conversation has an empty `html`
+    /// here, and `threads.item` gives it.
     View {
         view: View,
-        /// The items of a checklist that the owner checked, from 0, in order.
+        /// Before 0.3.0: the items of a checklist that the owner checked, from 0, in order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checked: Vec<u32>,
         /// The characters of the HTML of a page.
@@ -347,7 +346,7 @@ impl ThreadItem {
 }
 
 /// The words of an unknown item: its text when it has one, else its data.
-fn plain(body: &str) -> String {
+pub fn plain(body: &str) -> String {
     let Ok(mut value) = serde_json::from_str::<Value>(body) else {
         return body.to_string();
     };
@@ -708,26 +707,6 @@ impl Method for ThreadsItem {
     const ERRORS: &'static [ErrorKind] = THREAD_ERRORS;
     type Params = ThreadsItemParams;
     type Result = ThreadsItemResult;
-}
-
-pub struct ThreadsCheck;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ThreadsCheckParams {
-    pub thread: String,
-    /// The `seq` of the `view` item of a checklist.
-    pub seq: i64,
-    /// All the items that are checked now, from 0.
-    pub checked: Vec<u32>,
-}
-
-impl Method for ThreadsCheck {
-    const NAME: &'static str = "threads.check";
-    const DESCRIPTION: &'static str = "Stores the checked items of a checklist, and a note that \
-        the next message carries to the agent.";
-    const ERRORS: &'static [ErrorKind] = THREAD_ERRORS;
-    type Params = ThreadsCheckParams;
-    type Result = Empty;
 }
 
 pub struct ThreadsSend;
@@ -1108,7 +1087,6 @@ impl Event for ThreadsQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desk_session_api::DeskItem;
     use serde_json::json;
 
     fn read(body: Value) -> ThreadItem {
@@ -1116,19 +1094,21 @@ mod tests {
     }
 
     #[test]
-    fn each_item_of_the_desk_conversation_still_reads() {
+    fn each_item_of_a_conversation_from_before_0_3_still_reads() {
         for body in [
             json!({"kind": "owner", "text": "hi"}),
             json!({"kind": "reply", "text": "hello"}),
             json!({"kind": "tool", "line": "Read: a.md"}),
             json!({"kind": "view", "view": {"kind": "decisions", "ids": [1]}}),
             json!({"kind": "view", "view": {"kind": "checklist", "title": "T", "items": ["a"]}, "checked": [0]}),
+            json!({"kind": "view", "view": {"kind": "priorities", "minutes_id": "m1"}}),
+            json!({"kind": "view", "view": {"kind": "diff", "story_id": "S001"}}),
+            json!({"kind": "view", "view": {"kind": "page", "title": "T", "html": ""}, "html_len": 15}),
             json!({"kind": "note", "text": "n"}),
             json!({"kind": "end", "cost_usd": 0.1, "duration_ms": 5}),
             json!({"kind": "end", "cost_usd": 0.0, "tokens": 7, "duration_ms": 5, "error": "e"}),
             json!({"kind": "error", "message": "e"}),
         ] {
-            serde_json::from_value::<DeskItem>(body.clone()).unwrap();
             let item = read(body.clone());
             assert_eq!(item.kind(), body["kind"]);
             assert_eq!(serde_json::to_value(&item).unwrap(), body);

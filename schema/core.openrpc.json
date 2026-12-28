@@ -1627,36 +1627,6 @@
         ],
         "type": "object"
       },
-      "AuthState": {
-        "description": "The result of the login check of `claude`.",
-        "oneOf": [
-          {
-            "const": "ready",
-            "description": "`loggedIn` is true.",
-            "type": "string"
-          },
-          {
-            "const": "signed_out",
-            "description": "`loggedIn` is false.",
-            "type": "string"
-          },
-          {
-            "const": "missing",
-            "description": "No `claude` program on the PATH.",
-            "type": "string"
-          },
-          {
-            "const": "not_read",
-            "description": "A reply failed with an auth error: Claude Code did not use the login.",
-            "type": "string"
-          },
-          {
-            "const": "unknown",
-            "description": "Other output. The message is its first line.",
-            "type": "string"
-          }
-        ]
-      },
       "Author": {
         "description": "Who wrote a version.",
         "oneOf": [
@@ -1905,165 +1875,6 @@
             "type": "string"
           }
         },
-        "type": "object"
-      },
-      "CallAudioInfo": {
-        "properties": {
-          "bytes": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "format": {
-            "description": "`opus` for a new call, `webm` for an old one.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "format",
-          "bytes"
-        ],
-        "type": "object"
-      },
-      "CallAudioResult": {
-        "properties": {
-          "from": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "pcm": {
-            "description": "Samples as little-endian 16-bit integers at [`SAMPLE_RATE`], mono, in base64.",
-            "type": "string"
-          },
-          "total": {
-            "description": "The samples of the whole call.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "from",
-          "total",
-          "pcm"
-        ],
-        "type": "object"
-      },
-      "CallCancelResult": {
-        "properties": {
-          "canceled": {
-            "description": "False when no render of that name runs.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "canceled"
-        ],
-        "type": "object"
-      },
-      "CallGetResult": {
-        "properties": {
-          "audio": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CallAudioInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Absent when no audio file exists."
-          },
-          "heard": {
-            "description": "True when the owner marked the call as listened.",
-            "type": "boolean"
-          },
-          "minutes_id": {
-            "type": "string"
-          },
-          "product": {
-            "type": "string"
-          },
-          "question": {
-            "type": "string"
-          },
-          "render": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RenderInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The render of this call that runs in this core, if any."
-          },
-          "segments": {
-            "description": "The segments of `timings.json`. Without the file, the script with times of 0.",
-            "items": {
-              "$ref": "#/components/schemas/Segment"
-            },
-            "type": "array"
-          },
-          "timed": {
-            "description": "True when `timings.json` gave the segments.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "product",
-          "minutes_id",
-          "question",
-          "segments",
-          "timed",
-          "heard"
-        ],
-        "type": "object"
-      },
-      "CallHeardResult": {
-        "properties": {
-          "changed": {
-            "description": "True when a row was written or removed.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "changed"
-        ],
-        "type": "object"
-      },
-      "CallRenderResult": {
-        "properties": {
-          "bytes": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "duration": {
-            "format": "double",
-            "type": "number"
-          },
-          "out": {
-            "description": "The folder of the call: `<data root>/workspace/<product>/audio/<minutes id>`.",
-            "type": "string"
-          },
-          "render": {
-            "type": "string"
-          },
-          "segments": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "render",
-          "out",
-          "duration",
-          "bytes",
-          "segments"
-        ],
         "type": "object"
       },
       "CandidatesResult": {
@@ -2332,12 +2143,44 @@
         "type": "object"
       },
       "ChartKind": {
-        "description": "The kind of a chart view.",
+        "description": "The kind of a chart.",
         "enum": [
           "bar",
           "line",
           "area",
           "pie"
+        ],
+        "type": "string"
+      },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "description": "An address that starts with `https://`. It opens in the browser when the owner presses it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CheckState"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "CheckState": {
+        "enum": [
+          "passed",
+          "failed",
+          "running",
+          "skipped"
         ],
         "type": "string"
       },
@@ -3059,7 +2902,7 @@
         "type": "object"
       },
       "DecisionInfo": {
-        "description": "One stored decision, as a view of the desk conversation reads it.",
+        "description": "One stored decision, as the component `decisions` reads it.",
         "properties": {
           "action": {
             "description": "What to run once the decision is approved.",
@@ -3228,307 +3071,6 @@
         ],
         "type": "object"
       },
-      "DeskAuthResult": {
-        "properties": {
-          "message": {
-            "description": "What the owner must do. Null for `ready`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/AuthState"
-          }
-        },
-        "required": [
-          "state"
-        ],
-        "type": "object"
-      },
-      "DeskChoice": {
-        "description": "The model and the effort of the desk session of a product. Spec:\n`docs/specs/agentsi-desktop-desk-model.md`.",
-        "properties": {
-          "effort": {
-            "description": "The stored effort (an id of `DESK_EFFORTS`), or null for the role default.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "model": {
-            "description": "The stored model (an id of `DESK_MODELS`), or null for the role default.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "role_effort": {
-            "description": "The effort of the `pm` role, or null when the role sets none.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "role_model": {
-            "description": "The model of the `pm` role of the product: the role default.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "role_model"
-        ],
-        "type": "object"
-      },
-      "DeskEntry": {
-        "description": "One item with its place in the desk conversation.",
-        "properties": {
-          "at": {
-            "description": "ISO 8601 UTC.",
-            "type": "string"
-          },
-          "item": {
-            "$ref": "#/components/schemas/DeskItem"
-          },
-          "seq": {
-            "description": "The number of the item in the conversation of its product. It only grows.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "seq",
-          "at",
-          "item"
-        ],
-        "type": "object"
-      },
-      "DeskHistoryResult": {
-        "properties": {
-          "items": {
-            "description": "Oldest first.",
-            "items": {
-              "$ref": "#/components/schemas/DeskEntry"
-            },
-            "type": "array"
-          },
-          "message": {
-            "description": "What the state needs: the auth message, or the failure.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "session": {
-            "description": "The uuid of the desk session, or null when the product has none yet.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/DeskState"
-          }
-        },
-        "required": [
-          "state",
-          "items"
-        ],
-        "type": "object"
-      },
-      "DeskItem": {
-        "description": "One stored item of a desk conversation.",
-        "oneOf": [
-          {
-            "description": "A message of the owner.",
-            "properties": {
-              "kind": {
-                "const": "owner",
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "text"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "The text of one assistant message of Claude, in Markdown.",
-            "properties": {
-              "kind": {
-                "const": "reply",
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "text"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "One tool use of Claude, as one line such as `Read: docs/a.md`.",
-            "properties": {
-              "kind": {
-                "const": "tool",
-                "type": "string"
-              },
-              "line": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "line"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "A view that Claude showed.",
-            "properties": {
-              "checked": {
-                "description": "The items of a checklist that the owner checked, from 0, in order.",
-                "items": {
-                  "format": "uint32",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              "html_len": {
-                "description": "The characters of the HTML of a page. `desk.item` and `desk.history` give a page\nwith an empty `html` and this length. `desk.page` gives the HTML.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "kind": {
-                "const": "view",
-                "type": "string"
-              },
-              "view": {
-                "$ref": "#/components/schemas/View"
-              }
-            },
-            "required": [
-              "kind",
-              "view"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "A desk note: one line about a write of product data. The next owner message carries it.",
-            "properties": {
-              "kind": {
-                "const": "note",
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "text"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "The end of a reply.",
-            "properties": {
-              "cost_usd": {
-                "description": "0 for a provider that gives no cost: see `tokens`.",
-                "format": "double",
-                "type": "number"
-              },
-              "duration_ms": {
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "error": {
-                "description": "The error of the reply, if it failed.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "kind": {
-                "const": "end",
-                "type": "string"
-              },
-              "tokens": {
-                "description": "The tokens of the reply, only for a provider that gives no cost.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "kind",
-              "cost_usd",
-              "duration_ms"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "A failure of the desk session, such as a crash or a time limit.",
-            "properties": {
-              "kind": {
-                "const": "error",
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "message"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "DeskPageResult": {
-        "properties": {
-          "html": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "html"
-        ],
-        "type": "object"
-      },
-      "DeskResetResult": {
-        "properties": {
-          "session": {
-            "description": "The uuid of the new desk session.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "session"
-        ],
-        "type": "object"
-      },
       "DeskResult": {
         "properties": {
           "index": {
@@ -3591,91 +3133,6 @@
           "minutes_total",
           "last_minutes",
           "usage"
-        ],
-        "type": "object"
-      },
-      "DeskSendResult": {
-        "properties": {
-          "seq": {
-            "description": "The `seq` of the owner item.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "seq"
-        ],
-        "type": "object"
-      },
-      "DeskSeqResult": {
-        "properties": {
-          "seq": {
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "seq"
-        ],
-        "type": "object"
-      },
-      "DeskShowResult": {
-        "properties": {
-          "view_id": {
-            "description": "The `seq` of the stored `view` item.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "view_id"
-        ],
-        "type": "object"
-      },
-      "DeskState": {
-        "description": "The state of the desk session of a product.",
-        "oneOf": [
-          {
-            "const": "stopped",
-            "description": "No process runs. The next owner message starts one.",
-            "type": "string"
-          },
-          {
-            "const": "starting",
-            "description": "The process starts and has not answered yet.",
-            "type": "string"
-          },
-          {
-            "const": "idle",
-            "description": "The process waits for an owner message.",
-            "type": "string"
-          },
-          {
-            "const": "working",
-            "description": "A reply runs.",
-            "type": "string"
-          },
-          {
-            "const": "auth",
-            "description": "The login of Claude Code is not usable. `message` says what to do.",
-            "type": "string"
-          },
-          {
-            "const": "failed",
-            "description": "The process failed. `message` says why. The next owner message starts a new process.",
-            "type": "string"
-          }
-        ]
-      },
-      "DeskStopResult": {
-        "properties": {
-          "stopped": {
-            "description": "False when no process ran.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "stopped"
         ],
         "type": "object"
       },
@@ -7179,6 +6636,30 @@
           }
         ]
       },
+      "PlanStatus": {
+        "enum": [
+          "todo",
+          "doing",
+          "done"
+        ],
+        "type": "string"
+      },
+      "PlanStep": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/PlanStatus",
+            "default": "todo"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "PlayPart": {
         "properties": {
           "agent": {
@@ -7742,6 +7223,30 @@
         ],
         "type": "object"
       },
+      "Question": {
+        "additionalProperties": false,
+        "properties": {
+          "multi": {
+            "default": false,
+            "description": "True: the owner can choose several options.",
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "options"
+        ],
+        "type": "object"
+      },
       "QueueResult": {
         "properties": {
           "queue": {
@@ -8179,33 +7684,6 @@
         "required": [
           "owner",
           "products"
-        ],
-        "type": "object"
-      },
-      "RenderInfo": {
-        "description": "A running render, as the last event of it said.",
-        "properties": {
-          "done": {
-            "description": "Segments that are ready.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "of": {
-            "description": "Segments of the script.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "render": {
-            "description": "The name to give `call.cancel`.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "render",
-          "done",
-          "of"
         ],
         "type": "object"
       },
@@ -8969,39 +8447,6 @@
           "ticket"
         ],
         "type": "string"
-      },
-      "Segment": {
-        "description": "One segment of the script, with its place in the audio. The names are the keys of `timings.json`.",
-        "properties": {
-          "end": {
-            "format": "double",
-            "type": "number"
-          },
-          "idx": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "role": {
-            "type": "string"
-          },
-          "start": {
-            "description": "Seconds. Both are 0 for a segment of a call that has no timings.",
-            "format": "double",
-            "type": "number"
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "idx",
-          "role",
-          "text",
-          "start",
-          "end"
-        ],
-        "type": "object"
       },
       "SessionsListResult": {
         "properties": {
@@ -10431,10 +9876,10 @@
             "type": "object"
           },
           {
-            "description": "A view that an agent showed. A page has an empty `html` here, and `threads.item` gives\nit.",
+            "description": "A component that an agent showed. The page of an old conversation has an empty `html`\nhere, and `threads.item` gives it.",
             "properties": {
               "checked": {
-                "description": "The items of a checklist that the owner checked, from 0, in order.",
+                "description": "Before 0.3.0: the items of a checklist that the owner checked, from 0, in order.",
                 "items": {
                   "format": "uint32",
                   "minimum": 0,
@@ -11290,6 +10735,26 @@
         ],
         "type": "object"
       },
+      "ThreadsShowResult": {
+        "properties": {
+          "as_text": {
+            "description": "Why the data is there as text and not as a component. Null: the component shows.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "description": "The item in the conversation.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "type": "object"
+      },
       "ThreadsStopResult": {
         "properties": {
           "stopped": {
@@ -11507,7 +10972,6 @@
           "voice",
           "dictation",
           "models",
-          "desk",
           "threads",
           "git",
           "files",
@@ -11967,11 +11431,105 @@
         "type": "string"
       },
       "View": {
-        "description": "The catalog of views. Claude shows one with the MCP tool `show_<kind>`. The doc comment of\neach variant is the description of its tool: it says when Claude calls it.",
+        "description": "One component. The doc comment of each variant tells an agent when to show it.",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Shows pending decisions of the product with Approve and Reject buttons. Call it when\nthe owner asks what waits for them, or when your reply names decisions. The ids come\nfrom pending_decisions.",
+            "description": "Asks the owner 1 to 4 questions with 2 to 6 options each. The owner can also write another\nanswer. The next message has the answers. Use it when you cannot go on without a choice.",
+            "properties": {
+              "kind": {
+                "const": "question",
+                "type": "string"
+              },
+              "questions": {
+                "items": {
+                  "$ref": "#/components/schemas/Question"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "questions"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shows the steps of a plan, 1 to 30, with the state of each one. The owner can approve it\nor change it. Use it before work with several steps, and show it again when it changes.",
+            "properties": {
+              "kind": {
+                "const": "plan",
+                "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "$ref": "#/components/schemas/PlanStep"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "steps"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shows the changed files with their diff: the ones of this conversation, or with `story` the\nones of the branch of a story. Use it after you changed files.",
+            "properties": {
+              "kind": {
+                "const": "changes",
+                "type": "string"
+              },
+              "story": {
+                "description": "The id of a story, such as S014. Without it: this conversation.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shows the results of tests, builds or CI, 1 to 30. Use it when you ran or read checks.",
+            "properties": {
+              "checks": {
+                "items": {
+                  "$ref": "#/components/schemas/Check"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "checks",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "checks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shows decisions of the project with Approve and Reject. Use it when the owner asks what\nwaits, or when your answer names decisions. The ids come from pending_decisions.",
             "properties": {
               "ids": {
                 "items": {
@@ -11993,25 +11551,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Shows the priorities of one minutes with their reasons and sources. Call it when the\nowner asks about the priorities of a meeting. The minutes id comes from list_minutes.",
-            "properties": {
-              "kind": {
-                "const": "priorities",
-                "type": "string"
-              },
-              "minutes_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "minutes_id"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Shows one story with its state and its acceptance criteria, and a button that opens\nthe story screen. Call it when your reply is about one story. The id looks like S014\nor T003.",
+            "description": "Shows one story with its state and its acceptance criteria. The id looks like S014 or T003.",
             "properties": {
               "id": {
                 "type": "string"
@@ -12029,25 +11569,28 @@
           },
           {
             "additionalProperties": false,
-            "description": "Shows the diff of the branch of a story, and a button that opens the story screen.\nCall it when the owner asks what a story changed in the code.",
+            "description": "Shows 1 to 30 tickets with their state. The ids, such as C007, come from list_tickets.",
             "properties": {
-              "kind": {
-                "const": "diff",
-                "type": "string"
+              "ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
-              "story_id": {
+              "kind": {
+                "const": "tickets",
                 "type": "string"
               }
             },
             "required": [
               "kind",
-              "story_id"
+              "ids"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
-            "description": "Shows a small table. Call it when your answer compares a few items on a few fields.\n1 to 12 columns, at most 200 rows, each row as long as columns, at most 200 characters\nin each cell. The data is a copy: it does not change later.",
+            "description": "Shows a small table: 1 to 12 columns, at most 200 rows, each row as long as columns, at\nmost 200 characters in a cell. Use it to compare things on a few fields.",
             "properties": {
               "columns": {
                 "items": {
@@ -12082,7 +11625,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Shows a chart of one series: bar, line, area or pie. Call it when numbers read better\nas a picture, such as cost by week. 1 to 50 points, labels as long as values, each\nvalue finite. A pie takes no negative value.",
+            "description": "Shows a chart of one series: 1 to 50 finite values, and one label for each. A pie takes no\nnegative value. Use it when numbers read better as a picture.",
             "properties": {
               "chart": {
                 "$ref": "#/components/schemas/ChartKind"
@@ -12119,7 +11662,67 @@
           },
           {
             "additionalProperties": false,
-            "description": "Shows a checklist that the owner can check. Call it for steps that the owner does\nby hand, such as launch steps. 1 to 30 items, at most 200 characters in each. The next\nowner message tells you what the owner checked.",
+            "description": "Shows one file of the project with a button that opens it. The path is relative to the\nproject folder. Use it for a report or a file that you wrote.",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Before 0.3.0: the priorities of one minutes.",
+            "properties": {
+              "kind": {
+                "const": "priorities",
+                "type": "string"
+              },
+              "minutes_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "minutes_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Before 0.3.0: the diff of the branch of a story.",
+            "properties": {
+              "kind": {
+                "const": "diff",
+                "type": "string"
+              },
+              "story_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "story_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Before 0.3.0: a list that the owner could check.",
             "properties": {
               "items": {
                 "items": {
@@ -12144,7 +11747,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Shows one HTML page as a title and an Open in browser button. The app never draws the\npage. Call it only for a rich report that Markdown cannot hold. At most 120 characters\nin title and 512000 characters in html. Put all styles and scripts inline.",
+            "description": "Before 0.3.0: a page of HTML. The app never draws it and never opens it.",
             "properties": {
               "html": {
                 "type": "string"
@@ -12161,27 +11764,6 @@
               "kind",
               "title",
               "html"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Shows tickets of the tracker with their kind and state. A click opens the Ticket\nscreen. Call it when your reply names tickets. The ids, such as C007, come from\nlist_tickets. 1 to 30 ids.",
-            "properties": {
-              "ids": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "kind": {
-                "const": "tickets",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "ids"
             ],
             "type": "object"
           }
@@ -14457,596 +14039,6 @@
       }
     },
     {
-      "description": "Gives the stored items of the desk conversation of a product, oldest first, and the state of its desk session.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "desk.history",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "Only the items with a smaller `seq`. Leave it out for the newest items.",
-          "name": "before",
-          "required": false,
-          "schema": {
-            "description": "Only the items with a smaller `seq`. Leave it out for the newest items.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        {
-          "description": "The most items to give. The default is 200.",
-          "name": "limit",
-          "required": false,
-          "schema": {
-            "description": "The most items to give. The default is 200.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskHistoryResult"
-        }
-      }
-    },
-    {
-      "description": "Sends an owner message to the desk session of a product, with the unsent desk notes before it. It starts the process when none runs. The reply comes as `desk.delta` and `desk.item` events. `busy` while a reply runs. `unavailable` when the login of Claude Code is not usable: then no process starts.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "busy"
-          },
-          "message": "busy"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "desk.send",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "text",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskSendResult"
-        }
-      }
-    },
-    {
-      "description": "Stops the run of the newest conversation of a product. The run keeps its text, and the next owner message resumes the session.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        }
-      ],
-      "name": "desk.stop",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskStopResult"
-        }
-      }
-    },
-    {
-      "description": "Starts a new conversation with the agent and the model of the present one, and stops its run. The present one stays, and `threads.list` has it.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "desk.reset",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskResetResult"
-        }
-      }
-    },
-    {
-      "description": "Gives the model and the effort of the desk session of a product: the stored desk model and desk effort, and the role default.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        }
-      ],
-      "name": "desk.settings",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskChoice"
-        }
-      }
-    },
-    {
-      "description": "Stores the model and the effort of the desk session of a product, and gives the new settings. A value that is not in the lists (fable, opus, sonnet, haiku; low, medium, high, xhigh, max) is `invalid`, and nothing changes. A reply that runs keeps its process. The next owner message starts the process with the new values and resumes the session.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        }
-      ],
-      "name": "desk.configure",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "An id of `DESK_EFFORTS`. Null or absent clears the desk effort to the role default.",
-          "name": "effort",
-          "required": false,
-          "schema": {
-            "default": null,
-            "description": "An id of `DESK_EFFORTS`. Null or absent clears the desk effort to the role default.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "description": "An id of `DESK_MODELS`. Null or absent clears the desk model to the role default.",
-          "name": "model",
-          "required": false,
-          "schema": {
-            "default": null,
-            "description": "An id of `DESK_MODELS`. Null or absent clears the desk model to the role default.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskChoice"
-        }
-      }
-    },
-    {
-      "description": "Shows a view in the desk conversation of a session. The `show_*` MCP tools call it. `invalid` for a view that does not match the catalog, `not_found` for an unknown session or an id that the product does not have. After the check, the core stores a `view` item and sends `desk.item`.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "desk.show",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "The uuid of the desk session, from `AGENTSI_DESK_SESSION`.",
-          "name": "session",
-          "required": true,
-          "schema": {
-            "description": "The uuid of the desk session, from `AGENTSI_DESK_SESSION`.",
-            "type": "string"
-          }
-        },
-        {
-          "name": "view",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/View"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskShowResult"
-        }
-      }
-    },
-    {
-      "description": "Gives the state of the login of Claude Code, from `claude auth status --json` with a limit of 5 s. The core never reads the credentials.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "desk.auth",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "The product whose front desk needs the login. Its agent can run on another provider than\nClaude. Null: Claude.",
-          "name": "product",
-          "required": false,
-          "schema": {
-            "description": "The product whose front desk needs the login. Its agent can run on another provider than\nClaude. Null: Claude.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "description": "Run `claude auth status --json` again. Else the core gives the last result.",
-          "name": "recheck",
-          "required": false,
-          "schema": {
-            "default": false,
-            "description": "Run `claude auth status --json` again. Else the core gives the last result.",
-            "type": "boolean"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskAuthResult"
-        }
-      }
-    },
-    {
-      "description": "Stores the checked items of a checklist view and a desk note that the next owner message carries. It writes no product data. `not_found` for an unknown item, `invalid` for an item that is not a checklist or an index out of range.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "desk.check",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "All the items that are checked now, from 0. An item that is not here is not checked.",
-          "name": "checked",
-          "required": true,
-          "schema": {
-            "description": "All the items that are checked now, from 0. An item that is not here is not checked.",
-            "items": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "array"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "description": "The `seq` of the `view` item of a checklist.",
-          "name": "seq",
-          "required": true,
-          "schema": {
-            "description": "The `seq` of the `view` item of a checklist.",
-            "format": "int64",
-            "type": "integer"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskSeqResult"
-        }
-      }
-    },
-    {
-      "description": "Gives the title and the HTML of a page view. The app writes it to a file and opens the file in the browser. `not_found` for an unknown item, `invalid` for an item that is not a page.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "desk.page",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "description": "The `seq` of the `view` item of a page.",
-          "name": "seq",
-          "required": true,
-          "schema": {
-            "description": "The `seq` of the `view` item of a page.",
-            "format": "int64",
-            "type": "integer"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DeskPageResult"
-        }
-      }
-    },
-    {
       "description": "The conversations of one project or of all, with the newest message first.",
       "errors": [
         {
@@ -15759,80 +14751,6 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ThreadsItemResult"
-        }
-      }
-    },
-    {
-      "description": "Stores the checked items of a checklist, and a note that the next message carries to the agent.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "threads.check",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "All the items that are checked now, from 0.",
-          "name": "checked",
-          "required": true,
-          "schema": {
-            "description": "All the items that are checked now, from 0.",
-            "items": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "array"
-          }
-        },
-        {
-          "description": "The `seq` of the `view` item of a checklist.",
-          "name": "seq",
-          "required": true,
-          "schema": {
-            "description": "The `seq` of the `view` item of a checklist.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        {
-          "name": "thread",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Empty"
         }
       }
     },
@@ -16564,6 +15482,66 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ThreadsImageResult"
+        }
+      }
+    },
+    {
+      "description": "For agentsi mcp: an agent shows a component in its conversation. Data that is no component, or that names a thing that the project does not have, is stored as a `text` item, and `as_text` says why. `not_found` when the conversation is gone.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.show",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The session id of `agentsi mcp`. It names one agent in one conversation.",
+          "name": "session",
+          "required": true,
+          "schema": {
+            "description": "The session id of `agentsi mcp`. It names one agent in one conversation.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The component, as the agent gave it.",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "description": "The component, as the agent gave it."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsShowResult"
         }
       }
     },
@@ -17974,7 +16952,7 @@
       }
     },
     {
-      "description": "Gives the decisions of a product with these ids, archived or not, with their status. A view of the desk conversation reads it. It only reads.",
+      "description": "Gives the decisions of a product with these ids, archived or not, with their status. The component `decisions` reads it. It only reads.",
       "errors": [
         {
           "code": -32602,
@@ -20762,320 +19740,6 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
-        }
-      }
-    },
-    {
-      "description": "The call of stored minutes: the segments with their times, whether audio exists, and the listened mark. Only reads.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "call.get",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "minutes_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/CallGetResult"
-        }
-      }
-    },
-    {
-      "description": "A part of the audio of a call, decoded to 16-bit samples at 24 kHz. It plays old and new files alike.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "call.audio",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "The most samples to return. The core may return less. A client asks for about a minute.",
-          "name": "count",
-          "required": true,
-          "schema": {
-            "description": "The most samples to return. The core may return less. A client asks for about a minute.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        {
-          "description": "The first sample to return.",
-          "name": "from",
-          "required": true,
-          "schema": {
-            "description": "The first sample to return.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        {
-          "name": "minutes_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/CallAudioResult"
-        }
-      }
-    },
-    {
-      "description": "Renders the script of stored minutes with Kokoro, one voice for each role, and writes call.opus and timings.json. It takes minutes. The reply comes at the end. A cancel returns `conflict`.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "conflict"
-          },
-          "message": "conflict"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "call.render",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "minutes_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "description": "A name for the events of this render, which the client picks. Without it, the core makes one.",
-          "name": "render",
-          "required": false,
-          "schema": {
-            "description": "A name for the events of this render, which the client picks. Without it, the core makes one.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/CallRenderResult"
-        }
-      }
-    },
-    {
-      "description": "Stops a render. It writes nothing, and the old files of the call stay.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "call.cancel",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "render",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/CallCancelResult"
-        }
-      }
-    },
-    {
-      "description": "Marks a call as listened, or removes the mark. A call with no audio file cannot be marked.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "call.heard",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "True marks the call as listened. False removes the mark.",
-          "name": "heard",
-          "required": true,
-          "schema": {
-            "description": "True marks the call as listened. False removes the mark.",
-            "type": "boolean"
-          }
-        },
-        {
-          "name": "minutes_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/CallHeardResult"
         }
       }
     },
@@ -26435,95 +25099,6 @@
       ]
     },
     {
-      "description": "The state of the desk session of a product changed.",
-      "name": "desk.state",
-      "params": [
-        {
-          "name": "message",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "state",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/DeskState"
-          }
-        }
-      ]
-    },
-    {
-      "description": "A part of the text of a reply, while it streams.",
-      "name": "desk.delta",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "description": "The next text of the reply that streams. The `reply` item holds the whole text.",
-          "name": "text",
-          "required": true,
-          "schema": {
-            "description": "The next text of the reply that streams. The `reply` item holds the whole text.",
-            "type": "string"
-          }
-        }
-      ]
-    },
-    {
-      "description": "The core stored an item of the desk conversation of a product.",
-      "name": "desk.item",
-      "params": [
-        {
-          "description": "ISO 8601 UTC.",
-          "name": "at",
-          "required": true,
-          "schema": {
-            "description": "ISO 8601 UTC.",
-            "type": "string"
-          }
-        },
-        {
-          "name": "item",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/DeskItem"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "seq",
-          "required": true,
-          "schema": {
-            "format": "int64",
-            "type": "integer"
-          }
-        }
-      ]
-    },
-    {
       "description": "A conversation is new, or its row of the list changed: the state, the title, the time, the archive mark, the queue, the model, the mode, the permission requests or the work copy.",
       "name": "threads.changed",
       "params": [
@@ -26762,80 +25337,6 @@
               "number",
               "null"
             ]
-          }
-        },
-        {
-          "name": "stage",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
-    },
-    {
-      "description": "One step of the render of a call, for the log of the CLI and the call screen.",
-      "name": "meeting.render",
-      "params": [
-        {
-          "name": "done",
-          "required": false,
-          "schema": {
-            "default": 0,
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        {
-          "name": "error",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "minutes_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "note",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "of",
-          "required": false,
-          "schema": {
-            "default": 0,
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "render",
-          "required": true,
-          "schema": {
-            "type": "string"
           }
         },
         {

@@ -27,14 +27,10 @@ pub mod add_project;
 pub mod agent;
 pub mod agent_list;
 pub mod agent_row;
-pub mod call;
-pub mod desk;
-pub mod desk_conversation;
-pub mod desk_model;
-pub mod desk_thread;
-pub mod desk_tickets;
+pub mod changes;
+pub mod chat;
+pub mod decisions;
 pub mod detail;
-pub mod form;
 pub mod git;
 pub mod git_config;
 pub mod guide;
@@ -92,8 +88,10 @@ pub enum ScreenKind {
     Story,
     /// One live pane for each role of the last meeting of a product.
     Meeting,
-    /// The call of one minutes. Its id is the argument of the panel.
-    Call,
+    /// What a conversation changed in its work copy. The id of the conversation is the argument.
+    Changes,
+    /// The decisions of a product that wait for the owner.
+    Decisions,
     /// The branch, the changed files and the commit of a product, and its git config.
     Git,
     /// The guide of the program. It belongs to no product: its product is "".
@@ -126,8 +124,9 @@ impl ScreenKind {
             ScreenKind::Stories => "stories",
             ScreenKind::Story => "story",
             ScreenKind::Meeting => "meeting",
+            ScreenKind::Changes => "changes",
+            ScreenKind::Decisions => "decisions",
             ScreenKind::Agent => "agent",
-            ScreenKind::Call => "call",
             ScreenKind::Git => "git",
             ScreenKind::Guide => "guide",
             ScreenKind::Tickets => "tickets",
@@ -153,7 +152,8 @@ impl ScreenKind {
             "stories" => Some(ScreenKind::Stories),
             "story" => Some(ScreenKind::Story),
             "meeting" => Some(ScreenKind::Meeting),
-            "call" => Some(ScreenKind::Call),
+            "changes" => Some(ScreenKind::Changes),
+            "decisions" => Some(ScreenKind::Decisions),
             "git" => Some(ScreenKind::Git),
             "guide" => Some(ScreenKind::Guide),
             "tickets" => Some(ScreenKind::Tickets),
@@ -197,8 +197,9 @@ impl ScreenKind {
             ScreenKind::Stories => "Stories".into(),
             ScreenKind::Story => arg.unwrap_or("Story").into(),
             ScreenKind::Meeting => "Meeting".into(),
+            ScreenKind::Changes => "Changes".into(),
+            ScreenKind::Decisions => "Decisions".into(),
             ScreenKind::Agent => "Agent".into(),
-            ScreenKind::Call => "Call".into(),
             ScreenKind::Git => "Git".into(),
             ScreenKind::Guide => "Guide".into(),
             ScreenKind::Tickets => "Tickets".into(),
@@ -251,7 +252,7 @@ impl ScreenSpec {
             self.kind,
             ScreenKind::Minute
                 | ScreenKind::Story
-                | ScreenKind::Call
+                | ScreenKind::Changes
                 | ScreenKind::Ticket
                 | ScreenKind::Agent
         );
@@ -261,7 +262,7 @@ impl ScreenSpec {
 
 /// The view of a screen, typed so that the shell can reload it.
 enum ScreenView {
-    Desk(Entity<desk::DeskScreen>),
+    Desk(Entity<chat::ChatScreen>),
     Files(Entity<FileTree>),
     Minutes(Entity<minutes::MinutesScreen>),
     Minute(Entity<minute::MinuteScreen>),
@@ -271,7 +272,8 @@ enum ScreenView {
     Stories(Entity<stories::StoriesScreen>),
     Story(Entity<story::StoryScreen>),
     Meeting(Entity<meeting::MeetingScreen>),
-    Call(Entity<call::CallScreen>),
+    Changes(Entity<changes::ChangesScreen>),
+    Decisions(Entity<decisions::DecisionsScreen>),
     Git(Entity<git::GitScreen>),
     Guide(Entity<guide::GuideScreen>),
     Tickets(Entity<tickets::TicketsScreen>),
@@ -294,7 +296,9 @@ impl ScreenView {
         match spec.kind {
             ScreenKind::Desk => {
                 let thread = spec.arg.clone().unwrap_or_default();
-                ScreenView::Desk(cx.new(|cx| desk::DeskScreen::new(product, thread, core, cx)))
+                ScreenView::Desk(
+                    cx.new(|cx| chat::ChatScreen::new(product, thread, core, window, cx)),
+                )
             }
             ScreenKind::Files => ScreenView::Files(
                 cx.new(|cx| FileTree::new(ProductRef { id: product }, core, window, cx)),
@@ -326,10 +330,13 @@ impl ScreenView {
             ScreenKind::Meeting => {
                 ScreenView::Meeting(cx.new(|cx| meeting::MeetingScreen::new(product, core, cx)))
             }
-            ScreenKind::Call => {
+            ScreenKind::Changes => {
                 let id = spec.arg.clone().unwrap_or_default();
-                ScreenView::Call(cx.new(|cx| call::CallScreen::new(product, id, core, cx)))
+                ScreenView::Changes(cx.new(|cx| changes::ChangesScreen::new(id, core, cx)))
             }
+            ScreenKind::Decisions => ScreenView::Decisions(
+                cx.new(|cx| decisions::DecisionsScreen::new(product, core, cx)),
+            ),
             ScreenKind::Git => ScreenView::Git(cx.new(|cx| git::GitScreen::new(product, core, cx))),
             ScreenKind::Guide => ScreenView::Guide(cx.new(guide::GuideScreen::new)),
             ScreenKind::Tickets => {
@@ -368,8 +375,9 @@ impl ScreenView {
             ScreenView::Stories(v) => v.clone().into(),
             ScreenView::Story(v) => v.clone().into(),
             ScreenView::Meeting(v) => v.clone().into(),
+            ScreenView::Changes(v) => v.clone().into(),
+            ScreenView::Decisions(v) => v.clone().into(),
             ScreenView::Agent(v) => v.clone().into(),
-            ScreenView::Call(v) => v.clone().into(),
             ScreenView::Git(v) => v.clone().into(),
             ScreenView::Guide(v) => v.clone().into(),
             ScreenView::Tickets(v) => v.clone().into(),
@@ -389,7 +397,6 @@ impl ScreenView {
             ScreenView::Files(v) => v.update(cx, |s, cx| s.set_shown(shown, cx)),
             ScreenView::Desk(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Minute(v) => v.update(cx, |s, cx| s.show(shown, cx)),
-            ScreenView::Call(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Git(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Settings(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Sessions(v) => v.update(cx, |s, cx| s.show(shown, cx)),
@@ -401,15 +408,14 @@ impl ScreenView {
 
     fn reload(&self, cx: &mut App) {
         match self {
-            ScreenView::Desk(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Minutes(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Minute(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Roles(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Settings(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Stories(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Story(v) => v.update(cx, |s, cx| s.reload(cx)),
+            ScreenView::Changes(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Agent(v) => v.update(cx, |s, cx| s.reload(cx)),
-            ScreenView::Call(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Git(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Tickets(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Ticket(v) => v.update(cx, |s, cx| s.reload(cx)),
@@ -417,8 +423,12 @@ impl ScreenView {
             ScreenView::Project(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Activity(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Sessions(v) => v.update(cx, |s, cx| s.reload(cx)),
-            // The events keep these screens current.
-            ScreenView::Meeting(_) | ScreenView::Agents(_) => {}
+            // The events keep these screens current. The chat reads again after lost events and
+            // after a new connection, not after each change of the data.
+            ScreenView::Meeting(_)
+            | ScreenView::Agents(_)
+            | ScreenView::Desk(_)
+            | ScreenView::Decisions(_) => {}
             ScreenView::Files(v) => v.update(cx, |s, cx| s.reload(cx)),
             // The page is in the program.
             ScreenView::Guide(_) => {}
@@ -468,7 +478,7 @@ impl ScreenPanel {
                 product,
                 id: self.arg.clone()?,
             }),
-            ScreenKind::Desk => Some(AlertTarget::Decisions { product }),
+            ScreenKind::Decisions => Some(AlertTarget::Decisions { product }),
             _ => None,
         }
     }
@@ -509,15 +519,6 @@ impl ScreenPanel {
             }
         }
         self.view.show(shown, cx);
-    }
-
-    /// The conversation of this panel, for the tests.
-    #[cfg(test)]
-    pub fn desk(&self) -> Option<Entity<desk::DeskScreen>> {
-        match &self.view {
-            ScreenView::Desk(v) => Some(v.clone()),
-            _ => None,
-        }
     }
 
     /// The settings screen of this panel, for the tests.
@@ -576,6 +577,14 @@ impl ScreenPanel {
         }
     }
 
+    /// The decisions of this panel, if it shows them.
+    pub fn decisions(&self) -> Option<Entity<decisions::DecisionsScreen>> {
+        match &self.view {
+            ScreenView::Decisions(v) => Some(v.clone()),
+            _ => None,
+        }
+    }
+
     /// Starts the meeting in the question field of a meeting screen.
     pub fn start_meeting(&self, cx: &mut App) {
         if let ScreenView::Meeting(v) = &self.view {
@@ -626,14 +635,6 @@ impl ScreenPanel {
         }
     }
 
-    /// The order of use of the minutes screen of this panel, when the dock shows it.
-    pub fn minute_stamp(&self, cx: &App) -> Option<u64> {
-        match &self.view {
-            ScreenView::Minute(v) => v.read(cx).shown().then(|| v.read(cx).stamp()),
-            _ => None,
-        }
-    }
-
     /// The id and the state of the ticket that this screen shows: the ticket screen's own,
     /// or the ticket under the cursor of the tickets screen.
     pub fn ticket_in_view(
@@ -658,13 +659,14 @@ impl Focusable for ScreenPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.view {
             ScreenView::Minutes(v) => v.read(cx).focus_handle(cx),
-            ScreenView::Desk(v) => v.read(cx).focus_handle(),
+            ScreenView::Desk(v) => v.read(cx).focus_handle(cx),
             ScreenView::Files(v) => v.read(cx).focus_handle(),
             ScreenView::Minute(v) => v.read(cx).focus_handle(),
             ScreenView::Stories(v) => v.read(cx).focus_handle(),
+            ScreenView::Changes(v) => v.read(cx).focus_handle(),
+            ScreenView::Decisions(v) => v.read(cx).focus_handle(),
             ScreenView::Roles(v) => v.read(cx).focus_handle(),
             ScreenView::Agent(v) => v.read(cx).focus_handle(),
-            ScreenView::Call(v) => v.read(cx).focus_handle(),
             ScreenView::Git(v) => v.read(cx).focus_handle(),
             ScreenView::Settings(v) => v.read(cx).focus_handle(),
             ScreenView::Guide(v) => v.read(cx).focus_handle(),
@@ -710,7 +712,7 @@ mod tests {
 
     use super::{ScreenKind, ScreenSpec, short};
 
-    const KINDS: [ScreenKind; 20] = [
+    const KINDS: [ScreenKind; 21] = [
         ScreenKind::Desk,
         ScreenKind::Files,
         ScreenKind::Minutes,
@@ -720,8 +722,9 @@ mod tests {
         ScreenKind::Stories,
         ScreenKind::Story,
         ScreenKind::Meeting,
+        ScreenKind::Changes,
+        ScreenKind::Decisions,
         ScreenKind::Agent,
-        ScreenKind::Call,
         ScreenKind::Git,
         ScreenKind::Guide,
         ScreenKind::Tickets,

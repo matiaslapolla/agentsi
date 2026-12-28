@@ -31,12 +31,12 @@ The code is one Rust workspace in `crates/`. `crates/README.md` lists the crates
 1. Install the system packages. On Ubuntu 24.04:
 
    ```sh
-   sudo apt-get install -y build-essential pkg-config clang cmake curl xz-utils \
+   sudo apt-get install -y build-essential pkg-config clang curl xz-utils \
      libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
      libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev
    ```
 
-   On Arch: `base-devel clang cmake wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`.
+   On Arch: `base-devel clang wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`.
 
 2. Install Rust with `rustup`. `rust-toolchain.toml` pins Rust 1.101.0.
 3. Get Zig 0.17.0. `mise install` reads `mise.toml`. Without mise, run `scripts/zig.sh`. It prints a Zig 0.17.0 path, and it downloads a checksummed copy into `~/.cache/agentsi/zig/0.17.0/` when none is on the machine.

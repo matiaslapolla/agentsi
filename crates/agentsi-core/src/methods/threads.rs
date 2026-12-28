@@ -2,10 +2,11 @@
 
 use super::{Ctx, Router};
 use crate::state::Core;
-use crate::threads::{self, Source, compose};
+use crate::threads::{self, compose};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::permission_api::*;
+use agentsi_proto::show_api::ThreadsShow;
 use agentsi_proto::threads_api::*;
 use std::sync::Arc;
 
@@ -83,15 +84,11 @@ pub fn register(r: Router) -> Router {
     .add(ThreadsItem, |ctx, p| {
         work(ctx, move |c| threads::item(c, &p.thread, p.seq))
     })
-    .add(ThreadsCheck, |ctx, p| {
-        empty(ctx, move |c| {
-            threads::store_checked(c, &p.thread, p.seq, p.checked)
-        })
+    .add(ThreadsShow, |ctx, p| {
+        work(ctx, move |c| threads::show(c, &p))
     })
     .add(ThreadsSend, |ctx, p| {
-        work(ctx, move |c| {
-            threads::send(c, &p.thread, p.message, Source::Composer)
-        })
+        work(ctx, move |c| threads::send(c, &p.thread, p.message))
     })
     .add(ThreadsStop, |ctx, p| {
         work(ctx, move |c| {

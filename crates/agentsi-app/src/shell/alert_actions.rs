@@ -43,7 +43,7 @@ impl Shell {
                 .is_some_and(|p| p.read(cx).shown),
             AlertTarget::Meeting { product } => screen(ScreenKind::Meeting, product, None),
             AlertTarget::Story { product, id } => screen(ScreenKind::Story, product, Some(id)),
-            AlertTarget::Decisions { product } => screen(ScreenKind::Desk, product, None),
+            AlertTarget::Decisions { product } => screen(ScreenKind::Decisions, product, None),
             AlertTarget::Model { .. } => screen(ScreenKind::Settings, "", None),
         }
     }
@@ -106,7 +106,7 @@ impl Shell {
                 self.show_screen(ScreenSpec::story(product, id), window, cx)
             }
             AlertTarget::Decisions { product } => {
-                self.show_screen(ScreenSpec::desk(product), window, cx)
+                self.show_screen(ScreenSpec::decisions(product), window, cx)
             }
             AlertTarget::Model { .. } => self.show_screen(ScreenSpec::settings(), window, cx),
         }
@@ -121,7 +121,6 @@ impl Shell {
             now,
             minute: alerts_file::local_minute(std::time::SystemTime::now()),
             visible,
-            call_playing: chime::call_playing(),
         };
         let config = alerts_file::current(cx);
         if chime.borrow_mut().consider(alert, &config, scene).is_err() {

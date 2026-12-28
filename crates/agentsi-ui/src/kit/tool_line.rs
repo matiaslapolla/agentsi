@@ -8,6 +8,7 @@ use super::scroll::ScrollArea;
 use super::status::{Status, Work};
 use super::text::Text;
 use super::touch::{Ring, Skin, Touch, bar, probe, stack};
+use super::{Handler, handler};
 
 /// One step of an agent, in one line. Enter shows what it gave. The error of a failed step is
 /// always in view.
@@ -20,6 +21,7 @@ pub struct ToolLine {
     why: Option<SharedString>,
     output: Option<SharedString>,
     start_open: bool,
+    toggles: Option<(bool, Handler)>,
 }
 
 impl ToolLine {
@@ -33,6 +35,7 @@ impl ToolLine {
             why: None,
             output: None,
             start_open: false,
+            toggles: None,
         }
     }
     /// A short fact at the end: the time, the count.
@@ -51,6 +54,16 @@ impl ToolLine {
         self.output = Some(output.into());
         self
     }
+    /// The screen keeps whether the line is open. For a line that opens other lines, or whose
+    /// output loads when it opens.
+    pub fn toggles(
+        mut self,
+        open: bool,
+        toggle: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> ToolLine {
+        self.toggles = Some((open, handler(toggle)));
+        self
+    }
     /// Open at the first draw.
     pub fn start_open(mut self) -> ToolLine {
         self.start_open = true;
@@ -63,8 +76,20 @@ impl RenderOnce for ToolLine {
         let c = ink();
         let start = self.start_open;
         let open = window.use_keyed_state((self.id.clone(), "open"), cx, |_, _| start);
-        let is_open = *open.read(cx) && self.output.is_some();
-        let expands = self.output.is_some();
+        let expands = self.output.is_some() || self.toggles.is_some();
+        let (is_open, toggle) = match self.toggles.clone() {
+            Some((is_open, toggle)) => (is_open, toggle),
+            None => {
+                let is_open = *open.read(cx) && expands;
+                let toggle = handler(move |_, cx| {
+                    open.update(cx, |o, cx| {
+                        *o = !*o;
+                        cx.notify();
+                    })
+                });
+                (is_open, toggle)
+            }
+        };
         let parts = |el: Div| {
             el.child(Status::mark(self.work))
                 .child(
@@ -101,12 +126,7 @@ impl RenderOnce for ToolLine {
                 .pr(Gap::Tight.px())
                 .gap(Gap::Small.px())
                 .rounded(radius::CONTROL)
-                .on_click(move |_, _, cx| {
-                    open.update(cx, |o, cx| {
-                        *o = !*o;
-                        cx.notify();
-                    })
-                })
+                .on_click(move |_, window, cx| toggle(window, cx))
                 .child(parts(bar(Gap::Small).flex_1()))
                 .child(
                     if is_open { Icon::OpenList } else { Icon::Next }

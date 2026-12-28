@@ -15,7 +15,7 @@ The prompt names your unit. Read `agentsi-redesign.md` (the plan, same folder) a
 ## Setup
 
 ```sh
-sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config clang cmake libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev bubblewrap mesa-vulkan-drivers
+sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config clang libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev bubblewrap mesa-vulkan-drivers
 commit=$(sed -n 's/^commit = //p' crates/agentsi-vt/ghostty.lock)
 base=https://github.com/matiaslapolla/agentsi/releases/download/ghostty-vt-$commit
 mkdir -p ~/ghostty-vt

@@ -5,7 +5,7 @@ use super::{Error, Result};
 use crate::provider::{CODEX_TURN_TOKENS_MAX, CODEX_TURN_TOKENS_MIN};
 use crate::roster::is_agent_id;
 use agentsi_proto::agents_api::{AgentContent, ProviderId, Trigger};
-use agentsi_proto::desk_session_api::{DESK_EFFORTS, DESK_MODELS};
+use agentsi_proto::agents_api::{CLAUDE_EFFORTS, CLAUDE_MODELS};
 use rusqlite::Connection;
 
 const NAME_MAX: usize = 80;
@@ -113,16 +113,16 @@ pub fn content(c: &AgentContent) -> Result<AgentContent> {
             if model.starts_with("gpt-") {
                 return invalid(format!("{model} is not a model of Claude."));
             }
-            if let Some(e) = c.effort.as_deref().filter(|e| !DESK_EFFORTS.contains(e)) {
+            if let Some(e) = c.effort.as_deref().filter(|e| !CLAUDE_EFFORTS.contains(e)) {
                 return invalid(format!(
                     "\"{e}\" is not an effort of Claude. Use one of: {}.",
-                    DESK_EFFORTS.join(", ")
+                    CLAUDE_EFFORTS.join(", ")
                 ));
             }
         }
         ProviderId::Codex => {
             let model = c.model.as_deref().unwrap_or_default();
-            if model.starts_with("claude") || DESK_MODELS.iter().any(|(id, _)| *id == model) {
+            if model.starts_with("claude") || CLAUDE_MODELS.iter().any(|(id, _)| *id == model) {
                 return invalid(format!("{model} is not a model of {}.", c.provider.label()));
             }
             if let Some(n) = c.turn_tokens

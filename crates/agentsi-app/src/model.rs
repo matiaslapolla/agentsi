@@ -15,11 +15,13 @@ use agentsi_proto::desk_api::{
 };
 use agentsi_proto::events::{
     DataChanged, Lagged, ProgramState, TerminalAgents, TerminalExit, TerminalState,
-    TerminalStateParams, TerminalTitle, VoiceMic,
+    TerminalStateParams, TerminalTitle,
+};
+use agentsi_proto::permission_api::{
+    Permission, PermissionState, ThreadsPermission, ThreadsPermissions, ThreadsPermissionsParams,
 };
 use agentsi_proto::registry_api::{FolderState, RegistryFolder, RegistryGet};
 use agentsi_proto::rpc::Notification;
-use agentsi_proto::speech_api::{PlayState, VoiceState};
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
 use agentsi_proto::terminal_api::{AgentRecord, AgentTree, Agents, List, TerminalInfo};
 use agentsi_proto::threads_api::{
@@ -167,12 +169,12 @@ pub enum CoreEvent {
 
 impl EventEmitter<CoreEvent> for CoreState {}
 
-/// A `threads.*`, `data.changed` or `lagged` notification, for the open conversations. Each one
-/// keeps its own events.
+/// A `threads.*`, `voice.*`, `models.*`, `data.changed` or `lagged` notification, for the open
+/// conversations and the voice. Each one keeps its own events.
 #[derive(Debug, Clone)]
-pub struct DeskNotice(pub Notification);
+pub struct ChatNotice(pub Notification);
 
-impl EventEmitter<DeskNotice> for CoreState {}
+impl EventEmitter<ChatNotice> for CoreState {}
 
 /// A `git.*` event (`git.changed`, `git.progress`), for the git screens of this core. Each
 /// screen keeps the events of its own product.
@@ -210,6 +212,8 @@ pub struct CoreState {
     pub agents: BTreeMap<String, Vec<AgentRecord>>,
     /// The conversations of all products, with the archive.
     pub chats: Chats,
+    /// The questions of the agents that wait for the owner, by their id, in all products.
+    pub permissions: BTreeMap<String, Permission>,
     /// The line of live activity of each product.
     pub lines: BTreeMap<String, ActivityLine>,
     /// What the core knows about the GitHub of each product that the owner opened.
@@ -255,6 +259,7 @@ impl CoreState {
             terminals_unread: false,
             agents: BTreeMap::new(),
             chats: Chats::default(),
+            permissions: BTreeMap::new(),
             lines: BTreeMap::new(),
             github: BTreeMap::new(),
             folders: BTreeMap::new(),
@@ -324,6 +329,16 @@ impl CoreState {
                     cx.notify();
                 }
             });
+        }
+    }
+
+    /// Takes a question of an agent: one that waits joins the list, and each other one leaves it.
+    /// Returns true on a change.
+    pub fn put_permission(&mut self, p: Permission) -> bool {
+        if p.state == PermissionState::Waiting {
+            self.permissions.insert(p.id.clone(), p.clone()) != Some(p)
+        } else {
+            self.permissions.remove(&p.id).is_some()
         }
     }
 
@@ -482,6 +497,10 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
         take_thread(core, n, cx);
         return;
     }
+    if n.method.starts_with("voice.") || n.method.starts_with("models.") {
+        core.update(cx, |_, cx| cx.emit(ChatNotice(n.clone())));
+        return;
+    }
     if let Some(line) = n.parse::<ActivityLineEvent>() {
         core.update(cx, |s, cx| {
             if s.lines.insert(line.product.clone(), line.clone()) != Some(line) {
@@ -566,7 +585,7 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
     }
     let refresh = core.update(cx, |s, cx| {
         if n.method == DataChanged::NAME || n.method == Lagged::NAME {
-            cx.emit(DeskNotice(n.clone()));
+            cx.emit(ChatNotice(n.clone()));
         }
         if (meeting || n.method == Lagged::NAME)
             && let Some(feed) = &s.meetings
@@ -617,13 +636,6 @@ pub fn raise_alerts(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncAp
     }) {
         chime.borrow_mut().hear(n);
     }
-    // Only one thing plays: the player of a call gives way to the pill and to the microphone.
-    let voice = n
-        .parse::<VoiceState>()
-        .is_some_and(|p| p.state == PlayState::Starting);
-    if voice || n.parse::<VoiceMic>().is_some_and(|p| p.open) {
-        cx.update(crate::screens::call::Calls::pause);
-    }
     let Some(center) = cx.update(|cx| Alerts::try_get(cx)) else {
         return;
     };
@@ -650,11 +662,14 @@ fn take_thread(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp) {
         let changed = if let Some(p) = n.parse::<ThreadsChanged>() {
             s.chats.put(p.thread)
         } else if let Some(p) = n.parse::<ThreadsRemoved>() {
+            s.permissions.retain(|_, q| q.thread != p.thread);
             s.chats.remove(&p.thread)
+        } else if let Some(p) = n.parse::<ThreadsPermission>() {
+            s.put_permission(p.permission)
         } else {
             false
         };
-        cx.emit(DeskNotice(n.clone()));
+        cx.emit(ChatNotice(n.clone()));
         if changed {
             cx.notify();
         }
@@ -708,6 +723,17 @@ pub async fn read_facts(core: &Entity<CoreState>, cx: &mut AsyncApp) {
                 .lines
                 .into_iter()
                 .map(|l| (l.product.clone(), l))
+                .collect();
+            cx.notify();
+        });
+    }
+    let params = ThreadsPermissionsParams::default();
+    if let Ok(r) = link.call::<ThreadsPermissions>(&params).await {
+        core.update(cx, |s, cx| {
+            s.permissions = r
+                .permissions
+                .into_iter()
+                .map(|p| (p.id.clone(), p))
                 .collect();
             cx.notify();
         });

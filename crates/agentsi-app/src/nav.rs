@@ -40,6 +40,23 @@ impl ScreenSpec {
     }
 
     /// The file tree of a product.
+    /// What a conversation changed in its work copy.
+    pub fn changes(product: &str, thread: &str) -> Self {
+        ScreenRequest {
+            kind: ScreenKind::Changes,
+            product: product.into(),
+            arg: Some(thread.into()),
+        }
+    }
+
+    pub fn decisions(product: &str) -> Self {
+        ScreenRequest {
+            kind: ScreenKind::Decisions,
+            product: product.into(),
+            arg: None,
+        }
+    }
+
     pub fn files(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Files,
@@ -209,14 +226,6 @@ impl ScreenSpec {
     }
 
     /// The call of the minutes `id`.
-    pub fn call(product: &str, id: &str) -> Self {
-        ScreenSpec {
-            kind: ScreenKind::Call,
-            product: product.into(),
-            arg: Some(id.into()),
-        }
-    }
-
     pub fn minute(product: &str, id: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Minute,

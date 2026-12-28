@@ -1,25 +1,24 @@
 //! `agentsi mcp`: the MCP server on stdio, for Claude Code. It serves the 5
 //! tools of `packages/mcp` with the same names and input schemas, then the 4
-//! ticket tools. In a desk session (`AGENTSI_DESK_SESSION`), the `show_*` tools
-//! follow, and the tools that write are refused. The server is a small JSON-RPC loop, because the protocol of a
-//! server with tools needs four methods. Each tool asks the core, which owns
-//! the database. A ticket tool writes as the session `{by: "session", id}`.
+//! ticket tools. In a conversation (`AGENTSI_DESK_SESSION`), it serves the tools
+//! that read and `show`, and it refuses the ones that write. The server is a small
+//! JSON-RPC loop, because the protocol of a server with tools needs four methods.
+//! Each tool asks the core, which owns the database. A ticket tool writes as the session `{by: "session", id}`.
 //!
 //! The core is joined on the first call that needs data, so `initialize` and
 //! `tools/list` work when no core runs. Stdout holds the protocol only.
 
-mod desk;
 mod format;
 mod tools;
 
 use crate::core::Core;
 use agentsi_proto::agency_api::{ProductWhoami, WhoamiParams};
-use agentsi_proto::desk_session_api::{DeskShow, DeskShowParams};
 use agentsi_proto::knowledge_api::{
     KbGetDocParams, KbPendingParams, KbRecentMinutesParams, KbRoleMemoryParams, KbSearchParams,
     KnowledgeGetDoc, KnowledgePendingDecisions, KnowledgeRecentMinutes, KnowledgeRoleMemory,
     KnowledgeSearch,
 };
+use agentsi_proto::show_api::{self, ThreadsShow, ThreadsShowParams};
 use agentsi_proto::ticket_api::{
     Author, AuthorBy, Link, TicketAdd, TicketAddParams, TicketGet, TicketGetParams, TicketKind,
     TicketList, TicketListParams, TicketMove, TicketMoveParams, TicketState, TicketUpdate,
@@ -46,7 +45,7 @@ struct Server {
     core: Option<Core>,
     /// The id of the session that writes tickets.
     session: String,
-    /// The uuid of the desk session, from `AGENTSI_DESK_SESSION`.
+    /// The session of the agent in its conversation, from `AGENTSI_DESK_SESSION`.
     desk: Option<String>,
     /// Opens a new connection to the core.
     connect: fn() -> Result<Core, String>,
@@ -66,6 +65,20 @@ fn desk_session(var: impl Fn(&str) -> Option<String>) -> Option<String> {
     var("AGENTSI_DESK_SESSION")
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+/// The component of a call of `show`. A model can leave the wrapper `view` out, or write the
+/// component as a JSON string. With other fields beside `view`, all of it goes to the core, so
+/// that no data gets lost.
+fn view_of(given: &Value) -> Value {
+    let view = match given.as_object() {
+        Some(o) if o.len() == 1 => o.get("view").unwrap_or(given),
+        _ => given,
+    };
+    view.as_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| view.clone())
 }
 
 impl Server {
@@ -286,16 +299,17 @@ impl Server {
         }
     }
 
-    /// A `show_*` tool: sends `desk.show` for the desk session.
-    fn show(&mut self, session: &str, kind: &str, given: &Value) -> Result<String, String> {
-        let args = given.as_object().cloned().unwrap_or_default();
-        let view = desk::view(kind, &args)?;
-        let params = DeskShowParams {
+    /// The tool `show`. The core says when the data is no component, and it shows it as text.
+    fn show(&mut self, session: &str, given: &Value) -> Result<String, String> {
+        let params = ThreadsShowParams {
             session: session.to_string(),
-            view,
+            view: view_of(given),
         };
-        self.core()?.write::<DeskShow>(&params)?;
-        Ok("The view is in the desk conversation.".into())
+        let shown = self.core()?.write::<ThreadsShow>(&params)?;
+        Ok(match shown.as_text {
+            None => "The owner sees it in the conversation.".into(),
+            Some(why) => format!("The owner sees it as text, not as a component. {why}"),
+        })
     }
 
     fn call_tool(&mut self, params: &Value) -> Value {
@@ -305,13 +319,12 @@ impl Server {
             .cloned()
             .unwrap_or_else(|| json!({}));
         let desk = self.desk.clone();
-        let show = desk.as_ref().and_then(|_| desk::kind(name));
-        let result = match (tools::tool(name), desk, show) {
-            (_, Some(session), Some(kind)) => self.show(&session, &kind, &given),
-            (Some(tool), Some(_), _) if tool.writes => Err(format!(
-                "The desk session only reads. It cannot run {name}."
+        let result = match (tools::tool(name), desk) {
+            (_, Some(session)) if name == show_api::TOOL => self.show(&session, &given),
+            (Some(tool), Some(_)) if tool.writes => Err(format!(
+                "A conversation only reads the agency data. It cannot run {name}."
             )),
-            (tool, _, _) => self.base_tool(tool, name, &given),
+            (tool, _) => self.base_tool(tool, name, &given),
         };
         match result {
             Ok(text) => json!({"content": [{"type": "text", "text": text}]}),
@@ -352,9 +365,14 @@ impl Server {
             }
             "ping" => json!({}),
             "tools/list" => {
-                let mut list: Vec<Value> = tools::TOOLS.iter().map(tools::Tool::schema).collect();
-                if self.desk.is_some() {
-                    list.extend(desk::tool_schemas());
+                let talks = self.desk.is_some();
+                let mut list: Vec<Value> = tools::TOOLS
+                    .iter()
+                    .filter(|t| !(talks && t.writes))
+                    .map(tools::Tool::schema)
+                    .collect();
+                if talks {
+                    list.push(show_api::tool());
                 }
                 json!({"tools": list})
             }
@@ -488,33 +506,27 @@ mod tests {
     }
 
     #[test]
-    fn a_desk_session_lists_the_show_tools_after_the_base_tools_and_refuses_writes() {
+    fn a_conversation_lists_the_tools_that_read_and_show_and_refuses_writes() {
         let mut server = desk_server();
         let r = server
             .handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
             .unwrap();
-        let names: Vec<&str> = r["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names.len(), 18);
+        let tools = r["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
-            names[8..],
+            names,
             [
-                "update_ticket",
-                "show_decisions",
-                "show_priorities",
-                "show_story",
-                "show_diff",
-                "show_table",
-                "show_chart",
-                "show_checklist",
-                "show_page",
-                "show_tickets"
+                "search",
+                "get_doc",
+                "list_minutes",
+                "pending_decisions",
+                "role_memory",
+                "list_tickets",
+                "get_ticket",
+                "show"
             ]
         );
+        assert_eq!(tools[7], show_api::tool());
         for (name, args) in [
             ("add_ticket", json!({"kind": "note", "title": "x"})),
             ("update_ticket", json!({"id": "C001", "state": "done"})),
@@ -526,22 +538,35 @@ mod tests {
             assert_eq!(r["result"]["isError"], true);
             assert_eq!(
                 r["result"]["content"][0]["text"],
-                format!("The desk session only reads. It cannot run {name}.")
+                format!("A conversation only reads the agency data. It cannot run {name}.")
             );
         }
-        let r = server
-            .handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                            "params": {"name": "show_decisions", "arguments": {"ids": "x"}}}))
-            .unwrap();
-        assert_eq!(r["result"]["isError"], true);
         let r = ask(
             "tools/call",
-            json!({"name": "show_decisions", "arguments": {"ids": [1]}}),
+            json!({"name": "show", "arguments": {"view": {"kind": "changes"}}}),
         );
         assert_eq!(
             r["result"]["content"][0]["text"],
-            "MCP error -32602: Tool show_decisions not found"
+            "MCP error -32602: Tool show not found"
         );
+    }
+
+    #[test]
+    fn a_component_is_read_with_and_without_its_wrapper_and_from_a_string() {
+        let view = json!({"kind": "story", "id": "S014"});
+        for given in [
+            json!({"view": view}),
+            view.clone(),
+            json!({"view": view.to_string()}),
+            json!(view.to_string()),
+        ] {
+            assert_eq!(view_of(&given), view, "{given}");
+        }
+        assert_eq!(view_of(&json!({"view": "just words"})), "just words");
+        assert_eq!(view_of(&json!({"view": "2026"})), "2026");
+        let beside = json!({"view": "table", "title": "T", "rows": [["1"]]});
+        assert_eq!(view_of(&beside), beside);
+        assert_eq!(view_of(&json!({})), json!({}));
     }
 
     #[test]

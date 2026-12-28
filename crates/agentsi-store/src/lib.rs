@@ -3,7 +3,6 @@
 
 pub mod activity;
 pub mod backup;
-pub mod calls;
 pub mod clear;
 pub mod db;
 

@@ -25,7 +25,9 @@
 //!   idle. `--seconds` must cover the replay.
 //! - `--bench stream --seconds 10`: a conversation of the first product. A Markdown reply of
 //!   40 KB arrives in small parts over the measured time, then its stored item. The events are
-//!   the ones that the core sends, and the core stores nothing.
+//!   the ones that the core sends, and the core stores nothing. The conversation has 2,000
+//!   items before that: `--items` sets another number. `--wheel` also turns the wheel over it,
+//!   up in the first half of the time and down in the second.
 //! - `--size WxH` fixes the area of the panes, so that runs on different monitors compare.
 
 use std::cell::RefCell;
@@ -35,15 +37,15 @@ use std::time::{Duration, Instant};
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::terminal_api::{Create, CreateParams, Input, InputParams, Kill, TerminalId};
 use agentsi_proto::threads_api::{
-    ThreadEntry, ThreadItem, ThreadsCreate, ThreadsCreateParams, ThreadsDelta, ThreadsDeltaParams,
-    ThreadsItemEvent, ThreadsItemEventParams,
+    StepKind, StepStatus, ThreadEntry, ThreadItem, ThreadsCreate, ThreadsCreateParams,
+    ThreadsDelta, ThreadsDeltaParams, ThreadsItemEvent, ThreadsItemEventParams,
 };
 use agentsi_ui::bench::{Bench, BenchKind, OPEN_RUNS};
 use gpui_kit::component::dock::{DockLayout, DockPlacement, panel_handle};
 use gpui_kit::*;
 
 use crate::grid::GridId;
-use crate::model::{CoreState, DeskNotice, ProductRef};
+use crate::model::{ChatNotice, CoreState, ProductRef};
 use crate::pane::{AttentionProbe, TerminalPanel};
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::Shell;
@@ -83,6 +85,10 @@ const STREAM_BYTES: usize = 40 * 1024;
 const STREAM_PART: usize = 64;
 /// The share of the measured time that the stream takes. The stored item comes after it.
 const STREAM_SHARE: f64 = 0.9;
+/// The items of the conversation before the reply of the stream bench.
+const STREAM_ITEMS: usize = 2000;
+/// The wheel of the stream bench goes this far with each part of the reply.
+const WHEEL_STEP: Pixels = px(60.);
 
 /// The bench of this run, for a screen that the bench drives: the minutes list in the scroll bench.
 pub struct BenchHandle(pub Bench);
@@ -102,6 +108,9 @@ pub struct BenchPlan {
     /// The program of the first pane, when it is not `argv`: the replay of the tui bench.
     lead: Option<Vec<String>>,
     pub probe: Option<AttentionProbe>,
+    /// The items before the reply of the stream bench, and whether the wheel turns.
+    items: usize,
+    wheel: bool,
     /// The terminals that the bench made, to kill at the end.
     pub made: Rc<RefCell<Vec<String>>>,
 }
@@ -158,6 +167,10 @@ impl BenchPlan {
                 .replay
                 .map(|name| replay_argv(&name, bench.args().warmup.as_secs_f64())),
             probe: (kind == BenchKind::Attention).then(AttentionProbe::default),
+            items: flag("--items")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(STREAM_ITEMS),
+            wheel: args.iter().any(|a| a == "--wheel"),
             made: Rc::default(),
         })
     }
@@ -175,7 +188,7 @@ impl BenchPlan {
                 return;
             };
             if self.kind == BenchKind::Stream {
-                stream_in_a_chat(product, shell, window, cx);
+                stream_in_a_chat(product, self.items, self.wheel, shell, window, cx);
                 return;
             }
             let spec = ScreenSpec {
@@ -404,9 +417,11 @@ async fn drive_open(
     }
 }
 
-/// Opens an empty conversation of `product`, and streams a reply into it.
+/// Opens a conversation of `product` with `items` items, and streams a reply into it.
 fn stream_in_a_chat(
     product: String,
+    items: usize,
+    wheel: bool,
     shell: &mut Shell,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -432,10 +447,51 @@ fn stream_in_a_chat(
         let spec = ScreenSpec::chat(&product, &id);
         let _ = this.update_in(cx, |this, window, cx| this.show_screen(spec, window, cx));
         if let Some(bench) = bench {
-            drive_stream(product, id, core, bench, cx).await;
+            for entry in (1..=items).map(old_item) {
+                let params = ThreadsItemEventParams {
+                    product: product.clone(),
+                    thread: id.clone(),
+                    entry,
+                };
+                let n = Notification::of::<ThreadsItemEvent>(&params);
+                core.update(cx, |_, cx| cx.emit(ChatNotice(n)));
+            }
+            drive_stream(product, id, core, bench, wheel, cx).await;
         }
     })
     .detach();
+}
+
+/// One stored item of a long conversation: mostly steps, and a message after each three.
+fn old_item(n: usize) -> ThreadEntry {
+    let item = match n % 40 {
+        1 => ThreadItem::Owner {
+            text: format!("Look at the retry rule of job {n}."),
+            attachments: Vec::new(),
+        },
+        r if r % 4 == 0 => ThreadItem::Reply {
+            text: format!(
+                "The worker in `src/queue.ts` drops job **{n}** after one failure.\n\n\
+                 - It reads the state.\n- It calls the provider."
+            ),
+            partial: false,
+        },
+        _ => ThreadItem::Step {
+            step: StepKind::Read,
+            title: format!("Read: src/job-{n}.ts"),
+            status: StepStatus::Done,
+            ms: Some(40),
+            files: Vec::new(),
+            has_output: false,
+        },
+    };
+    ThreadEntry {
+        seq: n as i64,
+        turn: Some(n as i64 / 40 + 1),
+        at: String::new(),
+        by: None,
+        item,
+    }
 }
 
 /// Sends the reply of `stream_reply` to the conversation `thread`, as events of the core.
@@ -444,7 +500,8 @@ async fn drive_stream(
     thread: String,
     core: Entity<CoreState>,
     bench: Bench,
-    cx: &mut AsyncApp,
+    wheel: bool,
+    cx: &mut AsyncWindowContext,
 ) {
     let args = bench.args();
     while !bench.measuring() {
@@ -452,8 +509,8 @@ async fn drive_stream(
             .timer(Duration::from_millis(5))
             .await;
     }
-    let send = |n: Notification, cx: &mut AsyncApp| {
-        core.update(cx, |_, cx| cx.emit(DeskNotice(n)));
+    let send = |n: Notification, cx: &mut AsyncWindowContext| {
+        core.update(cx, |_, cx| cx.emit(ChatNotice(n)));
     };
     let reply = stream_reply();
     let parts = parts(&reply);
@@ -473,6 +530,20 @@ async fn drive_stream(
             text: text.clone(),
         };
         send(Notification::of::<ThreadsDelta>(&params), cx);
+        if wheel {
+            let up = i < parts.len() / 2;
+            let _ = cx.update(|window, cx| {
+                let turn = ScrollEvent {
+                    position: window.viewport_size().center(),
+                    delta: ScrollDelta::Pixels(point(
+                        Pixels::ZERO,
+                        if up { WHEEL_STEP } else { -WHEEL_STEP },
+                    )),
+                    ..Default::default()
+                };
+                bench.drive(|| window.dispatch_event(PlatformInput::Scroll(turn), cx))
+            });
+        }
     }
     let params = ThreadsItemEventParams {
         product,
@@ -619,6 +690,8 @@ mod tests {
         let sent = parts(&reply);
         assert_eq!(sent.len(), 640);
         assert_eq!(sent.concat(), reply);
+        assert_eq!(plan("--bench stream").items, 2000);
+        assert!(plan("--bench stream --items 10 --wheel").wheel);
     }
 
     #[test]

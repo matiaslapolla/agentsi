@@ -5,7 +5,6 @@ use crate::config::{Config, Devices, SECTIONS, dictation_toggle};
 use crate::speak::{Remote, Reporter};
 use crate::state::{self, Input};
 use agentsi_proto::RpcError;
-use agentsi_proto::call_api::decode_pcm;
 use agentsi_proto::client::{Client, ClientError, connect_or_start, find_core_bin};
 use agentsi_proto::core_api::{Hello, HelloParams, Subscribe, SubscribeParams, Topic};
 use agentsi_proto::events::{
@@ -16,6 +15,7 @@ use agentsi_proto::rpc::Notification;
 use agentsi_proto::settings::Values;
 use agentsi_proto::settings_api::{SettingsChanged, SettingsGet, SettingsGetParams};
 use agentsi_proto::socket::socket_path;
+use agentsi_proto::speech_api::decode_pcm;
 use agentsi_proto::speech_api::{
     Report, ReportParams, Synthesize, VoiceSettings, VoiceSkip, VoiceSpeak, VoiceStop,
 };

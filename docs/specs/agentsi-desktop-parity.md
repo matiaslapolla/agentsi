@@ -67,7 +67,7 @@ The plugin runs `agentsi` commands and reads their JSON. The owner uses the web 
 | `roles` | `roles.list`, `validate`, `apply`, roles screen | M2 (U21) |
 | `reset` | `roles.reset` | M2 (U21) |
 | `reflect` | `reflect.run`, `reflect.revert`, memory screen | M2 |
-| `render` | `call.render`. The core renders the call with Kokoro, one voice for each role (U26) | M2 |
+| `render` | Removed in 0.3.0. `voice.play` reads a message aloud | M2 |
 | `voice` | `voice.mode` on the pane of `AGENTSI_TERMINAL`. In a plain Claude Code session it uses `voice.session` with `CLAUDE_CODE_SESSION_ID`. With neither variable it prints an error and exits with 1. Done in U26b, and the session case on 2026-11-07 | M2 |
 | `web` | Removed. Opens `agentsi-app` (`AGENTSI_APP_BIN`, else next to `agentsi`, else the `PATH`). Done in U26b | M2 |
 | `mcp` | `agentsi mcp`, the tools below | M2 |
@@ -79,7 +79,7 @@ The plugin runs `agentsi` commands and reads their JSON. The owner uses the web 
 | `/` | Sidebar and the list of products |
 | `/p/[product]` | Front desk |
 | `/p/[product]/m/[id]` | Minutes |
-| `/p/[product]/m/[id]/call` | Call (U26). `call.get`, `call.audio`, `call.heard` |
+| `/p/[product]/m/[id]/call` | Removed in 0.3.0 |
 | `/p/[product]/stories`, `/stories/[id]` | Stories, with the diff view and the review actions. Changes takes its note from the clipboard (U23) |
 | `/p/[product]/memory` | Memory |
 | `/p/[product]/roles` | Roles. The brief, audit and reflection sections of the web page go to the front desk, the audit view and the memory screen. |

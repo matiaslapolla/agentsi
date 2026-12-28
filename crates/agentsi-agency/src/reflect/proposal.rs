@@ -19,7 +19,7 @@ use crate::registry::Product;
 use crate::roster::parse_agent_file;
 use crate::story::claude::Call;
 use agentsi_proto::agency_api::{Owner, ReadyAgent};
-use agentsi_proto::desk_session_api::DESK_EFFORTS;
+use agentsi_proto::agents_api::CLAUDE_EFFORTS;
 use agentsi_proto::reflect_api::{
     Proposal, ProposalCandidate, ProposalTrigger, ReplayReport, SharedLesson,
 };
@@ -212,7 +212,7 @@ pub fn render_proposal(t: &ProposalTarget, proposed: &str) -> Result<String, Str
         if key == "model" && !MODEL.is_match(value) {
             return Err(format!("modelo inválido \"{value}\""));
         }
-        if key == "effort" && !DESK_EFFORTS.contains(&value.as_str()) {
+        if key == "effort" && !CLAUDE_EFFORTS.contains(&value.as_str()) {
             return Err(format!("effort inválido \"{value}\""));
         }
         changes.push((key, value.clone()));

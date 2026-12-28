@@ -16,7 +16,7 @@ A meeting had its own page, away from the conversation. Its result was five tabs
 ## Non-goals
 
 - A screen. The present screens stay, without the marks.
-- The removal of the call screens and of `agentsi render` (unit U1). They show old meetings.
+- The removal of the call screens and of `agentsi render` (unit U1).
 - Images in a meeting. The call of one answer takes text only, so AgentSI refuses the message and says so.
 
 ## Design

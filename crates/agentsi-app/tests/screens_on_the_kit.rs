@@ -23,6 +23,16 @@ const MOVED: &[&str] = &[
     "screens/agent/versions.rs",
     "screens/agent/words.rs",
     "screens/agent_list.rs",
+    "screens/changes.rs",
+    "screens/chat/composer.rs",
+    "screens/chat/items.rs",
+    "screens/chat/meeting.rs",
+    "screens/chat/mod.rs",
+    "screens/chat/model.rs",
+    "screens/chat/parts.rs",
+    "screens/chat/rows.rs",
+    "screens/chat/suggest.rs",
+    "screens/decisions.rs",
     "screens/detail.rs",
     "screens/git.rs",
     "screens/git/branches.rs",
@@ -60,6 +70,8 @@ const MOVED: &[&str] = &[
     "shell/link.rs",
     "shell/palette_actions.rs",
     "sidebar.rs",
+    "verdicts.rs",
+    "voice.rs",
 ];
 
 #[test]
