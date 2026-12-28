@@ -58,7 +58,6 @@ pub fn create(core: &Core, product: &str, agent: Option<&str>) -> Result<ThreadV
             Ok(fresh)
         })
         .map_err(rpc_store)?;
-    core.threads.forget_newest(product);
     changed(core, &lock(&core.threads.inner), &id);
     view_of(core, &id)
 }
@@ -108,7 +107,6 @@ pub(super) fn archive(core: &Core, id: &str, archived: bool) -> Result<ThreadVie
         store
             .write(move |tx| rows::set_archived(tx, &thread, at.as_deref()))
             .map_err(rpc_store)?;
-        core.threads.forget_newest(&row.product);
         sync(core, &mut inner, id);
         changed(core, &inner, id);
     }
@@ -195,7 +193,6 @@ pub fn delete(core: &Core, id: &str, discard: Option<&str>) -> Result<WorkLeft, 
             return Err(e);
         }
     };
-    core.threads.forget_newest(&row.product);
     if inner.slots.get(id).is_some_and(|s| !s.sending) {
         inner.slots.remove(id);
     }
@@ -251,25 +248,15 @@ pub fn refresh(core: &Core, product: Option<&str>, agent: Option<&str>) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in ids {
-        rest_now(core, &mut inner, &id);
+        rest_now(&mut inner, &id);
     }
 }
 
-/// Ends the process of a conversation that does nothing. False when there is none.
-pub fn rest(core: &Core, id: &str) -> bool {
-    rest_now(core, &mut lock(&core.threads.inner), id)
-}
-
-fn rest_now(core: &Core, inner: &mut Inner, id: &str) -> bool {
-    let rests = inner
-        .slots
-        .get(id)
-        .is_some_and(|s| s.commands.is_some() && !s.is_busy());
-    if rests {
+/// Ends the process of a conversation that does nothing.
+fn rest_now(inner: &mut Inner, id: &str) {
+    if inner.slots.get(id).is_some_and(|s| !s.is_busy()) {
         inner.end(id);
-        sync(core, inner, id);
     }
-    rests
 }
 
 /// Chooses the model and the effort of one conversation.
@@ -300,7 +287,7 @@ pub fn configure(
             })
             .map_err(rpc_store)?;
         let mut inner = lock(&core.threads.inner);
-        rest_now(core, &mut inner, id);
+        rest_now(&mut inner, id);
         changed(core, &inner, id);
     }
     view_of(core, id)

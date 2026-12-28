@@ -20,12 +20,10 @@ cargo test -p agentsi-app
 
 | Key | Action |
 |---|---|
-| `Ctrl+K` | The command palette with each action |
-| `Ctrl+T` | A shell in the folder of the active product |
-| `Ctrl+Shift+T` | `claude` in the folder of the active product |
-| `Ctrl+1` to `Ctrl+9` | Select a product and show its front desk |
-| `Ctrl+Shift+D` | The front desk of the active product |
-| `Ctrl+Shift+L` | The minutes of the active product |
+| `Ctrl+Shift+P` | The command palette with each action |
+| `Ctrl+Shift+N` | A shell in the folder of the active project |
+| `Ctrl+Shift+T` | `claude` in the folder of the active project |
+| `Ctrl+1` to `Ctrl+9` | Go to a project |
 
 macOS uses `Cmd` in place of `Ctrl`. The palette also has "Close the window": the core and its terminals keep running. Closing a tab of a terminal ends its terminal (`terminal.kill`).
 
@@ -47,17 +45,17 @@ agentsi-app --bench stream --seconds 10 --json
 agentsi-app --bench idle --seconds 60 --panes 8 --program "<sh command>" --json
 ```
 
-- `--screen desk|minutes` shows that screen of the first product in place of panes, for example `--bench idle --screen desk`. The scroll bench shows the minutes by default.
+- `--screen desk|minutes` (`desk` is the chat) shows that screen of the first product in place of panes, for example `--bench idle --screen desk`. The scroll bench shows the minutes by default.
 - `--panes <n>` opens `n` panes, 1 to 16. `--program` gives their shell command. `--size WxH` fixes the area of the panes in pixels, so runs on different monitors compare.
 - `scroll`: the minutes list of the first product. The core needs a product with about 1,000 minutes. The bench moves the list at `--speed` px per second.
 - `attention`: the program turns `blocked` on a line `b` and `idle` on a blank line. Every 400 ms the bench sends `b`, and the marker records the time from the send to its paint. The pass line needs 20 samples.
-- `stream`: the front desk of the first product. A Markdown reply of 40 KB arrives in parts of 64 characters over 90 % of the measured time, then its stored item. The bench sends the events that the core sends, and the core stores nothing. Read `frame_ms` and `layout_ms` in the report.
-- `start`: the normal start, with the layout file read and never written. The marker starts when the first screen has its data, so the first paint is the front desk with its data.
+- `stream`: a chat of the first project with 2,000 items (`--items` sets another number). A Markdown reply of 40 KB arrives in parts of 64 characters over 90 % of the measured time, then its stored item. The bench sends the events that the core sends, and the core stores nothing. `--wheel` also turns the wheel over the chat, up and then down. Read `frame_ms` and `layout_ms` in the report.
+- `start`: the normal start, with the layout file read and never written. The marker starts when the first screen has its data, so the first paint has data.
 
 ## Screens
 
-- `src/screens/mod.rs` has `ScreenKind` (`Desk`, `Minutes`, `Minute`), `ScreenSpec` (kind, product and an optional argument such as a minutes id) and `ScreenPanel`. The layout file saves `{"kind", "product"}` and `"arg"` when the screen has one.
-- `desk.rs` is the front desk, `minutes.rs` the virtual list and `minute.rs` one minutes. `parts.rs` holds what they share: `Load`, the section title, the stat tiles and the status tags.
+- The comment at the top of `src/screens/mod.rs` says how a screen registers. `ScreenSpec` has the kind, the project and an optional argument, such as the id of a chat.
+- `screens/chat/` is the chat: `mod.rs` the screen and its events, `rows.rs` the items as rows, `items.rs` and `parts.rs` how they draw, `composer.rs` where the owner writes, `meeting.rs` a meeting. `voice.rs` plays each text, and `verdicts.rs` holds each decision of the owner for 5 seconds.
 - To add a screen: write its view, add a `ScreenKind` variant with its `name`, `title` and a `ScreenView` arm, then add an action and a palette entry if the owner opens it with a key.
 - A screen reads the core through `core.read(cx).link.call::<M>(&params)`, a future. Spawn it with `cx.spawn`, and set a `Load` in the reply. `reload` runs the call again, and the shell calls it for "Reload the open screens".
 - A screen opens another screen with `Nav::open(cx, ScreenRequest::minute(product, id))`. The shell reads the requests (`Shell::pump_requests`) and calls `show_screen`.

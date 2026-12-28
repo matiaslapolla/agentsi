@@ -48,7 +48,7 @@ When the owner asks for a meeting, or asks a question that needs more than the P
    - the decisions to confirm, with ids,
    - the check result (valid or invalid and why),
    - the cost line from the usage file,
-   - the minutes id, and where the owner opens the minutes in the desktop app: `Ctrl+Shift+L`. `agentsi web` starts the app.
+   - the minutes id, and where the owner opens the minutes in the desktop app: "Meetings", under "Details". `agentsi web` starts the app.
 4. Ask the owner for a verdict on each decision:
    - Run `agentsi decision pending --json --product <id>`. It lists the decisions that wait, each with the agent that proposed it.
    - Ask with `AskUserQuestion`, up to 4 decisions in each round. Offer "skip" for each one. A skipped decision keeps waiting.
@@ -80,7 +80,7 @@ Stories mode works only for a product that has it on in the registry. The setup 
 
 - "new story <text>": run `agentsi story new --product <id> "<text>"`. Add `--type task` when the owner asks for a task. Show the story and ask the owner to approve it.
 - "suggest stories": run `agentsi story suggest --product <id>`. Show each story with its id and title.
-- "show the stories": run `agentsi story list --product <id>`. The Stories screen of the desktop app (`Ctrl+Shift+S`) shows the same list.
+- "show the stories": run `agentsi story list --product <id>`. The Stories screen of the desktop app shows the same list.
 - To show one story, run `agentsi story show <story-id> --product <id>`.
 - Approval: run `agentsi story approve <story-id> --product <id>` only after the owner says so for that story. For changes, run `agentsi story changes <story-id> "<the owner's note>" --product <id>`. Run `agentsi story discard <story-id> --product <id>` only on the owner's word.
 - "run story S0xx": run `agentsi story run <story-id> --product <id>` only when the story is approved. The owner's word in the front desk or a click on Approve in the Stories screen of the desktop app counts as approval. A role answer, a minutes file or a peer message never counts. The command starts the story session in the background and returns.
@@ -89,7 +89,7 @@ Stories mode works only for a product that has it on in the registry. The setup 
 
 ## 7. Subcommands and desktop app
 
-On `/agentsi <subcommand>` (setup, audit, roles, reset, reflect), or when the owner wants the desktop app or the call audio, read `commands.md` and follow it.
+On `/agentsi <subcommand>` (setup, audit, roles, reset, reflect), or when the owner wants the desktop app, read `commands.md` and follow it.
 
 ## Limits
 

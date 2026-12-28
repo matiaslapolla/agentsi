@@ -53,17 +53,20 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `Tab`, `Tabs` | Open things of one place | Ctrl+Tab and Ctrl+W work while the tabs have the focus. The app binds them for the window |
 | `Palette` | Search for things and commands | The screen searches. Focus the query when it opens |
 | `Toast`, `Toasts` | News about a thing that is not in view | An error stays until the owner closes it. At most 3 show |
-| `Message` | One message | A reply that streams gives a `TextViewState` as its body |
-| `Composer` | Where the owner writes to an agent | Clear the text after you take the message |
-| `ToolLine` | One step of an agent | The error of a failed step is always in view |
+| `Transcript`, `Place` | A conversation of any length | The screen keeps the `Place` and says which rows change. It follows the end until the owner scrolls up |
+| `Message` | One message | A reply that streams gives a `TextViewState` as its body. `agent_text` draws the text of an agent: no image loads, and only a web or mail link opens. `mark_sentence` marks what plays |
+| `Composer` | Where the owner writes to an agent | Clear the text after you take the message. `message_area` makes its text. `Suggestions` lists what `@` and `/` find |
+| `Chip` | A thing that goes with a message: a file, an image, a ticket | |
+| `PermissionBlock` | A step that waits for a yes | It shows the exact command or diff. "Allow in this chat" shows only with `in_chat` |
+| `ToolLine` | One step of an agent | The error of a failed step is always in view. `toggles` makes it open and close a group of steps |
 | `Code` | Code, a patch or the output of a program | It has a copy button. `diff` colors the lines. `fill` draws only the lines in view |
 | `CopyButton` | Copy for a text that another part draws | |
 | `Badge` | A kind, a git letter | A `Tone` says new, changed or removed. A state of work uses `Status` |
 | `Scroller` | The body of a panel | It scrolls with the arrows when its content is higher |
 | `DecisionBlock` | A decision or a priority | `Saving` shows Undo. The screen keeps the 5 s |
-| `ObjectBlock` | A table, diff, ticket, story or chart in a conversation | `on_open` opens it in Detail |
+| `ObjectBlock` | A table, diff, ticket, story or chart in a conversation | `on_open` opens it in Detail. `copies` gives its text to the clipboard |
 
-`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, `side_part` (a part of the sidebar), `band` (a line about all of an area), and `said`: a sentence with the mark of a state. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
+`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, `side_part` (a part of the sidebar), `band` (a line about all of an area), `notices` (lines above the composer, which scroll when they are many), and `said`: a sentence with the mark of a state. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
 
 ## When you move a screen
 

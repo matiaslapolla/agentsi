@@ -7,11 +7,9 @@
 mod activity;
 mod agency;
 mod agents;
-mod call;
 mod core_api;
 mod data;
 mod desk;
-mod desk_session;
 mod elevenlabs;
 mod files;
 pub mod files_watch;
@@ -58,7 +56,6 @@ pub fn router() -> Router {
         .group(elevenlabs::register)
         .group(vocabulary::register)
         .group(desk::register)
-        .group(desk_session::register)
         .group(threads::register)
         .group(sessions::register)
         .group(agency::register)
@@ -70,7 +67,6 @@ pub fn router() -> Router {
         .group(agents::register)
         .group(story::register)
         .group(meeting::register)
-        .group(call::register)
         .group(ops::register)
         .group(data::register)
         .group(reflect::register)

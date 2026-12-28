@@ -130,9 +130,9 @@ const CHECKS: &[Check] = &[
         Level::Optional,
         "the code graph of meetings and story sessions",
     ),
-    check("espeak-ng", Level::Optional, "the voice and calls"),
-    check("voice models", Level::Optional, "the voice and calls"),
-    check("audio devices", Level::Optional, "the voice and calls"),
+    check("espeak-ng", Level::Optional, "the voice"),
+    check("voice models", Level::Optional, "the voice"),
+    check("audio devices", Level::Optional, "the voice"),
     check(
         "claude version",
         Level::Optional,

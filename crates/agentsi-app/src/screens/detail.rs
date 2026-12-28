@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use agentsi_ui::kit::{self, CopyButton, Gap, Notice, Scroller, layout};
+use agentsi_ui::kit::{self, Gap, Notice, Scroller, layout};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
 
@@ -103,14 +103,9 @@ fn sentence(what: &str, rest: &str) -> String {
     format!("{}{} {rest}", first.unwrap_or_default(), chars.as_str())
 }
 
-/// Markdown that the owner can select, with a copy button on each block of code.
+/// Markdown that an agent can have written: see [`kit::agent_text`].
 pub fn markdown(page: &Entity<TextViewState>) -> impl IntoElement {
-    TextView::new(page)
-        .selectable(true)
-        .code_block_actions(|block, _, _| {
-            let code = block.code();
-            CopyButton::new(SharedString::from(format!("code:{code}")), code)
-        })
+    kit::agent_text(TextView::new(page))
 }
 
 /// The size that a screen had at its last draw. The screen chooses its layout from it.

@@ -82,6 +82,7 @@ pub enum Cmd {
     OpenMeetings,
     OpenRunning,
     OpenAgents,
+    OpenDecisions,
     StartMeeting,
     CancelMeeting,
     NewStory,
@@ -143,10 +144,11 @@ pub enum Cmd {
 }
 
 /// The screens of a project that open in the detail, with their names in its menus.
-pub const DETAILS: [(Cmd, &str); 10] = [
+pub const DETAILS: [(Cmd, &str); 11] = [
     (Cmd::OpenActivity, "Activity"),
     (Cmd::OpenFiles, "Files"),
     (Cmd::OpenGit, "Git"),
+    (Cmd::OpenDecisions, "Decisions"),
     (Cmd::OpenTickets, "Tickets"),
     (Cmd::OpenStories, "Stories"),
     (Cmd::OpenMeetings, "Meetings"),
@@ -378,6 +380,7 @@ pub fn palette(kind: Kind, cmd: Cmd) -> Option<&'static str> {
         (_, OpenMeetings) => "Open the meetings of the project",
         (_, OpenRunning) => "Open the running agents of the project",
         (_, OpenAgents) => "Open the agents of the project",
+        (_, OpenDecisions) => "Open the decisions of the project",
         (_, StartMeeting) => "Start the meeting in the question field (meeting)",
         (_, CancelMeeting) => "Cancel the meeting of the project",
         (_, NewStory) => "New story in the project",

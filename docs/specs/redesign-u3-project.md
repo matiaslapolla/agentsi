@@ -54,6 +54,7 @@ A new project needed four steps and a brief before the first message. The search
 - An `activity.entry` event goes in above. The list keeps the entry at its top, and a button says how many are new. A changed entry keeps its place until the next read.
 - "GitHub" shows the open pull requests and the newest 10 checks of the record. The state comes from the answer of `activity.open`, which the shell calls when a project opens and after a new connection, and from `activity.github`. Each state but `ok` is a sentence. With no answer and no entry, the page does not say that there is no pull request.
 - The switch is in Settings, "GitHub" (unit U4).
+- An entry of a decision opens its minutes. One with no meeting opens "Decisions" (U1).
 - An entry of a web page opens only an `https` address, and only with a press.
 
 ### Local sessions (`screens/sessions.rs`)
@@ -79,7 +80,7 @@ There is no migration.
 - [x] One press adds a repo, any folder can be added, and the chat opens with no brief (`agentsi-core/tests/projects.rs`, `shell::tests::one_press_on_a_repo_…`).
 - [x] An edit of a brief keeps what the form does not have (`roles::brief::tests`, `project::tests::an_edit_of_the_brief_…`).
 - [x] A folder that moved says so and is relinked only by the owner (`shell::tests::a_project_whose_folder_moved_…`, `project::tests::a_folder_that_moved_…`, `another_repo_needs_a_second_yes`).
-- [x] One field finds each kind in the order of the groups, and Enter opens it (`shell::tests::the_search_finds_each_kind_…`).
+- [x] One field finds each kind in the order of the groups, and Enter opens it (`shell::tests::the_search_finds_each_kind_…`, `a_found_chat_meeting_and_file_open_from_the_search`).
 - [x] A slow or a failed part holds up no other, and an old answer does not show (`a_slow_or_a_failed_part_…`, `an_answer_for_an_earlier_query_…`).
 - [x] The files that git ignores are not in the results (`files.rs`: the walk of `files.find`).
 - [x] The record has filters and pages, each entry opens what it names, and a new entry moves nothing (`activity::tests`).
@@ -87,7 +88,7 @@ There is no migration.
 - [x] The sessions have a title, a time and a branch, a copy is the first choice, and one with a problem does not run (`local_sessions::tests::a_session_has_the_branch_…`, `sessions::tests`).
 - [x] Text of others is only text (images with markup, `only_a_web_page_opens`).
 - [x] The setup wizard and its methods are gone.
-- [x] Images at 280, 520 and 880 px, light and dark, and with 200% text, of each state were looked at.
+- [x] Images at 280, 520 and 880 px, light and dark, and with 200% text, of each state were looked at. The search field is in the images of the window (`search*`, 420, 900 and 1280 px).
 - [x] The keyboard alone adds a project, opens an entry of the record and of the search, and resumes a session. No test drives the forms of the brief with the keyboard alone.
 - [ ] A real `gh`, and a resume with the real Claude Code and Codex. The tests use fakes.
 

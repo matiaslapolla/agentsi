@@ -35,6 +35,52 @@ pub fn line(gap: Gap) -> Div {
     bar(gap).flex_wrap()
 }
 
+/// A part that takes what is left, with its controls after it, on one line.
+pub fn split() -> Div {
+    bar(Gap::Small).w_full()
+}
+
+/// Takes the room between two parts of a [`line`].
+pub fn spring() -> Div {
+    div().flex_1()
+}
+
+/// An image that the owner added, not higher than a list.
+pub fn picture(image: std::sync::Arc<Image>, name: impl Into<SharedString>) -> impl IntoElement {
+    img(image)
+        .id("picture")
+        .role(Role::Image)
+        .aria_label(name)
+        .max_w_full()
+        .max_h(measure::LIST_MAX_HEIGHT)
+        .object_fit(ObjectFit::ScaleDown)
+        .rounded(radius::CONTROL)
+}
+
+/// Lines over the composer. Many of them, or a large text, scroll in a part of the window, so the
+/// composer stays in view. None gives nothing.
+pub fn notices(id: &'static str, parts: Vec<Div>, window: &Window) -> Option<impl IntoElement> {
+    (!parts.is_empty()).then(|| {
+        super::scroll::ScrollArea::plain(
+            id,
+            "Notices".into(),
+            stack(Gap::Small).children(parts),
+            window.viewport_size().height * measure::NOTICES,
+        )
+    })
+}
+
+/// The parts at the foot of a conversation, in the column of its messages.
+pub fn foot() -> Div {
+    stack(Gap::Small)
+        .flex_none()
+        .w_full()
+        .max_w(measure::CONVERSATION)
+        .mx_auto()
+        .p(Gap::Large.px())
+        .pt(Gap::Tight.px())
+}
+
 /// Parts of a panel, one under the other, with the space from its edge.
 pub fn panel(gap: Gap) -> Div {
     stack(gap).w_full().p(Gap::Large.px())

@@ -28,7 +28,6 @@ Usage: agentsi <command> [options]
   roles       The old name of agents, with the output of before
   reset       Return an agent (or the whole product) to the agents for all products; --all archives the ones of the product and deletes the brief
   reflect     Curate each agent's memory, then propose one prompt change gated by replay (revert: undo one)
-  render      Render the audio of a meeting
   settings    List, read and change the settings
   transcript  List the sessions of Talk, or print the text of one
   web         Open the desktop app

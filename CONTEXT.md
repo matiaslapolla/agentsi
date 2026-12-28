@@ -42,12 +42,12 @@ _Avoid_: Prompt, turn
 What the agent writes for one owner message, up to the end of its run. It streams as Markdown.
 _Avoid_: Answer, response
 
-**View**:
-One native component in a conversation. The closed `enum View` in `agentsi-proto` is the catalog. Claude shows a view with a `show_<kind>` tool of the MCP server.
+**Component**:
+One native part of a conversation, such as a question, a plan or a table. An agent shows one with the one tool `show` of the MCP server. The closed `enum View` in `agentsi-proto` has the components. Data that is no component shows as text.
 _Avoid_: Widget, card (when you mean the catalog entry), generated UI
 
-**Object view**:
-A view that names stored objects by id and reads them from the core. It shows no text that Claude copied. The decisions view is one.
+**Object component**:
+A component that names stored objects by id and reads them from the core. It shows no text that the agent copied. `decisions` is one.
 _Avoid_: Rich message
 
 **Desk note**:
@@ -191,15 +191,15 @@ The stored product state of an earlier meeting. A meeting that reads it runs no 
 _Avoid_: Cache, fixture
 
 **Call script**:
-Only old minutes have one. The meeting told as a conversation, one segment per role, from which the audio is rendered. It uses Simplified Technical English (STE) style in the owner's language.
+Only old minutes have one. The meeting told as a conversation, one segment per role. It uses Simplified Technical English (STE) style in the owner's language.
 _Avoid_: Transcript, podcast script
 
 **Call**:
-The audio of a call script, played with the speaking role shown.
+The audio of a call script, from before 0.3.0. The files of old calls stay on the disk, and nothing renders or plays one.
 _Avoid_: Recording, podcast, meeting
 
 **Meetings page**:
-The page of kind `Minutes` for one product, titled "Meetings". It shows the running meeting, a start row for a new meeting and the minutes. A row opens its Meeting, Minute or Call screen in the dock. `Ctrl+Shift+G` opens it for the active product, or focuses it when it is open.
+The page of kind `Minutes` for one product, titled "Meetings". It shows the running meeting, a start row for a new meeting and the minutes. A row opens its Meeting or Minute screen. `Ctrl+Shift+G` opens it for the active product, or focuses it when it is open.
 _Avoid_: Meetings pane, meetings sidebar, minutes pane
 
 **Role card**:

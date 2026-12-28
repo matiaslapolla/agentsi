@@ -13,7 +13,7 @@ agentsi-models = { workspace = true }
 agentsi-proto = { workspace = true }
 agentsi-pty = { workspace = true }
 agentsi-store = { workspace = true }
-agentsi-voice = { workspace = true, features = ["tts"] }
+agentsi-voice = { workspace = true }
 agentsi-vt = { workspace = true }
 ignore = { workspace = true }
 libc = { workspace = true }
@@ -29,8 +29,6 @@ ureq = { workspace = true }
 oo7 = { workspace = true }
 
 [dev-dependencies]
-# The speech-in model is not part of the core. Its test checks that it runs next to the voice.
-agentsi-voice = { workspace = true, features = ["tts", "stt"] }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

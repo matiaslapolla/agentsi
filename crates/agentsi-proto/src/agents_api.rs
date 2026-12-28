@@ -40,6 +40,18 @@ pub enum ProviderId {
     Codex,
 }
 
+/// The models of Claude Code: the id that `claude --model` takes, and its label. An alias
+/// follows the newest model of its family.
+pub const CLAUDE_MODELS: [(&str, &str); 4] = [
+    ("fable", "Fable"),
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+];
+
+/// The levels of `claude --effort`, from the lowest one.
+pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 impl ProviderId {
     pub const ALL: [ProviderId; 2] = [ProviderId::Claude, ProviderId::Codex];
 

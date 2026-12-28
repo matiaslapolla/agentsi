@@ -993,6 +993,45 @@ fn the_search_finds_each_kind_of_thing_in_the_order_of_the_groups(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_found_chat_meeting_and_file_open_from_the_search(cx: &mut TestAppContext) {
+    let mut d = one();
+    d.hits.insert(
+        "minutes".into(),
+        vec![hit("lumen", "m1", "The retry of the queue")],
+    );
+    d.found_files = vec!["src/retry.rs".into()];
+    d.found_threads = vec![
+        json!({"thread": thread("c3", "lumen", Some("Names for the paid plan"),
+        "idle", "2026-12-22T09:00:00Z"), "in_title": false, "messages": []}),
+    ];
+    let mut r = rig(cx, d);
+    let choose = |r: &mut Rig<'_>, wanted: &str| {
+        r.act(|s, window, cx| s.open_palette("retry", window, cx));
+        pause(r);
+        let at = labels(r).iter().position(|l| l == wanted).unwrap();
+        for _ in 0..at {
+            r.keys("down");
+        }
+        r.keys("enter");
+        assert!(r.shell.read_with(r.cx, |s, _| s.palette.is_none()));
+    };
+    choose(&mut r, "Chats: Names for the paid plan");
+    assert_eq!(r.centre(), "chat c3");
+    choose(&mut r, "Meetings: The retry of the queue");
+    assert_eq!(r.detail(), Some(ScreenSpec::minute("lumen", "m1")));
+    choose(&mut r, "Files: retry.rs");
+    // The file went to the program of the system, so it is a recent target now.
+    r.act(|s, window, cx| s.open_palette("", window, cx));
+    let shown = labels(&mut r);
+    assert!(
+        shown
+            .iter()
+            .any(|l| l.starts_with("Recent: ") && l.ends_with("retry.rs")),
+        "{shown:?}"
+    );
+}
+
+#[gpui::test]
 fn a_slow_or_a_failed_part_of_the_search_holds_up_no_other(cx: &mut TestAppContext) {
     let mut d = one();
     d.hits.insert(
@@ -1080,6 +1119,8 @@ fn one_press_on_a_repo_makes_the_first_project_and_opens_a_chat(cx: &mut TestApp
         [json!({"path": "/home/ana/code/lumen"})]
     );
     assert_eq!(r.centre(), "chat made-1");
+    // The chat screen reads it.
+    assert_eq!(r.params_of("threads.get")[0]["thread"], "made-1");
     assert_eq!(r.params_of("activity.open"), [json!({"product": "lumen"})]);
     assert!(
         r.params_of("roles.brief_set").is_empty(),
@@ -1350,4 +1391,39 @@ fn no_file_of_the_app_defers_an_element_by_hand() {
         }
     }
     assert!(found.is_empty(), "draw order set by hand: {found:?}");
+}
+
+/// The progress of a download draws nothing here, and its end reaches the voice.
+#[gpui::test]
+fn the_end_of_a_download_reaches_the_voice(cx: &mut TestAppContext) {
+    let mut d = two();
+    d.answers.insert(
+        "voice.status",
+        json!({"pill": true, "local_voice": false, "espeak": true, "language": "en",
+            "engine": "local", "speed": 1.0, "now": null}),
+    );
+    d.answers
+        .insert("models.download", json!({"id": "kokoro", "started": true}));
+    d.answers
+        .insert("voice.play", json!({"play": "p1", "sentences": [1]}));
+    let mut r = rig(cx, d);
+    let core = r.core.clone();
+    let v = r.cx.update(|_, cx| crate::voice::shared(&core, cx));
+    r.settle();
+    let part = crate::voice::Part {
+        thread: "c1".into(),
+        seq: 1,
+        agent: "pm".into(),
+        text: "Hello.".into(),
+    };
+    v.update(r.cx, |v, cx| {
+        v.play(vec![part], cx);
+        v.download(cx);
+    });
+    r.settle();
+    r.fake.asked.clear();
+    r.fake.data.answers.get_mut("voice.status").unwrap()["local_voice"] = json!(true);
+    r.fake.send("models.done", json!({"id": "kokoro"}));
+    r.settle();
+    assert!(r.fake.asked.iter().any(|a| a["method"] == "voice.play"));
 }

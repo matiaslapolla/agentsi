@@ -8,23 +8,25 @@
 
 mod actor;
 mod ask;
-pub mod auth;
+mod auth;
 pub mod compose;
 mod items;
 mod manage;
 mod meeting;
 mod run;
+mod show;
 mod work;
 
 pub use ask::{allowed, answer, disallow, end_lost, list as permissions};
-pub use items::{Names, entry_of, note, note_here, show, store_checked};
+pub use items::{note, note_here};
 pub use manage::{
-    configure, create, delete, end_product, get, item, list, refresh, rename, rest, restore,
-    search, set_draft, view_of,
+    configure, create, delete, end_product, get, item, list, refresh, rename, restore, search,
+    set_draft, view_of,
 };
 pub use meeting::{answer_brief, card_changed, close_open};
-pub use run::{Source, clear_queue, edit_queue, order_queue, queue_run, remove_queued, send, stop};
+pub use run::{clear_queue, edit_queue, order_queue, queue_run, remove_queued, send, stop};
 
+pub use show::show;
 pub use work::{apply, archive, changes, discard, set_mode};
 
 use crate::activity::Msg;
@@ -35,7 +37,6 @@ use agentsi_agency::desk::auth::Auth;
 use agentsi_agency::permit;
 use agentsi_agency::registry::Registry;
 use agentsi_proto::agents_api::{Access, AgentContent, ProviderId};
-use agentsi_proto::desk_session_api::{DeskState, DeskStateEvent, DeskStateParams};
 use agentsi_proto::permission_api::Mode;
 use agentsi_proto::rpc::{ErrorKind, RpcError};
 use agentsi_proto::threads_api::{
@@ -134,7 +135,6 @@ struct Slot {
     deleted: bool,
     /// What the clients know.
     shown: (ThreadState, Option<String>),
-    shown_desk: (DeskState, Option<String>),
 }
 
 impl Slot {
@@ -160,7 +160,6 @@ impl Slot {
             rested: Instant::now(),
             deleted: false,
             shown: (ThreadState::Idle, None),
-            shown_desk: (DeskState::Stopped, None),
         }
     }
 
@@ -171,19 +170,6 @@ impl Slot {
     fn set(&mut self, state: ThreadState, message: Option<String>) {
         self.state = state;
         self.message = message;
-    }
-
-    /// The state for the present front desk, which also says if a process waits.
-    fn desk(&self) -> (DeskState, Option<String>) {
-        let state = match self.state {
-            ThreadState::Idle if self.commands.is_some() => DeskState::Idle,
-            ThreadState::Idle => DeskState::Stopped,
-            ThreadState::Waiting | ThreadState::Starting => DeskState::Starting,
-            ThreadState::Working | ThreadState::Stopping => DeskState::Working,
-            ThreadState::Auth => DeskState::Auth,
-            ThreadState::Failed => DeskState::Failed,
-        };
-        (state, self.message.clone())
     }
 }
 
@@ -218,8 +204,6 @@ pub struct Threads {
     /// An actor ended.
     freed: Condvar,
     auth: Mutex<Option<Auth>>,
-    /// The conversation of the front desk of each project, so a delta reads no row.
-    newest: Mutex<HashMap<String, Option<String>>>,
     lists: compose::Lists,
 }
 
@@ -266,22 +250,8 @@ impl Threads {
             .map_or((ThreadState::Idle, None), |s| (s.state, s.message.clone()))
     }
 
-    /// The state for the present front desk.
-    pub fn desk_state(&self, id: &str) -> (DeskState, Option<String>) {
-        lock(&self.inner)
-            .slots
-            .get(id)
-            .map_or((DeskState::Stopped, None), Slot::desk)
-    }
-
-    /// A conversation came, went or moved to the archive.
-    fn forget_newest(&self, product: &str) {
-        lock(&self.newest).remove(product);
-    }
-
     /// The data of a project was deleted, or of all with `None`. Its processes ended before.
     pub fn forget(&self, product: Option<&str>) {
-        lock(&self.newest).retain(|p, _| product.is_some_and(|gone| gone != p));
         let mut inner = lock(&self.inner);
         let gone: Vec<String> = inner
             .slots
@@ -300,54 +270,27 @@ impl Threads {
     }
 }
 
-/// The conversation that the present front desk shows: the newest one of the project.
-pub fn newest(core: &Core, product: &str) -> Option<String> {
-    let store = core.store().ok().flatten()?;
-    // The lock covers the read, so a value from before a new conversation never stays.
-    let mut known = lock(&core.threads.newest);
-    if let Some(known) = known.get(product) {
-        return known.clone();
-    }
-    let found = store.read(|c| rows::newest(c, product)).ok()?;
-    known.insert(product.to_string(), found.clone());
-    found
-}
-
-fn is_newest(core: &Core, product: &str, id: &str) -> bool {
-    newest(core, product).is_some_and(|n| n == id)
-}
-
 /// Sends the state of a conversation to the clients and to the activity record, when it
 /// changed. Call it before the lock goes.
 fn sync(core: &Core, inner: &mut Inner, id: &str) {
     let Some(slot) = inner.slots.get_mut(id).filter(|s| !s.deleted) else {
         return;
     };
-    let (now, desk) = ((slot.state, slot.message.clone()), slot.desk());
-    let product = slot.product.clone();
-    let changed = slot.shown != now;
-    let desk_changed = slot.shown_desk != desk;
+    let now = (slot.state, slot.message.clone());
+    if slot.shown == now {
+        return;
+    }
     slot.shown.clone_from(&now);
-    slot.shown_desk.clone_from(&desk);
-    if changed {
-        core.activity.send(Msg::Chat {
-            product: product.clone(),
-            thread: id.to_string(),
-            who: slot.provider.label(),
-            // The end of a meeting is no answer in the chat: the record has the meeting.
-            answered: std::mem::take(&mut slot.answered) && !slot.meeting,
-            state: now.0,
-            message: now.1.clone(),
-        });
-        changed_with(core, id, now);
-    }
-    if desk_changed && is_newest(core, &product, id) {
-        core.publish::<DeskStateEvent>(&DeskStateParams {
-            product,
-            state: desk.0,
-            message: desk.1,
-        });
-    }
+    core.activity.send(Msg::Chat {
+        product: slot.product.clone(),
+        thread: id.to_string(),
+        who: slot.provider.label(),
+        // The end of a meeting is no answer in the chat: the record has the meeting.
+        answered: std::mem::take(&mut slot.answered) && !slot.meeting,
+        state: now.0,
+        message: now.1.clone(),
+    });
+    changed_with(core, id, now);
 }
 
 /// Publishes the row of a conversation in a state that the caller read under the lock.
@@ -418,7 +361,7 @@ fn chosen(row: &Thread, content: &AgentContent) -> (Option<String>, Option<Strin
 }
 
 /// What the owner chose for the conversation, when its agent runs on `provider`.
-pub fn own_choice(row: &Thread, provider: ProviderId) -> (Option<String>, Option<String>) {
+fn own_choice(row: &Thread, provider: ProviderId) -> (Option<String>, Option<String>) {
     if row.model_for.as_deref() == Some(provider.key()) {
         (row.model.clone(), row.effort.clone())
     } else {

@@ -460,8 +460,9 @@ impl ActivityScreen {
                 minutes: Some(minutes),
                 ..
             } => Nav::open(cx, ScreenRequest::minute(p, minutes)),
-            // The desk shows the decisions of no meeting.
-            ActivityRef::Decision { minutes: None, .. } => Nav::open(cx, ScreenRequest::desk(p)),
+            ActivityRef::Decision { minutes: None, .. } => {
+                Nav::open(cx, ScreenRequest::decisions(p))
+            }
             ActivityRef::Run { id } => {
                 self.open_run(*id, cx);
                 return;

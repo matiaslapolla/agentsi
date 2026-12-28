@@ -2,11 +2,10 @@
 //! the stream lines, and a crash. No test runs the real `claude`.
 
 use agentsi_agency::desk::args::{mcp_server, user_line};
-use agentsi_agency::desk::auth::{AUTH_TIMEOUT, check};
+use agentsi_agency::desk::auth::{AUTH_TIMEOUT, AuthState, check};
 use agentsi_agency::desk::process::{DeskProcess, ProcEvent};
 use agentsi_agency::provider::claude::Claude;
 use agentsi_agency::provider::{Access, Event, Outcome, Provider, Session, Spec, Step, StepStatus};
-use agentsi_proto::desk_session_api::AuthState;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

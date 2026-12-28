@@ -200,7 +200,7 @@ fn each_entry_opens_what_it_names(cx: &mut TestAppContext) {
         ),
         (
             json!({"kind": "decision", "id": 8}),
-            ScreenRequest::desk("demo"),
+            ScreenRequest::decisions("demo"),
         ),
         (json!({"kind": "chat"}), ScreenRequest::desk("demo")),
     ] {

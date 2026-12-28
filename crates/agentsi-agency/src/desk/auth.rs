@@ -1,7 +1,6 @@
 //! The login check of `claude`: `claude auth status --json`. AgentSI never reads the
 //! credentials of Claude Code. It only asks the installed program for its state.
 
-use agentsi_proto::desk_session_api::AuthState;
 use serde_json::Value;
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -9,6 +8,40 @@ use std::time::{Duration, Instant};
 
 /// The limit of the check.
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What the login check of `claude` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthState {
+    /// `loggedIn` is true.
+    Ready,
+    /// `loggedIn` is false.
+    SignedOut,
+    /// No `claude` program on the PATH.
+    Missing,
+    /// A reply failed with an auth error: Claude Code did not use the login.
+    NotRead,
+    /// Other output. The message is its first line.
+    Unknown,
+}
+
+impl AuthState {
+    /// What the owner must do, or `None` for `ready`. For `unknown`, the caller gives the first
+    /// line of the output.
+    fn message(self) -> Option<&'static str> {
+        match self {
+            AuthState::Ready | AuthState::Unknown => None,
+            AuthState::SignedOut => Some(
+                "Claude Code is not signed in. Run `claude auth login` in a terminal, then \
+                 select Check again.",
+            ),
+            AuthState::Missing => Some("AgentSI cannot find the `claude` program on the PATH."),
+            AuthState::NotRead => Some(
+                "Claude Code did not use your login. A newer version can run `claude -p` in \
+                 bare mode.",
+            ),
+        }
+    }
+}
 
 /// The result of one check.
 #[derive(Debug, Clone, PartialEq, Eq)]

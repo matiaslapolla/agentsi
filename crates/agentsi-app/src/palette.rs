@@ -137,7 +137,7 @@ pub struct Palette {
     query: String,
     remote: remote::Remote,
     /// The groups that show all their results.
-    whole: BTreeSet<Kind>,
+    pub(crate) whole: BTreeSet<Kind>,
     _typed: Subscription,
 }
 

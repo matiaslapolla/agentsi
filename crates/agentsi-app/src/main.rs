@@ -41,7 +41,10 @@ mod shell;
 #[cfg(test)]
 mod shots;
 mod sidebar;
+mod sound;
 mod terminal_settings;
+mod verdicts;
+mod voice;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -100,7 +103,7 @@ fn main() -> ExitCode {
                 // Only the normal run plays tones: a bench or a test never opens the device.
                 alerts_file::install(cx, Some(shelf.doc("alerts")));
                 cx.set_global(chime::ChimeGlobal(Rc::new(RefCell::new(
-                    chime::Chime::new(Box::new(chime::Speaker::new())),
+                    chime::Chime::new(Box::new(sound::Speaker::default())),
                 ))));
             }
             if let Some(env) = screens::settings::DictationGlobal::detect() {
