@@ -77,16 +77,17 @@ You approve every change.
 
 The desktop app:
 
-- A sidebar tree of products, with the panes, meetings, story sessions and reflections of each product.
-- Tabs and tab groups, with labels and colors, and product groups in the sidebar.
+- One sidebar with what needs you in all projects, and with the chats and the terminals of each project.
+- One chat or up to four terminals in the middle, and one detail beside it: files, git, a ticket, a story or minutes.
+- The window opens with no core, and connects again by itself.
 - A front desk conversation. Claude reads the product, and the answer shows decisions, priorities, stories, diffs, tickets, tables and charts. You approve or reject a decision in place.
-- Tickets: notes, todos and questions, with filters. `Ctrl+Shift+I` opens them. You promote a ticket to a story.
+- Tickets: notes, todos and questions, with filters. You promote a ticket to a story.
 - Agent cards on the meeting, call and desk screens. Each card shows the live state of its role.
-- Alerts: a border in the state color, toasts, tones, an Alerts pane with the unseen count on its toggle, and system notifications.
+- Alerts: a border in the state color, toasts, tones, the list "Needs you", and system notifications.
 - A setup screen that creates a product from a folder, with a dry run before it saves.
 - Actions that needed a command before: new decisions, marks, archive and restore, reflect, and "Run in Claude".
 - Settings: owner, appearance (theme, text size, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
-- A git panel with a git config for each product, and context menus on products, panes, tabs, stories and meetings.
+- A git panel with a git config for each product, and context menus on projects, chats, terminals, stories and meetings.
 
 Voice, on your device:
 

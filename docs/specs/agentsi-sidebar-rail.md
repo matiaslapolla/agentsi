@@ -1,5 +1,7 @@
 # AgentSI: collapse a sidebar to a rail, and stronger surface contrast
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Status:** approved 2026-12-05 · **Source:** owner request of 2026-12-05 (collapse and expand the sidebars; more contrast between the backgrounds now that the borders are gone), answer of 2026-12-05 (icon rail).
 
 ## Problem

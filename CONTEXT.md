@@ -423,40 +423,20 @@ _Avoid_: Design system, component library
 The appearance choice for the size of the text and of the icons of controls: from −2 px to +4 px. A terminal pane keeps its own font size.
 _Avoid_: Zoom, font scale
 
-**Item row**:
-A sidebar row under a product for one running or open thing: an open terminal or page of its space, a terminal pane, a meeting, a story session or a reflection. The pinned terminals come first, then the other open things in the order of the zones. A closed page has no row. Its meta shows the state or the phase. A closed product shows the count of running items in a chip.
-_Avoid_: Child row, sub-item
-
-**Product group**:
-A named, ordered set of products in the sidebar. A product with no group stays above the groups. A group collapses. Removing a group keeps its products.
-_Avoid_: Folder, workspace
-
-**Look**:
-The settings `look.*`. They hold the labels, the colors and the product groups. They keep product data by product id and pane data by terminal id. The open and closed state of the tree is not in them: that state is in the saved layout.
-_Avoid_: Theme file, style file
-
-**Label**:
-Free text of 40 characters or less that the owner gives to a product or a pane. A product label shows next to its name. A pane label replaces the program title in the tab and in the item row, and the title stays in the tooltip.
-_Avoid_: Alias, nickname, tag
-
-**Label color**:
-One of the 8 colors of `tokens::label` (`Hue`) that the owner gives to a product, a pane or a product group. It shows as a 3 px bar at the left of a product row, an item row and a tab. Each color reaches 4.5:1 on every surface.
-_Avoid_: Tint, theme color
-
 **Prompt**:
-The small question over the window that takes one line of text or one choice. The palette entries "Label the active product", "Color the active product", "Move the active product to a group", "Rename the active pane" and "Color the active pane" open it. The context menus open the same prompt, and a Confirm is a prompt with two choices.
+The small question over the window that takes one line of text or one choice. "Rename the chat", "New ticket" and "Git: Switch branch…" open it. A question that takes a yes or a no is a dialog of the kit.
 _Avoid_: Dialog, modal
 
 **Palette source**:
-One kind of result in the command palette: actions, tabs, settings, pages, files, favorites or recent targets (`palette.rs`). The pages source lists each feature page, whatever its feature toggle. A recent target is one of the last 20 screens, files, folders or commands that the owner opened, saved in the saved layout.
+One kind of result in the command palette: actions, conversations and terminals, settings, files, or recent targets (`palette.rs`). A recent target is one of the last 20 screens, files, folders or commands that the owner opened, kept in the saved layout.
 _Avoid_: Provider, category
 
 **Prefix**:
-The first character of a palette query that limits the palette to one palette source: `>` actions, `@` tabs, `#` settings, `/` files. The files source asks the core with `files.find` only after this prefix.
+The first character of a palette query that limits the palette to one palette source: `>` actions, `@` conversations and terminals, `#` settings, `/` files. The files source asks the core with `files.find` only after this prefix.
 _Avoid_: Sigil, mode
 
 **Palette step**:
-The second step of a palette entry: the prompt of the entry, over the query of the palette. Escape in the prompt opens the palette again at that query. "Git: Switch branch…" and "Move the active tab to a product" use it.
+The second step of a palette entry: the prompt of the entry, over the query of the palette. Escape in the prompt opens the palette again at that query. "Git: Switch branch…" uses it.
 _Avoid_: Sub-palette, wizard
 
 **Clear plan**:
@@ -467,64 +447,48 @@ _Avoid_: Preview, dry run
 The delete of the "Data" section of the settings screen and of `agentsi clear`. It runs a backup first. It never deletes a repo, a branch, a worktree or a model.
 _Avoid_: Purge, wipe, reset (`roles.reset` is the reset of role files)
 
-**Tab group**:
-A named, colored set of tabs in one zone. The palette and the context menus make, rename, color, ungroup and close it. No row draws it since zones lost their tab bars. A tab is in one group at most, and a tab that leaves the zone of its group leaves the group. The saved layout keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
-_Avoid_: Tab folder, tab stack, workspace
+**Grid**:
+The terminals of one product in the centre, in one dock (`grid.rs`): one to four zones side by side. The terminals of no product have a grid too. The saved layout keeps each grid under `spaces`.
+_Avoid_: Space, workspace, tab set
 
-**Space**:
-The dock of one product: its open things, its tab groups, its zones and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. The saved layout keeps each space (`spaces`, from layout version 3).
-_Avoid_: Workspace, tab set, window
+**Centre**:
+The middle of the window. It shows one conversation, the grid of one product, or a page of the app: Settings, the Guide or Setup (`shell/centre.rs`).
+_Avoid_: Main area, pane
 
-**Pinned terminal**:
-A terminal that the owner pinned. It shows in the Pinned section from every space, and the saved layout keeps the pinned terminal ids in pin order. A screen tab cannot pin.
-_Avoid_: Pinned tab, sticky tab, favorite
-
-**Pinned section**:
-The first section of the terminal navigation, which lists the pinned terminals of every product in pin order.
-_Avoid_: Pins, favorites
-
-**Favorite**:
-A saved target with a label: a screen of a product, a folder, or a terminal command with its folder. The setting `favorites.favorite` keeps the list in the order of the section "Favorites" of the sidebar. A click opens the target in the space of its product.
-_Avoid_: Bookmark, shortcut
-
-**Pane**:
-One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the app menu button counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. The saved layout keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. With a layout of version 3 or older the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
-_Avoid_: Sidebar mode, panel, tool window
+**Detail**:
+The one panel at the right of the centre. It shows one screen of a product: files, git, tickets, stories, meetings, memory or agents (`shell/detail.rs`). It opens, closes, goes back and keeps its width. It follows the active product when its screen is about all of a product. With no room beside the centre, it covers the centre.
+_Avoid_: Side panel, page, pane
 
 **Sidebar**:
-The left or the right side of the window. A sidebar holds pane stacks, and the owner resizes it and each stack in it. A sidebar with no open pane takes no room.
-_Avoid_: Column, dock (the dock is the middle)
+The one list at the left of the window (`sidebar.rs`): Search, "Needs you", the products with their conversations and terminals, and Settings. In a narrow window it folds, and opens over the centre.
+_Avoid_: Tree, rail, Products pane
 
-**Page**:
-A screen that fills a zone of the main area, like a route of a website: Agents, Meetings, Tickets and the other screens of a product. Opening a page that is open for the same product focuses it.
-_Avoid_: Pane, module, panel
+**Needs you**:
+What waits for the owner in all products, as one list: blocked, failed, decisions, ready to review (`needs.rs`). It is computed from what the app knows about the core, so an answered item leaves by itself. A unit adds a source to `SOURCES`.
+_Avoid_: Inbox, notifications, Alerts pane
+
+**Live line**:
+The one line under a product that says what happens in it now. The core writes it (`activity.line`), at most each 15 s.
+_Avoid_: Status text, subtitle
 
 **Zone**:
-One part of a split main area. The main area splits into four zones at most. A zone shows one open thing under a thin header with its title, and has no tab bar. "Split right" and "Split down" in the menu of an open thing, and a drop on a zone edge, make a zone.
-_Avoid_: Split, tab group (a tab group is a different thing)
+One part of a grid. It shows one terminal under a thin header, which the owner drags to move it. "Split right" and "Split down" in the menu of a terminal, and a drop on the edge of a zone, make a zone. A grid has at most four.
+_Avoid_: Split, tab
 
-**Focused product**:
-The product of the shown space. Home has none. Files, Alerts and the top bar follow it, and the shell emits one event when it changes, from any source.
-_Avoid_: Active product (when you mean the shown space), selected product
+**Active product**:
+The product whose conversation or terminals the centre shows, and the one that the palette and the keys act on. Settings and the Guide leave it as it is.
+_Avoid_: Focused product, selected product
 
 **Screen column**:
-A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. The saved layout keeps one width for each screen column (`columns`).
+A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. A double click on its edge gives the first width. The saved layout keeps one width for each screen column (`columns`).
 _Avoid_: Sidebar, side panel
 
-**Top row**:
-The one row at the top of the window (`top_row.rs`). It shows the app icon, then the app name in sidebar mode or the top bar in top bar mode, then the palette hint and the ☰ button of the app menu. The ☰ button shows the count of the unseen alerts.
-_Avoid_: Pane bar, title bar, toolbar, icon rail
-
-**App menu**:
-The menu of the ☰ button of the top row. It lists Products, Files and Alerts with their keys and a check on each open pane, New terminal, Settings, Guide, the two kinds of terminal navigation and Quit.
-_Avoid_: Hamburger menu, main menu, context menu (a different menu)
-
 **File tree**:
-The folders and files of the focused product, as the core reads them one folder at a time (`files.list`). A row shows the name, an icon of its kind and the color of its git state: changed, new or ignored. New file, New folder and Rename show an inline name field. Move to trash moves to the system trash, and nothing deletes for good. The core refuses a path that leaves the folder of the product.
+The folders and files of a product, in the detail, as the core reads them one folder at a time (`files.list`). A row shows the name, an icon of its kind and the color of its git state: changed, new or ignored. New file, New folder and Rename show an inline name field. Move to trash moves to the system trash, and nothing deletes for good. The core refuses a path that leaves the folder of the product.
 _Avoid_: File explorer (in the code), project panel, file browser
 
 **Context menu**:
-The menu that opens with a right click, or with Shift+F10 or the Menu key, on a product row, an item row, a product group header, a tab of the top bar, the header of a zone, the story screen, the meeting screen, a ticket row or the Ticket screen. It lists the actions of its object (`menus.rs`). Each entry has a palette entry that acts on the active product, the focused pane, the story screen in view or the group of the active tab. A command that stops a program, spends money or hides a product asks one Confirm first. Accept and Reject of a story keep the Confirm of the story screen.
+The menu that opens with a right click, or with Shift+F10 or the Menu key, on a row of the sidebar, the header of a zone, the story screen, the meeting screen, a ticket row or the Ticket screen. It lists the actions of its object (`menus.rs`). Each entry has a palette entry that acts on the active product, the conversation or the terminal in view, or the story screen in view. A command that stops a program, spends money or hides a product asks one Confirm first. Accept and Reject of a story keep the Confirm of the story screen.
 _Avoid_: Right-click menu, popup, dropdown
 
 **Menu key**:
@@ -542,34 +506,6 @@ _Avoid_: Launcher entry, shortcut, .desktop file
 The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of the owner. The launcher and the top row show it.
 _Avoid_: Logo, icon (alone)
 
-**Rail**:
-A collapsed sidebar: a strip of 40 px with one icon for each open pane, in stack order, and the expand button. A click on an icon expands the sidebar with that pane in front. The saved layout keeps the collapsed sides (`collapsed`) and the width of each sidebar for the expand.
-_Avoid_: Mini sidebar, icon bar, activity bar
-
-**Pane stack**:
-One place in a sidebar that holds one or more panes as tabs, with one pane in front. A stack of one pane shows its one tab. The tab in front joins the pane body.
-_Avoid_: Pane group, tab stack, panel
-
-**Folder**:
-A named set of items in one pane that collapses to one row. An item is in one folder at most.
-_Avoid_: Group (a product group is a different thing), section
-
-**Terminal navigation**:
-The list of the products and their terminals. The setting "Terminal navigation" shows it in the Products pane (sidebar mode) or in the top bar, never in both.
-_Avoid_: Nav, session list, tab list
-
-**Top bar**:
-The navigation of top bar mode, inside the top row. It holds the product select, the pinned terminals, one tab for each open thing of the focused product, then the new terminal button. In sidebar mode the top bar is gone. A zone shows a thin header with the title of what it shows only when the main area has two zones or more.
-_Avoid_: Top row (the whole row), toolbar
-
-**Feature page**:
-A screen of one feature that is not a priority of the product: Desk, Git, Voice, Setup, Roles, Memory or Guide. The palette opens it always.
-_Avoid_: Module, extra, plugin
-
-**Feature toggle**:
-The setting `features.<page>` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Old layout" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
-_Avoid_: Feature flag
-
 **Agent record**:
 One node of the agent tree of a terminal: an id, a parent, the program, a task, a state, a start time and, after the stop, its tokens.
 _Avoid_: Subagent row, task
@@ -579,12 +515,12 @@ The agent records of one terminal. The root is the program itself.
 _Avoid_: Subagent list, activity
 
 **Agents page**:
-The page of kind `Agents` for one product. It lists the agent trees of the terminals of the product, the focused terminal first, and a row focuses its terminal. The palette entry "Open the agents of the active product" opens it.
+The screen of kind `Agents` for one product, in the detail. It lists the agent trees of the terminals of the product, the focused terminal first, and a row focuses its terminal. Its title is "Running agents".
 _Avoid_: Agents pane, activity panel
 
 **Role card**:
 One box of the meeting screen with the live lines of one role.
-_Avoid_: Pane (a pane is a tool in a sidebar)
+_Avoid_: Pane
 
 **Layer**:
 One fixed level where an overlay draws above the window content: toasts, menus, palette, prompt, from below.

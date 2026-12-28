@@ -26,7 +26,7 @@ macro_rules! images {
     };
 }
 
-const IMAGES: [(&str, &[u8]); 18] = images![
+const IMAGES: [(&str, &[u8]); 17] = images![
     "call",
     "front-desk",
     "git",
@@ -44,7 +44,6 @@ const IMAGES: [(&str, &[u8]); 18] = images![
     "settings",
     "stories",
     "story",
-    "window-tree",
 ];
 
 /// The embedded image of the link `uri`, or none. The same link gives the same `Image`, so

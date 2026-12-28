@@ -38,9 +38,10 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `Text` | Each text: `title`, `heading`, `reading`, `ui`, `meta`, `mono` | `one_line` cuts the end. `path` cuts the start, so the file name stays |
 | `Button` | An action: `primary`, `secondary`, `quiet`, `danger`, `icon` | One `primary` in each area. `loading` while the action runs |
 | `Field` | Text that the owner writes: `line`, `area` | `kit::line` and `kit::area` make the text, and the screen keeps it |
-| `Row`, `Rows` | A list | `Rows` is one stop of the Tab key. The arrows, Home, End and Enter work in it. A long list needs `scrolls`, which keeps the cursor in view |
+| `Frame` | The window: a sidebar, a centre and one detail | It decides what has room. `is_narrow` says that the sidebar covers the centre, `has_room` that a detail fits beside it |
+| `Row`, `Rows` | A list, also as a tree | `Rows` is one stop of the Tab key. The arrows, Home, End and Enter work in it. A long list needs `scrolls`, which keeps the cursor in view. `Row::heading` names a part. `depth` and `branch` make a tree, and Left and Right close and open it. `on_menu` gives a menu to the right button, to "…" and to the key of `menu_action` |
 | `Status` | The state of a thing: `mark`, `word`, `tag` | Five states, `Work`. `text` says more than the word |
-| `Header` | The top line of an area | The main action goes last |
+| `Header` | The top line of an area | The main action goes last. `lead` is the way back, and `menu` holds more actions |
 | `Notice` | In place of content: `empty`, `loading`, `error` | An empty area has one sentence and one button. An error says what, why, and has "Try again". `inline` is for a list or a form |
 | `Menu`, `Popover`, `Dialog` | What floats | The content of a popover gets a handler that closes it. A dialog is only for a merge, a delete or a cost. Keep it in the tree with `open` false |
 | `Choice` | `one_of` 2 to 5 words, `check`, `switch` | A `switch` applies at once |
@@ -62,7 +63,7 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `DecisionBlock` | A decision or a priority | `Saving` shows Undo. The screen keeps the 5 s |
 | `ObjectBlock` | A table, diff, ticket, story or chart in a conversation | `on_open` opens it in Detail |
 
-`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, and `said`: a sentence with the mark of a state. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
+`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, `side_part` (a part of the sidebar), `band` (a line about all of an area), and `said`: a sentence with the mark of a state. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
 
 ## When you move a screen
 

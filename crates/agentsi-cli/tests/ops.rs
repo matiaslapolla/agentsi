@@ -504,7 +504,7 @@ fn settings_lists_reads_and_changes_the_settings_and_refuses_a_wrong_value() {
         "{}",
         bad.2
     );
-    let bad = run(&["settings", "set", "look.groups", "x"]);
+    let bad = run(&["settings", "set", "layout.order", "x"]);
     assert!(
         bad.0 == 1 && bad.2.contains("only in the window"),
         "{}",

@@ -1,5 +1,7 @@
 # AgentSI pinned terminals and feature pages
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Status:** approved 2026-12-04 · **Source:** brief `docs/ideas/agentsi-terminal-first.md`, grilling of 2026-12-04 (decisions 2 and 6). Depends on `agentsi-layout-v4.md`.
 
 ## Problem

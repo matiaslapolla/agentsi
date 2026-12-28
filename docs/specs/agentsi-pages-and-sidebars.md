@@ -1,5 +1,7 @@
 # AgentSI: pages, two sidebars and the focused product
 
+**Update (0.3.0):** `redesign-n1-shell.md` replaces the shell of this spec.
+
 **Status:** approved 2026-12-04 · **Source:** owner test of the terminal-first build (2026-12-04) and the UI sketch https://claude.ai/artifact/8DeEDv6HdE3rNz2wUUaDMt. Corrects `agentsi-layout-v4.md`, `agentsi-tickets-pane.md`, `agentsi-meetings-pane.md` and the Agents pane of `agentsi-subagent-tree.md`.
 
 ## Problem
