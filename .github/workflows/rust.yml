@@ -3,16 +3,15 @@ name: Rust
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", "scripts/zig.sh", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "plugin/**", "CHANGELOG.md", "scripts/changelog.sh", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", "scripts/zig.sh", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "plugin/**", "CHANGELOG.md", "scripts/changelog.sh", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  ZIG_VERSION: 0.17.0
 
 # M1 builds Linux only. M2 adds a macOS job.
 jobs:
@@ -31,20 +30,21 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: clippy, rustfmt
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/agentsi/zig
-          key: zig-${{ env.ZIG_VERSION }}-${{ runner.os }}-${{ hashFiles('crates/agentsi-vt/ghostty.lock') }}
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/agentsi/ghostty
-          key: ghostty-src-${{ runner.os }}-${{ hashFiles('crates/agentsi-vt/ghostty.lock') }}
-      - name: Zig
+      # Zig downloads packages from third-party hosts, so this job links the file that ghostty-vt.yml published.
+      - name: Prebuilt libghostty-vt
         run: |
-          echo "AGENTSI_ZIG=$(scripts/zig.sh)" >> "$GITHUB_ENV"
+          commit=$(sed -n 's/^commit = //p' crates/agentsi-vt/ghostty.lock)
+          file=libghostty-vt-x86_64-linux.a
+          dir="$RUNNER_TEMP/ghostty-vt"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/$file" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/ghostty-vt-$commit/$file"
+          (cd "$dir" && sha256sum --check --strict "$GITHUB_WORKSPACE/crates/agentsi-vt/prebuilt.sha256")
+          mv "$dir/$file" "$dir/libghostty-vt.a"
+          echo "AGENTSI_GHOSTTY_VT_LIB=$dir/libghostty-vt.a" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: zig-${{ env.ZIG_VERSION }}-${{ hashFiles('crates/agentsi-vt/ghostty.lock') }}
+          key: ghostty-${{ hashFiles('crates/agentsi-vt/ghostty.lock') }}
       - run: cargo fmt --all --check
       - run: cargo check --workspace --locked
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings

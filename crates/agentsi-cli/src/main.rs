@@ -37,6 +37,10 @@ fn main() -> ExitCode {
         println!("{}", help());
         return ExitCode::SUCCESS;
     }
+    if name == "--version" {
+        println!("agentsi {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     // The hook bridge is for Claude Code, not for people: it is not in the help.
     if name == "hook" {
         return match hook::run(rest) {

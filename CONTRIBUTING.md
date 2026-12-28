@@ -180,6 +180,7 @@ Not supported in M1. M2 adds the Xcode command line tools step, a macOS CI job, 
 - Keep each commit small and about one change.
 - Before each commit, typecheck, lint and the tests of the change must pass.
 - The tests use a throwaway data root. Never point a test at your real data root.
+- A branch that changes `crates/`, `plugin/` or `packaging/` adds a changelog fragment. See [`changelog.d/README.md`](changelog.d/README.md).
 
 ## Specs before code
 

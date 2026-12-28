@@ -1,0 +1,5 @@
+# SHA-256 of libghostty-vt-x86_64-linux.a in the release ghostty-vt-<commit of ghostty.lock>.
+# .github/workflows/rust.yml checks its download against this value.
+# Change it when the release file changes: a new commit in ghostty.lock, or a new run of the
+# ghostty-vt workflow that replaces the file. "Upgrade Ghostty" in README.md has the order.
+c221f520dfbd7f2b0f0474ceb67205332da935691d97cd85586ffa0157219f81  libghostty-vt-x86_64-linux.a

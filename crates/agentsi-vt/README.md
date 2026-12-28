@@ -57,6 +57,14 @@ AGENTSI_GHOSTTY_VT_LIB=/usr/lib/libghostty-vt.so cargo build -p agentsi-vt
 2. Regenerate `src/sys.rs` from the new headers with rust-bindgen (see the header of the file).
 3. Run `cargo test -p agentsi-vt` on both build paths.
 
+CI (`.github/workflows/rust.yml`) links the published `libghostty-vt-x86_64-linux.a` and checks it against `prebuilt.sha256`. Keep this order:
+
+1. Merge the new `ghostty.lock`, with the new `src/sys.rs`.
+2. Wait for the `ghostty-vt` workflow to publish the release `ghostty-vt-<commit>`.
+3. Set the SHA-256 of the new file in `prebuilt.sha256`.
+
+The `linux` job fails from step 1 until step 3 is on `main`, so `main` is red in between. The same is true when a change to `build.rs` or `scripts/zig.sh` makes the workflow replace the file of the current commit with different bytes.
+
 ## Threading
 
 `Terminal` is `Send` and not `Sync`. One thread at a time calls it. Callbacks of the library run inside `write` on the calling thread.
