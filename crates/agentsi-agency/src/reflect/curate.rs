@@ -7,6 +7,7 @@ use super::{Result, text};
 use crate::story::claude::Call;
 use agentsi_proto::reflect_api::Signal;
 use agentsi_proto::roles_api::RoleDef;
+use agentsi_store::learning::Removed;
 use agentsi_store::meeting::normalize_text;
 use agentsi_store::read::MemoryItem;
 use serde_json::{Value, json};
@@ -20,9 +21,16 @@ pub const CURATION_MODEL: &str = "haiku";
 /// The default of `claude.ts`.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 
+/// A new lesson, and the signals that it cites.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Add {
+    pub text: String,
+    pub signals: Vec<Signal>,
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct Deltas {
-    pub add: Vec<String>,
+    pub add: Vec<Add>,
     /// The id, and the reason.
     pub retire: Vec<(String, String)>,
     pub helpful: Vec<String>,
@@ -68,7 +76,8 @@ fn curation_system() -> String {
         "You curate the memory of one AgentSI agent. Memory is a list of items with ids; you never rewrite it.".to_string(),
         "Return deltas only: `add` new items, `retire` items by id with a reason, mark ids `helpful` or `harmful`.".into(),
         "Propose only deltas backed by the listed signals. Every add cites in `evidence` at least one signal ref exactly as listed.".into(),
-        "Learn from failures as well as successes: an accepted mark shows what to keep doing, a failure or a rejection shows what to avoid.".into(),
+        "Learn from failures as well as successes: an approved decision shows what to keep doing, a failure or a rejection shows what to avoid.".into(),
+        "The owner took away the texts under `removed`. Do not add one of them again, also not in other words.".into(),
         "Retire items that are stale, duplicated or contradicted by the signals. Status snapshots (pending work, dates of today) do not belong in memory.".into(),
         format!("At most {MAX_ADDS} adds and {MAX_RETIRES} retires. Write new item texts in the language of the existing items, one short sentence each."),
         "Empty arrays are a valid answer.".into(),
@@ -79,6 +88,7 @@ fn curation_system() -> String {
 pub fn curation_prompt(
     agent: &str,
     items: &[MemoryItem],
+    removed: &[Removed],
     signals: &[&Signal],
     brief_xml: Option<&str>,
 ) -> String {
@@ -100,6 +110,11 @@ pub fn curation_prompt(
         ));
     }
     lines.push("</items>".into());
+    if !removed.is_empty() {
+        lines.push("<removed>".into());
+        lines.extend(removed.iter().map(|r| format!("- {}", r.text)));
+        lines.push("</removed>".into());
+    }
     lines.push("<signals>".into());
     if signals.is_empty() {
         lines.push("(no signals)".into());
@@ -128,12 +143,13 @@ pub fn of_agent(def: &RoleDef, call: Call) -> Call {
 pub fn curation_call(
     agent: &str,
     items: &[MemoryItem],
+    removed: &[Removed],
     signals: &[&Signal],
     brief_xml: Option<&str>,
     root: &Path,
 ) -> Call {
     Call {
-        prompt: curation_prompt(agent, items, signals, brief_xml),
+        prompt: curation_prompt(agent, items, removed, signals, brief_xml),
         model: CURATION_MODEL.into(),
         system: curation_system(),
         cwd: root.to_string_lossy().into_owned(),
@@ -189,12 +205,15 @@ pub fn validate_deltas(
 
     for a in records(raw.get("add")) {
         let text = normalize_text(text(a, "text"));
-        let cited = strings(a.get("evidence"))
+        let evidence = strings(a.get("evidence"));
+        let cited: Vec<Signal> = signals
             .iter()
-            .any(|e| signals.iter().any(|s| cites(e, s)));
+            .filter(|s| evidence.iter().any(|e| cites(e, s)))
+            .map(|s| (*s).clone())
+            .collect();
         if text.is_empty() {
             dropped.push("add: empty text".to_string());
-        } else if !cited {
+        } else if cited.is_empty() {
             dropped.push(format!("add \"{text}\": cites no signal"));
         } else if texts.contains(&text) {
             dropped.push(format!("add \"{text}\": duplicates an item"));
@@ -202,7 +221,10 @@ pub fn validate_deltas(
             dropped.push(format!("add \"{text}\": over the limit of {MAX_ADDS}"));
         } else {
             texts.insert(text.clone());
-            d.add.push(text);
+            d.add.push(Add {
+                text,
+                signals: cited,
+            });
         }
     }
 
@@ -235,10 +257,16 @@ pub fn validate_deltas(
     (d, dropped)
 }
 
+fn sources_of(signals: &[Signal]) -> Vec<String> {
+    signals.iter().map(|s| s.reference.clone()).collect()
+}
+
 #[derive(Debug, Default)]
 pub struct Applied {
     pub items: Vec<MemoryItem>,
     pub added: Vec<String>,
+    /// The signals of each added item, by its id.
+    pub evidence: Vec<(String, Vec<Signal>)>,
     pub retired: Vec<String>,
     pub helpful: Vec<String>,
     pub harmful: Vec<String>,
@@ -246,10 +274,11 @@ pub struct Applied {
     pub skipped: Vec<String>,
 }
 
-/// Every signal is a failure or a mark, so every add is a lesson. Ids that are no
-/// longer active are skipped.
+/// Every signal is a failure or a verdict, so every add is a lesson. Ids that are no
+/// longer active are skipped, and so is a text that the owner took away.
 pub fn apply_deltas(
     items: &[MemoryItem],
+    removed: &[Removed],
     d: &Deltas,
     source: &str,
     now_iso: &str,
@@ -262,12 +291,20 @@ pub fn apply_deltas(
         .collect();
     let mut a = Applied::default();
     for add in &d.add {
-        if !texts.insert(add.clone()) {
-            a.skipped.push(format!("add \"{add}\": duplicates an item"));
+        let (text, sources) = (&add.text, sources_of(&add.signals));
+        if removed.iter().any(|r| r.is_again(text, &sources)) {
+            a.skipped
+                .push(format!("add \"{text}\": the owner took it away before"));
             continue;
         }
-        let item = make_lesson(add, source, now_iso, &out)?;
+        if !texts.insert(text.clone()) {
+            a.skipped
+                .push(format!("add \"{text}\": duplicates an item"));
+            continue;
+        }
+        let item = make_lesson(text, source, now_iso, &out)?;
         a.added.push(item.id.clone());
+        a.evidence.push((item.id.clone(), add.signals.clone()));
         out.push(item);
     }
     for id in &d.helpful {
@@ -323,10 +360,42 @@ mod tests {
     fn signal(reference: &str) -> Signal {
         Signal {
             agent: "dev".into(),
-            kind: "mark_rejected".into(),
+            kind: "decision_rejected".into(),
             reference: reference.into(),
             detail: "#0 A".into(),
         }
+    }
+
+    fn add(text: &str, reference: &str) -> Add {
+        Add {
+            text: text.into(),
+            signals: vec![signal(reference)],
+        }
+    }
+
+    fn removed(text: &str, source: &str) -> Removed {
+        Removed {
+            text: text.into(),
+            sources: [source.to_string()].into(),
+        }
+    }
+
+    #[test]
+    fn a_text_that_the_owner_took_away_does_not_come_back() {
+        let gone = [removed("Read the whole changelog before each answer", "m1")];
+        let d = Deltas {
+            add: vec![
+                add("read the whole changelog before each answer!", "m2"),
+                add("Before an answer, read the changelog, the whole one", "m1"),
+                add("Name the owner of each risk", "m1"),
+            ],
+            ..Deltas::default()
+        };
+        let a = apply_deltas(&[], &gone, &d, "r-2", "now").unwrap();
+        let texts: Vec<&str> = a.items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(texts, ["Name the owner of each risk"]);
+        assert_eq!(a.skipped.len(), 2);
+        assert_eq!(a.evidence, [(a.added[0].clone(), vec![signal("m1")])]);
     }
 
     /// The forms that a real `haiku` wrote in `evidence`.
@@ -339,12 +408,12 @@ mod tests {
         };
         assert_eq!(add("rf-02"), 1);
         assert_eq!(add("ref rf-02"), 1);
-        assert_eq!(add("rf-02 · mark_rejected · #0 A"), 1);
-        assert_eq!(add("ref rf-02 · mark_rejected · #0 A"), 1);
-        assert_eq!(add("- ref rf-02 · mark_rejected · #0 A"), 1);
-        assert_eq!(add("rf-02 · mark_rejected · #0 Another"), 0);
-        assert_eq!(add("rf-02 · mark_accepted · #0 A"), 0);
-        assert_eq!(add("rf-09 · mark_rejected · #0 A"), 0);
+        assert_eq!(add("rf-02 · decision_rejected · #0 A"), 1);
+        assert_eq!(add("ref rf-02 · decision_rejected · #0 A"), 1);
+        assert_eq!(add("- ref rf-02 · decision_rejected · #0 A"), 1);
+        assert_eq!(add("rf-02 · decision_rejected · #0 Another"), 0);
+        assert_eq!(add("rf-02 · decision_approved · #0 A"), 0);
+        assert_eq!(add("rf-09 · decision_rejected · #0 A"), 0);
         assert_eq!(add("rf-0"), 0);
     }
 
@@ -371,7 +440,13 @@ mod tests {
             "harmful": ["m-9"],
         });
         let (d, dropped) = validate_deltas(&raw, &items, &[&s]);
-        assert_eq!(d.add, ["a lesson"]);
+        assert_eq!(
+            d.add,
+            [Add {
+                text: "a lesson".into(),
+                signals: vec![s.clone()]
+            }]
+        );
         assert_eq!(d.retire, [("m-1".to_string(), "old".to_string())]);
         assert_eq!(d.helpful, ["m-2"]);
         assert!(d.harmful.is_empty());
@@ -428,24 +503,31 @@ mod tests {
         let mut gone = item("m-2", "gone");
         gone.retired_at = Some("t".into());
         let s = signal("m1");
-        let prompt = curation_prompt("dev", &[item("m-1", "one"), gone], &[&s], Some("<brief/>"));
+        let prompt = curation_prompt(
+            "dev",
+            &[item("m-1", "one"), gone],
+            &[],
+            &[&s],
+            Some("<brief/>"),
+        );
         assert_eq!(
             prompt,
-            "<brief/>\n\n<agent>dev</agent>\n<items>\n[m-1] (fact, helpful 0, harmful 0) one\n</items>\n<signals>\n- ref m1 · mark_rejected · #0 A\n</signals>"
+            "<brief/>\n\n<agent>dev</agent>\n<items>\n[m-1] (fact, helpful 0, harmful 0) one\n</items>\n<signals>\n- ref m1 · decision_rejected · #0 A\n</signals>"
         );
-        let empty = curation_prompt("qa", &[], &[], None);
+        let empty = curation_prompt("qa", &[], &[removed("wrong", "m1")], &[], None);
         assert!(empty.contains("(no items)") && empty.contains("(no signals)"));
+        assert!(empty.contains("<removed>\n- wrong\n</removed>"));
     }
 
     #[test]
     fn adds_are_lessons_and_deltas_on_gone_items_are_skipped() {
         let d = Deltas {
-            add: vec!["new".into(), "one".into()],
+            add: vec![add("new", "m1"), add("one", "m1")],
             retire: vec![("m-1".into(), "old".into()), ("m-8".into(), "x".into())],
             helpful: vec!["m-1".into(), "m-8".into()],
             harmful: vec!["m-9".into()],
         };
-        let a = apply_deltas(&[item("m-1", "one")], &d, "r-1", "now").unwrap();
+        let a = apply_deltas(&[item("m-1", "one")], &[], &d, "r-1", "now").unwrap();
         assert_eq!(a.items.len(), 2);
         assert_eq!(a.items[1].kind, "lesson");
         assert_eq!(a.items[1].source, "r-1");

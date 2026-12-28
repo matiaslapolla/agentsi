@@ -3,5 +3,5 @@ exit: 2
 
 --- stderr
 No product matches <WORK>/outside. Pass --product <id>.
-Usage: agentsi meet [--product <id>] --question "<q>" [--roles pm,dev] [--audio]
+Usage: agentsi meet [--product <id>] --question "<q>" [--roles pm,dev]
 

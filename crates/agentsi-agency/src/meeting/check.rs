@@ -196,6 +196,15 @@ fn blank(v: Option<&Value>) -> bool {
         .is_none_or(|s| s.trim().is_empty())
 }
 
+/// The source with `valid`: whether it resolves.
+pub fn marked_source(source: &Value, ctx: &SourceContext) -> Value {
+    let mut out = source.clone();
+    if let Some(o) = out.as_object_mut() {
+        o.insert("valid".into(), resolve_source(source, ctx).into());
+    }
+    out
+}
+
 /// `check()`. `roles` are the agent ids that must answer, by default the roster.
 /// `brief` is the brief of the product, or `None` when it has none.
 pub fn check(
@@ -223,7 +232,7 @@ pub fn check(
 
     for (i, p) in priorities.iter().enumerate() {
         let title = js_text(p.get("title"));
-        if let Some(brief) = brief {
+        if let Some(brief) = brief.filter(|b| !array(b, "objectives").is_empty()) {
             let objectives = array(brief, "objectives");
             let objective = p.get("objective").filter(|o| !o.is_null());
             let known =
@@ -259,6 +268,25 @@ pub fn check(
     }
 
     for (i, d) in array(m, "decisions").iter().enumerate() {
+        // Minutes of a version before 0.3.0 have no agent and no sources here.
+        let title = js_text(d.get("text"));
+        if d.get("agent").is_some_and(Value::is_null) {
+            failures.push(format!(
+                "Decision #{i} \"{title}\" does not name an agent that answered."
+            ));
+        }
+        if let Some(sources) = d.get("sources").and_then(Value::as_array) {
+            if sources.is_empty() {
+                failures.push(format!("Decision #{i} \"{title}\" has no source."));
+            }
+            for s in sources.iter().filter(|s| !resolve_source(s, &ctx)) {
+                failures.push(format!(
+                    "Decision #{i}: {} source \"{}\" does not resolve.",
+                    js_text(s.get("type")),
+                    js_text(s.get("ref"))
+                ));
+            }
+        }
         for idx in array(d, "priorities") {
             let exists = idx
                 .as_f64()
@@ -312,27 +340,6 @@ pub fn check(
         failures.push(format!("Role \"{role}\" has no answer{named}."));
     }
 
-    let script = array(m, "script");
-    if script.iter().all(|s| blank(s.get("text"))) {
-        failures.push("Call script is empty.".to_string());
-    }
-    for (id, title) in &ctx.stories {
-        // `\b` of JavaScript knows ASCII words only.
-        let Ok(word) = Regex::new(&format!(r"(?-u:\b){}(?-u:\b)", regex::escape(id))) else {
-            continue;
-        };
-        let named = script.iter().any(|s| {
-            s.get("text")
-                .and_then(Value::as_str)
-                .is_some_and(|t| word.is_match(t))
-        });
-        if named {
-            failures.push(format!(
-                "Call script names story {id} by its id: say its title \"{title}\"."
-            ));
-        }
-    }
-
     MinutesCheckResult {
         passed: failures.is_empty(),
         failures,
@@ -375,7 +382,6 @@ mod tests {
             "roles": {"dev": {"answer": "Yes."}},
             "priorities": [{"title": "T", "why": "W", "sources": [source], "owner_role": "dev"}],
             "decisions": [],
-            "script": [{"role": "dev", "text": "Hello."}],
         })
     }
 
@@ -484,20 +490,27 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_link_past_the_priorities_and_an_empty_script_fail() {
+    fn a_decision_link_past_the_priorities_fails_and_so_does_a_decision_with_no_agent_or_source() {
         let (_d, c) = db();
         let dir = folder();
         let mut m = minutes(json!({"type": "path", "ref": "README.md"}));
-        m["decisions"] = json!([{"text": "D", "why": "W", "priorities": [0, 3]}]);
-        m["script"] = json!([{"role": "dev", "text": " "}]);
+        m["decisions"] = json!([
+            {"text": "D", "why": "W", "priorities": [0, 3]},
+            {"text": "E", "agent": null, "sources": []},
+            {"text": "F", "agent": "dev", "sources": [{"type": "path", "ref": "README.md"}, {"type": "path", "ref": "gone.md"}]}]);
         let r = check(&c, &m, &product(dir.path(), &["dev"]), None, None);
         assert_eq!(
             r.failures,
             [
                 "Decision #0 \"D\" links priority index 3, which does not exist (0 to 0).",
-                "Call script is empty."
+                "Decision #1 \"E\" does not name an agent that answered.",
+                "Decision #1 \"E\" has no source.",
+                "Decision #2: path source \"gone.md\" does not resolve."
             ]
         );
+        let ctx = source_context(&c, &product(dir.path(), &["dev"]));
+        let source = json!({"type": "path", "ref": "gone.md"});
+        assert_eq!(marked_source(&source, &ctx)["valid"], false);
     }
 
     #[test]
@@ -515,28 +528,5 @@ mod tests {
         assert_eq!(rel("/a/b", "/a/b/c/d.md"), "c/d.md");
         assert_eq!(rel("/a/b", "/a/c"), "../c");
         assert_eq!(rel("/a/b", "/a/b"), "");
-    }
-
-    #[test]
-    fn a_story_id_in_the_script_fails_only_as_a_whole_word() {
-        let (_d, c) = db();
-        let dir = folder();
-        c.execute(
-            "insert into stories (product, id, data) values ('p', 'S001', '{\"id\":\"S001\",\"title\":\"Sort mail\"}')",
-            [],
-        )
-        .unwrap();
-        let mut m = minutes(json!({"type": "story", "ref": "S001"}));
-        m["priorities"][0]["sources"] =
-            json!([{"type": "story", "ref": "S001"}, {"type": "path", "ref": "README.md"}]);
-        m["script"] = json!([{"role": "dev", "text": "Story S0012 is not it."}]);
-        let r = check(&c, &m, &product(dir.path(), &["dev"]), None, None);
-        assert!(r.passed, "{:?}", r.failures);
-        m["script"] = json!([{"role": "dev", "text": "We do S001 next."}]);
-        let r = check(&c, &m, &product(dir.path(), &["dev"]), None, None);
-        assert_eq!(
-            r.failures,
-            ["Call script names story S001 by its id: say its title \"Sort mail\"."]
-        );
     }
 }

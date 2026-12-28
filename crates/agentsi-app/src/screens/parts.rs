@@ -1,5 +1,5 @@
 //! Pieces that the screens share: the load state, a section title, a stat tile and the
-//! tags of statuses and marks. Each color and size comes from `agentsi_ui::tokens`.
+//! tags of statuses. Each color and size comes from `agentsi_ui::tokens`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -51,6 +51,8 @@ pub struct CallInfo {
     pub audio: bool,
     /// A render runs: segments done and segments of the script.
     pub render: Option<(u32, u32)>,
+    /// The minutes have no script, so a render can only fail.
+    pub no_script: bool,
 }
 
 impl From<&agentsi_proto::call_api::CallGetResult> for CallInfo {
@@ -58,6 +60,7 @@ impl From<&agentsi_proto::call_api::CallGetResult> for CallInfo {
         CallInfo {
             audio: c.audio.is_some(),
             render: c.render.as_ref().map(|r| (r.done, r.of)),
+            no_script: c.segments.is_empty(),
         }
     }
 }
@@ -181,8 +184,6 @@ pub fn minutes_status(status: Option<&str>) -> Tag {
     }
 }
 
-pub use super::marks::mark_tag;
-
 /// The tag of a decision status. A decision with no row in the store is "not recorded".
 pub fn decision_tag(status: &str, recorded: bool) -> Tag {
     if !recorded && status == "pending" {
@@ -196,11 +197,23 @@ pub fn decision_tag(status: &str, recorded: bool) -> Tag {
     }
 }
 
-/// The meta line of a minutes row: id, date, `3/5 marked` and `heard`.
+/// The meta line of a minutes row: id, date, `decisions: 1 waiting, 2 approved` and `heard`.
 pub fn minutes_meta(m: &agentsi_proto::desk_api::MinutesRow) -> String {
     let mut parts = vec![m.id.clone()];
     parts.extend(m.created_at.as_deref().map(crate::format::date_of));
-    parts.extend(super::marks::marked_count(&m.marks));
+    let d = &m.decisions;
+    let counts: Vec<String> = [
+        (d.pending, "waiting"),
+        (d.approved, "approved"),
+        (d.rejected, "rejected"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, word)| format!("{n} {word}"))
+    .collect();
+    if !counts.is_empty() {
+        parts.push(format!("decisions: {}", counts.join(", ")));
+    }
     if m.heard {
         parts.push("heard".into());
     }
@@ -410,7 +423,26 @@ pub fn column() -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Load, role_label};
+    use super::{Load, minutes_meta, role_label};
+
+    #[test]
+    fn the_line_of_a_minutes_counts_its_decisions_in_words() {
+        let line = |pending: u32, approved: u32, rejected: u32| {
+            let row = serde_json::from_value(serde_json::json!({
+                "id": "m1", "question": "Q?", "status": "valid", "created_at": null,
+                "scope": null, "heard": true,
+                "decisions": {"pending": pending, "approved": approved, "rejected": rejected}
+            }))
+            .unwrap();
+            minutes_meta(&row)
+        };
+        assert_eq!(
+            line(1, 2, 3),
+            "m1 · decisions: 1 waiting, 2 approved, 3 rejected · heard"
+        );
+        assert_eq!(line(0, 1, 0), "m1 · decisions: 1 approved · heard");
+        assert_eq!(line(0, 0, 0), "m1 · heard");
+    }
 
     #[test]
     fn a_role_reads_as_a_label() {

@@ -43,17 +43,14 @@ fn count(c: &Connection, sql: &str, product: &str) -> Result<u64> {
     Ok(c.query_row(sql, [product], |r| r.get::<_, i64>(0))?.max(0) as u64)
 }
 
-/// The marks of one minutes as `<n> <mark>` parts. Postgres `jsonb` orders
-/// the keys by length, then by bytes, and the TypeScript text follows it.
-pub(crate) fn marks(c: &Connection, minutes_id: &str) -> Result<Vec<(String, i64)>> {
+/// How many decisions of one minutes have each status, by the name of the status.
+pub(crate) fn decision_counts(c: &Connection, minutes_id: &str) -> Result<Vec<(String, i64)>> {
     let mut stmt = c.prepare_cached(
-        "select coalesce(mark, 'unmarked'), count(*) from priorities where minutes_id = ?1 group by 1",
+        "select coalesce(status, 'pending'), count(*) from decisions where minutes_id = ?1
+         group by 1 order by 1",
     )?;
-    let mut rows: Vec<(String, i64)> = stmt
-        .query_map([minutes_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
-    rows.sort_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
-    Ok(rows)
+    let rows = stmt.query_map([minutes_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 /// The counts that the index line of `agentsi desk` shows, from the store.
@@ -188,7 +185,7 @@ pub fn status(c: &Connection, product: &Product, now_ms: i64) -> Result<StatusRe
         out.push("_No meetings yet._".into());
     }
     for m in total_minutes.iter().take(SHOWN) {
-        let parts: Vec<String> = marks(c, &m.id)?
+        let parts: Vec<String> = decision_counts(c, &m.id)?
             .into_iter()
             .map(|(k, v)| format!("{v} {k}"))
             .collect();
@@ -198,7 +195,7 @@ pub fn status(c: &Connection, product: &Product, now_ms: i64) -> Result<StatusRe
             m.question.as_deref().unwrap_or("null"),
             m.status.as_deref().unwrap_or("null"),
             if parts.is_empty() {
-                "no priorities".into()
+                "no decisions".into()
             } else {
                 parts.join(", ")
             }

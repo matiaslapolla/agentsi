@@ -21,6 +21,7 @@ pub mod files_api;
 pub mod frame;
 pub mod git_api;
 pub mod knowledge_api;
+pub mod learning_api;
 pub mod marks_api;
 pub mod meeting_api;
 pub mod method;

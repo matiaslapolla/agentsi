@@ -966,6 +966,7 @@ impl SetupScreen {
                     text: NORTH_STAR_TEXT.into(),
                     why: NORTH_STAR_WHY.into(),
                     action: None,
+                    agent: None,
                 };
                 self.ask::<DecisionAdd>(params, cx, move |this, r, cx| {
                     this.decision_done(r.map(|_| ()), f, cx)

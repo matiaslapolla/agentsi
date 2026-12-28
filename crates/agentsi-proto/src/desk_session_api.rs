@@ -34,9 +34,8 @@ pub enum View {
     /// the owner asks what waits for them, or when your reply names decisions. The ids come
     /// from pending_decisions.
     Decisions { ids: Vec<i64> },
-    /// Shows the priorities of one minutes with their marks, and Accept, Accept with changes
-    /// and Reject buttons for each unmarked priority. Call it when the owner asks about the
-    /// priorities of a meeting. The minutes id comes from list_minutes.
+    /// Shows the priorities of one minutes with their reasons and sources. Call it when the
+    /// owner asks about the priorities of a meeting. The minutes id comes from list_minutes.
     Priorities { minutes_id: String },
     /// Shows one story with its state and its acceptance criteria, and a button that opens
     /// the story screen. Call it when your reply is about one story. The id looks like S014

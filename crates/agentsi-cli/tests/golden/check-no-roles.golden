@@ -15,9 +15,7 @@ exit: 1
     "Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.",
     "Decision #0 \"Link\" links priority index 7, which does not exist (0 to 2).",
     "Decision #0 \"Link\" links priority index -1, which does not exist (0 to 2).",
-    "No priority cites a north star declared in the brief (docs/vision.md).",
-    "Call script names story S001 by its id: say its title \"Sort mail\".",
-    "Call script names story S002 by its id: say its title \"Search mail\"."
+    "No priority cites a north star declared in the brief (docs/vision.md)."
   ]
 }
 

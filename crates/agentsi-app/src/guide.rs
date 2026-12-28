@@ -26,7 +26,7 @@ macro_rules! images {
     };
 }
 
-const IMAGES: [(&str, &[u8]); 18] = images![
+const IMAGES: [(&str, &[u8]); 17] = images![
     "call",
     "front-desk",
     "git",
@@ -35,7 +35,6 @@ const IMAGES: [(&str, &[u8]); 18] = images![
     "minute",
     "minutes-list",
     "palette",
-    "priorities",
     "roles",
     "settings-data",
     "settings-dictation",
@@ -285,7 +284,7 @@ mod tests {
             (3, "Listen to the call", "listen-to-the-call"),
             (2, "Decisions and priorities", "decisions-and-priorities"),
             (3, "The desk", "the-desk"),
-            (3, "Mark the priorities", "mark-the-priorities"),
+            (3, "Read the priorities", "read-the-priorities"),
             (3, "From the terminal", "from-the-terminal"),
             (3, "Archive", "archive"),
             (2, "Stories", "stories"),
@@ -341,7 +340,7 @@ mod tests {
             .into_iter()
             .filter(|(_, target)| target.starts_with("img/"))
             .collect();
-        assert_eq!(images.len(), 18);
+        assert_eq!(images.len(), 17);
         let mut seen = std::collections::BTreeSet::new();
         for (alt, target) in &images {
             assert!(seen.insert(target.clone()), "{target} is twice in the page");

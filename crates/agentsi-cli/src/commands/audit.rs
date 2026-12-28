@@ -120,14 +120,18 @@ pub fn render(r: &AuditReport) -> String {
     ));
 
     out.push(String::new());
-    out.push("Marcas por agente".into());
-    if r.marks.0.is_empty() {
-        out.push("  sin prioridades".into());
+    out.push("Decisiones por agente".into());
+    if r.decisions.is_empty() {
+        out.push("  sin decisiones".into());
     }
-    for (agent, c) in &r.marks.0 {
+    for d in &r.decisions {
         out.push(format!(
-            "  {agent}: {} aceptadas, {} cambiadas, {} rechazadas, {} sin marcar",
-            c.accepted, c.changed, c.rejected, c.unmarked
+            "  {}: {} aprobadas de {} ({}), {} pendientes",
+            d.agent,
+            d.approved,
+            d.approved + d.rejected,
+            pct(d.share),
+            d.pending
         ));
     }
 

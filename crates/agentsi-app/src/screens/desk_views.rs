@@ -2,8 +2,8 @@
 //!
 //! An object view keeps only the id that Claude gave. It reads the stored object from the core
 //! and reads it again on `data.changed` of its kind: `minutes` for priorities, `stories` for a
-//! story and a diff, `tickets` for tickets. A button that writes asks a Confirm first. A button that would run a
-//! story or spend money only opens the story screen.
+//! story and a diff, `tickets` for tickets. A button that would run a story or spend money only
+//! opens the story screen.
 //!
 //! A generic view (table, chart, checklist, page) draws the small data that Claude gave. The
 //! core checked its limits. A check in a checklist calls `desk.check`, which stores a desk note
@@ -22,7 +22,6 @@ use agentsi_proto::desk_session_api::{
     ChartKind, DeskCheck, DeskCheckParams, DeskPage, DeskPageParams, DeskPageResult, DeskSeqResult,
     View,
 };
-use agentsi_proto::marks_api::{Mark, MarkEntry, MarkSet, MarkSetParams, MarkSetResult};
 use agentsi_proto::story_api::{
     StoryGet, StoryGetResult, StoryIdParams, StoryReview, StoryReviewResult,
 };
@@ -37,10 +36,10 @@ use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHe
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Confirm, DeskConversation, Row};
+use super::{DeskConversation, Row};
 use crate::link::CallError;
 use crate::nav::{Nav, ScreenRequest};
-use crate::screens::parts::{Flash, Live, Load, mark_tag, mono, role_label};
+use crate::screens::parts::{Flash, Load, mono, role_label};
 use crate::screens::story::DIFF_LINES;
 use crate::screens::ticket_rows::{Fit, story_tag, ticket_row};
 
@@ -337,67 +336,6 @@ impl DeskConversation {
 
     // ---- Writing ----------------------------------------------------------------------
 
-    /// Asks the Confirm of a mark on a priority of a priorities view.
-    pub fn ask_mark(&mut self, minutes_id: &str, idx: u32, mark: Mark, cx: &mut Context<Self>) {
-        self.confirm = Some(Confirm::Mark(minutes_id.to_string(), idx, mark));
-        cx.notify();
-    }
-
-    /// Sets the mark with `unmarked_only`: a priority that the owner marked elsewhere since
-    /// the view read it is refused, not changed.
-    pub(super) fn set_mark(
-        &mut self,
-        minutes_id: String,
-        idx: u32,
-        mark: Mark,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.flash = None;
-        let call = self.core.read(cx).link.call::<MarkSet>(&MarkSetParams {
-            entries: vec![MarkEntry {
-                minutes_id: minutes_id.clone(),
-                idx,
-                mark,
-                is_new: false,
-            }],
-            unmarked_only: true,
-        });
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| {
-                this.mark_done(minutes_id, idx, mark, result, cx)
-            });
-            cx.update(Live::reload_all);
-        })
-        .detach();
-    }
-
-    pub(crate) fn mark_done(
-        &mut self,
-        minutes_id: String,
-        idx: u32,
-        mark: Mark,
-        result: Result<MarkSetResult, CallError>,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = false;
-        self.flash = Some(match result {
-            Ok(_) => Flash::Done(format!(
-                "Marked priority {} of {minutes_id} as {}.",
-                idx + 1,
-                mark.as_str()
-            )),
-            Err(e) => Flash::Failed(e.to_string()),
-        });
-        // The view shows the stored mark. The owner needs no new message for it.
-        self.read_view(&View::Priorities { minutes_id }, cx);
-        cx.notify();
-    }
-
     /// Checks or unchecks one item of a checklist. The row shows it at once. A refusal of the
     /// core puts the row back.
     pub fn toggle(&mut self, seq: i64, item: u32, cx: &mut Context<Self>) {
@@ -506,7 +444,7 @@ impl DeskConversation {
         match view {
             // The conversation draws the decisions view itself.
             View::Decisions { .. } => div().into_any_element(),
-            View::Priorities { minutes_id } => self.priorities_view(row, minutes_id, weak),
+            View::Priorities { minutes_id } => self.priorities_view(row, minutes_id),
             View::Story { id } => self.story_view(row, id, weak),
             View::Diff { story_id } => self.diff_view(row, story_id, weak),
             View::Table {
@@ -560,7 +498,7 @@ impl DeskConversation {
             .into_any_element()
     }
 
-    fn priorities_view(&self, row: usize, minutes_id: &str, weak: &WeakEntity<Self>) -> AnyElement {
+    fn priorities_view(&self, row: usize, minutes_id: &str) -> AnyElement {
         let m = match self.objects.minutes.get(minutes_id) {
             Some(Load::Ready(m)) => m,
             other => return pending_line(other, &format!("the minutes {minutes_id}")),
@@ -576,105 +514,8 @@ impl DeskConversation {
             .when(m.priorities.is_empty(), |el| {
                 el.child(muted("These minutes have no priorities."))
             })
-            .children(
-                m.priorities
-                    .iter()
-                    .map(|p| self.priority_card(row, &m.id, p, weak)),
-            )
+            .children(m.priorities.iter().map(|p| priority_card(row, p)))
             .into_any_element()
-    }
-
-    fn priority_card(
-        &self,
-        row: usize,
-        minutes_id: &str,
-        p: &PriorityInfo,
-        weak: &WeakEntity<Self>,
-    ) -> AnyElement {
-        let key = format!("deskv-{row}-p{}", p.idx);
-        let mut card = Card::new(SharedString::from(key.clone()))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(space(2))
-                    .child(neutral_tag("Priority"))
-                    .child(mono(format!(
-                        "{} · {}",
-                        p.idx + 1,
-                        role_label(p.owner_role.as_deref().unwrap_or("pm"))
-                    )))
-                    .child(mark_tag(p.mark.as_deref())),
-            )
-            .child(
-                div()
-                    .text_size(size::md())
-                    .font_weight(weight::SEMIBOLD)
-                    .text_color(text::primary())
-                    .child(p.title.clone()),
-            )
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child(p.why.clone()),
-            );
-        if p.mark.is_some() {
-            return card.into_any_element();
-        }
-        let busy = self.busy;
-        let asked = match &self.confirm {
-            Some(Confirm::Mark(m, idx, mark)) if m == minutes_id && *idx == p.idx => Some(*mark),
-            _ => None,
-        };
-        if let Some(mark) = asked {
-            card = card
-                .child(muted(&format!(
-                    "Mark priority {} as {}?",
-                    p.idx + 1,
-                    mark_label(mark)
-                )))
-                .child(confirm_buttons(&key, busy, weak));
-            return card.into_any_element();
-        }
-        let ask = |mark: Mark| {
-            let (weak, id, idx) = (weak.clone(), minutes_id.to_string(), p.idx);
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let _ = weak.update(cx, |this, cx| this.ask_mark(&id, idx, mark, cx));
-            }
-        };
-        card.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(space(2))
-                .child(
-                    Button::new(SharedString::from(format!("{key}-accept")))
-                        .primary()
-                        .small()
-                        .label("Accept")
-                        .disabled(busy)
-                        .on_click(ask(Mark::Accepted)),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("{key}-change")))
-                        .secondary()
-                        .small()
-                        .label("Accept with changes")
-                        .disabled(busy)
-                        .on_click(ask(Mark::Changed)),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("{key}-reject")))
-                        .secondary()
-                        .small()
-                        .label("Reject")
-                        .disabled(busy)
-                        .on_click(ask(Mark::Rejected)),
-                ),
-        )
-        .into_any_element()
     }
 
     fn story_view(&self, row: usize, id: &str, weak: &WeakEntity<Self>) -> AnyElement {
@@ -963,12 +804,44 @@ fn page_view(
 /// The lines that a diff with no parsed patch draws as text.
 const DIFF_TEXT_LINES: usize = 40;
 
-fn mark_label(mark: Mark) -> &'static str {
-    match mark {
-        Mark::Accepted => "accepted",
-        Mark::Changed => "accepted with changes",
-        Mark::Rejected => "rejected",
-    }
+fn priority_card(row: usize, p: &PriorityInfo) -> AnyElement {
+    Card::new(SharedString::from(format!("deskv-{row}-p{}", p.idx)))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(space(2))
+                .child(neutral_tag("Priority"))
+                .child(mono(format!(
+                    "{} · {}",
+                    p.idx + 1,
+                    role_label(p.owner_role.as_deref().unwrap_or("pm"))
+                ))),
+        )
+        .child(
+            div()
+                .text_size(size::md())
+                .font_weight(weight::SEMIBOLD)
+                .text_color(text::primary())
+                .child(p.title.clone()),
+        )
+        .child(
+            div()
+                .text_size(size::sm())
+                .text_color(text::secondary())
+                .child(p.why.clone()),
+        )
+        .when(!p.sources.is_empty(), |el| {
+            el.child(
+                div().flex().flex_wrap().gap(space(2)).children(
+                    p.sources
+                        .iter()
+                        .map(|s| neutral_tag(format!("{} {}", s.kind, s.reference))),
+                ),
+            )
+        })
+        .into_any_element()
 }
 
 fn muted(s: &str) -> Div {
@@ -1025,38 +898,10 @@ fn open_button(row: usize, id: &str, weak: &WeakEntity<DeskConversation>) -> imp
     )
 }
 
-fn confirm_buttons(key: &str, busy: bool, weak: &WeakEntity<DeskConversation>) -> Div {
-    let call = |f: fn(&mut DeskConversation, &mut Context<DeskConversation>)| {
-        let weak = weak.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = weak.update(cx, f);
-        }
-    };
-    div()
-        .flex()
-        .gap(space(2))
-        .child(
-            Button::new(SharedString::from(format!("{key}-confirm")))
-                .primary()
-                .small()
-                .label("Confirm")
-                .disabled(busy)
-                .on_click(call(|t, cx| t.confirmed(cx))),
-        )
-        .child(
-            Button::new(SharedString::from(format!("{key}-cancel")))
-                .ghost()
-                .small()
-                .label("Cancel")
-                .on_click(call(|t, cx| t.cancel(cx))),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use agentsi_proto::desk_api::MinutesDetail;
     use agentsi_proto::events::DataChanged;
-    use agentsi_proto::marks_api::{Mark, MarkSetResult};
     use agentsi_proto::rpc::Notification;
     use agentsi_proto::story_api::{StoryGetResult, StoryReviewResult};
     use gpui::{TestAppContext, VisualTestContext};
@@ -1072,16 +917,16 @@ mod tests {
     use agentsi_proto::desk_session_api::{DeskPageResult, DeskSeqResult};
     use agentsi_ui::tokens::{control, space};
 
-    pub(in crate::screens) fn minutes(mark: Option<&str>) -> MinutesDetail {
+    pub(in crate::screens) fn minutes() -> MinutesDetail {
         serde_json::from_value(json!({
             "id": "m1", "product": "demo", "scope": null, "question": "What now?",
             "status": "valid", "created_at": null, "archived": false, "heard": false,
             "check": null,
             "priorities": [
                 {"idx": 0, "title": "Ship the beta", "why": "Users wait.", "owner_role": "pm",
-                 "objective": null, "mark": mark, "is_new": false, "sources": []},
+                 "objective": null, "sources": [{"type": "path", "ref": "docs/vision.md"}]},
                 {"idx": 1, "title": "Fix the login", "why": "It fails.", "owner_role": "dev",
-                 "objective": null, "mark": "rejected", "is_new": false, "sources": []}
+                 "objective": null, "sources": []}
             ],
             "disagreements": [], "decisions": [], "roles": [], "usage": [],
             "usage_totals": {"rows": 0, "input_tokens": 0, "output_tokens": 0,
@@ -1170,7 +1015,7 @@ mod tests {
         // Before the objects come, each view draws a reading line.
         draw(cx);
         conv.update(cx, |c, cx| {
-            c.minutes_done("m1".into(), Ok(minutes(None)), cx);
+            c.minutes_done("m1".into(), Ok(minutes()), cx);
             c.story_done("S001".into(), Ok(story()), cx);
             c.review_done("S001".into(), Ok(review(PATCH)), cx);
         });
@@ -1219,81 +1064,6 @@ mod tests {
         // An empty branch is a line, not an error.
         conv.update(cx, |c, cx| c.review_done("S001".into(), Ok(review("")), cx));
         draw(cx);
-    }
-
-    #[gpui::test]
-    fn accept_on_a_priority_asks_a_confirm_then_sets_the_mark_and_reads_it_again(
-        cx: &mut TestAppContext,
-    ) {
-        let (conv, mut other, cx) = setup(cx);
-        views_history(cx, &conv);
-        conv.update(cx, |c, cx| {
-            c.minutes_done("m1".into(), Ok(minutes(None)), cx)
-        });
-        methods_sent(&mut other);
-
-        // Accept only asks. It writes nothing.
-        conv.update(cx, |c, cx| c.ask_mark("m1", 0, Mark::Accepted, cx));
-        draw(cx);
-        assert!(methods_sent(&mut other).is_empty());
-        conv.update(cx, |c, cx| c.cancel(cx));
-        conv.update(cx, |c, cx| c.confirmed(cx));
-        assert!(methods_sent(&mut other).is_empty());
-
-        conv.update(cx, |c, cx| c.ask_mark("m1", 0, Mark::Accepted, cx));
-        conv.update(cx, |c, cx| c.confirmed(cx));
-        let sent = methods_sent(&mut other);
-        assert_eq!(
-            sent,
-            [(
-                "mark.set".to_string(),
-                json!({"entries": [{"minutes_id": "m1", "idx": 0, "mark": "accepted",
-                                    "is_new": false}], "unmarked_only": true})
-            )]
-        );
-
-        // The core accepted. The view reads the minutes again. No owner message is sent.
-        conv.update(cx, |c, cx| {
-            c.mark_done(
-                "m1".into(),
-                0,
-                Mark::Accepted,
-                Ok(MarkSetResult { marked: 1 }),
-                cx,
-            )
-        });
-        let sent = methods_sent(&mut other);
-        assert_eq!(
-            sent.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
-            ["minutes.get"]
-        );
-        conv.update(cx, |c, cx| {
-            c.minutes_done("m1".into(), Ok(minutes(Some("accepted"))), cx)
-        });
-        draw(cx);
-        conv.read_with(cx, |c, _| {
-            let Load::Ready(m) = &c.objects.minutes["m1"] else {
-                panic!("the minutes are not ready")
-            };
-            assert_eq!(m.priorities[0].mark.as_deref(), Some("accepted"));
-            assert!(matches!(c.flash, Some(Flash::Done(_))));
-            assert!(!c.busy);
-        });
-        assert!(methods_sent(&mut other).is_empty());
-
-        // A refusal of the core shows as a line.
-        conv.update(cx, |c, cx| {
-            c.mark_done(
-                "m1".into(),
-                0,
-                Mark::Rejected,
-                Err(CallError::Link("conflict".into())),
-                cx,
-            )
-        });
-        conv.read_with(cx, |c, _| {
-            assert!(matches!(c.flash, Some(Flash::Failed(_))))
-        });
     }
 
     #[gpui::test]

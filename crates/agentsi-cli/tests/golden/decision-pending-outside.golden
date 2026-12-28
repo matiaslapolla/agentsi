@@ -1,0 +1,8 @@
+exit: 2
+--- stdout
+
+--- stderr
+No product matches <WORK>/outside. Pass --product <id>.
+Usage: agentsi decision add --text "<text>" --why "<why>" [--action "<what to run once approved>"] [--product <id>]
+       agentsi decision pending [--json] [--product <id>]
+

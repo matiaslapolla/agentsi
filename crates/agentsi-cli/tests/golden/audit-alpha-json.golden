@@ -89,26 +89,22 @@ exit: 0
       "rounds": 0
     }
   ],
-  "marks": {
-    "pm": {
-      "accepted": 2,
-      "changed": 0,
+  "decisions": [
+    {
+      "agent": "dev",
+      "approved": 1,
       "rejected": 0,
-      "unmarked": 1
+      "pending": 2,
+      "share": 1
     },
-    "dev": {
-      "accepted": 0,
-      "changed": 0,
-      "rejected": 1,
-      "unmarked": 1
-    },
-    "qa": {
-      "accepted": 0,
-      "changed": 1,
+    {
+      "agent": "pm",
+      "approved": 0,
       "rejected": 0,
-      "unmarked": 0
+      "pending": 1,
+      "share": null
     }
-  },
+  ],
   "memory": [
     {
       "agent": "dev",

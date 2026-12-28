@@ -7,9 +7,11 @@ Status: invalid (repaired)
   check failure: Priority #1 "Fuente rota" objective "o9" must be one of the brief ids: o1, o2.
   check failure: Priority #1: path source "docs/nope.md" does not resolve.
   check failure: Priority #2 "Sin objetivo" objective is missing and must be one of the brief ids: o1, o2.
+  check failure: Decision #0 "Link roto" does not name an agent that answered.
+  check failure: Decision #0 "Link roto" has no source.
   check failure: Decision #0 "Link roto" links priority index 5, which does not exist (0 to 2).
   check failure: No priority cites a north star declared in the brief (docs/vision.md).
-  check failure: Call script is empty.
+Summary: El equipo sigue con el orden de hoy.
 Top priorities:
   1. Sin fuente (pm)
   2. Fuente rota (dev)
@@ -27,10 +29,10 @@ Cost: $0.4050 in <SECONDS>s
 [role] qa finished in <SECONDS>s, $0.0300, input 376 tokens
 [synthesis] synthesis started
 [synthesis] synthesis finished in <SECONDS>s, $0.0500, input 136 tokens
-[check] 7 failures: Priority #0 "Sin fuente" has no source. | Priority #1 "Fuente rota" objective "o9" must be one of the brief ids: o1, o2. | Priority #1: path source "docs/nope.md" does not resolve. | Priority #2 "Sin objetivo" objective is missing and must be one of the brief ids: o1, o2. | Decision #0 "Link roto" links priority index 5, which does not exist (0 to 2). | No priority cites a north star declared in the brief (docs/vision.md). | Call script names story S001 by its id: say its title "Sort mail".
+[check] 8 failures: Priority #0 "Sin fuente" has no source. | Priority #1 "Fuente rota" objective "o9" must be one of the brief ids: o1, o2. | Priority #1: path source "docs/nope.md" does not resolve. | Priority #2 "Sin objetivo" objective is missing and must be one of the brief ids: o1, o2. | Decision #0 "Link roto" does not name an agent that answered. | Decision #0 "Link roto" has no source. | Decision #0 "Link roto" links priority index 5, which does not exist (0 to 2). | No priority cites a north star declared in the brief (docs/vision.md).
 [synthesis] synthesis-repair started (repair)
 [synthesis] synthesis-repair finished in <SECONDS>s, $0.0625, input 448 tokens
-[check] 7 failures: Priority #0 "Sin fuente" has no source. | Priority #1 "Fuente rota" objective "o9" must be one of the brief ids: o1, o2. | Priority #1: path source "docs/nope.md" does not resolve. | Priority #2 "Sin objetivo" objective is missing and must be one of the brief ids: o1, o2. | Decision #0 "Link roto" links priority index 5, which does not exist (0 to 2). | No priority cites a north star declared in the brief (docs/vision.md). | Call script is empty.
+[check] 8 failures: Priority #0 "Sin fuente" has no source. | Priority #1 "Fuente rota" objective "o9" must be one of the brief ids: o1, o2. | Priority #1: path source "docs/nope.md" does not resolve. | Priority #2 "Sin objetivo" objective is missing and must be one of the brief ids: o1, o2. | Decision #0 "Link roto" does not name an agent that answered. | Decision #0 "Link roto" has no source. | Decision #0 "Link roto" links priority index 5, which does not exist (0 to 2). | No priority cites a north star declared in the brief (docs/vision.md).
 
 ## @meeting-rows
 exit: 0
@@ -79,7 +81,7 @@ exit: 0
       "title": "Memory: qa"
     },
     {
-      "body": "# Minutes <STAMP>-badrepair-what-now\n\n- Product: alpha\n- Date: <NOW>\n- Question: badrepair-what-now\n- Status: invalid (repaired)\n\n## Priorities\n\n- #0 [ ] **Sin fuente** (pm) [o1]\n   - Why: W\n- #1 [ ] **Fuente rota** (dev) [o9]\n   - Why: W\n   - Source: path `docs/nope.md`\n- #2 [ ] **Sin objetivo** (dev)\n   - Why: W\n   - Source: path `CLAUDE.md`\n\n## Decisions to confirm\n\n- [pending] Link roto — W (priorities: 5)\n\n## Roles\n\n### pm (claude-opus-fake)\n\nPlanificar primero: la agencia necesita un orden claro.\n\n- Concern: La fecha sigue abierta.\n\n### qa (claude-haiku-fake)\n\nSin riesgos nuevos 😀: el importador pasa.\n\n### dev (claude-sonnet-fake)\n\n[no data] sobre el build. Sin datos de CI.\n\n- Concern: sin datos de costos\n- Concern: Riesgo: el importador falla.\n\n## Repaired failures\n\n- Priority #0 \"Sin fuente\" has no source.\n- Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.\n- Priority #1: path source \"docs/nope.md\" does not resolve.\n- Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.\n- Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).\n- No priority cites a north star declared in the brief (docs/vision.md).\n- Call script names story S001 by its id: say its title \"Sort mail\".\n\n## Check failures\n\n- Priority #0 \"Sin fuente\" has no source.\n- Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.\n- Priority #1: path source \"docs/nope.md\" does not resolve.\n- Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.\n- Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).\n- No priority cites a north star declared in the brief (docs/vision.md).\n- Call script is empty.\n",
+      "body": "# Minutes <STAMP>-badrepair-what-now\n\n- Product: alpha\n- Date: <NOW>\n- Question: badrepair-what-now\n- Status: invalid (repaired)\n\n## Summary\n\nEl equipo sigue con el orden de hoy.\n\n## Priorities\n\n- #0 **Sin fuente** (pm) [o1]\n   - Why: W\n- #1 **Fuente rota** (dev) [o9]\n   - Why: W\n   - Source: path `docs/nope.md`\n- #2 **Sin objetivo** (dev)\n   - Why: W\n   - Source: path `CLAUDE.md`\n\n## Decisions to confirm\n\n- [pending] Link roto — W (priorities: 5)\n\n## Roles\n\n### pm (claude-opus-fake)\n\nPlanificar primero: la agencia necesita un orden claro.\n\n- Concern: La fecha sigue abierta.\n\n### qa (claude-haiku-fake)\n\nSin riesgos nuevos 😀: el importador pasa.\n\n### dev (claude-sonnet-fake)\n\n[no data] sobre el build. Sin datos de CI.\n\n- Concern: sin datos de costos\n- Concern: Riesgo: el importador falla.\n\n## Repaired failures\n\n- Priority #0 \"Sin fuente\" has no source.\n- Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.\n- Priority #1: path source \"docs/nope.md\" does not resolve.\n- Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.\n- Decision #0 \"Link roto\" does not name an agent that answered.\n- Decision #0 \"Link roto\" has no source.\n- Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).\n- No priority cites a north star declared in the brief (docs/vision.md).\n\n## Check failures\n\n- Priority #0 \"Sin fuente\" has no source.\n- Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.\n- Priority #1: path source \"docs/nope.md\" does not resolve.\n- Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.\n- Decision #0 \"Link roto\" does not name an agent that answered.\n- Decision #0 \"Link roto\" has no source.\n- Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).\n- No priority cites a north star declared in the brief (docs/vision.md).\n",
       "kind": "minutes",
       "ref": "<STAMP>-badrepair-what-now",
       "title": "badrepair-what-now"
@@ -160,9 +162,10 @@ exit: 0
               "Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.",
               "Priority #1: path source \"docs/nope.md\" does not resolve.",
               "Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.",
+              "Decision #0 \"Link roto\" does not name an agent that answered.",
+              "Decision #0 \"Link roto\" has no source.",
               "Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).",
-              "No priority cites a north star declared in the brief (docs/vision.md).",
-              "Call script is empty."
+              "No priority cites a north star declared in the brief (docs/vision.md)."
             ],
             "passed": false
           },
@@ -172,9 +175,10 @@ exit: 0
               "Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.",
               "Priority #1: path source \"docs/nope.md\" does not resolve.",
               "Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.",
+              "Decision #0 \"Link roto\" does not name an agent that answered.",
+              "Decision #0 \"Link roto\" has no source.",
               "Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).",
-              "No priority cites a north star declared in the brief (docs/vision.md).",
-              "Call script names story S001 by its id: say its title \"Sort mail\"."
+              "No priority cites a north star declared in the brief (docs/vision.md)."
             ],
             "passed": false
           },
@@ -232,18 +236,20 @@ exit: 0
             "Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.",
             "Priority #1: path source \"docs/nope.md\" does not resolve.",
             "Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.",
+            "Decision #0 \"Link roto\" does not name an agent that answered.",
+            "Decision #0 \"Link roto\" has no source.",
             "Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).",
-            "No priority cites a north star declared in the brief (docs/vision.md).",
-            "Call script is empty."
+            "No priority cites a north star declared in the brief (docs/vision.md)."
           ],
           "first_failures": [
             "Priority #0 \"Sin fuente\" has no source.",
             "Priority #1 \"Fuente rota\" objective \"o9\" must be one of the brief ids: o1, o2.",
             "Priority #1: path source \"docs/nope.md\" does not resolve.",
             "Priority #2 \"Sin objetivo\" objective is missing and must be one of the brief ids: o1, o2.",
+            "Decision #0 \"Link roto\" does not name an agent that answered.",
+            "Decision #0 \"Link roto\" has no source.",
             "Decision #0 \"Link roto\" links priority index 5, which does not exist (0 to 2).",
-            "No priority cites a north star declared in the brief (docs/vision.md).",
-            "Call script names story S001 by its id: say its title \"Sort mail\"."
+            "No priority cites a north star declared in the brief (docs/vision.md)."
           ],
           "passed": false,
           "repaired": true
@@ -251,19 +257,20 @@ exit: 0
         "created_at": "<NOW>",
         "decisions": [
           {
+            "agent": null,
             "priorities": [
               5
             ],
+            "sources": [],
             "text": "Link roto",
             "why": "W"
           }
         ],
         "disagreements": [],
         "id": "<STAMP>-badrepair-what-now",
+        "missing": [],
         "priorities": [
           {
-            "is_new": false,
-            "mark": null,
             "objective": "o1",
             "owner_role": "pm",
             "sources": [],
@@ -271,8 +278,6 @@ exit: 0
             "why": "W"
           },
           {
-            "is_new": false,
-            "mark": null,
             "objective": "o9",
             "owner_role": "dev",
             "sources": [
@@ -285,8 +290,6 @@ exit: 0
             "why": "W"
           },
           {
-            "is_new": false,
-            "mark": null,
             "objective": null,
             "owner_role": "dev",
             "sources": [
@@ -402,8 +405,8 @@ exit: 0
           }
         },
         "scope": null,
-        "script": [],
-        "status": "invalid"
+        "status": "invalid",
+        "summary": "El equipo sigue con el orden de hoy."
       },
       "id": "<STAMP>-badrepair-what-now",
       "product": "alpha",
@@ -511,7 +514,7 @@ exit: 0
   ],
   "snapshots": [
     {
-      "body": "# Snapshot: Alpha\n\n- Product: alpha (active)\n- Active roles: pm, dev, qa\n- Paths: <WORK>/repos/alpha\n\n## North star and guidelines\n\n### docs/vision.md (declared in the brief)\n\n# Vision\n\nAlpha helps people sort their mail.\n\n## Stories\n\n- S001 Sort mail — not_implemented, approval approved, session work\n- S004 Tag mail — not_implemented, approval pending, session none\n\nImplemented: 1. Discarded: 1.\n\n## Open issues\n\n_None indexed._\n\n## Last minutes, priorities and marks\n\n### alpha-004 — An archived meeting\n\n- #0 [x] Old priority\n\n### alpha-003 — Should Alpha split the module?\n\n\n### alpha-002 — What blocks the beta?\n\n- #0 [ ] Fix the flaky test\n- #1 [ ] Plan the beta\n\n## Pending decisions\n\n- [2] Drop the legacy export → Remove the export flag\n- [3] Move the demo date\n- [4] Pick a license → Write LICENSE\n- [5] Rename the module\n- [6] An archived idea\n- [7] Retire the old prompt of dev → Approve the change\n\n## Commits, last 14 days\n\n## Journal tail\n\n_No journal._\n\n## Docs index\n",
+      "body": "# Snapshot: Alpha\n\n- Product: alpha (active)\n- Active roles: pm, dev, qa\n- Paths: <WORK>/repos/alpha\n\n## North star and guidelines\n\n### docs/vision.md (declared in the brief)\n\n# Vision\n\nAlpha helps people sort their mail.\n\n## Stories\n\n- S001 Sort mail — not_implemented, approval approved, session work\n- S004 Tag mail — not_implemented, approval pending, session none\n\nImplemented: 1. Discarded: 1.\n\n## Open issues\n\n_None indexed._\n\n## Last minutes and priorities\n\n### alpha-004 — An archived meeting\n\n- #0 Old priority\n\n### alpha-003 — Should Alpha split the module?\n\n\n### alpha-002 — What blocks the beta?\n\n- #0 Fix the flaky test\n- #1 Plan the beta\n\n## Pending decisions\n\n- [2] Drop the legacy export → Remove the export flag\n- [3] Move the demo date\n- [4] Pick a license → Write LICENSE\n- [5] Rename the module\n- [6] An archived idea\n- [7] Retire the old prompt of dev → Approve the change\n\n## Commits, last 14 days\n\n## Journal tail\n\n_No journal._\n\n## Docs index\n",
       "minutes_id": "<STAMP>-badrepair-what-now",
       "product": "alpha"
     }

@@ -66,8 +66,8 @@ Each method that the CLI uses returns the same JSON as the `--json` output of th
 | `terminal` | `create {cwd, argv, env, product?}`, `list`, `attach {id, observe?}` returns a channel, `input {id, text, submit?}`, `resize`, `kill` |
 | `product` | `list`, `desk`, `status`, `whoami {cwd}` |
 | `minutes` | `list`, `get`, `check` |
-| `decision` | `list`, `decide`, `add`, `get {product, ids}` (desk conversation) |
-| `mark` | `pending`, `set` |
+| `decision` | `list`, `pending`, `shares`, `decide`, `undo`, `add`, `get {product, ids}` (desk conversation) |
+| `learning` | `get`, `edit`, `delete`, `set` (`redesign-m1-meetings.md`) |
 | `ticket` | `list`, `get`, `add`, `update`, `move`, `promote` (tracker, `agentsi-desktop-tracker.md`) |
 | `desk` | `history`, `send`, `stop`, `reset`, `show`, `auth` (desk conversation, below) |
 | `story` | `config`, `list`, `get`, `new`, `suggest`, `approve`, `discard`, `changes`, `run`, `exec`, `review`, `accept`, `reject`, `result` (U23) |
@@ -197,17 +197,16 @@ These additions are also part of protocol 1. The rules of the files are in `agen
 
 #### Front desk and minutes (U13)
 
-These additions are also part of protocol 1. The methods only read. The M2 methods `decision.*` and `mark.*` write.
+These additions are also part of protocol 1. The methods only read. The methods `decision.*` write.
 
 - `product.desk {product}` returns the front desk of one product:
   - `product` (`id`, `name`, `path`), `status` (`active` or `planned`) and `roles` from `agentsi.config.json` of the data root (empty with no registry);
   - `index` with `docs`, `commits`, `issues`, `indexed_at` and `last_commit {date, title}`;
   - `objectives` of the brief, and `pending_decisions` in the order of `agentsi desk` (the decisions of each valid minutes, oldest minutes first, then the others, each group in id order);
   - `minutes_total`, `last_minutes` (the 3 newest) and `usage` totals.
-- The pending decisions and the minutes follow `agentsi status`: a decision or a minutes in `archive_records` is left out, and the marks count come from the `priorities` table. A decision has `id`, `kind`, `minutes_id`, `reflection_id`, `text`, `why` and `action`.
-- `minutes.list {product}` returns `{minutes}`, newest first, with `id`, `question`, `status`, `created_at`, `scope`, `marks` (`accepted`, `changed`, `rejected`, `unmarked`) and `heard`. It includes a minutes row that has no stored body. An unknown product gives an empty list.
+- The pending decisions and the minutes follow `agentsi status`: a decision or a minutes in `archive_records` is left out, and the counts come from the `decisions` table. A decision has `id`, `kind`, `minutes_id`, `reflection_id`, `text`, `why` and `action`.
+- `minutes.list {product}` returns `{minutes}`, newest first, with `id`, `question`, `status`, `created_at`, `scope`, `decisions` (`pending`, `approved`, `rejected`) and `heard`. It includes a minutes row that has no stored body. An unknown product gives an empty list.
 - `minutes.get {id}` returns one minutes: `priorities` with `sources`, `disagreements`, `decisions`, `roles`, `check`, `usage` and `usage_totals`.
-  - The mark and `is_new` of a priority come from the `priorities` table, as the web app shows them.
   - The status of a decision comes from the `decisions` row with the same text. `id` is null when no row has that text.
   - A minutes row with no stored body (from before migration 008) returns `not_found`.
 - Errors: `not_found` for an unknown product or a minutes without a body. `unavailable` when `agentsi.db` does not exist (`minutes.list` gives an empty list then) or cannot open.
@@ -227,8 +226,8 @@ These additions are also part of protocol 1. The methods only read.
   - A data root with no registry returns `unavailable`.
 - `product.status {product}` returns `{markdown, index}`. `markdown` is the text of `agentsi status`. `index` holds `repos`, `docs`, `commits`, `issues`, `minutes` and `memory`: what the store holds, for the index line of `agentsi desk`.
 - `data.snapshot {product, scope?}` returns `{markdown}`: the context of a meeting, in 60 KiB or less. It reads the repos of the product with `git`, and the store.
-- `data.audit {product}` returns the report of `agentsi audit --json`. The `marks` keys keep the order of first appearance. A result is an object whose keys keep the order of the fields, because the core uses `serde_json` with `preserve_order`.
-- `product.desk` also gives `priorities` for each pending decision: the unmarked priorities of its minutes that it links.
+- `data.audit {product}` returns the report of `agentsi audit --json`. `decisions` has the share of each agent. A result is an object whose keys keep the order of the fields, because the core uses `serde_json` with `preserve_order`.
+- `product.desk` also gives `priorities` for each pending decision: the priorities of its minutes that it links.
 - `product.status`, `data.snapshot` and `data.audit` return `not_found` for an unknown product, and `unavailable` when `agentsi.db` does not exist.
 - Since version 0.3.0 the roles are agents in the database (`redesign-a1-agents.md`), and the next lines about role files and overlays say how version 0.2.0 did it.
 - The global role files are found by one rule (U21): `<data root>/plugin/agents/` when it exists, else `$AGENTSI_PLUGIN_DIR/agents/` when the variable is set, else the five role files that the build holds. After the switch-over the plugin stays in Claude Code and the programs are on the `PATH`, so a program has no checkout to read. The built-in files are the files of `plugin/agents/` of this repo at build time.
@@ -264,18 +263,12 @@ These additions are also part of protocol 1. `knowledge.index` writes. The other
 
 #### Marks, decisions and archive (U20)
 
-These additions are also part of protocol 1. The methods write. Each write runs in one SQLite transaction on the writer thread of the store. An error rolls it back, so a failed write leaves no row. After the commit, the core sends `data.changed {product, kind}` for each product that changed. `kind` is `minutes` for a mark, `decision` for `decision.decide` and `decision.add` (also `minutes` when the decision is in a minutes), and the kind of the record for an archive change.
+These additions are also part of protocol 1. The methods write. Each write runs in one SQLite transaction on the writer thread of the store. An error rolls it back, so a failed write leaves no row. After the commit, the core sends `data.changed {product, kind}` for each product that changed. `kind` is `decision` for `decision.decide` and `decision.add` (also `minutes` when the decision is in a minutes), and the kind of the record for an archive change.
 
 - `core.doctor {}` returns `{checks}`. A check has `name`, `level` (`required`, `stories` or `optional`), `status` (`ok`, `missing` or `fail`), `detail` and `blocks`. The rows are those of `agentsi doctor`, in the same order. It runs on the host of the core and writes nothing.
 - `decision.archived {product}` returns `{decisions}` with `id`, `kind`, `minutes_id`, `text`, `why`, `action` and `status`, newest first. It only reads. An unknown product returns `not_found`.
-- `mark.pending {product}` returns `{items, decisions_error?}`, as `agentsi mark --pending --json` prints. An item has `kind` `priority` (`minutes_id`, `idx`, `title`, `why`, `owner_role`, `objective`, `sources`) or `decision` (`id`, `minutes_id`, `text`, `why`, `action`, `priorities`).
-  - The priorities are the unmarked ones of the valid minutes, oldest minutes first. The pending decisions of a minutes follow its priorities. Product decisions come last.
-  - A decision in `archive_records` is left out. The priorities of an archived minutes stay, as in TypeScript.
-- `mark.set {entries, unmarked_only?}` returns `{marked}`. An entry has `minutes_id`, `idx`, `mark` (`accepted`, `changed` or `rejected`) and `is_new`.
-  - The `priorities` row and the priority inside `minutes.data` change together.
-  - A missing minutes or priority returns `not_found`. A priority twice in one call returns `invalid`.
-  - With `unmarked_only`, a priority that has another mark returns `conflict`. The same mark again passes, so a retry works.
-- `decision.decide {decision, status}` returns `{product, minutes_id, status, action}`. `status` in the params is `approved` or `rejected`. The `decisions` row (`status`, `decided_at`) and the decision at the same position inside `minutes.data` change together.
+- `decision.pending`, `decision.undo` and `decision.shares`, and the `reason` and the `delay_ms` of `decision.decide`: see `redesign-m1-meetings.md`. The methods `mark.*` are gone.
+- `decision.decide {decision, status, reason?, delay_ms?}` returns `{product, minutes_id, status, action}`. `status` in the params is `approved` or `rejected`. The `decisions` row (`status`, `decided_at`) and the decision at the same position inside `minutes.data` change together.
   - An unknown id returns `not_found`. An archived decision returns `conflict` with the text `Decision <id> is archived. Run agentsi restore <id> first, then decide.`.
   - A decision may be decided again, as in TypeScript.
   - A reflection decision settles its reflection in the same transaction (U25). The result has `minutes_id` and `action` null, and `status` can be `stale`. A role file comes after the last row, so a failed file write rolls each row back.
@@ -287,7 +280,7 @@ These additions are also part of protocol 1. The methods write. Each write runs 
   - Each call writes or deletes one `archive_records` row. A record that already has the wanted state returns `conflict`, for example `Minutes <id> is already archived.`.
   - A minutes id with a path part, or a decision id below 1, returns `invalid`. A minutes that does not exist for the product returns `not_found`.
   - A story that has a running session cannot be archived.
-- The writes do not re-index. TypeScript refreshed the `documents` rows of the minutes after a mark. `knowledge.index` (U19) does it in the Rust program.
+- The writes do not re-index. TypeScript refreshed the `documents` rows of the minutes after a write. `knowledge.index` (U19) does it in the Rust program.
 
 #### Stories (U23)
 
@@ -368,7 +361,7 @@ These additions are also part of protocol 1. The rules and the audio format are 
 - `call.get {product, minutes_id}` returns `{product, minutes_id, question, segments, timed, audio?, heard, render?}`. `segments` are `{idx, role, text, start, end}`. `audio` is `{format, bytes}`, with `format` `opus` or `webm`. `render` is `{render, done, of}` while a render runs in this core.
 - `call.audio {product, minutes_id, from, count}` returns `{from, total, pcm}`. `pcm` is base64 of 16-bit little-endian samples, mono, at 24 kHz. The core returns at most 2 minutes. It decodes the file at each request, whatever its format.
 - `call.render {product, minutes_id, render?}` returns `{render, out, duration, bytes, segments}` at the end. It takes minutes. The errors are `not_found` (unknown minutes), `invalid` (no script), `conflict` (this call renders already, a name that runs, or a cancel) and `unavailable` (no database, no Kokoro model, no `espeak-ng`).
-- `call.cancel {render}` returns `{canceled}`. A canceled render writes nothing. `agentsi render` and `agentsi meet --audio` call it on `Ctrl+C`, through `meeting.cancel`, which finds a render by its name too.
+- `call.cancel {render}` returns `{canceled}`. A canceled render writes nothing. `agentsi render` calls it on `Ctrl+C`, through `meeting.cancel`, which finds a render by its name too.
 - `call.heard {product, minutes_id, heard}` returns `{changed}`. A call with no audio file cannot be marked.
 - `meeting.render {render, product, minutes_id, stage, done, of, error?, note?}` tells the steps `start`, `segment`, `encode` and `done`. A subscriber of the topic `meeting` gets it.
 - A write sends `data.changed {product, kind: "call"}`. A core that stops cancels each render, as it does for meetings.

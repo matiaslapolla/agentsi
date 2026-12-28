@@ -115,7 +115,7 @@
         "name": "get_doc"
       },
       {
-        "description": "List recent meeting minutes: id, status, date, question and the owner's marks on the priorities. Read one with get_doc kind=minutes.",
+        "description": "List recent meeting minutes: id, status, date, question and how many of its decisions wait, are approved or are rejected. Read one with get_doc kind=minutes.",
         "execution": {
           "taskSupport": "forbidden"
         },
@@ -342,7 +342,7 @@
   "result": {
     "content": [
       {
-        "text": "# What should Alpha do first?\nkind=minutes ref=alpha-001 updated=<TIME>\n\n# Minutes alpha-001\n\n- Product: alpha\n- Date: 2026-10-01T10:00:00.000Z\n- Question: What should Alpha do first?\n- Status: valid\n\n## Priorities\n\n- #0 [x] **Ship the importer** (pm) [o1]\n   - Why: Users wait for it.\n   - Source: path `docs/vision.md`\n- #1 [-] **Cut the build time** (dev) [o2]\n   - Why: The build takes 9 minutes.\n- #2 [~] **Write the launch note** `new` (qa)\n   - Why: Nobody knows the date.\n\n## Decisions to confirm\n\n- [approved] Adopt the new naming — Names drift. → Rename the folders\n\n## Roles\n\n### pm (opus)\n\nPM answer for alpha-001\n\n### dev (sonnet)\n\nDev answer for alpha-001\n\n- Concern: Concern one",
+        "text": "# What should Alpha do first?\nkind=minutes ref=alpha-001 updated=<TIME>\n\n# Minutes alpha-001\n\n- Product: alpha\n- Date: 2026-10-01T10:00:00.000Z\n- Question: What should Alpha do first?\n- Status: valid\n\n## Priorities\n\n- #0 **Ship the importer** (pm) [o1]\n   - Why: Users wait for it.\n   - Source: path `docs/vision.md`\n- #1 **Cut the build time** (dev) [o2]\n   - Why: The build takes 9 minutes.\n- #2 **Write the launch note** (qa)\n   - Why: Nobody knows the date.\n\n## Decisions to confirm\n\n- [approved] Adopt the new naming — Names drift. → Rename the folders\n\n## Roles\n\n### pm (opus)\n\nPM answer for alpha-001\n\n### dev (sonnet)\n\nDev answer for alpha-001\n\n- Concern: Concern one",
         "type": "text"
       }
     ]
@@ -395,7 +395,7 @@
   "result": {
     "content": [
       {
-        "text": "# What blocks the beta?\nkind=minutes ref=alpha-002 updated=<TIME>\n\nDate: 2026-10-08T10:00:00.000Z\n- Question: What blocks the beta?\n- Status: valid (repaired)\n\n## Priorities\n\n- #0 [ ] **Fix the flaky test** (dev) [o1]\n   - Why: It fails one run in five.\n   - Source: commit `abc1234`\n- #1 [ ] **Plan the beta** (pm) [o2]\n   - Why: The date is open.\n\n## Decisions to confirm\n\n- [pending] Drop the legacy export — Nobody uses it. → Remove the export flag (priorities: 0)\n- [pending] Move the demo date — The build is late. (priorities: 1, 9)\n\n## Roles\n\n### pm (opus)\n\nPM answer for alpha-002\n\n### dev (sonnet)\n\nDev answer for alpha-002\n\n- Concern: Concern one\n\n## Repaired failures\n\n- priority 1 has no source\n\n\n[chars 40-681 of 681]",
+        "text": "# What blocks the beta?\nkind=minutes ref=alpha-002 updated=<TIME>\n\nDate: 2026-10-08T10:00:00.000Z\n- Question: What blocks the beta?\n- Status: valid (repaired)\n\n## Priorities\n\n- #0 **Fix the flaky test** (dev) [o1]\n   - Why: It fails one run in five.\n   - Source: commit `abc1234`\n- #1 **Plan the beta** (pm) [o2]\n   - Why: The date is open.\n\n## Decisions to confirm\n\n- [pending] Drop the legacy export — Nobody uses it. → Remove the export flag (priorities: 0)\n- [pending] Move the demo date — The build is late. (priorities: 1, 9)\n\n## Roles\n\n### pm (opus)\n\nPM answer for alpha-002\n\n### dev (sonnet)\n\nDev answer for alpha-002\n\n- Concern: Concern one\n\n## Repaired failures\n\n- priority 1 has no source\n\n\n[chars 40-673 of 673]",
         "type": "text"
       }
     ]
@@ -435,7 +435,7 @@
   "result": {
     "content": [
       {
-        "text": "alpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | marks: no priorities\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | marks: 2 unmarked\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | marks: 1 changed, 1 accepted, 1 rejected\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | marks: no priorities",
+        "text": "alpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | decisions: 3 pending\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | decisions: 1 approved\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | decisions: none",
         "type": "text"
       }
     ]
@@ -448,7 +448,7 @@
   "result": {
     "content": [
       {
-        "text": "alpha-004 | valid | 2026-10-20 10:00 | An archived meeting | marks: 1 accepted | archived\nalpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | marks: no priorities\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | marks: 2 unmarked\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | marks: 1 changed, 1 accepted, 1 rejected\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | marks: no priorities",
+        "text": "alpha-004 | valid | 2026-10-20 10:00 | An archived meeting | decisions: none | archived\nalpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | decisions: 3 pending\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | decisions: 1 approved\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | decisions: none",
         "type": "text"
       }
     ]
@@ -461,7 +461,7 @@
   "result": {
     "content": [
       {
-        "text": "alpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | marks: no priorities",
+        "text": "alpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending",
         "type": "text"
       }
     ]

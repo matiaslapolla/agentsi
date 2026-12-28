@@ -70,14 +70,7 @@ exit: 0
     }
   },
   "last_repairs": null,
-  "marks": {
-    "pm": {
-      "accepted": 1,
-      "changed": 0,
-      "rejected": 0,
-      "unmarked": 0
-    }
-  },
+  "decisions": [],
   "memory": [
     {
       "agent": "dev",

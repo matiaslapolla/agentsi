@@ -1,0 +1,9 @@
+exit: 1
+--- stdout
+
+--- stderr
+agentsi decide <decision-id> approve|reject [--reason "<why>"]
+       agentsi decide <decision-id> undo
+Usage: agentsi decide <decision-id> approve|reject [--reason "<why>"]
+       agentsi decide <decision-id> undo
+

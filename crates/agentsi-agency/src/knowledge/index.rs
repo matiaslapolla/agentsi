@@ -206,7 +206,7 @@ fn index_repo(
 }
 
 /// The minutes and the memory of a product as documents.
-fn index_workspace(store: &Store, product: &str) -> Result<(u64, u64)> {
+pub fn index_workspace(store: &Store, product: &str) -> Result<(u64, u64)> {
     let id = product.to_string();
     Ok(store.write(move |tx| {
         let mut minutes = Vec::new();
@@ -235,7 +235,8 @@ fn index_workspace(store: &Store, product: &str) -> Result<(u64, u64)> {
 
         let mut memory = Vec::new();
         for agent in read::memory_agents(tx, &id)? {
-            if !is_agent_id(&agent) {
+            // The search is a tool of the agents, so a memory that is off is not in it.
+            if !is_agent_id(&agent) || agentsi_store::learning::is_off(tx, &id, &agent)? {
                 continue;
             }
             let items = read::memory(tx, &id, &agent)?;
@@ -477,6 +478,27 @@ mod tests {
         );
         assert_eq!(refs(&store, "minutes"), ["m-1"]);
         assert_eq!(refs(&store, "memory"), ["pm"]);
+
+        // The switch counts before the next index, for a search and for one document.
+        for on in [true, false] {
+            store
+                .write(move |tx| agentsi_store::learning::set(tx, "p", "pm", on, "t"))
+                .unwrap();
+            let (doc, hits) = store
+                .read(|c| {
+                    let doc = super::super::query::get_doc(c, "p", "memory", "pm").is_ok();
+                    let found = super::super::query::search_with_fallback(
+                        c,
+                        "p",
+                        "note",
+                        Some("memory"),
+                        5,
+                    );
+                    Ok((doc, found.unwrap().0.len()))
+                })
+                .unwrap();
+            assert_eq!((doc, hits), (on, usize::from(on)));
+        }
 
         store
             .write(|tx| {

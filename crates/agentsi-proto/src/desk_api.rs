@@ -94,18 +94,20 @@ pub struct PendingDecision {
     pub text: String,
     pub why: Option<String>,
     pub action: Option<String>,
-    /// The unmarked priorities of its minutes that it links, as `agentsi desk` prints them.
+    /// The id of the agent that proposed it. Null when nothing says it.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// The priorities of its minutes that it links, as `agentsi desk` prints them.
     #[serde(default)]
     pub priorities: Vec<u32>,
 }
 
-/// How many priorities of one minutes have each mark.
+/// How many decisions of one minutes have each status.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkCounts {
-    pub accepted: u32,
-    pub changed: u32,
+pub struct DecisionCounts {
+    pub pending: u32,
+    pub approved: u32,
     pub rejected: u32,
-    pub unmarked: u32,
 }
 
 /// One row of a list of minutes.
@@ -118,9 +120,12 @@ pub struct MinutesRow {
     /// ISO 8601 UTC.
     pub created_at: Option<String>,
     pub scope: Option<String>,
-    pub marks: MarkCounts,
+    pub decisions: DecisionCounts,
     /// The owner listened to the call of this minutes.
     pub heard: bool,
+    /// The conversation of the meeting. Null for a meeting outside a conversation.
+    #[serde(default)]
+    pub thread: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -211,9 +216,6 @@ pub struct PriorityInfo {
     pub owner_role: Option<String>,
     /// The id of the objective of the brief that this priority serves.
     pub objective: Option<String>,
-    /// `accepted`, `changed` or `rejected`. Null while unmarked.
-    pub mark: Option<String>,
-    pub is_new: bool,
     pub sources: Vec<SourceRef>,
 }
 
@@ -238,6 +240,12 @@ pub struct MinutesDecision {
     pub action: Option<String>,
     /// `pending`, `approved` or `rejected`. The row of the store wins over the minutes file.
     pub status: String,
+    /// The id of the agent that proposed it. Null when nothing says it.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Why the owner approved or rejected it.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -279,6 +287,12 @@ pub struct MinutesDetail {
     pub created_at: Option<String>,
     pub archived: bool,
     pub heard: bool,
+    /// The conversation of the meeting. Null for a meeting outside a conversation.
+    #[serde(default)]
+    pub thread: Option<String>,
+    /// The `seq` of its owner message there.
+    #[serde(default)]
+    pub turn: Option<i64>,
     pub check: Option<MinutesCheck>,
     pub priorities: Vec<PriorityInfo>,
     pub disagreements: Vec<Disagreement>,
@@ -292,8 +306,8 @@ pub struct MinutesDetail {
 impl Method for MinutesGet {
     const NAME: &'static str = "minutes.get";
     const DESCRIPTION: &'static str = "Gives one minutes with its priorities, sources, \
-        disagreements, decisions, check result and usage. The marks and the decision status \
-        come from the store tables, as the web app shows them.";
+        disagreements, decisions, check result and usage. The status of a decision comes from \
+        the store tables.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = MinutesGetParams;
     type Result = MinutesDetail;

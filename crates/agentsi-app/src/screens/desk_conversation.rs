@@ -20,7 +20,7 @@ use agentsi_proto::desk_session_api::{
 };
 use agentsi_proto::events::{DataChanged, Lagged};
 use agentsi_proto::marks_api::{
-    DecideParams, DecideResult, DecisionDecide, DecisionGet, DecisionGetParams, DecisionInfo, Mark,
+    DecideParams, DecideResult, DecisionDecide, DecisionGet, DecisionGetParams, DecisionInfo,
     Verdict,
 };
 use agentsi_proto::rpc::Notification;
@@ -72,8 +72,6 @@ enum Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Decide(i64, Verdict),
-    /// A mark on the priority `idx` of a minutes.
-    Mark(String, u32, Mark),
     NewConversation,
 }
 
@@ -710,7 +708,6 @@ impl DeskConversation {
     pub fn confirmed(&mut self, cx: &mut Context<Self>) {
         match self.confirm.take() {
             Some(Confirm::Decide(id, verdict)) => self.decide(id, verdict, cx),
-            Some(Confirm::Mark(minutes_id, idx, mark)) => self.set_mark(minutes_id, idx, mark, cx),
             Some(Confirm::NewConversation) => self.reset(cx),
             None => {}
         }
@@ -730,6 +727,8 @@ impl DeskConversation {
             .call::<DecisionDecide>(&DecideParams {
                 decision: id,
                 status: verdict,
+                reason: None,
+                delay_ms: None,
             });
         cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -1440,6 +1439,10 @@ mod tests {
             action: Some("git tag v1".into()),
             status: Some(status.into()),
             archived: false,
+            agent: None,
+            reason: None,
+            decided_at: None,
+            waiting: None,
         }
     }
 
@@ -1745,6 +1748,7 @@ mod tests {
                     status: Outcome::Approved,
                     action: Some("git tag v1".into()),
                     refused: None,
+                    applies_at: None,
                 }),
                 cx,
             )

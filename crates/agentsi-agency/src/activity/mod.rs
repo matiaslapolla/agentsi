@@ -117,7 +117,7 @@ fn floor(c: &Connection, product: &str) -> Result<i64> {
         .unwrap_or(0))
 }
 
-/// Records the tickets, stories and meetings of a project that changed. `started_ms` is when
+/// Records the tickets, stories, meetings and decisions of a project that changed. `started_ms` is when
 /// the core started to watch: it is the first read of a project that has none yet. `owner` is
 /// the name of the owner block.
 pub fn sync(
@@ -132,6 +132,7 @@ pub fn sync(
     let mut items = tickets(c, product, owner, &base, cutoff)?;
     items.extend(stories(c, product, owner, &base, cutoff)?);
     items.extend(meetings(c, product, cutoff)?);
+    items.extend(decisions(c, product, owner, cutoff)?);
     add(c, product, &items)
 }
 
@@ -313,7 +314,7 @@ fn stories(
 
 fn meetings(c: &Connection, product: &str, cutoff: i64) -> Result<Vec<Item>> {
     let mut stmt = c.prepare(
-        "select id, question, status, created_at from minutes \
+        "select id, question, status, created_at, thread from minutes \
          where product = ?1 and created_at >= ?2 order by created_at",
     )?;
     let rows = stmt.query_map(rusqlite::params![product, clock::iso(cutoff)], |r| {
@@ -322,11 +323,12 @@ fn meetings(c: &Connection, product: &str, cutoff: i64) -> Result<Vec<Item>> {
             r.get::<_, Option<String>>(1)?,
             r.get::<_, Option<String>>(2)?,
             r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
         ))
     })?;
     let mut items = Vec::new();
     for row in rows {
-        let (id, question, status, created) = row?;
+        let (id, question, status, created, thread) = row?;
         items.push(Item {
             kind: ActivityType::Meeting,
             key: format!("meeting:{id}"),
@@ -334,7 +336,56 @@ fn meetings(c: &Connection, product: &str, cutoff: i64) -> Result<Vec<Item>> {
             actor: None,
             text: format!("Meeting: {}", question.unwrap_or_default()),
             state: status,
-            open: ActivityRef::Meeting { minutes: id },
+            open: ActivityRef::Meeting {
+                minutes: id,
+                thread,
+            },
+        });
+    }
+    Ok(items)
+}
+
+/// The decisions of the meetings, and each verdict of the owner. A decision has the time of its
+/// verdict, of the undo, or of its meeting.
+fn decisions(c: &Connection, product: &str, owner: &str, cutoff: i64) -> Result<Vec<Item>> {
+    let mut stmt = c.prepare(
+        "select d.id, d.text, coalesce(d.status, 'pending'), coalesce(d.decided_at, m.created_at),
+           d.decided_at is not null, d.agent, d.minutes_id, m.thread
+         from decisions d left join minutes m on m.id = d.minutes_id
+         where d.product = ?1 and coalesce(d.decided_at, m.created_at) >= ?2 order by 4, d.id",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![product, clock::iso(cutoff)], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, bool>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<String>>(7)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, text, status, at, touched, by, minutes, thread) = row?;
+        let (verb, actor) = match (status.as_str(), touched) {
+            ("pending", false) => ("proposed", by.as_deref().map(agent)),
+            ("pending", true) => ("open again", Some(person(owner))),
+            (status, _) => (status, Some(person(owner))),
+        };
+        items.push(Item {
+            kind: ActivityType::Decision,
+            key: format!("decision:{id}:{status}:{at}"),
+            at_ms: clock::parse_iso_ms(&at).unwrap_or(cutoff),
+            actor,
+            text: format!("Decision {verb}: {}", text.unwrap_or_default()),
+            open: ActivityRef::Decision {
+                id,
+                minutes,
+                thread,
+            },
+            state: Some(status),
         });
     }
     Ok(items)

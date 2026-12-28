@@ -147,14 +147,6 @@ gpui_kit::actions!(
         RejectDecision,
         /// Archives the pending decision under the cursor of the front desk.
         ArchiveDecision,
-        /// Marks the priority under the cursor of the open minutes accepted.
-        AcceptPriority,
-        /// Marks the priority under the cursor of the open minutes changed.
-        ChangePriority,
-        /// Marks the priority under the cursor of the open minutes rejected.
-        RejectPriority,
-        /// Flips the "new" flag of the priority under the cursor of the open minutes.
-        ToggleNewPriority,
         /// Archives the open minutes.
         ArchiveMinutes,
         /// Brings the open minutes back from the archive.
@@ -426,7 +418,7 @@ key_table! {
 /// with the focus on a pane, so the focus does not name a screen. Each handler is global, and
 /// it runs when no element in the focus path takes the action.
 fn on_writes(cx: &mut App) {
-    use agentsi_proto::marks_api::{Mark, Verdict};
+    use agentsi_proto::marks_api::Verdict;
     fn desk(cx: &mut App, f: impl FnOnce(&mut DeskScreen, &mut Context<DeskScreen>)) {
         if let Some(d) = Live::desk(cx) {
             d.update(cx, |s, cx| f(s, cx));
@@ -449,10 +441,6 @@ fn on_writes(cx: &mut App) {
     cx.on_action(|_: &AskDesk, cx| desk(cx, |s, cx| s.ask(cx)));
     cx.on_action(|_: &ShowArchivedDecisions, cx| desk(cx, |s, cx| s.toggle_archived(cx)));
     cx.on_action(|_: &RunApprovedInClaude, cx| desk(cx, |s, cx| s.run_in_claude(cx)));
-    cx.on_action(|_: &AcceptPriority, cx| minute(cx, |s, cx| s.mark_selected(Mark::Accepted, cx)));
-    cx.on_action(|_: &ChangePriority, cx| minute(cx, |s, cx| s.mark_selected(Mark::Changed, cx)));
-    cx.on_action(|_: &RejectPriority, cx| minute(cx, |s, cx| s.mark_selected(Mark::Rejected, cx)));
-    cx.on_action(|_: &ToggleNewPriority, cx| minute(cx, |s, cx| s.toggle_new_selected(cx)));
     fn call(cx: &mut App, f: impl FnOnce(&mut CallScreen, &mut Context<CallScreen>)) {
         if let Some(c) = Calls::last(cx) {
             c.update(cx, |s, cx| f(s, cx));
@@ -822,30 +810,6 @@ pub const ENTRIES: &[Entry] = &[
         icon: IconName::FileText,
         keywords: &["decision", "archive", "hide"],
         action: || Box::new(ArchiveDecision),
-    },
-    Entry {
-        label: "Mark the priority under the cursor accepted (minutes)",
-        icon: IconName::Check,
-        keywords: &["mark", "priority", "accept"],
-        action: || Box::new(AcceptPriority),
-    },
-    Entry {
-        label: "Mark the priority under the cursor changed (minutes)",
-        icon: IconName::FileText,
-        keywords: &["mark", "priority", "change"],
-        action: || Box::new(ChangePriority),
-    },
-    Entry {
-        label: "Mark the priority under the cursor rejected (minutes)",
-        icon: IconName::Close,
-        keywords: &["mark", "priority", "reject"],
-        action: || Box::new(RejectPriority),
-    },
-    Entry {
-        label: "Flag the priority under the cursor as new, or clear the flag (minutes)",
-        icon: IconName::FileText,
-        keywords: &["mark", "priority", "new"],
-        action: || Box::new(ToggleNewPriority),
     },
     Entry {
         label: "Archive the open minutes",
@@ -1579,10 +1543,6 @@ mod tests {
             "Approve the pending decision under the cursor (front desk)",
             "Reject the pending decision under the cursor (front desk)",
             "Archive the pending decision under the cursor (front desk)",
-            "Mark the priority under the cursor accepted (minutes)",
-            "Mark the priority under the cursor changed (minutes)",
-            "Mark the priority under the cursor rejected (minutes)",
-            "Flag the priority under the cursor as new, or clear the flag (minutes)",
             "Archive the open minutes",
             "Restore the open minutes from the archive",
             "Label the active product",

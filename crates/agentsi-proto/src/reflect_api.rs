@@ -18,13 +18,14 @@ pub fn register(c: &mut Catalog) {
         .method::<MemoryRetire>();
 }
 
-/// One grounded signal: a failure or a mark that a reflection can learn from.
+/// One grounded signal: a failure or a verdict that a reflection can learn from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Signal {
     pub agent: String,
     /// `first_check_failure`, `unresolved_source`, `invented_source`, `error`,
-    /// `sin_datos`, `mark_<mark>`, `decision_rejected` or `reverted_reflection`.
+    /// `sin_datos`, `decision_approved`, `decision_rejected` or `reverted_reflection`. An
+    /// entry from before 0.3.0 can have `mark_<mark>`.
     pub kind: String,
     /// A minutes id, or a reflection id for `reverted_reflection`.
     #[serde(rename = "ref")]
