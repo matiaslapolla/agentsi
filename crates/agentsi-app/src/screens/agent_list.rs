@@ -188,12 +188,12 @@ impl AgentListScreen {
         self.send(work.boxed_local(), cx);
     }
 
-    fn ask_delete(&mut self, a: AgentView, cx: &mut Context<Self>) {
+    pub(super) fn ask_delete(&mut self, a: AgentView, cx: &mut Context<Self>) {
         self.delete = Some(a);
         cx.notify();
     }
 
-    fn delete(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn delete(&mut self, cx: &mut Context<Self>) {
         let Some(a) = self.delete.take() else { return };
         let call = self.core.read(cx).link.call::<AgentsArchive>(&key_of(&a));
         let work = async move {
