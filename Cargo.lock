@@ -244,6 +244,7 @@ dependencies = [
 name = "agentsi-store"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

@@ -28,7 +28,7 @@ pub enum ClearKind {
     VoiceTranscripts,
     /// `logs/hook.log`.
     Logs,
-    /// Each backup but the newest, with the registry copies.
+    /// Each daily backup but the newest, with the registry copies. The backups from before an update stay.
     Backups,
     /// Each item above for each product, and the products of the registry.
     Everything,

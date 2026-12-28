@@ -4,7 +4,9 @@
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::tests::{Fixture, active_tab, fixture, folder, panel_of, redraw, terminal, with_tabs};
+use super::tests::{
+    Fixture, active_tab, at, click, fixture, folder, panel_of, redraw, terminal, with_tabs,
+};
 use super::{Ask, Persist};
 use crate::actions;
 use crate::layout;
@@ -510,4 +512,78 @@ fn the_desk_model_and_effort_entries_open_a_second_step_with_the_lists_of_the_se
             "max"
         ]
     );
+}
+
+#[gpui::test]
+fn a_core_of_another_version_shows_a_note_and_its_button_asks_before_the_restart(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("palette-old-core");
+    let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    let app = env!("CARGO_PKG_VERSION");
+    let set = |f: &Fixture, cx: &mut VisualTestContext, version: &str| {
+        let (end, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut link = crate::link::Link::for_tests(end);
+        link.core_version = Some(version.into());
+        f.core.update(cx, |c, cx| {
+            c.link = std::sync::Arc::new(link);
+            cx.notify();
+        });
+        redraw(cx);
+    };
+    let old = f.core.read_with(cx, |c, _| c.link.clone());
+    set(&f, cx, app);
+    assert_eq!(f.core.read_with(cx, |c, _| c.version_note()), None);
+    assert!(at(cx, "button:restart-core").is_none());
+
+    set(&f, cx, "0.0.0-old");
+    let note = f.core.read_with(cx, |c, _| c.version_note()).unwrap();
+    assert!(note.contains("0.0.0-old") && note.contains(app), "{note}");
+    // The note shows also with the Products pane hidden.
+    cx.dispatch_action(actions::ToggleProducts);
+    redraw(cx);
+    assert!(at(cx, "button:restart-core").is_some());
+    f.core.update(cx, |c, _| c.link = old);
+    let _ = received(&mut f.core_end);
+    f.core
+        .update(cx, |c, _| c.products_error = Some("x".into()));
+    click(cx, "button:restart-core");
+    assert_eq!(asking(&f, cx), Some(Ask::RestartCore));
+    let hint = f.shell.read_with(cx, |s, cx| {
+        s.asking.as_ref().unwrap().prompt.read(cx).hint_text()
+    });
+    assert!(hint.contains("ends 3 open terminals"), "{hint}");
+    assert!(!methods(&received(&mut f.core_end)).contains(&"core.shutdown"));
+}
+
+#[test]
+fn a_program_that_an_install_replaced_starts_again_from_its_path() {
+    use super::palette_actions::installed;
+    let gone = std::path::PathBuf::from("/no-such/agentsi-app (deleted)");
+    assert_eq!(
+        installed(gone),
+        std::path::Path::new("/no-such/agentsi-app")
+    );
+    let here = std::env::current_exe().unwrap();
+    assert_eq!(installed(here.clone()), here);
+}
+
+#[gpui::test]
+fn the_restart_question_never_says_that_no_terminal_is_open_when_the_list_failed(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("palette-unread");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    for (unread, words) in [(false, "No terminal is open"), (true, "each open terminal")] {
+        f.core.update(cx, |c, _| {
+            c.terminals.clear();
+            c.terminals_unread = unread;
+        });
+        cx.dispatch_action(actions::RestartCore);
+        redraw(cx);
+        let hint = f.shell.read_with(cx, |s, cx| {
+            s.asking.as_ref().unwrap().prompt.read(cx).hint_text()
+        });
+        assert!(hint.contains(words), "{hint}");
+    }
 }

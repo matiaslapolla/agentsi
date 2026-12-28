@@ -159,6 +159,11 @@ impl Prompt {
         self.choices.iter().map(|c| c.label.to_string()).collect()
     }
 
+    #[cfg(test)]
+    pub fn hint_text(&self) -> String {
+        self.hint.clone().unwrap_or_default().to_string()
+    }
+
     /// The text in the input, or none for a choice prompt.
     pub fn text_value(&self, cx: &App) -> Option<String> {
         self.input.as_ref().map(|i| i.read(cx).value().to_string())

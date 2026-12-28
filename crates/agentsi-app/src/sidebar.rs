@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use agentsi_proto::desk_api::ProductInfo;
 use agentsi_ui::components::{
-    GroupHeader, ItemRow, Kbd, ProductRow, StateMark, StatusDot, neutral_tag, running_chip,
+    Button, GroupHeader, ItemRow, Kbd, ProductRow, StateMark, StatusDot, neutral_tag, running_chip,
 };
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, WorkState, accent, control, size, space, surface, text, weight};
@@ -49,6 +49,9 @@ use crate::tabs::SpaceId;
 use crate::tree::{self, Item, ItemKey, TabRow};
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::{Icon, IconName};
+
+/// The owner pressed "Restart core" under the notices. The shell asks before it restarts.
+pub struct AskRestart;
 
 /// The owner picked a product in the sidebar.
 pub struct SelectProduct(pub ProductRef);
@@ -175,6 +178,7 @@ pub struct Sidebar {
     _observe: Vec<Subscription>,
 }
 
+impl EventEmitter<AskRestart> for Sidebar {}
 impl EventEmitter<SelectProduct> for Sidebar {}
 impl EventEmitter<OpenItem> for Sidebar {}
 impl EventEmitter<TreeChanged> for Sidebar {}
@@ -1365,12 +1369,13 @@ impl Render for Sidebar {
             .favorites
             .as_ref()
             .and_then(|f| f.read(cx).note.clone());
-        let (products, host_state, error, notices) = {
+        let (products, host_state, error, version_note, notices) = {
             let core = self.core.read(cx);
             (
                 core.products.clone(),
                 core.host.clone(),
                 core.products_error.clone(),
+                core.version_note(),
                 core.notices
                     .iter()
                     .cloned()
@@ -1383,7 +1388,9 @@ impl Render for Sidebar {
             HostState::Off(why) => Some(why.clone()),
             _ => None,
         };
-        let notice_block = (host_off.is_some() || !notices.is_empty()).then(|| {
+        // A new core also tries again to open a database that did not open.
+        let restart = host_off.is_none() && (version_note.is_some() || error.is_some());
+        let notice_block = (host_off.is_some() || restart || !notices.is_empty()).then(|| {
             div()
                 .debug_selector(|| "sidebar-notices".into())
                 .flex()
@@ -1392,6 +1399,18 @@ impl Render for Sidebar {
                 .p(space(3))
                 .when_some(host_off, |el, why| el.child(caption(why)))
                 .children(notices.into_iter().map(caption))
+                .children(version_note.map(caption))
+                .when(restart, |el| {
+                    el.child(
+                        div().flex().child(
+                            Button::new("restart-core")
+                                .secondary()
+                                .small()
+                                .label("Restart core…")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(AskRestart))),
+                        ),
+                    )
+                })
         });
         if !self.products_shown {
             return div()

@@ -9,6 +9,10 @@ use gpui::{Image, ImageFormat, ImageSource, SharedUri};
 /// The page, in Markdown.
 pub const PAGE: &str = include_str!("../../../docs/guide/README.md");
 
+/// The page that says how to undo an update, and the link that `PAGE` uses for it.
+pub const GO_BACK: &str = include_str!("../../../docs/guide/go-back.md");
+const GO_BACK_FILE: &str = "go-back.md";
+
 /// The anchor of the section "Install and start".
 pub const INSTALL: &str = "install-and-start";
 
@@ -152,6 +156,8 @@ pub enum Link<'a> {
     Browser(&'a str),
     /// Scrolls the page to the section with this anchor.
     Section(&'a str),
+    /// Shows this page of the guide.
+    Page(&'static str),
     /// Nothing: the link names a file of the repo, which an installed app does not hold.
     Nothing,
 }
@@ -159,10 +165,17 @@ pub enum Link<'a> {
 pub fn link(url: &str) -> Link<'_> {
     if url.starts_with("https://") || url.starts_with("http://") {
         Link::Browser(url)
-    } else if let Some(anchor) = url.strip_prefix('#') {
+    } else if let Some(anchor) = url
+        .strip_prefix("README.md#")
+        .or_else(|| url.strip_prefix('#'))
+    {
         Link::Section(anchor)
     } else {
-        Link::Nothing
+        match url {
+            GO_BACK_FILE => Link::Page(GO_BACK),
+            "README.md" => Link::Page(PAGE),
+            _ => Link::Nothing,
+        }
     }
 }
 
@@ -420,6 +433,27 @@ mod tests {
     }
 
     #[test]
+    fn the_go_back_page_says_what_is_lost_before_the_steps_and_links_back() {
+        assert!(PAGE.contains("](go-back.md)"));
+        assert!(GO_BACK.starts_with("# Go back to the previous version\n"));
+        for (_, target) in targets(GO_BACK) {
+            match link(&target) {
+                Link::Section(anchor) => assert!(section(anchor).is_some(), "{target}"),
+                Link::Page(page) => assert_eq!(page, PAGE),
+                other => panic!("{target}: {other:?}"),
+            }
+        }
+        let sections: Vec<String> = headings(GO_BACK)
+            .into_iter()
+            .filter(|h| h.level == 2)
+            .map(|h| h.title)
+            .collect();
+        assert_eq!(sections[0], "What you lose");
+        assert_eq!(sections[1], "Steps");
+        assert!(!prose(GO_BACK).contains(';'), "a semicolon in the prose");
+    }
+
+    #[test]
     fn the_prose_of_the_page_has_no_semicolon() {
         let mut text = prose(PAGE);
         // `&lt;` and its kind end with a semicolon that is part of the entity.
@@ -464,6 +498,9 @@ mod tests {
             Link::Browser("http://example.com")
         );
         assert_eq!(link("#products"), Link::Section("products"));
+        assert_eq!(link("go-back.md"), Link::Page(GO_BACK));
+        assert_eq!(link("README.md"), Link::Page(PAGE));
+        assert_eq!(link("README.md#backups"), Link::Section("backups"));
         assert_eq!(link("../../CONTRIBUTING.md"), Link::Nothing);
         assert_eq!(
             link("../../CONTRIBUTING.md#dictation-key-hyprland"),

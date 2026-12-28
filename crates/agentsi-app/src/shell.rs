@@ -42,7 +42,7 @@ use crate::files::RunFile;
 use crate::hosts::HostsGlobal;
 use crate::keys;
 use crate::layout::{self, Layout, SCREEN_PANEL, TERMINAL_PANEL};
-use crate::link::LinkEvent;
+use crate::link::{CallError, LinkEvent};
 use crate::look::{self, Look, LookData, LookGlobal};
 use crate::menus::{self, Cmd, MenuRequest, Target};
 use crate::model::{CoreEvent, CoreState, Cores, HostState, ProductRef, take_event, take_sessions};
@@ -58,7 +58,7 @@ use crate::screens::parts::{FIRST_SCREEN_READY, first_screen_ready};
 use crate::screens::settings::{ModelFeed, ModelFeedGlobal, OpenedSection, Section};
 use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec, screen_of};
 use crate::sidebar::{
-    CloseTab, NewProduct, OpenFavorite, OpenItem, SelectProduct, Sidebar, TreeChanged,
+    AskRestart, CloseTab, NewProduct, OpenFavorite, OpenItem, SelectProduct, Sidebar, TreeChanged,
 };
 use crate::tabs::{GroupId, SpaceId, TabGroups};
 use crate::tree::ItemKey;
@@ -300,6 +300,9 @@ impl Shell {
             }),
             cx.subscribe_in(&sidebar, window, |this, _, e: &NewProduct, window, cx| {
                 this.show_screen(ScreenSpec::setup("").on(e.0.clone()), window, cx)
+            }),
+            cx.subscribe_in(&sidebar, window, |this, _, _: &AskRestart, window, cx| {
+                this.ask(Ask::RestartCore, window, cx)
             }),
             cx.subscribe(&sidebar, |this, _, _: &TreeChanged, cx| {
                 this.schedule_save(cx)
@@ -606,7 +609,14 @@ impl Shell {
                 }
                 match products {
                     Ok(p) => s.products = crate::model::listed(p.products),
-                    Err(e) => s.products_error = Some(format!("No products: {e}")),
+                    // The notices also show with the Products pane out of sight.
+                    Err(e) => {
+                        s.products_error = Some("The products were not read.".into());
+                        s.notices.push(match e {
+                            CallError::Rpc(e) => e.message,
+                            CallError::Link(e) => e,
+                        });
+                    }
                 }
                 let listed = match terminals {
                     Ok(t) => {
@@ -619,6 +629,7 @@ impl Shell {
                         true
                     }
                     Err(e) => {
+                        s.terminals_unread = true;
                         s.notices.push(format!(
                             "The terminals of the core were not read ({e}). The saved layout stays as it is, and this window does not save it."
                         ));

@@ -60,6 +60,15 @@ pub fn branch_choices(b: &GitBranchesResult) -> Vec<Choice> {
         .collect()
 }
 
+/// The path to start this program again. After an install, Linux names the old file, which is
+/// gone, as `<path> (deleted)`, and the new program is at `<path>`.
+pub(super) fn installed(exe: std::path::PathBuf) -> std::path::PathBuf {
+    match exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(path) if !exe.exists() => path.into(),
+        _ => exe,
+    }
+}
+
 impl Shell {
     /// The open tabs of each space, in the order of its bars.
     pub(crate) fn open_tabs(&self, cx: &App) -> Vec<OpenTab> {
@@ -170,7 +179,18 @@ impl Shell {
                     )
                 }))
             }
-            Ask::RestartCore => Some(cx.new(|cx| {
+            Ask::RestartCore => {
+                let core = self.core.read(cx);
+                let running = core.terminals.values().filter(|t| t.running).count();
+                let ends = match running {
+                    _ if core.terminals_unread => {
+                        "This ends each open terminal and the program in it.".to_string()
+                    }
+                    0 => "No terminal is open.".to_string(),
+                    1 => "This ends 1 open terminal and the program in it.".to_string(),
+                    n => format!("This ends {n} open terminals and the programs in them."),
+                };
+                Some(cx.new(|cx| {
                 Prompt::pick(
                     "Restart the core of this device?",
                     vec![
@@ -181,10 +201,11 @@ impl Shell {
                     window,
                     cx,
                 )
-                .with_hint(
-                    "The window opens again with a new core. The terminals of this device end.",
-                )
-            })),
+                .with_hint(format!(
+                    "{ends} Meetings and stories that run stop too. The window then opens again with a new core."
+                ))
+            }))
+            }
             _ => None,
         }
     }
@@ -313,7 +334,7 @@ impl Shell {
                         .await;
                 }
             }
-            let started = std::env::current_exe().and_then(|exe| {
+            let started = std::env::current_exe().map(installed).and_then(|exe| {
                 std::process::Command::new(exe)
                     .args(std::env::args_os().skip(1))
                     .spawn()

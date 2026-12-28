@@ -676,7 +676,9 @@ The config folder (`~/.config/agentsi`) holds the files of this device: `keys.to
 
 The core makes a backup each day. It writes `backups/agentsi-<date>.db` and a copy of the registry, and it keeps the last 14. Run `agentsi backup` to make one now.
 
-To go back, stop the core. Copy a backup file over `agentsi.db`, and delete `agentsi.db-wal` and `agentsi.db-shm` if they exist. Then start the core.
+To go back to a daily backup of the same version, stop the core. Copy the backup file over `agentsi.db`, and delete `agentsi.db-wal` and `agentsi.db-shm` if they exist. Then start the core.
+
+An update can change the form of your data. Before that, the core writes one more backup, `backups/agentsi-schema-<number>-<date>.db`, and checks it. Without this backup, the core does not change your data, and the app says why. AgentSI never deletes these backups. To undo an update, read [Go back to the previous version](go-back.md).
 
 ### Clear data
 
@@ -689,7 +691,7 @@ The section "Data" of the Settings screen deletes what you select. A backup runs
 | Stories | The stories of one product that are done or rejected. Worktrees and branches stay |
 | Role learning | Memory, overlays, briefs and reflections of one product |
 | Call audio | The `audio/` folders. The minutes stay |
-| Voice transcripts, Logs, Backups | The files of each kind. Backups keeps the newest |
+| Voice transcripts, Logs, Backups | The files of each kind. Backups keeps the newest, and each backup from before an update |
 
 1. Check the items to delete. Choose a product or a date where the item allows it.
 2. Press Review. The screen shows the clear plan: the counts of rows and files, and the bytes.

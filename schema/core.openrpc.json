@@ -1002,7 +1002,7 @@
           },
           {
             "const": "backups",
-            "description": "Each backup but the newest, with the registry copies.",
+            "description": "Each daily backup but the newest, with the registry copies. The backups from before an update stay.",
             "type": "string"
           },
           {

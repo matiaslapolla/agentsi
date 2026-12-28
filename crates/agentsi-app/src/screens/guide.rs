@@ -10,6 +10,8 @@ use crate::guide::{self, Link};
 
 pub struct GuideScreen {
     page: Entity<TextViewState>,
+    /// The Markdown of `page`: the guide, or a page that it links.
+    source: &'static str,
     focus: FocusHandle,
     /// The section to scroll to, which waits until the page is parsed.
     pending: Option<String>,
@@ -18,14 +20,28 @@ pub struct GuideScreen {
 
 impl GuideScreen {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let page = cx.new(|cx| TextViewState::markdown(guide::PAGE, cx));
-        // The page parses in the background. Each commit of the parse may let the section show.
-        let observe = cx.observe(&page, |this, _, cx| this.reveal_pending(cx));
+        let (page, observe) = Self::load(guide::PAGE, cx);
         GuideScreen {
             page,
+            source: guide::PAGE,
             focus: cx.focus_handle(),
             pending: None,
             _page: observe,
+        }
+    }
+
+    fn load(source: &'static str, cx: &mut Context<Self>) -> (Entity<TextViewState>, Subscription) {
+        let page = cx.new(|cx| TextViewState::markdown(source, cx));
+        // The page parses in the background. Each commit of the parse may let the section show.
+        let observe = cx.observe(&page, |this, _, cx| this.reveal_pending(cx));
+        (page, observe)
+    }
+
+    fn show_page(&mut self, source: &'static str, cx: &mut Context<Self>) {
+        if self.source != source {
+            (self.page, self._page) = Self::load(source, cx);
+            self.source = source;
+            cx.notify();
         }
     }
 
@@ -37,6 +53,7 @@ impl GuideScreen {
     /// Scrolls the page to the section with this anchor. A name that is no section does nothing.
     pub fn reveal(&mut self, anchor: &str, cx: &mut Context<Self>) {
         if guide::section(anchor).is_some() {
+            self.show_page(guide::PAGE, cx);
             self.pending = Some(anchor.to_string());
             self.reveal_pending(cx);
         }
@@ -103,6 +120,7 @@ impl GuideScreen {
         match guide::link(url) {
             Link::Browser(url) => cx.open_url(url),
             Link::Section(anchor) => self.reveal(anchor, cx),
+            Link::Page(source) => self.show_page(source, cx),
             Link::Nothing => {}
         }
     }
@@ -288,5 +306,24 @@ mod tests {
         // A link to a file of the repo opens nothing.
         screen.update(cx, |s, cx| s.open_link("../../CONTRIBUTING.md", cx));
         assert_eq!(cx.opened_url(), opened);
+    }
+
+    #[gpui::test]
+    fn the_go_back_link_shows_its_page_and_its_links_come_back(cx: &mut TestAppContext) {
+        let (screen, cx) = open(cx);
+        for (url, words) in [
+            ("go-back.md", "What you lose"),
+            ("README.md#backups", "Clear data"),
+        ] {
+            screen.update(cx, |s, cx| s.open_link(url, cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let text = screen.read_with(cx, |s, cx| s.text(cx));
+            assert!(text.contains(words), "{url}: {text:.80}");
+        }
+        assert!(
+            screen.read_with(cx, |s, cx| s.top(cx)) > 0,
+            "at the section"
+        );
     }
 }
