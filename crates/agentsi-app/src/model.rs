@@ -671,12 +671,12 @@ async fn all_threads(link: &Link) -> Result<Vec<ThreadView>, CallError> {
 /// Reads the conversations of all projects.
 pub async fn read_chats(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     let link = core.read_with(cx, |s, _| s.link.clone());
-    if let Ok(rows) = all_threads(&link).await {
-        core.update(cx, |s, cx| {
-            s.chats.replace(rows);
-            cx.notify();
-        });
-    }
+    core.update(cx, |s, _| s.chats.read_starts());
+    let rows = all_threads(&link).await.ok();
+    core.update(cx, |s, cx| {
+        s.chats.read_ended(rows);
+        cx.notify();
+    });
 }
 
 /// Reads the line of activity of each project, and then the decisions that wait. Each part shows

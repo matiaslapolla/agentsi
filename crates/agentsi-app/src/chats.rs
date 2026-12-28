@@ -8,28 +8,61 @@ use agentsi_ui::kit::Work;
 
 /// The conversations that the app knows, with the archive.
 #[derive(Default)]
-pub struct Chats(BTreeMap<String, ThreadView>);
+pub struct Chats {
+    rows: BTreeMap<String, ThreadView>,
+    /// The changes since the oldest read of the list that runs: its answer can be older.
+    since: Vec<(String, Option<ThreadView>)>,
+    reading: u32,
+}
 
 impl Chats {
-    pub fn replace(&mut self, rows: impl IntoIterator<Item = ThreadView>) {
-        self.0 = rows.into_iter().map(|t| (t.id.clone(), t)).collect();
+    /// A read of the list starts. [`Chats::read_ended`] ends it.
+    pub fn read_starts(&mut self) {
+        self.reading += 1;
+    }
+
+    /// Takes the answer of a read, if it has one, and the changes that came while it ran.
+    pub fn read_ended(&mut self, rows: Option<Vec<ThreadView>>) {
+        if let Some(rows) = rows {
+            self.replace(rows);
+            for (id, row) in &self.since {
+                match row {
+                    Some(row) => self.rows.insert(id.clone(), row.clone()),
+                    None => self.rows.remove(id),
+                };
+            }
+        }
+        self.reading = self.reading.saturating_sub(1);
+        if self.reading == 0 {
+            self.since.clear();
+        }
+    }
+
+    fn replace(&mut self, rows: Vec<ThreadView>) {
+        self.rows = rows.into_iter().map(|t| (t.id.clone(), t)).collect();
     }
 
     /// Returns true when the row is new or different.
     pub fn put(&mut self, row: ThreadView) -> bool {
-        self.0.insert(row.id.clone(), row.clone()) != Some(row)
+        if self.reading > 0 {
+            self.since.push((row.id.clone(), Some(row.clone())));
+        }
+        self.rows.insert(row.id.clone(), row.clone()) != Some(row)
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
-        self.0.remove(id).is_some()
+        if self.reading > 0 {
+            self.since.push((id.to_string(), None));
+        }
+        self.rows.remove(id).is_some()
     }
 
     pub fn get(&self, id: &str) -> Option<&ThreadView> {
-        self.0.get(id)
+        self.rows.get(id)
     }
 
     pub fn all(&self) -> impl Iterator<Item = &ThreadView> {
-        self.0.values()
+        self.rows.values()
     }
 
     /// The conversations of `product` with the newest message first: the archive, or the others.
@@ -76,6 +109,23 @@ pub(crate) mod tests {
             "created_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T10:00:00Z",
             "archived_at": null, "parent": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "queued": 0, "model": null, "effort": null}))
         .unwrap()
+    }
+
+    #[test]
+    fn a_change_that_comes_during_a_read_of_the_list_stays() {
+        let mut c = Chats::default();
+        let row = |id: &str, state: &str| thread(id, "a", state, Some(id));
+        c.put(row("c2", "idle"));
+        c.read_starts();
+        c.put(row("c1", "failed"));
+        c.remove("c2");
+        c.read_ended(Some(vec![row("c1", "idle"), row("c2", "idle")]));
+        assert_eq!(c.get("c1").unwrap().state, row("c1", "failed").state);
+        assert!(c.get("c2").is_none());
+        // The next read is not changed by what came before it.
+        c.read_starts();
+        c.read_ended(Some(vec![row("c1", "idle")]));
+        assert_eq!(c.get("c1").unwrap().state, row("c1", "idle").state);
     }
 
     #[test]
