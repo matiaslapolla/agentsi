@@ -293,6 +293,7 @@ mod tests {
             (2, "Roles learn", "roles-learn"),
             (3, "Reflect", "reflect"),
             (3, "Memory", "memory"),
+            (3, "Agents", "agents"),
             (3, "Brief, roster and audit", "brief-roster-and-audit"),
             (2, "Voice", "voice"),
             (3, "Download the models", "download-the-models"),

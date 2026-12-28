@@ -58,9 +58,14 @@ pub fn run(c: &Connection) -> Result<Vec<String>> {
         if again && find(c, product, id)?.is_none() {
             continue;
         }
-        // A change of the owner in the agent for all is not for the agents that extend it.
+        // Only a file that was read since can change the agents that extend it: not the owner's
+        // change of the agent for all, and not a template that the owner turned on.
         let parent = extends.as_deref().map(|t| shared(c, t)).transpose()?;
-        if again && parent.flatten().is_some_and(|p| !untouched(&p)) {
+        if again
+            && parent
+                .flatten()
+                .is_some_and(|p| p.author != Author::Migration)
+        {
             continue;
         }
         put(c, product, id, template, &content, works)?;

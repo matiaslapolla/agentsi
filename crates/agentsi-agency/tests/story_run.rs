@@ -198,7 +198,7 @@ fn a_session_writes_the_tests_then_the_work_and_ends_ready() {
 
 #[test]
 fn an_agent_that_cannot_work_stops_the_story_before_the_first_session() {
-    let Some(f) = fixture("p9") else { return };
+    let Some(f) = fixture("p-ready") else { return };
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut ctx = ctx(&f, Arc::new(|_: &SessionCall| ok("")), calls.clone());
     ctx.ready = Arc::new(|agents| {
