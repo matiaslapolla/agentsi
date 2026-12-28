@@ -117,7 +117,7 @@ pub(crate) struct Asking {
     what: Ask,
     prompt: Entity<Prompt>,
     /// The palette under the question, when a palette entry asked it.
-    step: Option<PaletteStep>,
+    pub(crate) step: Option<PaletteStep>,
     _answer: Subscription,
 }
 
@@ -673,7 +673,7 @@ impl Shell {
     }
 
     fn add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_screen(ScreenSpec::setup(""), window, cx)
+        self.show_screen(ScreenSpec::add_project(), window, cx)
     }
 
     /// The sidebar is in view: beside the centre, or over it in a narrow window.
@@ -890,7 +890,9 @@ impl Shell {
     /// events, and the guide has no data.
     fn reload_data(&self, cx: &mut Context<Self>) {
         for p in self.open_screens() {
-            if !p.read(cx).kind.of_no_product() {
+            let kind = p.read(cx).kind;
+            // The local sessions are files of other programs: no change of the data is in them.
+            if !kind.of_no_product() && kind != crate::screens::ScreenKind::Sessions {
                 p.update(cx, |p, cx| p.reload(cx));
             }
         }
@@ -1202,11 +1204,6 @@ impl Render for Shell {
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &actions::GoTo, window, cx| {
-                    this.open_palette("@", window, cx)
-                }),
-            )
-            .on_action(
                 cx.listener(|this, _: &actions::ReopenTerminal, window, cx| {
                     this.reopen_terminal(window, cx)
                 }),
@@ -1231,11 +1228,17 @@ impl Render for Shell {
                     s.open_new_branch(None, window, cx);
                 })
             }))
-            .on_action(cx.listener(|this, _: &actions::UpdateBrief, window, cx| {
-                this.show_active(ScreenSpec::setup, window, cx)
+            .on_action(cx.listener(|this, _: &actions::OpenProject, window, cx| {
+                this.show_active(ScreenSpec::project, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::OpenActivity, window, cx| {
+                this.show_active(ScreenSpec::activity, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::OpenSessions, window, cx| {
+                this.show_active(ScreenSpec::sessions, window, cx)
             }))
             .on_action(cx.listener(|this, _: &actions::NewProduct, window, cx| {
-                this.show_screen(ScreenSpec::setup(""), window, cx)
+                this.show_screen(ScreenSpec::add_project(), window, cx)
             }))
             .on_action(cx.listener(|this, _: &actions::OpenMeeting, window, cx| {
                 this.show_active(ScreenSpec::meeting, window, cx)

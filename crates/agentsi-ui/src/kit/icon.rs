@@ -110,17 +110,22 @@ impl Icon {
 
     /// The icon in the color of the text around it, or in `color`.
     pub(super) fn draw(self, small: bool, color: Option<Hsla>) -> Drawn {
-        Drawn {
-            icon: self,
-            small,
-            color,
-        }
+        Icon::draw_path(self.path(), small, color)
+    }
+
+    pub(super) fn path(self) -> SharedString {
+        self.name().path()
+    }
+
+    /// The icon at a path of [`Assets`].
+    pub(super) fn draw_path(icon: SharedString, small: bool, color: Option<Hsla>) -> Drawn {
+        Drawn { icon, small, color }
     }
 }
 
 #[derive(IntoElement)]
 pub(super) struct Drawn {
-    icon: Icon,
+    icon: SharedString,
     small: bool,
     color: Option<Hsla>,
 }
@@ -128,7 +133,7 @@ pub(super) struct Drawn {
 impl RenderOnce for Drawn {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         svg()
-            .path(self.icon.name().path())
+            .path(self.icon)
             .flex_none()
             .size(scale::icon(self.small))
             .text_color(self.color.unwrap_or_else(|| window.text_style().color))

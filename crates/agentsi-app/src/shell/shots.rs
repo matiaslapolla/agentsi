@@ -279,6 +279,49 @@ fn first_terminal(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     s.focus_terminal("t1", window, cx);
 }
 
+/// A project that the search finds things in.
+fn searched() -> Data {
+    let mut d = one();
+    let hit = |id: &str, title: &str, snippet: Option<&str>| json!({"product": "lumen", "id": id, "title": title, "snippet": snippet, "at": AT});
+    d.hits.insert(
+        "minutes".into(),
+        vec![hit(
+            "m1",
+            "What do we do first in January?",
+            Some("Fix the retry before the launch"),
+        )],
+    );
+    d.hits.insert(
+        "story".into(),
+        vec![hit("S004", "Retry of the queue", None)],
+    );
+    let tickets = (14..16).map(|n| hit(&format!("C0{n}"), "Retry a reminder that failed", None));
+    d.hits.insert("ticket".into(), tickets.collect());
+    d.found_files = vec!["src/queue/retry.ts".into(), "docs/how-to-retry.md".into()];
+    d.found_threads = vec![
+        json!({"thread": chat("Names for the paid plan", "c3", "lumen", "idle",
+        "2026-12-22T09:00:00Z"), "in_title": false, "messages": [{"seq": 4, "owner": true, "at": AT,
+        "parts": [{"text": "Then the ", "hit": false}, {"text": "retry", "hit": true},
+            {"text": " can wait", "hit": false}]}]}),
+    ];
+    d
+}
+
+/// Only tickets, more than one group shows at first.
+fn many_tickets() -> Data {
+    let mut d = one();
+    let hit = |n| {
+        json!({"product": "lumen", "id": format!("C0{n}"), "title": "Retry a reminder that failed",
+        "snippet": null, "at": AT})
+    };
+    d.hits.insert("ticket".into(), (10..18).map(hit).collect());
+    d
+}
+
+fn search(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    s.open_palette("retry", window, cx);
+}
+
 fn all() -> Vec<Shot> {
     let shot = |name, data, acts: &[Act]| Shot {
         name,
@@ -350,6 +393,69 @@ fn all() -> Vec<Shot> {
             "palette",
             one(),
             &[|s, window, cx| s.toggle_palette(window, cx)],
+        ),
+        shot("search", searched(), &[search, |_, _, _| {}]),
+        // A long group shows five, and the rest with one press.
+        shot("search-more", many_tickets(), &[search]),
+        shot(
+            "search-all",
+            many_tickets(),
+            &[search, |s, _, cx| {
+                let palette = s.palette.as_mut().expect("the search is open");
+                palette.whole.insert(crate::palette::Kind::Tickets);
+                cx.notify();
+            }],
+        ),
+        shot(
+            "search-waiting",
+            {
+                let mut d = searched();
+                d.silent = vec!["files.find", "search.find"];
+                d
+            },
+            &[search],
+        ),
+        shot(
+            "search-failed",
+            {
+                let mut d = searched();
+                d.fails.insert("threads.search", "The database is busy.");
+                d
+            },
+            &[search],
+        ),
+        shot(
+            "search-recent",
+            one(),
+            &[|s, window, cx| {
+                let spec = ScreenSpec::ticket("lumen", "C014");
+                s.opened(crate::palette::Opened::Screen(spec), cx);
+                s.open_palette("", window, cx);
+            }],
+        ),
+        shot(
+            "search-nothing",
+            one(),
+            &[|s, window, cx| s.open_palette("zeppelin", window, cx)],
+        ),
+        shot(
+            "add-project",
+            {
+                let mut d = one();
+                d.repos = vec![json!({"path": "/home/ana/code/orchard", "name": "orchard"})];
+                d
+            },
+            &[|s, window, cx| s.add_project(window, cx)],
+        ),
+        shot(
+            "folder-moved",
+            {
+                let mut d = one();
+                d.folders = vec![json!({"id": "lumen", "name": "Lumen", "paths": ["/x"],
+                    "status": "active", "folders": [{"path": "/home/ana/code/lumen", "state": "not_found"}]})];
+                d
+            },
+            &[|s, window, cx| s.show_screen(ScreenSpec::project("lumen"), window, cx)],
         ),
         shot(
             "settings",
@@ -490,6 +596,8 @@ fn shoot(cx: &mut HeadlessAppContext, shot: Shot, width: f32, path: &Path) {
         let _ = cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |s, cx| act(s, window, cx))
         });
+        // The search waits for a pause in the typing.
+        cx.advance_clock(Duration::from_millis(200));
         settle(cx, &mut fake);
     }
     if shot.lost && !shot.never {

@@ -1,12 +1,10 @@
-//! Pieces that the screens share: the load state, a section title, a stat tile and the
-//! tags of statuses. Each color and size comes from `agentsi_ui::tokens`.
+//! Pieces that the screens share: the load state, a notice and the outcome of a write.
+//! Each color and size comes from `agentsi_ui::tokens`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{
-    Status, WorkState, control, font, radius, size, space, status, text, weight,
-};
+use agentsi_ui::tokens::{control, size, space, text};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -64,38 +62,6 @@ pub fn notice(message: impl Into<SharedString>, hint: Option<String>) -> Div {
         })
 }
 
-/// A section title with a count: `Pending decisions  3`.
-pub fn section(title: &str, count: Option<usize>) -> Div {
-    div()
-        .flex()
-        .items_baseline()
-        .gap(space(2))
-        .child(
-            div()
-                .text_size(size::md())
-                .font_weight(weight::SEMIBOLD)
-                .text_color(text::primary())
-                .child(title.to_string()),
-        )
-        .when_some(count, |el, n| {
-            el.child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::tertiary())
-                    .child(n.to_string()),
-            )
-        })
-}
-
-/// Text in the mono font, for ids and commands.
-pub fn mono(s: impl Into<SharedString>) -> Div {
-    div()
-        .font_family(font::mono())
-        .text_size(size::xs())
-        .text_color(text::tertiary())
-        .child(s.into())
-}
-
 /// The meta line of a minutes row: id, date, `decisions: 1 waiting, 2 approved` and `heard`.
 pub fn minutes_meta(m: &agentsi_proto::desk_api::MinutesRow) -> String {
     let mut parts = vec![m.id.clone()];
@@ -146,29 +112,6 @@ pub fn role_label(role: &str) -> String {
 pub enum Flash {
     Done(String),
     Failed(String),
-}
-
-/// The line that tells the owner what the last write did.
-pub fn flash_line(flash: &Flash) -> Div {
-    let (text_color, tint, message) = match flash {
-        Flash::Done(m) => (status::ok(), Status::Ok.tint(), m),
-        Flash::Failed(m) => (status::danger(), Status::Danger.tint(), m),
-    };
-    div()
-        .p(space(3))
-        .rounded(radius::md())
-        .bg(tint)
-        .text_size(size::sm())
-        .text_color(text_color)
-        .child(message.clone())
-}
-
-/// A line that tells the owner what failed, in the color of `WorkState::Failed`.
-pub fn failed_text(message: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(size::sm())
-        .text_color(WorkState::Failed.color())
-        .child(message.into())
 }
 
 /// A screen that writes through the core: it keeps the line of the last write and

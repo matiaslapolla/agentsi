@@ -199,19 +199,31 @@ impl Shell {
             s.active = Some(product.clone());
             cx.notify();
         });
-        let call = self
-            .core
+        self.look_at(product, cx);
+        self.follow_product(product, window, cx);
+        self.schedule_save(cx);
+    }
+
+    /// The core looks at the repo of `product` on GitHub, and at the place of its folders.
+    pub(super) fn look_at(&self, product: &ProductRef, cx: &mut Context<Self>) {
+        let (core, product) = (self.core.clone(), product.id.clone());
+        let call = core
             .read(cx)
             .link
             .call::<ActivityOpen>(&ActivityOpenParams {
-                product: product.id.clone(),
+                product: product.clone(),
             });
-        cx.background_spawn(async move {
-            let _ = call.await;
+        cx.spawn(async move |_, cx| {
+            if let Ok(r) = call.await {
+                core.update(cx, |s, cx| {
+                    // The answer has the state of before. An event can be here already.
+                    s.github.entry(product).or_insert(r.github);
+                    cx.notify();
+                });
+            }
+            crate::model::read_folders(&core, cx).await;
         })
         .detach();
-        self.follow_product(product, window, cx);
-        self.schedule_save(cx);
     }
 
     /// Shows `next` in place of what the centre shows. That stays as it is.
@@ -339,6 +351,7 @@ impl Shell {
                 None => return self.new_chat(&product, window, cx),
             }
         }
+        let git_at = spec.take_git_at();
         let section = spec.settings_section();
         if spec.kind == ScreenKind::Settings {
             spec.arg = None;
@@ -346,6 +359,9 @@ impl Shell {
         let panel = self.screen(spec.clone(), window, cx);
         if let Some(s) = section {
             panel.update(cx, |p, cx| p.open_settings_section(s, cx));
+        }
+        if let (Some(at), Some(git)) = (git_at, panel.read(cx).git()) {
+            git.update(cx, |g, cx| g.open_at(at, cx));
         }
         panel.update(cx, |p, cx| p.follow_arg(cx));
         match spec.kind.place() {

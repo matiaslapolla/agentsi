@@ -453,6 +453,23 @@
         ],
         "type": "string"
       },
+      "AddResult": {
+        "properties": {
+          "added": {
+            "description": "False: a product had the folder already. It comes out of the archive when it was there.",
+            "type": "boolean"
+          },
+          "product": {
+            "description": "The id of the product of the folder.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "added"
+        ],
+        "type": "object"
+      },
       "AgentContent": {
         "description": "What the owner edits: the content of one version.",
         "properties": {
@@ -1708,6 +1725,60 @@
           "state",
           "text",
           "questions"
+        ],
+        "type": "object"
+      },
+      "BriefChange": {
+        "description": "The brief as the owner edits it.",
+        "properties": {
+          "audience": {
+            "default": "",
+            "type": "string"
+          },
+          "north_stars": {
+            "default": [],
+            "description": "Files of the product, from its folder. A new brief with none takes the ones that are\nthere: `docs/product.md`, `docs/vision*` and `ROADMAP*`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "objectives": {
+            "description": "1 to 3. One with an empty id is new and gets an id.",
+            "items": {
+              "$ref": "#/components/schemas/Objective"
+            },
+            "type": "array"
+          },
+          "out_of_scope": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sources_of_truth": {
+            "description": "Null: the stored ones stay.",
+            "items": {
+              "$ref": "#/components/schemas/SourceOfTruth"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "stage": {
+            "description": "`idea`, `building`, `launched`, `growing` or `maintenance`.",
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "stage",
+          "objectives"
         ],
         "type": "object"
       },
@@ -3201,15 +3272,6 @@
             "type": "string"
           }
         ]
-      },
-      "FieldOutcome": {
-        "description": "What the owner did with a drafted field before the apply.",
-        "enum": [
-          "kept",
-          "edited",
-          "cleared"
-        ],
-        "type": "string"
       },
       "FileChange": {
         "enum": [
@@ -5054,6 +5116,14 @@
             "description": "The last change of its file. ISO 8601 UTC.",
             "type": "string"
           },
+          "branch": {
+            "default": null,
+            "description": "The git branch where it last ran, or where Codex started it. Null when the file does not\nsay it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "folder": {
             "description": "The folder where it ran. Null when the file does not say it.",
             "type": [
@@ -5088,34 +5158,6 @@
           "id",
           "provider",
           "at"
-        ],
-        "type": "object"
-      },
-      "Manifest": {
-        "description": "The commands that the manifest of the folder proposes for Stories mode.",
-        "properties": {
-          "file": {
-            "description": "`package.json`, `Cargo.toml`, `pyproject.toml` or `composer.json`: the first one found.",
-            "type": "string"
-          },
-          "gate": {
-            "description": "The typecheck and lint commands that the manifest has.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "test": {
-            "description": "A test command with `{files}`. Null when the manifest names no runner that takes files.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "file",
-          "gate"
         ],
         "type": "object"
       },
@@ -8352,23 +8394,59 @@
           }
         ]
       },
-      "ScanTools": {
-        "description": "The tools of the host that the forms need.",
+      "SearchFindResult": {
         "properties": {
-          "bwrap": {
-            "description": "True when `bwrap` is on the `PATH`. Without it, Stories mode cannot run.",
-            "type": "boolean"
-          },
-          "codebase_memory_mcp": {
-            "description": "True when `codebase-memory-mcp` is on the `PATH`.",
-            "type": "boolean"
+          "hits": {
+            "description": "The ones with an equal id first, then the found titles, then the others. Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "bwrap",
-          "codebase_memory_mcp"
+          "hits"
         ],
         "type": "object"
+      },
+      "SearchHit": {
+        "properties": {
+          "at": {
+            "description": "The last change. ISO 8601 UTC.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "product": {
+            "type": "string"
+          },
+          "snippet": {
+            "description": "The words around the first found one, when the title does not have them all.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "id",
+          "title",
+          "at"
+        ],
+        "type": "object"
+      },
+      "SearchKind": {
+        "enum": [
+          "minutes",
+          "story",
+          "ticket"
+        ],
+        "type": "string"
       },
       "SessionsListResult": {
         "properties": {
@@ -8538,90 +8616,6 @@
         },
         "required": [
           "values"
-        ],
-        "type": "object"
-      },
-      "SetupDraftResult": {
-        "properties": {
-          "cost_usd": {
-            "format": "double",
-            "type": "number"
-          },
-          "draft": {
-            "description": "The id of the draft, for `setup.outcome`.",
-            "type": "string"
-          },
-          "fields": {
-            "description": "The values of the five forms: `product`, `objectives`, `roster`, `models` and `stories`."
-          },
-          "no_data": {
-            "description": "The paths of the fields that the files do not answer, for example `product.audience`.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "seconds": {
-            "format": "double",
-            "type": "number"
-          }
-        },
-        "required": [
-          "draft",
-          "fields",
-          "no_data",
-          "cost_usd",
-          "seconds"
-        ],
-        "type": "object"
-      },
-      "SetupScanResult": {
-        "properties": {
-          "id": {
-            "description": "The folder name in lowercase, with `-` for each character that an id does not permit.",
-            "type": "string"
-          },
-          "manifest": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Manifest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "name": {
-            "description": "The folder name.",
-            "type": "string"
-          },
-          "north_stars": {
-            "description": "The north-star candidates that exist, relative to the folder: `docs/product.md`,\n`docs/vision*` and `ROADMAP*`.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "path": {
-            "type": "string"
-          },
-          "registered": {
-            "description": "The product of the registry that holds the folder, as `product.whoami` finds it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tools": {
-            "$ref": "#/components/schemas/ScanTools"
-          }
-        },
-        "required": [
-          "path",
-          "id",
-          "name",
-          "north_stars",
-          "tools"
         ],
         "type": "object"
       },
@@ -9290,6 +9284,42 @@
         ],
         "type": "object"
       },
+      "StorySetup": {
+        "description": "What a story session of a product needs. The answer of `story.config` has the defaults.",
+        "properties": {
+          "budget_usd": {
+            "description": "The most USD of one session. Null: 5.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "gate": {
+            "description": "The commands that must pass before a review, one at least.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repo": {
+            "description": "The folder of the repo. Null: the main folder of the product.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "test": {
+            "description": "The test command, with `{files}` for the test files.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "gate"
+        ],
+        "type": "object"
+      },
       "StoryStop": {
         "description": "Why Claude Code stopped a session: today only `budget`.",
         "properties": {
@@ -9401,6 +9431,44 @@
             "type": "string"
           }
         ]
+      },
+      "SuggestResult": {
+        "properties": {
+          "complete": {
+            "description": "False when the search stopped at a limit, so a repo can be missing.",
+            "type": "boolean"
+          },
+          "folders": {
+            "description": "The repo that changed last comes first. At most 50.",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedFolder"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "folders",
+          "complete"
+        ],
+        "type": "object"
+      },
+      "SuggestedFolder": {
+        "description": "A repo that no product has.",
+        "properties": {
+          "name": {
+            "description": "The name of the folder.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The absolute folder.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "type": "object"
       },
       "Suggestion": {
         "description": "One line of the list of `@` or `/`.",
@@ -17881,6 +17949,63 @@
       }
     },
     {
+      "description": "Writes the brief of a product from the words of the owner, with no model call. What a brief has more, such as the job of each agent, stays. A brief that does not pass the check of `roles.validate` is `invalid` and changes nothing. It sends `data.changed` of kind `product`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "roles.brief_set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "brief",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/BriefChange"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RolesBriefResult"
+        }
+      }
+    },
+    {
       "description": "Checks the roster, the overlays and the brief of a product. It never writes. It is what `agentsi roles validate` prints.",
       "errors": [
         {
@@ -19919,6 +20044,72 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/StoryConfig"
+        }
+      }
+    },
+    {
+      "description": "Turns stories on for a product, with its commands and its limit, or off. It sends `data.changed` of kind `stories`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "story.configure",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Null turns stories off. The stories stay.",
+          "name": "stories",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorySetup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null turns stories off. The stories stay."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
         }
       }
     },
@@ -23494,6 +23685,86 @@
       }
     },
     {
+      "description": "Finds the git repos in the usual places of the home folder that no product has. It looks at most 3 folders deep and 2 seconds long, follows no link below a place and starts no program. It only reads.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "registry.suggest",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SuggestResult"
+        }
+      }
+    },
+    {
+      "description": "Makes a product from one folder, with the agents pm, dev and qa and with no brief. It writes nothing in the folder. It sends `data.changed` of kind `product`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "registry.add",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "An existing absolute folder. It does not need to be a repo.",
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "An existing absolute folder. It does not need to be a repo.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AddResult"
+        }
+      }
+    },
+    {
       "description": "Reads the stored settings.",
       "errors": [
         {
@@ -23624,45 +23895,7 @@
       }
     },
     {
-      "description": "Reads a product folder for the setup screen: a proposed id and name, the registered product, the commands of the manifest, the north-star docs and the tools on the PATH. It writes nothing and calls no model.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "setup.scan",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "An existing absolute folder on the host of the core.",
-          "name": "path",
-          "required": true,
-          "schema": {
-            "description": "An existing absolute folder on the host of the core.",
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/SetupScanResult"
-        }
-      }
-    },
-    {
-      "description": "Drafts the forms of the setup screen with one Claude call: model sonnet, no tools, a cap of 0.50 USD. It reads at most 15 files and 60 KiB of the folder and `git log --oneline -30`. `previous` and `failures` ask for a repair. It appends one line to `logs/setup.jsonl` of the data root. It writes nothing else.",
+      "description": "Finds minutes, stories or tickets by their words or their id. What is in the archive is not there. It only reads.",
       "errors": [
         {
           "code": -32602,
@@ -23686,101 +23919,48 @@
           "message": "unavailable"
         }
       ],
-      "name": "setup.draft",
+      "name": "search.find",
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "Why `roles.apply` refused the stage of the earlier draft.",
-          "name": "failures",
+          "name": "kind",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SearchKind"
+          }
+        },
+        {
+          "description": "20 without it, at most 100.",
+          "name": "limit",
           "required": false,
           "schema": {
-            "description": "Why `roles.apply` refused the stage of the earlier draft.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+            "description": "20 without it, at most 100.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
-          "description": "An existing absolute folder on the host of the core.",
-          "name": "path",
-          "required": true,
-          "schema": {
-            "description": "An existing absolute folder on the host of the core.",
-            "type": "string"
-          }
-        },
-        {
-          "description": "An earlier draft to repair: the `fields` of its result.",
-          "name": "previous",
-          "required": false,
-          "schema": {
-            "description": "An earlier draft to repair: the `fields` of its result."
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/SetupDraftResult"
-        }
-      }
-    },
-    {
-      "description": "Records what the owner did with each drafted field: kept, edited or cleared. It appends one line to `logs/setup.jsonl` of the data root. The app calls it after an apply.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "setup.outcome",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "The id of the draft.",
-          "name": "draft",
-          "required": true,
-          "schema": {
-            "description": "The id of the draft.",
-            "type": "string"
-          }
-        },
-        {
-          "description": "The path of each drafted field, for example `product.what`, to its outcome.",
-          "name": "fields",
-          "required": true,
-          "schema": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/FieldOutcome"
-            },
-            "description": "The path of each drafted field, for example `product.what`, to its outcome.",
-            "type": "object"
-          }
-        },
-        {
-          "description": "The product that the apply wrote.",
+          "description": "Null: all products that are not in the archive.",
           "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: all products that are not in the archive.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Words. Each one must be in the thing, also as a part of a word. The case and the accents\ndo not count.",
+          "name": "query",
           "required": true,
           "schema": {
-            "description": "The product that the apply wrote.",
+            "description": "Words. Each one must be in the thing, also as a part of a word. The case and the accents\ndo not count.",
             "type": "string"
           }
         }
@@ -23788,7 +23968,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/Empty"
+          "$ref": "#/components/schemas/SearchFindResult"
         }
       }
     },

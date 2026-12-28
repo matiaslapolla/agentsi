@@ -145,6 +145,32 @@ fn registry_update_refuses_a_missing_path_an_empty_list_and_an_unknown_product()
 }
 
 #[test]
+fn a_folder_that_is_away_does_not_stop_a_change_of_the_others() {
+    let e = env();
+    let core = start(&e);
+    let mut c = Framed::connect(&core.socket.path);
+    let second = e.dir.0.join("alpha-api");
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::remove_dir_all(&e.work).unwrap();
+    let (away, here) = (e.work.display().to_string(), second.display().to_string());
+    let mut set = |paths: Value| {
+        c.call(
+            "registry.update",
+            json!({"product": {"id": "alpha", "paths": paths}}),
+        )
+    };
+    let r = set(json!([away, here]));
+    assert_eq!(
+        r["result"]["products"][0]["paths"],
+        json!([away, here]),
+        "{r}"
+    );
+    assert_eq!(kind(&set(json!([away, "/no/such"]))), "invalid");
+    let r = set(json!([here]));
+    assert_eq!(r["result"]["products"][0]["paths"], json!([here]), "{r}");
+}
+
+#[test]
 fn a_failed_write_changes_neither_the_owner_nor_the_product() {
     let e = env();
     // The write of the product fails after the one of the owner.

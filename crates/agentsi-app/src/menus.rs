@@ -90,7 +90,9 @@ pub enum Cmd {
     NewTicket,
     Reflect,
     CancelReflect,
-    UpdateBrief,
+    OpenProject,
+    OpenActivity,
+    OpenSessions,
     ToggleArchive,
     MoveUp,
     MoveDown,
@@ -142,7 +144,8 @@ pub enum Cmd {
 }
 
 /// The screens of a project that open in the detail, with their names in its menus.
-pub const DETAILS: [(Cmd, &str); 8] = [
+pub const DETAILS: [(Cmd, &str); 11] = [
+    (Cmd::OpenActivity, "Activity"),
     (Cmd::OpenFiles, "Files"),
     (Cmd::OpenGit, "Git"),
     (Cmd::OpenDecisions, "Decisions"),
@@ -151,6 +154,8 @@ pub const DETAILS: [(Cmd, &str); 8] = [
     (Cmd::OpenMeetings, "Meetings"),
     (Cmd::OpenRunning, "Running agents"),
     (Cmd::OpenAgents, "Agents"),
+    (Cmd::OpenSessions, "Local sessions"),
+    (Cmd::OpenProject, "Name, folders and brief"),
 ];
 
 /// What decides which entries are on: facts about the target that the shell reads from the core.
@@ -248,7 +253,6 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
                 } else {
                     on(Reflect, "Reflect")
                 },
-                on(UpdateBrief, "Update the brief"),
                 Item::Separator,
                 on(ToggleArchive, "Archived chats"),
                 on(MoveUp, "Move up"),
@@ -360,12 +364,13 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
 }
 
 /// The label of the palette entry that does what `cmd` does on a target of `kind`. The tests
-/// check that each menu entry has one. `None`: "Needs you" is a list of the sidebar only.
+/// check that each menu entry has one. `None`: "Needs you" is a list of the
+/// sidebar only, and the search lists each chat itself.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn palette(kind: Kind, cmd: Cmd) -> Option<&'static str> {
     use Cmd::*;
     Some(match (kind, cmd) {
-        (Kind::Need, _) => return None,
+        (Kind::Need, _) | (Kind::Chat, Open) => return None,
         (_, NewChat) => "New chat in the project",
         (_, NewTerminal) => "New terminal in the project",
         (_, OpenFiles) => "Open the files of the project",
@@ -383,7 +388,9 @@ pub fn palette(kind: Kind, cmd: Cmd) -> Option<&'static str> {
         (_, NewTicket) => "New ticket for the project",
         (_, Reflect) => "Reflect on the project",
         (_, CancelReflect) => "Cancel the reflection of the project",
-        (_, UpdateBrief) => "Update the brief of the project",
+        (_, OpenProject) => "Open the name, the folders and the brief of the project",
+        (_, OpenActivity) => "Open the activity of the project",
+        (_, OpenSessions) => "Open the local sessions of the project",
         (_, ToggleArchive) => "Show or hide the archived chats of the project",
         (_, MoveUp) => "Move the project up",
         (_, MoveDown) => "Move the project down",
@@ -391,7 +398,6 @@ pub fn palette(kind: Kind, cmd: Cmd) -> Option<&'static str> {
         (_, OpenFolder) => "Open the folder of the project",
         (_, DeleteData) => "Delete the data of the project",
         (_, Archive) => "Archive the project",
-        (Kind::Chat, Open) => "Go to a chat or a terminal…",
         (_, RenameChat) => "Rename the chat",
         (_, ArchiveChat) => "Archive the chat",
         (_, RestoreChat) => "Restore the chat",

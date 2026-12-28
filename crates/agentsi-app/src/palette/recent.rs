@@ -21,12 +21,12 @@ pub enum Opened {
 }
 
 impl Opened {
-    /// The recent target of a screen. The guide and a setup are no target to go back to, and the
+    /// The recent target of a screen. The guide and "Add a project" are no target to go back to, and the
     /// palette lists each chat already.
     pub fn screen(spec: &ScreenSpec) -> Option<Opened> {
         let other = matches!(
             spec.kind,
-            ScreenKind::Guide | ScreenKind::Setup | ScreenKind::Desk
+            ScreenKind::Guide | ScreenKind::AddProject | ScreenKind::Desk
         );
         (!other).then(|| Opened::Screen(spec.clone()))
     }

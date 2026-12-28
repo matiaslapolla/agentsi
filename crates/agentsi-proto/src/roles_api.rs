@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 pub fn register(c: &mut Catalog) {
     c.method::<RolesList>()
         .method::<RolesBrief>()
+        .method::<RolesBriefSet>()
         .method::<RolesValidate>()
         .method::<RolesApply>()
         .method::<RolesReset>();
@@ -167,6 +168,50 @@ impl Method for RolesBrief {
         It never writes.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = RolesBriefParams;
+    type Result = RolesBriefResult;
+}
+
+/// The brief as the owner edits it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct BriefChange {
+    pub what: String,
+    #[serde(default)]
+    pub audience: String,
+    /// `idea`, `building`, `launched`, `growing` or `maintenance`.
+    pub stage: String,
+    /// 1 to 3. One with an empty id is new and gets an id.
+    pub objectives: Vec<crate::desk_api::Objective>,
+    /// Files of the product, from its folder. A new brief with none takes the ones that are
+    /// there: `docs/product.md`, `docs/vision*` and `ROADMAP*`.
+    #[serde(default)]
+    pub north_stars: Vec<String>,
+    #[serde(default)]
+    pub out_of_scope: Vec<String>,
+    /// Null: the stored ones stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources_of_truth: Option<Vec<SourceOfTruth>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RolesBriefSetParams {
+    pub product: String,
+    pub brief: BriefChange,
+}
+
+pub struct RolesBriefSet;
+
+impl Method for RolesBriefSet {
+    const NAME: &'static str = "roles.brief_set";
+    const DESCRIPTION: &'static str = "Writes the brief of a product from the words of the owner, \
+        with no model call. What a brief has more, such as the job of each agent, stays. A brief \
+        that does not pass the check of `roles.validate` is `invalid` and changes nothing. It \
+        sends `data.changed` of kind `product`.";
+    const ERRORS: &'static [ErrorKind] = &[
+        ErrorKind::NotFound,
+        ErrorKind::Invalid,
+        ErrorKind::Unavailable,
+    ];
+    type Params = RolesBriefSetParams;
     type Result = RolesBriefResult;
 }
 

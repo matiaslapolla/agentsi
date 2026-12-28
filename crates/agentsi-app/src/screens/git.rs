@@ -354,6 +354,20 @@ impl GitScreen {
         cx.notify();
     }
 
+    /// Shows a commit or a branch.
+    pub fn open_at(&mut self, at: GitAt, cx: &mut Context<Self>) {
+        match at {
+            GitAt::Commit { repo, sha } => {
+                self.set_tab(Tab::History, cx);
+                self.select_commit_of(Some(repo), sha, cx);
+            }
+            GitAt::Branch(name) => {
+                self.set_tab(Tab::Branches, cx);
+                self.select_branch(&name, cx);
+            }
+        }
+    }
+
     // The actions.
 
     /// Stages the file under the cursor, or unstages it.
@@ -538,6 +552,18 @@ fn patch_view(
         }
         _ => DiffView::Raw,
     }
+}
+
+/// A place of the git screen that another screen opens.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitAt {
+    /// A commit of the repo at the folder `repo`.
+    Commit {
+        repo: String,
+        sha: String,
+    },
+    Branch(String),
 }
 
 /// The handler of a button of the screen `T`.

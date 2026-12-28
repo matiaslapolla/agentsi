@@ -47,10 +47,14 @@ gpui_kit::actions!(
         GitSwitchBranch,
         /// Opens the form of a new branch from the head on the git screen of the active product.
         GitNewBranch,
-        /// Opens the setup screen for a new product.
+        /// Opens the screen that makes a product from a folder.
         NewProduct,
-        /// Opens the setup screen to update the brief of the active product.
-        UpdateBrief,
+        /// Opens the name, the folders and the brief of the active product.
+        OpenProject,
+        /// Opens the activity record of the active product.
+        OpenActivity,
+        /// Opens the local sessions of Claude Code and Codex of the active product.
+        OpenSessions,
         /// Opens the screen of a new agent of the active project.
         NewAgent,
         /// Opens the meeting of the active product.
@@ -188,8 +192,6 @@ gpui_kit::actions!(
         CopySelectedFilePath,
         /// Shows the selected entry of the file tree in the file manager.
         RevealSelectedFile,
-        /// Opens the palette at the conversations and the terminals.
-        GoTo,
         /// Opens the terminal that closed last as a new one.
         ReopenTerminal,
         /// Opens a new conversation of the active product.
@@ -235,23 +237,6 @@ gpui_kit::actions!(
         SelectProduct9,
     ]
 );
-
-/// The product action for the sidebar row `n`, from 0.
-pub fn select_product(n: usize) -> Option<Box<dyn Action>> {
-    let a: Box<dyn Action> = match n {
-        0 => Box::new(SelectProduct1),
-        1 => Box::new(SelectProduct2),
-        2 => Box::new(SelectProduct3),
-        3 => Box::new(SelectProduct4),
-        4 => Box::new(SelectProduct5),
-        5 => Box::new(SelectProduct6),
-        6 => Box::new(SelectProduct7),
-        7 => Box::new(SelectProduct8),
-        8 => Box::new(SelectProduct9),
-        _ => return None,
-    };
-    Some(a)
-}
 
 /// The key id of the product action `n`, for the sidebar hint.
 pub fn product_id(n: usize) -> Option<&'static str> {
@@ -551,18 +536,41 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(NewProduct),
     },
     Entry {
-        label: "Update the brief of the project",
+        label: "Open the name, the folders and the brief of the project",
         icon: IconName::FileText,
         keywords: &[
             "setup",
-            "brief",
-            "roster",
+            "edit",
+            "rename",
             "objectives",
+            "goals",
             "stories",
             "update",
-            "apply",
+            "moved",
+            "relink",
         ],
-        action: || Box::new(UpdateBrief),
+        action: || Box::new(OpenProject),
+    },
+    Entry {
+        label: "Open the activity of the project",
+        icon: IconName::FileText,
+        keywords: &[
+            "record",
+            "history",
+            "log",
+            "github",
+            "checks",
+            "ci",
+            "pull requests",
+            "commits",
+        ],
+        action: || Box::new(OpenActivity),
+    },
+    Entry {
+        label: "Open the local sessions of the project",
+        icon: IconName::SquareTerminal,
+        keywords: &["claude", "codex", "resume", "fork", "continue"],
+        action: || Box::new(OpenSessions),
     },
     Entry {
         label: "Open the meeting of the project",
@@ -999,12 +1007,6 @@ pub const ENTRIES: &[Entry] = &[
         icon: IconName::FolderOpen,
         keywords: &["files", "reveal", "file manager", "show"],
         action: || Box::new(RevealSelectedFile),
-    },
-    Entry {
-        label: "Go to a chat or a terminal…",
-        icon: IconName::ArrowRight,
-        keywords: &["tab", "tabs", "go", "switch", "find", "open"],
-        action: || Box::new(GoTo),
     },
     Entry {
         label: "Reopen the last closed terminal",

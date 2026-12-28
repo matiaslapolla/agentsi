@@ -25,9 +25,6 @@ const OLD: &[(&str, &str)] = &[
     ("pinned", ""),
 ];
 
-/// The screens that another unit replaces, with their words. The unit deletes its line.
-const LATER: &[(&str, &str)] = &[("screens/setup.rs", "U3"), ("screens/setup_stage.rs", "U3")];
-
 /// The texts that are right as they are, with the reason.
 const RIGHT: &[(&str, &str)] = &[
     ("SPACE", "a key"),
@@ -151,12 +148,6 @@ fn no_text_of_the_app_has_an_old_word() {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        if LATER
-            .iter()
-            .any(|(later, _)| Path::new(&name).starts_with(later))
-        {
-            continue;
-        }
         for said in texts(&std::fs::read_to_string(&file).unwrap()) {
             if !is_read(&said.text) || RIGHT.iter().any(|(right, _)| said.text == *right) {
                 continue;
@@ -170,17 +161,6 @@ fn no_text_of_the_app_has_an_old_word() {
         }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
-}
-
-#[test]
-fn each_screen_that_waits_for_its_unit_is_still_there() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for (file, unit) in LATER {
-        assert!(
-            src.join(file).exists(),
-            "{file} is gone: delete its line of {unit}"
-        );
-    }
 }
 
 #[test]
