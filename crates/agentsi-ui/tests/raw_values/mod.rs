@@ -231,8 +231,9 @@ fn calls(code: &str, open: char) -> Vec<(bool, &str)> {
         .filter_map(|(end, _)| {
             let before = code[..end].trim_end();
             let start = before
-                .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-                .map_or(0, |i| i + 1);
+                .char_indices()
+                .rfind(|(_, c)| !c.is_alphanumeric() && *c != '_')
+                .map_or(0, |(i, c)| i + c.len_utf8());
             let name = &before[start..];
             (!name.is_empty()).then(|| (before[..start].ends_with('.'), name))
         })

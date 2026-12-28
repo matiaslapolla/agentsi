@@ -14,6 +14,7 @@ mod atomic;
 mod bench;
 mod chime;
 mod columns;
+mod delayed;
 mod dictation_bind;
 mod favorites;
 mod features;
@@ -36,6 +37,8 @@ mod prompt;
 mod screens;
 mod shelf;
 mod shell;
+#[cfg(test)]
+mod shots;
 mod sidebar;
 mod tab_bar;
 mod tabs;
