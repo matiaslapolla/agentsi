@@ -153,7 +153,7 @@ fn an_apply_merges_keeps_the_open_changes_and_the_copy_goes_on() {
     w.commit("the owner goes on");
     w.write("src/b.txt", "open\n");
     let version = copy.changes().unwrap().version;
-    let Applied::Merged(commit) = copy.apply(&version, "main", "Add four").unwrap() else {
+    let Applied::Merged(commit) = copy.apply(&version, "main", "Add four", "dev").unwrap() else {
         panic!()
     };
     assert_eq!(w.read("a.txt"), "one\ntwo\nthree\nfour\n");
@@ -170,7 +170,7 @@ fn an_apply_merges_keeps_the_open_changes_and_the_copy_goes_on() {
     put(&copy, "a.txt", "five\n");
     let version = copy.changes().unwrap().version;
     assert!(matches!(
-        copy.apply(&version, "main", "Again"),
+        copy.apply(&version, "main", "Again", "dev"),
         Ok(Applied::Merged(_))
     ));
     assert_eq!(w.read("a.txt"), "five\n");
@@ -186,19 +186,19 @@ fn a_conflict_and_an_open_change_leave_the_project_as_it_was() {
     // An untracked file and an open change of the same names.
     w.write("new.txt", "owner\n");
     let before = w.state();
-    let r = copy.apply(&version, "main", "t").unwrap();
+    let r = copy.apply(&version, "main", "t", "dev").unwrap();
     assert_eq!(r, Applied::NotCommitted(vec!["new.txt".into()]));
     assert_eq!((w.state(), w.read("new.txt").as_str()), (before, "owner\n"));
     std::fs::remove_file(w.project().join("new.txt")).unwrap();
     w.write("a.txt", "open\n");
     sh(&w.project(), &["config", "merge.autoStash", "true"]);
     let before = w.state();
-    let r = copy.apply(&version, "main", "t").unwrap();
+    let r = copy.apply(&version, "main", "t", "dev").unwrap();
     assert_eq!(r, Applied::NotCommitted(vec!["a.txt".into()]));
     assert_eq!(w.state(), before);
     w.commit("the owner commits it");
     let before = w.state();
-    let r = copy.apply(&version, "main", "t").unwrap();
+    let r = copy.apply(&version, "main", "t", "dev").unwrap();
     assert_eq!(r, Applied::Conflict(vec!["a.txt".into()]));
     assert_eq!(w.state(), before);
     assert!(!w.project().join(".git/MERGE_HEAD").exists());
@@ -215,7 +215,7 @@ fn an_answer_to_old_changes_or_another_branch_does_nothing() {
     let mut copy = w.copy();
     let empty = copy.changes().unwrap().version;
     assert!(matches!(
-        copy.apply(&empty, "main", "t"),
+        copy.apply(&empty, "main", "t", "dev"),
         Err(Error::Changed(_))
     ));
     put(&copy, "a.txt", "seen\n");
@@ -223,14 +223,14 @@ fn an_answer_to_old_changes_or_another_branch_does_nothing() {
     put(&copy, "a.txt", "not seen\n");
     let before = w.state();
     assert!(matches!(
-        copy.apply(&seen, "main", "t"),
+        copy.apply(&seen, "main", "t", "dev"),
         Err(Error::Changed(_))
     ));
     assert!(matches!(copy.discard(&seen), Err(Error::Changed(_))));
     let now = copy.changes().unwrap().version;
     sh(&w.project(), &["checkout", "-qb", "other"]);
     assert!(matches!(
-        copy.apply(&now, "main", "t"),
+        copy.apply(&now, "main", "t", "dev"),
         Err(Error::Changed(_))
     ));
     assert_eq!(w.state(), before);
@@ -296,7 +296,7 @@ fn hooks_of_the_repo_do_not_run() {
     put(&copy, "a.txt", "x\n");
     let version = copy.changes().unwrap().version;
     assert!(matches!(
-        copy.apply(&version, "main", "t"),
+        copy.apply(&version, "main", "t", "dev"),
         Ok(Applied::Merged(_))
     ));
     assert!(!ran.exists());
@@ -314,7 +314,7 @@ fn a_repo_inside_the_copy_is_not_merged() {
     sh(&inner, &["commit", "-qm", "x"]);
     let version = copy.changes().unwrap().version;
     let before = w.state();
-    let e = copy.apply(&version, "main", "t").unwrap_err();
+    let e = copy.apply(&version, "main", "t", "dev").unwrap_err();
     assert!(e.to_string().contains("another git repository"), "{e}");
     assert_eq!(w.state(), before);
 }
@@ -406,7 +406,7 @@ fn an_apply_never_brings_commits_that_the_changes_do_not_show() {
             .contains("commits that main does not have")
     );
     assert!(matches!(
-        copy.apply(&version, "main", "t"),
+        copy.apply(&version, "main", "t", "dev"),
         Err(Error::Changed(_))
     ));
     assert_eq!(w.state(), before);
