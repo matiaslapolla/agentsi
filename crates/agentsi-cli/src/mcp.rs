@@ -30,7 +30,7 @@ use std::io::{BufRead, Write};
 pub const USAGE: &str = "agentsi mcp";
 
 const SERVER_NAME: &str = "agentsi";
-const SERVER_VERSION: &str = "0.2.0";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_PROTOCOL: &str = "2025-11-25";
 const PROTOCOLS: [&str; 5] = [
     LATEST_PROTOCOL,
@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(
             r["result"]["serverInfo"],
-            json!({"name": "agentsi", "version": "0.2.0"})
+            json!({"name": "agentsi", "version": SERVER_VERSION})
         );
         let r = ask("initialize", json!({"protocolVersion": "1999-01-01"}));
         assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
