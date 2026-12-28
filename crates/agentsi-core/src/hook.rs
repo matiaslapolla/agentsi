@@ -16,12 +16,17 @@ use agentsi_proto::voice_api::{HookEvent, HookEventParams, HookKind};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The whole run of the bridge. The limit of the spec is 200 ms.
 const BUDGET: Duration = Duration::from_millis(170);
 /// The most that the bridge reads from stdin.
 const MAX_PAYLOAD: u64 = 8 << 20;
+
+/// The run ends one time: with its result, or at the time limit. The wait for the core has the same
+/// limit, so both can come at once, and only the first one writes a line.
+static ENDED: AtomicBool = AtomicBool::new(false);
 
 pub fn run(args: &[&str]) -> ExitCode {
     let terminal = std::env::var(TERMINAL_ENV).unwrap_or_default();
@@ -36,16 +41,24 @@ pub fn run(args: &[&str]) -> ExitCode {
     let log_terminal = terminal.clone();
     std::thread::spawn(move || {
         std::thread::sleep(BUDGET);
+        if ENDED.swap(true, Ordering::SeqCst) {
+            return;
+        }
         log(&log_terminal, &log_name, "no answer within the time limit");
         std::process::exit(0);
     });
-    match event {
-        None => log(&terminal, &name, "unknown hook event"),
-        Some(event) => {
-            if let Err(e) = forward(&terminal, event, start) {
-                log(&terminal, &name, &e);
-            }
+    let result = match event {
+        None => Err("unknown hook event".to_string()),
+        Some(event) => forward(&terminal, event, start),
+    };
+    if ENDED.swap(true, Ordering::SeqCst) {
+        // The thread writes its line and ends the process.
+        loop {
+            std::thread::park();
         }
+    }
+    if let Err(e) = result {
+        log(&terminal, &name, &e);
     }
     ExitCode::SUCCESS
 }

@@ -192,7 +192,7 @@ fn long_text_stays_in_its_place(cx: &mut TestAppContext) {
 fn each_component_works_with_the_tab_key_and_shows_the_focus(cx: &mut TestAppContext) {
     cx.update(agentsi_ui::init);
     cx.update(|cx| Motion::Reduced.apply(cx));
-    let still = ["text", "status", "header"];
+    let still = ["text", "status", "header", "progress"];
     for s in specimens::all() {
         let normal = ["normal", "selected"].contains(&s.state);
         if !normal || still.contains(&s.component) || s.component == "palette" {

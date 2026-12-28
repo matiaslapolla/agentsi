@@ -1,4 +1,5 @@
-//! The "Dictation key" section of the settings screen.
+//! The section "Dictate and Talk": the two keys, the microphone and the words that dictation
+//! corrects.
 //!
 //! The compositor holds the key, so the section writes the bind file of `dictation_bind` and
 //! keeps the key in the setting `keys.dictation.key`. Each read of `hyprctl` and each write of
@@ -7,15 +8,14 @@
 
 use std::sync::Arc;
 
-use agentsi_ui::components::{Button, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, accent, size, space, text};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{self, Gap, Work, layout};
 use gpui_kit::*;
 
-use super::{CaptureGuard, SettingsScreen, pair};
+use super::devices::Way;
+use super::keys::CaptureGuard;
+use super::{SettingsScreen, named, problem, said};
 use crate::dictation_bind::{self as bind, CoreCall, Form, Hyprctl, Mode, SaveError, Setup, State};
 use crate::keys::{self, Captured, KeyFile};
-use crate::screens::parts::{mono, section};
 use crate::shelf::Doc;
 
 /// What the section needs from the machine.
@@ -121,10 +121,6 @@ impl DictationKey {
         self.capture.is_some() || self.converse_capture.is_some()
     }
 
-    fn waiting_converse(&self) -> bool {
-        self.converse_capture.is_some()
-    }
-
     fn ready(&self) -> Option<&DictationEnv> {
         self.env
             .as_ref()
@@ -177,10 +173,10 @@ fn read_view(env: &DictationEnv, key: Option<String>, converse: Option<String>) 
     }
 }
 
-/// What a change of the key needs, off the UI thread.
 /// The conf form cannot remove one bind of the owner with `hyprctl keyword`, so it reloads.
 const CONF_RELOADS: &str = "The conf form reloads Hyprland on each change. On Omarchy, a reload moves the active workspace.";
 
+/// What a change of the key needs, off the UI thread.
 struct Job {
     env: DictationEnv,
     keys: Option<Doc>,
@@ -544,9 +540,10 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// Remove shows when the key file has a key, or the bind file holds a bind that the key
-    /// file does not list.
-    pub(super) fn dictation_can_remove(&self, cx: &App) -> bool {
+    /// Whether the key file has a key, or the bind file holds a bind that the key file does not
+    /// list.
+    #[cfg(test)]
+    fn dictation_can_remove(&self, cx: &App) -> bool {
         keys::dictation(cx).is_some() || self.dictation.as_ref().is_some_and(|d| d.bound)
     }
 
@@ -561,276 +558,241 @@ impl SettingsScreen {
         }
     }
 
+    pub(super) fn talk_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let problems = self.voice_problems(cx);
+        let keys = self.dictation_section(cx);
+        let words = self.vocabulary_section(window, cx);
+        layout::column(Gap::Page)
+            .children(problems)
+            .child(layout::form().child(self.device_choice(Way::Input, cx)))
+            .children(keys)
+            .child(words)
+    }
+
     /// The choice between the hold form and the toggle form.
-    fn dictation_mode_row(&self, busy: bool, cx: &mut Context<Self>) -> Div {
-        let current = keys::dictation_mode(cx);
-        let button = |id: &'static str, label: &'static str, mode: Mode, cx: &mut Context<Self>| {
-            let b = Button::new(id).small().disabled(busy).label(label);
-            let b = if current == mode {
-                b.primary()
-            } else {
-                b.secondary()
-            };
-            b.on_click(cx.listener(move |this, _, _, cx| this.set_dictation_mode(mode, cx)))
-        };
-        pair(
-            "Mode",
-            div()
-                .flex()
-                .items_center()
-                .gap(space(2))
-                .child(button(
-                    "dictation-mode-hold",
-                    "Hold to dictate",
-                    Mode::Hold,
-                    cx,
-                ))
-                .child(button(
-                    "dictation-mode-toggle",
-                    "Press to start, press to stop",
-                    Mode::Toggle,
-                    cx,
-                )),
+    fn dictation_mode_choice(&self, busy: bool, cx: &mut Context<Self>) -> Div {
+        const MODES: [Mode; 2] = [Mode::Hold, Mode::Toggle];
+        let now = keys::dictation_mode(cx);
+        let choose = self.on(cx, |this, i: usize, _, cx| {
+            this.set_dictation_mode(MODES[i], cx)
+        });
+        named(
+            "dictation-mode",
+            kit::Choice::one_of(
+                "dictation-mode",
+                "How the dictation key works",
+                ["Hold it while you speak", "Press to start, press to stop"],
+                usize::from(now == Mode::Toggle),
+                choose,
+            )
+            .disabled(busy),
         )
     }
 
-    /// The section, or `None` when the screen has no dictation global (macOS).
+    /// The keys, or `None` when the screen has no dictation global (macOS).
     pub(super) fn dictation_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let d = self.dictation.as_ref()?;
-        let head = div()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .child(section("Dictation key", None));
-        let line = |why: String| {
-            div()
-                .text_size(size::sm())
-                .text_color(text::secondary())
-                .child(why)
-        };
+        let head = layout::form();
         let env = match &d.env {
-            Err(why) => return Some(head.child(line(why.clone()))),
+            Err(why) => return Some(head.child(said(Work::NeedsYou, why.clone()))),
             Ok(env) => env,
         };
         let setup = &env.setup;
-        if setup.form == Form::CommandsOnly {
-            let mode_row = self.dictation_mode_row(d.busy, cx);
-            let head = match keys::dictation_mode(cx) {
-                Mode::Hold => {
-                    let [start, stop] = setup.core.commands();
-                    head.child(line("AgentSI found no Hyprland config. Bind these two commands in your compositor: the first on key press, the second on key release.".into()))
-                        .child(mono(start))
-                        .child(mono(stop))
-                }
-                Mode::Toggle => head
-                    .child(line("AgentSI found no Hyprland config. Bind this command in your compositor, on key press only.".into()))
-                    .child(mono(setup.core.command("toggle"))),
-            };
-            return Some(head.child(mode_row));
-        }
-        let key = keys::dictation(cx);
-        let shown = if d.waiting() {
-            div()
-                .text_size(size::sm())
-                .text_color(accent::base())
-                .child("Press the new key. Escape cancels.")
-                .into_any_element()
-        } else {
-            match key.as_deref().map(bind::from_hypr) {
-                None => line("No key".into()).into_any_element(),
-                Some(Ok(g)) => match keys::parse_key(&g, cx.platform_info().os) {
-                    Ok(ks) => keys::hint_for(&ks).into_any_element(),
-                    Err(_) => mono(key.clone().unwrap_or_default()).into_any_element(),
-                },
-                Some(Err(_)) => mono(key.clone().unwrap_or_default()).into_any_element(),
-            }
-        };
         let busy = d.busy;
-        let tag_of = |view: &View| match view {
-            View::Loading => neutral_tag("Reading the binds…"),
-            View::NoKey => neutral_tag("No key"),
-            View::State(State::Active) => status_tag("Active", Status::Ok),
-            View::State(State::IncludeMissing) => status_tag("Add the include line", Status::Warn),
-            View::State(State::OutOfDate) => {
-                status_tag("The bind file is out of date", Status::Warn)
-            }
-            View::State(State::Taken(by)) => {
-                status_tag(format!("The key is taken by {by}"), Status::Danger)
-            }
-            View::Failed(_) => status_tag("Not read", Status::Danger),
-        };
-        let state = tag_of(&d.view);
-        let out_of_date = d.view == View::State(State::OutOfDate);
-        let converse_key = keys::conversation(cx);
-        let converse_waiting = d.waiting_converse();
-        let converse_state = tag_of(&d.converse_view);
-        let converse_out_of_date = d.converse_view == View::State(State::OutOfDate);
-        let converse_shown = if converse_waiting {
-            div()
-                .text_size(size::sm())
-                .text_color(accent::base())
-                .child("Press the new key. Escape cancels.")
-                .into_any_element()
-        } else {
-            match converse_key.as_deref().map(bind::from_hypr) {
-                None => line("No key".into()).into_any_element(),
-                Some(Ok(g)) => match keys::parse_key(&g, cx.platform_info().os) {
-                    Ok(ks) => keys::hint_for(&ks).into_any_element(),
-                    Err(_) => mono(converse_key.clone().unwrap_or_default()).into_any_element(),
-                },
-                Some(Err(_)) => mono(converse_key.clone().unwrap_or_default()).into_any_element(),
-            }
-        };
-        let converse_can_remove = converse_key.is_some() || d.converse_bound;
-        let converse_stray = converse_key.is_none() && d.converse_bound;
-        let converse_row = pair(
-            "Conversation key",
-            div()
-                .flex()
-                .items_center()
-                .gap(space(2))
-                .child(converse_shown)
-                .child(
-                    Button::new("conversation-change")
-                        .secondary()
-                        .small()
-                        .disabled(busy)
-                        .label("Change")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.begin_converse_change(window, cx)
-                        })),
-                )
-                .when(converse_can_remove, |el| {
-                    el.child(
-                        Button::new("conversation-remove")
-                            .secondary()
-                            .small()
-                            .disabled(busy)
-                            .label("Remove")
-                            .on_click(cx.listener(|this, _, _, cx| this.remove_converse_key(cx))),
-                    )
-                })
-                .child(converse_state)
-                .when(converse_out_of_date, |el| {
-                    el.child(
-                        Button::new("conversation-rewrite")
-                            .primary()
-                            .small()
-                            .disabled(busy)
-                            .label("Write again")
-                            .on_click(cx.listener(|this, _, _, cx| this.rewrite_converse_key(cx))),
-                    )
-                }),
-        );
+        let mode = self.dictation_mode_choice(busy, cx);
+        if setup.form == Form::CommandsOnly {
+            return Some(self.commands(setup, head.child(mode), cx));
+        }
+        let dictate = self.voice_key(false, cx);
+        let talk = self.voice_key(true, cx);
         let failed = match &d.view {
             View::Failed(e) => Some(e.clone()),
-            _ => None,
+            _ => d.note.clone(),
         };
-        let stray = key.is_none() && d.bound;
-        let waiting = d.waiting();
-        let can_remove = self.dictation_can_remove(cx);
-        let include = setup.include_line();
-        let key_row = pair(
-            "Key",
-            div()
-                .flex()
-                .items_center()
-                .gap(space(2))
-                .child(shown)
+        let check = self.press(cx, |this, _, cx| this.refresh_dictation(cx));
+        let include = setup.include_line().map(|line| {
+            let copy = self.press(cx, |this, _, cx| this.copy_include_line(cx));
+            kit::Section::new("One line for Hyprland")
+                .child(kit::Text::ui("Add this line to the config of Hyprland one time. A new key then needs no edit.").quiet())
                 .child(
-                    Button::new("dictation-change")
-                        .secondary()
-                        .small()
-                        .disabled(busy)
-                        .label("Change")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.begin_dictation_change(window, cx)
-                        })),
-                )
-                .when(can_remove, |el| {
-                    el.child(
-                        Button::new("dictation-remove")
-                            .secondary()
-                            .small()
-                            .disabled(busy)
-                            .label("Remove")
-                            .on_click(cx.listener(|this, _, _, cx| this.remove_dictation_key(cx))),
-                    )
-                }),
-        );
-        let intro = match keys::dictation_mode(cx) {
-            Mode::Hold => "Hold the key to dictate in any window.",
-            Mode::Toggle => {
-                "Press the key to start to dictate in any window, and press it again to stop."
-            }
-        };
-        let mode_row = self.dictation_mode_row(busy, cx);
-        Some(
-            head.child(line(format!("{intro} Add the include line to your Hyprland config one time. After that, a new key needs no edit.")))
-                .when(setup.form == Form::Conf, |el| el.child(line(CONF_RELOADS.into())))
-                .child(mode_row)
-                .child(div().when(waiting, |el| {
-                    // A click in the row that waits keeps the capture.
-                    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                }).child(key_row))
-                .child(pair(
-                    "State",
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(2))
-                        .child(state)
-                        .when(out_of_date, |el| {
-                            el.child(
-                                Button::new("dictation-rewrite")
-                                    .primary()
-                                    .small()
-                                    .disabled(busy)
-                                    .label("Write again")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.rewrite_dictation_key(cx)
-                                    })),
-                            )
-                        })
+                    layout::line(Gap::Small)
+                        .child(kit::Text::mono(line))
                         .child(
-                            Button::new("dictation-check")
-                                .secondary()
+                            kit::Button::secondary("dictation-copy", "Copy")
+                                .with_icon(kit::Icon::Copy)
                                 .small()
-                                .disabled(busy)
-                                .label("Check again")
-                                .on_click(cx.listener(|this, _, _, cx| this.refresh_dictation(cx))),
+                                .on_press(copy),
                         ),
-                ))
-                .child(line("One press of the conversation key starts a talk with the focused pane, and the next press stops it.".into()))
-                .child(div().when(converse_waiting, |el| {
-                    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                }).child(converse_row))
-                .when(converse_stray, |el| {
-                    el.child(line("The bind file holds a conversation key that the settings do not have. Remove clears it.".into()))
-                })
-                .when(stray, |el| {
-                    el.child(line("The bind file holds a key that the settings do not have. Remove clears it.".into()))
-                })
-                .when_some(failed.or_else(|| d.note.clone()), |el, why| {
-                    el.child(
-                        div()
-                            .text_size(size::sm())
-                            .text_color(Status::Danger.color())
-                            .child(why),
-                    )
-                })
-                .when_some(include, |el, include| {
-                    el.child(pair(
-                        "Include line",
-                        Button::new("dictation-copy")
-                            .secondary()
+                )
+                .children(
+                    (setup.form == Form::Conf).then(|| kit::Text::ui(CONF_RELOADS).quiet()),
+                )
+        });
+        let keys = kit::Section::new("Keys")
+            .action(
+                kit::Button::quiet("dictation-check", "Check again")
+                    .small()
+                    .loading(busy)
+                    .on_press(check),
+            )
+            .child(mode)
+            .child(dictate)
+            .child(talk)
+            .children(problem(failed));
+        Some(layout::column(Gap::Page).child(keys).children(include))
+    }
+
+    /// Where the desktop has no Hyprland, the owner gives the commands to it.
+    fn commands(&self, setup: &Setup, head: Div, cx: &App) -> Div {
+        let lines = match keys::dictation_mode(cx) {
+            Mode::Hold => {
+                let [start, stop] = setup.core.commands();
+                vec![
+                    ("When the key goes down", start),
+                    ("When the key goes up", stop),
+                ]
+            }
+            Mode::Toggle => vec![("When the key goes down", setup.core.command("toggle"))],
+        };
+        let talk = setup.core.converse_command();
+        let rows = lines
+            .into_iter()
+            .chain([("Start and stop Talk", talk)])
+            .map(|(when, command)| {
+                let id = SharedString::from(when);
+                let text = command.clone();
+                layout::column(Gap::Tight)
+                    .child(kit::Text::ui(when).strong())
+                    .child(kit::Text::mono(command))
+                    .child(
+                        kit::Button::secondary(id, "Copy")
+                            .with_icon(kit::Icon::Copy)
                             .small()
-                            .label("Copy")
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_include_line(cx))),
-                    ))
-                    .child(mono(include))
-                }),
-        )
+                            .on_press(move |_, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                            }),
+                    )
+            });
+        head.child(said(
+            Work::NeedsYou,
+            "AgentSI sets the keys only in Hyprland, and it is not here. In the keyboard settings of your desktop, give a key to each of these.",
+        ))
+        .children(rows)
+    }
+
+    /// The dictation key, or the key of Talk: its state, and what the owner can do with it.
+    fn voice_key(&self, talk: bool, cx: &mut Context<Self>) -> Div {
+        let Some(d) = &self.dictation else {
+            return div();
+        };
+        let (key, waits, view, bound) = if talk {
+            (
+                keys::conversation(cx),
+                d.converse_capture.is_some(),
+                &d.converse_view,
+                d.converse_bound,
+            )
+        } else {
+            (keys::dictation(cx), d.capture.is_some(), &d.view, d.bound)
+        };
+        let (id, label, about) = match (talk, keys::dictation_mode(cx)) {
+            (true, _) => (
+                "talk",
+                "Talk",
+                "Press it to talk with the agent of the terminal in front. Press it again to stop.",
+            ),
+            (false, Mode::Hold) => (
+                "dictation",
+                "Dictate",
+                "Hold it, speak, and let it go. AgentSI types what you said in any window.",
+            ),
+            (false, Mode::Toggle) => (
+                "dictation",
+                "Dictate",
+                "Press it, speak, and press it again. AgentSI types what you said in any window.",
+            ),
+        };
+        let shown = key.as_ref().map(|k| {
+            bind::from_hypr(k)
+                .ok()
+                .and_then(|g| keys::parse_key(&g, cx.platform_info().os).ok())
+                .map_or_else(|| k.clone(), |ks| keys::display(&ks))
+        });
+        let state = match view {
+            View::Loading => said(Work::Running, "Reads the keys of the desktop"),
+            View::NoKey if bound => said(
+                Work::NeedsYou,
+                "The desktop has a key that these settings do not have. Remove clears it.",
+            ),
+            View::NoKey => said(Work::Idle, "Choose a key to use it."),
+            View::State(State::Active) => said(Work::Done, "It works."),
+            View::State(State::IncludeMissing) => said(
+                Work::NeedsYou,
+                "Add the line below to the config of Hyprland.",
+            ),
+            View::State(State::OutOfDate) => said(
+                Work::NeedsYou,
+                "The desktop has an older key. Write it again.",
+            ),
+            View::State(State::Taken(by)) => {
+                said(Work::Failed, format!("Something else has this key: {by}."))
+            }
+            View::Failed(_) => said(Work::Failed, "The keys of the desktop were not read."),
+        };
+        let out_of_date = *view == View::State(State::OutOfDate);
+        let can_remove = key.is_some() || bound;
+        let busy = d.busy;
+        let button = |what: &str| SharedString::from(format!("{id}-{what}"));
+        let change = self.press(cx, move |this, window, cx| {
+            if talk {
+                this.begin_converse_change(window, cx)
+            } else {
+                this.begin_dictation_change(window, cx)
+            }
+        });
+        let remove = self.press(cx, move |this, _, cx| {
+            if talk {
+                this.remove_converse_key(cx)
+            } else {
+                this.remove_dictation_key(cx)
+            }
+        });
+        let rewrite = self.press(cx, move |this, _, cx| {
+            if talk {
+                this.rewrite_converse_key(cx)
+            } else {
+                this.rewrite_dictation_key(cx)
+            }
+        });
+        let line = self.key_line(label, waits, shown, |el| {
+            el.child(
+                kit::Button::secondary(button("change"), "Change")
+                    .small()
+                    .disabled(busy)
+                    .on_press(change),
+            )
+            .children(out_of_date.then(|| {
+                kit::Button::secondary(button("rewrite"), "Write again")
+                    .small()
+                    .disabled(busy)
+                    .on_press(rewrite)
+            }))
+            .children(can_remove.then(|| {
+                kit::Button::quiet(button("remove"), "Remove")
+                    .small()
+                    .disabled(busy)
+                    .on_press(remove)
+            }))
+        });
+        let row = named(format!("voice-key:{id}"), line)
+            .child(kit::Text::meta(about))
+            .child(state);
+        if waits {
+            // A click in the row that waits keeps the capture.
+            row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        } else {
+            row
+        }
     }
 }
 
@@ -957,6 +919,7 @@ mod tests {
         } else {
             setup_with(cx, key_file, Some(env))
         };
+        t.open(cx, crate::screens::settings::Section::Talk);
         (Rig { t, fake, dir }, cx)
     }
 

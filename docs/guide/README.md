@@ -213,7 +213,7 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 | Roles | `Ctrl+Shift+R` | The roster, the overlays and the specialists |
 | Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
 | Setup | Palette: "Set up a new product" | Register a product or update its brief |
-| Settings | `Ctrl+,` | Look, voice, keys, guide, health of the tools, backup and data |
+| Settings | `Ctrl+,` | Your name, look, voice, keys, health of the tools, backup and data |
 
 Other keys: `Ctrl+T` opens a terminal in the active product. `Ctrl+Shift+T` opens `claude`. `Ctrl+1` to `Ctrl+9` select a product. On macOS, `Cmd` takes the place of `Ctrl`.
 
@@ -221,27 +221,37 @@ The app binds no key that a terminal program needs, such as `Ctrl+C` or `Ctrl+W`
 
 ### Settings and the look
 
-The Settings screen lists its sections at the left. A click shows one section at the right. When the list has the focus, `Up` and `Down` move in it. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
+The Settings screen lists its sections at the left. In a narrow window, a choice above the page takes the place of the list. The Tab key goes through the list and the page. In the list, `Up` and `Down` move and `Enter` opens a section. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
 
-The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start. The change applies at once.
+A choice applies at once, and there is no Save button. A text field applies when you press `Enter` or leave it. If AgentSI cannot use a choice, the reason shows under it.
 
-- When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice models, Vocabulary, Voices and Dictation key.
+| Section | What it has |
+|---|---|
+| You | Your name and your language |
+| Appearance | The theme, the text size, the motion, and the font of the terminals and the code |
+| Terminal | The text size, the line height, the colors, the cursor and the links, with a live sample. Also the history and the program of new terminals |
+| Voice | The language, the speed, the speaker, the local voice of each agent, the downloads and the memory. See [Voice](#voice) |
+| ElevenLabs | A second voice from the internet. See [ElevenLabs](#elevenlabs) |
+| Dictate and Talk | The microphone, the two keys and the words that dictation corrects |
+| Alerts | The tones, the quiet hours and the notifications of the system |
+| Keys | The keys of the window. See [Keys](#keys) |
+| Git | The git config for all products |
+| GitHub | The switch of the checks and the pull requests |
+| Health | The programs that AgentSI needs |
+| Data | The data folder, the backups and the delete. See [Data](#data) |
+| Old layout | One switch for each feature page |
+
+The section "Terminal" changes each open terminal at once. The history and the program apply to new terminals. If the program does not exist, a new terminal uses `$SHELL`, else `/bin/sh`, and the section says so.
+
+With the switch in the section "GitHub" on, AgentSI starts the program `gh` with your account: when a project opens, after a push, and each minute while a check runs. With the switch off, it does not start `gh` for this.
+
+The section "Health" shows first what is missing or does not work, and what that stops. "Check again" runs the checks of `agentsi doctor` again. In the section "Data", "Back up now" copies the database into the backups folder and shows the path of the copy.
+
+The section "Old layout" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start.
+
+- When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice, ElevenLabs, and Dictate and Talk.
 - A tab of the page that is open stays open until you close it.
 - The palette opens each page always. Type "Page:" and the name, for example "Page: Git".
-
-The section "Appearance" has these choices, and each applies at once:
-
-- Color theme: System, Dark or Light.
-- Text size: from −2 px to +4 px.
-- Motion: System, Reduced or Full. With Reduced, nothing moves.
-
-The section "Fonts" picks the font family of the terminals and the code. The list shows the bundled fonts first, then the fonts of your system, with a search field.
-
-The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line.
-
-The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the Git config, Health and Data. The section "Guide" shows this page in place.
-
-The Health section shows one row for each check of `agentsi doctor`: the tool, its status and what a failed check blocks. "Check again" runs the checks again. In the Data section, "Back up now" copies the database into the backups folder, and shows the path of the copy.
 
 AgentSI keeps each setting in its database. You can also change one with a command, and the window shows the change at once:
 
@@ -256,7 +266,7 @@ agentsi settings set terminal.font_size --default
 
 ![The Settings screen. The section Owner shows the name and the language, and the section Appearance shows Density, Corners and Text size below it.](img/settings.png)
 
-*The Settings screen. This shot is from before the list of sections.*
+*The Settings screen. This shot is from an older version.*
 
 ### The Git screen
 
@@ -309,7 +319,7 @@ In the app:
 
 The Setup screen writes nothing into your repo. In the Claude Code plugin, `/agentsi setup` does the same by interview.
 
-To change a product later, open the product menu and click "Update the brief". You can also edit the owner name and language in the section "Owner" of the Settings.
+To change a product later, open the product menu and click "Update the brief". You can also edit the owner name and language in the section "You" of the Settings.
 
 You can also add the product in Claude Code: open a session in the repo and run `/agentsi setup`. The PM interviews you and writes the brief and the roster. Then run `agentsi whoami` in the repo to check the match.
 
@@ -547,7 +557,7 @@ You can dictate into a terminal pane, talk to a Claude session with no hands, an
 
 ### Download the models
 
-Open Settings. The section "Voice models" lists each model with its size, its license and its state. Press Download. Each file has a pinned SHA-256 hash, and a wrong file is deleted.
+Open Settings, section "Voice". The part "Downloads" lists each model with its size, its license and its state. Press Download, and a bar shows the progress. Each file has a pinned SHA-256 hash, and a wrong file is deleted.
 
 - Speech in: Parakeet TDT v3. It turns your voice into text on your machine.
 - Speech out: Kokoro. It speaks the replies and renders the calls. It needs `espeak-ng`.
@@ -561,11 +571,11 @@ Open Settings. The section "Voice models" lists each model with its size, its li
 
 The pill loads each voice model at its first use. A model that you do not use stays out of memory. The speech model takes about 1.1 GB when loaded, and the voice about 0.45 GB.
 
-Choose how long a model stays after its last use in Settings, section "Voice models", row "Keep the models in memory":
+Choose how long a model stays after its last use in Settings, section "Voice", "Keep the models in memory":
 
 - "1 minute", "5 minutes" (the default), "15 minutes" or "1 hour": the pill frees the model after this time with no use.
-- "Always": a model stays once it loaded.
-- "Load at start": the models load when the pill starts, and stay. Choose it if the first word must have no wait.
+- "Always, after the first use": a model stays once it loaded.
+- "Always, from the start": the models load when the pill starts, and stay. Choose it if the first word must have no wait.
 
 The choice applies at once, with no restart of the pill. The line under the choice shows the memory of the pill now.
 
@@ -579,16 +589,16 @@ Hold the dictation key and speak. When you release the key, the text goes to the
 
 **Toggle dictation** starts on one press of the key and stops on the next press. You speak freely in between, with no time limit. The text arrives in pieces, after each pause of 0.6 seconds. The pill stops by itself after 10 minutes with no speech.
 
-Choose the form in Settings, section "Dictation key", row "Mode". The default is "Hold to dictate". The other is "Press to start, press to stop".
+Choose the form in Settings, section "Dictate and Talk". The default is "Hold it while you speak". The other is "Press to start, press to stop".
 
 ### Talk
 
 Talk lets you speak with one Claude pane with no hands. Each spoken turn goes to the pane. The pill speaks the reply, and then listens again.
 
-- Start it with the palette entry "Talk to this pane", with the menu of a pane, or with the conversation key.
+- Start it with the palette entry "Talk to this pane", with the menu of a pane, or with the key of Talk.
 - The target is the pane that has the focus at the start.
 - A turn ends after 1.2 seconds of silence.
-- Say "stop" or "para" alone to end the mode. A click on the pill, the conversation key and a closed pane also end it. So does a silence of 10 minutes.
+- Say "stop" or "para" alone to end the mode. A click on the pill, the key of Talk and a closed pane also end it. So does a silence of 10 minutes.
 
 The pill shows a small mark when the microphone is open with no key held.
 
@@ -596,21 +606,33 @@ The pill speaks only the short text above the line "On screen only". Each turn i
 
 ### The language and the voices
 
-The voice speaks the language in Settings, section "Owner": English or Spanish. For another language, it speaks English. Each agent has its own voice. Spanish has three voices, so some agents share one.
+The voice speaks the language in Settings, section "Voice": English or Spanish. For another language, it speaks English. Each agent has its own voice. Spanish has three voices, so some agents share one.
 
 The voice reads no code, tables or paths. It says that they are on the screen, or it says "a file" or "a path".
 
-To change a voice, see [VOICES.md](../../VOICES.md#change-a-voice).
+Choose the voice of each agent in the section "Voice". Press the play button beside a voice to hear it. The speed goes from 0.75x to 2x, and the voice keeps its pitch. [VOICES.md](../../VOICES.md#change-a-voice) says how to change the sound of a word.
+
+### ElevenLabs
+
+ElevenLabs is a second voice, from a service on the internet. It is off until you turn it on. **With ElevenLabs on, the text of each message that you play, and of each reply in Talk, leaves this machine and goes to elevenlabs.io.**
+
+1. Open Settings, section "ElevenLabs", and paste your API key. The key needs access to Text to Speech, Voices, Models and User.
+2. Press "Add key". AgentSI tests the key and stores it in the keyring of your system, or in a file that only you can read if there is no keyring. It never shows the key again.
+3. Turn on "Speak with ElevenLabs". The section then shows the model, the voices and the use of this month.
+
+Choose a default voice, and a voice for each agent that needs its own. A sample costs a few credits. The use is the one of your whole account.
+
+If ElevenLabs does not work, the local voice speaks the same text. The section says why: a key that does not work, a locked keyring, no credits or no network. "Replace key" and "Remove" are in the same section.
 
 ### The vocabulary
 
 No speech model knows the names of your products. The vocabulary fixes them. It is a list of terms, each with the forms that the model hears. The core replaces a heard form with its term in each transcript.
 
-Edit it in Settings, section "Vocabulary". The core seeds it once from your product names.
+Edit it in Settings, section "Dictate and Talk", "Words that dictation corrects". The core seeds it once from your product names.
 
 ## Keys
 
-The section "Keys" of the Settings screen lists each action with its key. Press Change, then press the new key. Press Escape to cancel. Press Reset to go back to the default.
+The section "Keys" of the Settings screen lists each action with its key. Press Change, then press the new key. Press Escape to cancel. Press "Use default" to go back to the default.
 
 The editor refuses a key and says why in these cases:
 
@@ -631,19 +653,19 @@ A Wayland app cannot read a global key. So the compositor runs one command when 
 
 AgentSI never edits your Hyprland config. It writes a bind file in its own config folder. You add the include line to your config one time.
 
-1. Open Settings and find the section "Dictation key".
+1. Open Settings and find the section "Dictate and Talk".
 2. Press Change, then press the key.
 3. If another bind holds the key, AgentSI refuses it and names that bind.
 4. Press Copy on the include line, and add the line to your Hyprland config.
-5. When Hyprland holds the bind, the section shows "Active".
+5. When Hyprland holds the bind, the section shows "It works."
 
-After that, a new key needs no hand edit. AgentSI writes the bind file and applies it at once. The section can also show "Add the include line", "The bind file is out of date" or "The key is taken by &lt;bind&gt;". The Remove button writes an empty bind file, so the include line stays valid.
+After that, a new key needs no hand edit. AgentSI writes the bind file and applies it at once. The section also says when the line is missing in your config, when the desktop has an older key, and when something else has the key. The Remove button writes an empty bind file, so the include line stays valid.
 
-The second row, "Conversation key", starts and stops Talk. It uses the same bind file. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand for each form of the Hyprland config.
+The second key, "Talk", starts and stops Talk. It uses the same bind file. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand for each form of the Hyprland config.
 
 ![The Settings screen scrolled to the section Dictation key. It shows the two commands to bind and the Mode choice, Hold to dictate or Press to start, press to stop.](img/settings-dictation.png)
 
-*The section "Dictation key". It shows the include line and its state.*
+*The dictation key in an older version.*
 
 ## Data
 
@@ -694,16 +716,16 @@ The section "Data" of the Settings screen deletes what you select. A backup runs
 
 | Item | What goes |
 |---|---|
-| Product | Each row and file of one product, and its registry entry |
+| Project | Each row and file of one product, and its registry entry |
 | Meetings | The minutes of one product, all or older than a date, with their marks, decisions and calls |
 | Stories | The stories of one product that are done or rejected. Worktrees and branches stay |
-| Role learning | Memory, overlays, briefs and reflections of one product |
-| Call audio | The `audio/` folders. The minutes stay |
-| Voice transcripts, Logs, Backups | The files of each kind. Backups keeps the newest, and each backup from before an update |
+| What the agents learned | Memory, overlays, briefs and reflections of one product |
+| Audio of calls | The `audio/` folders. The minutes stay |
+| Transcripts of Talk, Logs, Backups | The files of each kind. Backups keeps the newest, and each backup from before an update |
 
 1. Check the items to delete. Choose a product or a date where the item allows it.
-2. Press Review. The screen shows the clear plan: the counts of rows and files, and the bytes.
-3. Press Delete and confirm. The screen shows the backup path and any file that could not go.
+2. Press "Show what goes". The screen shows the counts of rows and files, and the bytes.
+3. Press Delete, and Delete again in the question. The screen shows the backup path and any file that could not go.
 
 A product with a running pane, meeting or story session is refused. AgentSI never deletes a repo, a branch, a worktree or a model.
 
@@ -711,7 +733,7 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 
 ![The Settings screen scrolled to the section Data. The data kinds each have a check box and a product button, and the button Review comes before the button Delete.](img/settings-data.png)
 
-*The section "Data". Review comes before Delete.*
+*The section "Data" in an older version.*
 
 ## The CLI and the Claude Code plugin
 

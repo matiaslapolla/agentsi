@@ -151,11 +151,15 @@ pub struct VoicesResult {
     pub default_note: Option<String>,
     /// In the order of the role names.
     pub roles: Vec<RoleVoice>,
+    /// The voices that the local model has for `lang`, each as `engine:voice`.
+    #[serde(default)]
+    pub choices: Vec<String>,
 }
 
 impl Method for ModelsVoices {
     const NAME: &'static str = "models.voices";
-    const DESCRIPTION: &'static str = "Gives the voice of each role from the settings, read only.";
+    const DESCRIPTION: &'static str = "Gives the voice of each role in the language of the owner, \
+        and the voices to choose from. The settings voices.* change them.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid];
     type Params = Empty;
     type Result = VoicesResult;

@@ -38,7 +38,10 @@ pub(super) fn unavailable(message: String) -> RpcError {
 async fn play(ctx: Ctx, p: PlayParams) -> Result<PlayResult, RpcError> {
     let core = ctx.core.clone();
     blocking(move || {
-        let voicing = Voicing::read(&core);
+        let mut voicing = Voicing::read(&core);
+        if p.local {
+            voicing.config.elevenlabs.enabled = false;
+        }
         let parts: Vec<SpeakPart> = p
             .parts
             .into_iter()

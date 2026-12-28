@@ -26,7 +26,9 @@ pub fn first_screen_ready() {
 }
 
 /// What a screen shows while it reads the core.
+#[derive(Default)]
 pub enum Load<T> {
+    #[default]
     Loading,
     Ready(T),
     Failed(String),
