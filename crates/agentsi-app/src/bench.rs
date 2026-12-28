@@ -23,17 +23,25 @@
 //! - `--bench tui --replay nvim --panes 20`: the first pane plays the TUI replay
 //!   `verification/replays/nvim` at its recorded pace after the warm-up, and 19 `sh` panes stay
 //!   idle. `--seconds` must cover the replay.
+//! - `--bench stream --seconds 10`: the front desk of the first product. A Markdown reply of
+//!   40 KB arrives in small parts over the measured time, then its stored item. The events are
+//!   the ones that the core sends, and the core stores nothing.
 //! - `--size WxH` fixes the area of the panes, so that runs on different monitors compare.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use agentsi_proto::desk_session_api::{
+    DeskDelta, DeskDeltaParams, DeskItem, DeskItemEvent, DeskItemParams,
+};
+use agentsi_proto::rpc::Notification;
 use agentsi_proto::terminal_api::{Create, CreateParams, Input, InputParams, Kill, TerminalId};
 use agentsi_ui::bench::{Bench, BenchKind, OPEN_RUNS};
 use gpui_kit::component::dock::{DockLayout, DockPlacement, panel_handle};
 use gpui_kit::*;
 
+use crate::model::{CoreState, DeskNotice};
 use crate::pane::{AttentionProbe, TerminalPanel};
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::Shell;
@@ -67,6 +75,12 @@ const REPLAYS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../verificati
 
 /// The most panes of one bench run.
 const PANES_MAX: usize = 32;
+
+/// The stream bench streams this many bytes, in parts of `STREAM_PART` characters.
+const STREAM_BYTES: usize = 40 * 1024;
+const STREAM_PART: usize = 64;
+/// The share of the measured time that the stream takes. The stored item comes after it.
+const STREAM_SHARE: f64 = 0.9;
 
 /// The bench of this run, for a screen that the bench drives: the minutes list in the scroll bench.
 pub struct BenchHandle(pub Bench);
@@ -128,7 +142,11 @@ impl BenchPlan {
                 // `minute` needs a minutes id, which a bench does not have.
                 .and_then(|n| ScreenKind::parse(&n))
                 .filter(|k| *k != ScreenKind::Minute)
-                .or((kind == BenchKind::Scroll).then_some(ScreenKind::Minutes)),
+                .or(match kind {
+                    BenchKind::Scroll => Some(ScreenKind::Minutes),
+                    BenchKind::Stream => Some(ScreenKind::Desk),
+                    _ => None,
+                }),
             panes,
             kind,
             size,
@@ -151,16 +169,24 @@ impl BenchPlan {
         if let Some(kind) = self.screen {
             let product = shell.core().read(cx).products.first().map(|p| p.id.clone());
             match product {
-                Some(product) => shell.show_screen(
-                    ScreenSpec {
-                        kind,
-                        host: None,
-                        product,
-                        arg: None,
-                    },
-                    window,
-                    cx,
-                ),
+                Some(product) => {
+                    let bench = shell.bench().cloned();
+                    if let (BenchKind::Stream, Some(bench)) = (self.kind, bench) {
+                        let (core, product) = (shell.core().clone(), product.clone());
+                        cx.spawn(async move |_, cx| drive_stream(product, core, bench, cx).await)
+                            .detach();
+                    }
+                    shell.show_screen(
+                        ScreenSpec {
+                            kind,
+                            host: None,
+                            product,
+                            arg: None,
+                        },
+                        window,
+                        cx,
+                    )
+                }
                 None => eprintln!("agentsi-app bench: the core has no product to show"),
             }
             return;
@@ -377,6 +403,80 @@ async fn drive_open(
     }
 }
 
+/// Sends the reply of `stream_reply` to the conversation of `product`, as events of the core.
+async fn drive_stream(product: String, core: Entity<CoreState>, bench: Bench, cx: &mut AsyncApp) {
+    let args = bench.args();
+    while !bench.measuring() {
+        cx.background_executor()
+            .timer(Duration::from_millis(5))
+            .await;
+    }
+    let send = |n: Notification, cx: &mut AsyncApp| {
+        core.update(cx, |_, cx| cx.emit(DeskNotice(n)));
+    };
+    let reply = stream_reply();
+    let parts = parts(&reply);
+    let from = Instant::now();
+    let gap = Duration::from_secs_f64(args.seconds * STREAM_SHARE) / parts.len() as u32;
+    for (i, text) in parts.iter().enumerate() {
+        // The time of each part counts from the start, so a slow frame does not slow the stream.
+        let due = from + gap * i as u32;
+        let wait = due.saturating_duration_since(Instant::now());
+        cx.background_executor().timer(wait).await;
+        let params = DeskDeltaParams {
+            product: product.clone(),
+            text: text.clone(),
+        };
+        send(Notification::of::<DeskDelta>(&params), cx);
+    }
+    let params = DeskItemParams {
+        product,
+        seq: i64::MAX,
+        at: String::new(),
+        item: DeskItem::Reply { text: reply },
+    };
+    send(Notification::of::<DeskItemEvent>(&params), cx);
+    bench.stream_done();
+}
+
+/// A Markdown reply of `STREAM_BYTES`: headings, prose, lists, a table and code.
+fn stream_reply() -> String {
+    let mut out = String::new();
+    for i in 1.. {
+        out += &format!(
+            "## Step {i}: the retry rule of the queue\n\n\
+             The queue drops a job after **one** failure, so a late reminder never leaves. The \
+             worker in `src/queue.ts` reads the job, calls the provider and marks it *done*, even \
+             when the provider answers with an error. See [the vision](docs/vision.md).\n\n\
+             - Read the state of job `{i}` before the call.\n\
+             - Wait 2 s, 8 s and 30 s between the attempts.\n  \
+             - The third failure moves the job to the dead list.\n\
+             - Write one line in the log for each attempt.\n\n\
+             | Attempt | Wait | Result |\n|---|---|---|\n\
+             | 1 | 2 s | {i} failed |\n| 2 | 8 s | sent |\n\n\
+             ```rust\nfn retry(job: &Job) -> Result<(), Error> {{\n    \
+             for wait in [2, 8, 30] {{\n        \
+             if send(job).is_ok() {{\n            return Ok(());\n        }}\n        \
+             sleep(Duration::from_secs(wait)); // attempt {i}\n    }}\n    \
+             Err(Error::Dead)\n}}\n```\n\n"
+        );
+        if out.len() >= STREAM_BYTES {
+            break;
+        }
+    }
+    // The text is ASCII, so each byte is a character.
+    out.truncate(STREAM_BYTES);
+    out
+}
+
+fn parts(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .chunks(STREAM_PART)
+        .map(|c| c.iter().collect())
+        .collect()
+}
+
 /// Sends `KEY_EVENTS` keys through the key path of the window into the focused pane. The
 /// marker of the bench does not count them as input.
 async fn drive_keys(bench: Bench, cx: &mut AsyncWindowContext) {
@@ -456,6 +556,16 @@ mod tests {
         assert_eq!(lead[6], "1.500");
         assert_eq!(p.argv[2], "exec sh");
         assert!(plan("--bench terminal").lead.is_none());
+    }
+
+    #[test]
+    fn the_stream_bench_sends_a_whole_reply_of_40_kb_to_the_front_desk() {
+        assert_eq!(plan("--bench stream").screen, Some(ScreenKind::Desk));
+        let reply = stream_reply();
+        assert_eq!(reply.len(), 40 * 1024);
+        let sent = parts(&reply);
+        assert_eq!(sent.len(), 640);
+        assert_eq!(sent.concat(), reply);
     }
 
     #[test]
