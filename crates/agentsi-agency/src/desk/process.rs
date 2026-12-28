@@ -61,7 +61,9 @@ impl Waker {
 pub struct DeskProcess {
     child: Child,
     pid: u32,
-    stdin: Option<ChildStdin>,
+    /// The lines for the writer thread. A program that does not read blocks only that thread, so
+    /// a stop and a time limit still work.
+    stdin: Option<Sender<String>>,
     events: Receiver<Msg>,
     waker: Waker,
     closed: bool,
@@ -89,7 +91,7 @@ impl DeskProcess {
         die_with_parent(&mut command);
         let mut child = spawn(&mut command)?;
         let pid = child.id();
-        let stdin = child.stdin.take();
+        let stdin = child.stdin.take().map(writer);
         let stderr = keep_tail(child.stderr.take().expect("stderr is piped"));
         let stdout = child.stdout.take().expect("stdout is piped");
         let (send, events) = mpsc::channel();
@@ -135,14 +137,13 @@ impl DeskProcess {
         self.waker.clone()
     }
 
-    /// Writes one stdin line, such as `args::user_line`.
+    /// Writes one stdin line, such as `args::user_line`, with no wait for the program. A line
+    /// that does not arrive means that the program stopped, and `next` says so.
     pub fn send(&mut self, line: &str) -> std::io::Result<()> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("the stdin of the process is closed"))?;
-        stdin.write_all(line.as_bytes())?;
-        stdin.flush()
+        self.stdin
+            .as_ref()
+            .and_then(|stdin| stdin.send(line.to_string()).ok())
+            .ok_or_else(|| std::io::Error::other("the stdin of the process is closed"))
     }
 
     /// The next event, or `None` when none came within `wait`. After `Closed`, it gives
@@ -184,6 +185,23 @@ impl Drop for DeskProcess {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Writes the lines until the program or the owner of the process is gone.
+fn writer(mut stdin: ChildStdin) -> Sender<String> {
+    let (send, lines) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        while let Ok(line) = lines.recv() {
+            if stdin
+                .write_all(line.as_bytes())
+                .and_then(|()| stdin.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    send
 }
 
 fn keep_tail(mut pipe: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {

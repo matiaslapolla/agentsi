@@ -6,6 +6,7 @@
 pub mod activity_api;
 pub mod agency_api;
 pub mod agents_api;
+pub mod base64;
 pub mod call_api;
 pub mod clear_api;
 pub mod client;
@@ -39,6 +40,7 @@ pub mod socket;
 pub mod speech_api;
 pub mod story_api;
 pub mod terminal_api;
+pub mod threads_api;
 pub mod ticket_api;
 pub mod triggers_api;
 pub mod vocabulary_api;

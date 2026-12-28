@@ -106,8 +106,11 @@ pub enum ActivityRef {
     Terminal {
         id: String,
     },
-    /// The conversation of the project.
-    Chat,
+    /// A conversation of the project. An entry of before 0.3.0 has no `thread`.
+    Chat {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+    },
     Ticket {
         id: String,
     },

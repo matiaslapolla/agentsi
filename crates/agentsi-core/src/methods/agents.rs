@@ -5,7 +5,7 @@ use super::{Ctx, Router};
 use crate::state::Core;
 use crate::{providers, voice_config};
 use agentsi_agency::Error as AgencyError;
-use agentsi_agency::agents::{self, ALL, Agent, Error, LEAD, New, check, draft, roster, templates};
+use agentsi_agency::agents::{self, ALL, Agent, Error, New, check, draft, roster, templates};
 use agentsi_agency::meeting::{self, Cancel, Env};
 use agentsi_agency::prompt_inputs::memory_for_prompt;
 use agentsi_agency::provider::{Providers, Watch};
@@ -281,21 +281,10 @@ async fn all_providers(
     .map_err(internal)
 }
 
-/// Tells the clients, and ends the idle front desks that run the agent, so their next message
-/// uses the new version.
-fn changed(core: &Core, store: &Store, agent: &AgentView) {
-    if agent.id == LEAD {
-        let products = match &agent.product {
-            Some(p) => vec![p.clone()],
-            None => store
-                .read(Registry::load)
-                .map(|r| r.products.into_iter().map(|p| p.id).collect())
-                .unwrap_or_default(),
-        };
-        for p in products {
-            crate::desk::refresh(core, &p);
-        }
-    }
+/// Tells the clients, and ends the idle processes that run the agent, so the next message of
+/// their conversations uses the new version.
+fn changed(core: &Core, agent: &AgentView) {
+    crate::threads::refresh(core, agent.product.as_deref(), Some(&agent.id));
     core.publish::<DataChanged>(&DataChangedParams {
         product: agent.product.clone().unwrap_or_default(),
         kind: "roles".into(),
@@ -310,7 +299,7 @@ fn saved(
 ) -> Result<AgentFull, RpcError> {
     let agent = writing(store, f)?;
     let done = reading(store, |c| full(core, c, &agent))?;
-    changed(core, store, &done.agent);
+    changed(core, &done.agent);
     Ok(done)
 }
 
@@ -513,8 +502,8 @@ async fn enable(ctx: Ctx, p: AgentsEnableParams) -> Result<AgentsListResult, Rpc
             let product = place(tx, Some(&product))?;
             roster::enable(tx, &product, &id, on)
         })?;
-        // The brief follows the roster, and the desk process holds the brief of its start.
-        crate::desk::refresh(core, &p.product);
+        // The brief follows the roster, and a process holds the brief of its start.
+        crate::threads::refresh(core, Some(&p.product), None);
         core.publish::<DataChanged>(&DataChangedParams {
             product: p.product.clone(),
             kind: "roles".into(),

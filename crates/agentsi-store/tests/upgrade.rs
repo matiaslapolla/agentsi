@@ -81,6 +81,14 @@ fn old_file(root: &Path, version: usize) -> PathBuf {
         )
         .unwrap();
     }
+    // The desk conversation is not in the newest schema.
+    if version >= 3 {
+        conn.execute_batch(
+            r#"insert into desk_sessions (product, session, created_at) values ('p', 'u', '2026-11-02T10:00:00.000Z');
+               insert into desk_items values ('p', 1, 'owner', '{"kind":"owner","text":"Hi"}', 0, '2026-11-02T10:00:01.000Z');"#,
+        )
+        .unwrap();
+    }
     conn.close().unwrap();
     std::fs::write(root.join("agentsi.config.json"), REGISTRY).unwrap();
     db
@@ -121,8 +129,8 @@ fn assert_sound(db: &Path) {
     assert_eq!(check, "ok");
 }
 
-/// Each row of each table that schema 4 has. The products and the desk sessions have their own
-/// columns there.
+/// Each row of each table that schema 4 has. The products and the desk conversation have their
+/// own columns there.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let conn = Connection::open(db).unwrap();
     // From schema 6 on, the paths have their own table.
@@ -143,18 +151,29 @@ fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
         4,
         &format!("select id, name, {paths}, status from products"),
     );
-    let desks = own(
-        5,
-        "select product, session, created_at, desk_model, desk_effort from desk_sessions",
-    );
+    // From schema 8 on, the desk conversation is one of many.
+    let (desks, desk_items) = if conn.table_exists(None, "threads").unwrap() {
+        (
+            "select product, id, created_at, model, effort from threads",
+            "select t.product, seq, kind, body, sent, at from thread_items i
+               join threads t on t.id = i.thread",
+        )
+    } else {
+        (
+            "select product, session, created_at, desk_model, desk_effort from desk_sessions",
+            "select product, seq, kind, body, sent, at from desk_items",
+        )
+    };
+    let (desks, desk_items) = (own(5, desks), own(6, desk_items));
     let mut all: Vec<_> = TABLES
         .iter()
-        .filter(|t| !["products", "desk_sessions"].contains(&t.name))
+        .filter(|t| t.name != "products")
         .filter(|t| conn.table_exists(None, t.name).unwrap())
         .map(|t| (t.name, select_all(&conn, t)))
         .collect();
     all.push(("products", products));
     all.push(("desk_sessions", desks));
+    all.push(("desk_items", desk_items));
     all
 }
 
@@ -293,6 +312,170 @@ fn the_folders_of_schema_4_get_a_table() {
             vec![t("two"), Value::Integer(1), t("/b/2")],
         ]
     );
+}
+
+/// A desk conversation as version 0.2.0 (schema 4) and the present one (schema 7) store it:
+/// two projects with answers, one with only a model, and items with no session.
+fn desk_file(root: &Path, version: usize) -> PathBuf {
+    let db = root.join("agentsi.db");
+    let conn = Connection::open(&db).unwrap();
+    for (n, sql) in &MIGRATIONS[..4] {
+        conn.execute_batch(sql).unwrap();
+        conn.pragma_update(None, "user_version", n).unwrap();
+    }
+    conn.execute_batch(&format!(
+        r#"insert into desk_sessions (product, session, created_at, desk_model, desk_effort) values
+             ('alpha', 'u-alpha', '2026-11-09T10:00:00.000Z', 'opus', null),
+             ('beta', 'u-beta', '2026-11-10T10:00:00.000Z', null, null),
+             ('model', 'u-model', '2026-11-11T10:00:00.000Z', null, 'high');
+           insert into desk_items (product, seq, kind, body, sent, at) values
+             ('alpha', 1, 'owner', '{{"kind":"owner","text":"\nWhat waits for me?\nSecond line"}}', 0, '2026-11-09T10:00:01.000Z'),
+             ('alpha', 2, 'tool', '{{"kind":"tool","line":"Read: docs/a.md"}}', 0, '2026-11-09T10:00:02.000Z'),
+             ('alpha', 3, 'view', '{{"kind":"view","view":{{"kind":"decisions","ids":[1]}}}}', 0, '2026-11-09T10:00:03.000Z'),
+             ('alpha', 4, 'reply', '{{"kind":"reply","text":"Two decisions."}}', 0, '2026-11-09T10:00:04.000Z'),
+             ('alpha', 5, 'end', '{{"kind":"end","cost_usd":0.024,"duration_ms":1200}}', 0, '2026-11-09T10:00:05.000Z'),
+             ('alpha', 6, 'note', '{{"kind":"note","text":"The owner approved decision 1."}}', 1, '2026-11-09T10:00:06.000Z'),
+             ('alpha', 7, 'owner', '{{"kind":"owner","text":"And now?"}}', 0, '2026-11-09T10:00:07.000Z'),
+             ('alpha', 8, 'error', '{{"kind":"error","message":"it broke"}}', 0, '2026-11-09T10:00:08.000Z'),
+             ('alpha', 9, 'note', '{{"kind":"note","text":"Not sent"}}', 0, '2026-11-09T10:00:09.000Z'),
+             ('beta', 1, 'owner', '{{"kind":"owner","text":"{long}"}}', 0, '2026-11-10T10:00:01.000Z'),
+             ('lost', 4, 'owner', '{{"kind":"owner","text":"No session"}}', 0, '2026-11-08T10:00:01.000Z');"#,
+        long = "ábcdefghi ".repeat(8).trim_end(),
+    ))
+    .unwrap();
+    for (n, sql) in &MIGRATIONS[4..version] {
+        conn.execute_batch(sql).unwrap();
+        conn.pragma_update(None, "user_version", n).unwrap();
+    }
+    if version >= 7 {
+        conn.execute_batch(
+            "update desk_sessions set provider = 'codex', thread = 'codex-1' where product = 'beta';",
+        )
+        .unwrap();
+    }
+    conn.close().unwrap();
+    db
+}
+
+#[test]
+fn the_desk_conversation_becomes_a_conversation_with_each_row() {
+    let all = |c: &Connection, sql: &str| -> Vec<Vec<Value>> {
+        let mut stmt = c.prepare(sql).unwrap();
+        let n = stmt.column_count();
+        let rows = stmt.query_map([], |r| (0..n).map(|k| r.get(k)).collect());
+        rows.unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let t = |s: &str| Value::Text(s.into());
+    for version in [4, 7] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = desk_file(dir.path(), version);
+        let before = Connection::open(&db).unwrap();
+        let items = all(
+            &before,
+            "select product, seq, kind, body, sent, at from desk_items order by product, seq",
+        );
+        let sessions = all(
+            &before,
+            "select product, session, created_at, desk_model, desk_effort from desk_sessions order by product",
+        );
+        assert_eq!((items.len(), sessions.len()), (11, 3));
+        before.close().unwrap();
+
+        let conn = open_writer(&db).unwrap();
+        assert_eq!(
+            all(
+                &conn,
+                "select t.product, i.seq, i.kind, i.body, i.sent, i.at
+                 from thread_items i join threads t on t.id = i.thread order by t.product, i.seq",
+            ),
+            items,
+            "schema {version}"
+        );
+        assert_eq!(
+            all(
+                &conn,
+                "select t.product, a.session, t.created_at, t.model, t.effort
+                 from threads t join thread_agents a on a.thread = t.id and a.agent = t.agent
+                 where t.product <> 'lost' order by t.product",
+            ),
+            sessions,
+            "schema {version}"
+        );
+        assert!(!conn.table_exists(None, "desk_items").unwrap());
+        // Claude saved the conversation at the end of the answer, so it goes on from there.
+        let beta = match version {
+            4 => [t("claude"), Value::Null],
+            _ => [t("codex"), t("codex-1")],
+        };
+        assert_eq!(
+            all(
+                &conn,
+                "select t.product, t.agent, a.provider, a.provider_session, t.updated_at
+                 from threads t join thread_agents a on a.thread = t.id order by t.product",
+            ),
+            [
+                vec![
+                    t("alpha"),
+                    t("pm"),
+                    t("claude"),
+                    t("u-alpha"),
+                    t("2026-11-09T10:00:09.000Z")
+                ],
+                [
+                    vec![t("beta"), t("pm")],
+                    beta.to_vec(),
+                    vec![t("2026-11-10T10:00:01.000Z")]
+                ]
+                .concat(),
+                vec![
+                    t("lost"),
+                    t("pm"),
+                    t("claude"),
+                    Value::Null,
+                    t("2026-11-08T10:00:01.000Z")
+                ],
+                vec![
+                    t("model"),
+                    t("pm"),
+                    t("claude"),
+                    Value::Null,
+                    t("2026-11-11T10:00:00.000Z")
+                ],
+            ],
+            "schema {version}"
+        );
+        let long = format!("{}…", "ábcdefghi ".repeat(6).trim_end());
+        assert_eq!(
+            all(&conn, "select title from threads order by product"),
+            [
+                vec![t("What waits for me?")],
+                vec![t(&long)],
+                vec![t("No session")],
+                vec![Value::Null]
+            ]
+        );
+        assert_eq!(
+            all(
+                &conn,
+                "select i.seq, i.turn, i.agent, i.provider from thread_items i
+                 join threads t on t.id = i.thread where t.product = 'alpha' order by i.seq",
+            ),
+            (1..=9)
+                .map(|seq| {
+                    let core = [1, 6, 7, 9].contains(&seq);
+                    let who = |name| if core { Value::Null } else { t(name) };
+                    vec![
+                        Value::Integer(seq),
+                        Value::Integer(if seq < 7 { 1 } else { 7 }),
+                        who("pm"),
+                        who("claude"),
+                    ]
+                })
+                .collect::<Vec<_>>()
+        );
+        let found = agentsi_store::threads::search(&conn, "decisions", None, 9).unwrap();
+        assert_eq!(found.len(), 1, "the old messages are in the search");
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
-//! The `desk` namespace: the desk conversation of a product with its desk session, the one
-//! `claude -p` process of the core for the front desk. Spec:
-//! `docs/specs/agentsi-desktop-conversation.md`.
+//! The `desk` namespace: the calls of the present front desk screen, on the newest conversation
+//! of a product. `threads_api` has all the conversations, and replaces these calls with the new
+//! screens. `desk.show` stays: an agent shows a view with it, in its own conversation. Spec:
+//! `docs/specs/redesign-c1-threads.md`.
 
 use crate::method::{Catalog, Event, Method};
 use crate::rpc::ErrorKind;
@@ -346,8 +347,8 @@ pub struct DeskStopResult {
 
 impl Method for DeskStop {
     const NAME: &'static str = "desk.stop";
-    const DESCRIPTION: &'static str = "Stops the process of the desk session of a product. The \
-        items and the session id stay, so the next owner message resumes the session.";
+    const DESCRIPTION: &'static str = "Stops the run of the newest conversation of a product. The \
+        run keeps its text, and the next owner message resumes the session.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound];
     type Params = DeskProductParams;
     type Result = DeskStopResult;
@@ -427,8 +428,8 @@ pub struct DeskResetResult {
 
 impl Method for DeskReset {
     const NAME: &'static str = "desk.reset";
-    const DESCRIPTION: &'static str = "Starts a new desk conversation: stops the process, \
-        deletes the items and gives the product a new session uuid.";
+    const DESCRIPTION: &'static str = "Starts a new conversation with the agent and the model \
+        of the present one, and stops its run. The present one stays, and `threads.list` has it.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = DeskProductParams;
     type Result = DeskResetResult;

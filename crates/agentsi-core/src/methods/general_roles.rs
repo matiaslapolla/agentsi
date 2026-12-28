@@ -49,8 +49,8 @@ async fn roles_roster(ctx: Ctx, p: RolesRosterParams) -> Result<RolesRosterResul
         })
     })
     .await?;
-    // The desk process holds the brief of its start, and the brief follows the roster.
-    crate::desk::stop(&ctx.core, &done.product);
+    // A process holds the brief of its start, and the brief follows the roster.
+    crate::threads::refresh(&ctx.core, Some(&done.product), None);
     changed(&ctx, &done.product);
     Ok(done)
 }
@@ -97,9 +97,9 @@ async fn general_update(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, 
     })
     .await?;
     let (done, users) = done;
-    // A desk process holds the roles of its start.
+    // A process holds the roles of its start.
     for product in &users {
-        crate::desk::stop(&ctx.core, product);
+        crate::threads::refresh(&ctx.core, Some(product), None);
     }
     changed(&ctx, "");
     Ok(done)
@@ -128,7 +128,7 @@ async fn general_promote(
         Ok(GeneralWriteResult { role })
     })
     .await?;
-    crate::desk::stop(&ctx.core, &product);
+    crate::threads::refresh(&ctx.core, Some(&product), None);
     changed(&ctx, &product);
     Ok(done)
 }

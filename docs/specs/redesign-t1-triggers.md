@@ -86,7 +86,7 @@ A run is stored with its reasons, times, state, answer or message, cost and toke
 
 ## Storage
 
-Migration 8 adds `trigger_on`, `trigger_limits`, `trigger_events`, `trigger_runs` and `trigger_state`. They are in the database, so the daily backup holds them. A delete of a project removes its rows. A project keeps its newest 500 runs, and no run that waits for the owner is dropped.
+Migration 9 adds `trigger_on`, `trigger_limits`, `trigger_events`, `trigger_runs` and `trigger_state`. They are in the database, so the daily backup holds them. A delete of a project removes its rows. A project keeps its newest 500 runs, and no run that waits for the owner is dropped.
 
 ## Not in this unit
 

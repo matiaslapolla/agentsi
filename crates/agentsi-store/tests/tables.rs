@@ -81,8 +81,11 @@ table_tests!(
     reflections,
     archive_records,
     tickets,
-    desk_sessions,
-    desk_items,
+    threads,
+    thread_agents,
+    thread_items,
+    thread_queue,
+    thread_images,
     activity,
     activity_state,
     trigger_on,
@@ -129,7 +132,7 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
             .read(move |c| {
                 let mut stmt = c.prepare(
                     "select name from sqlite_schema where type = ?1 and name not like 'sqlite_%'
-                     and name not like 'documents_fts_%' order by name",
+                     and name not like '%_fts_%' order by name",
                 )?;
                 Ok(stmt
                     .query_map([kind], |r| r.get::<_, String>(0))?
@@ -138,7 +141,9 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
             .unwrap()
     };
     let mut tables: BTreeSet<String> = TABLES.iter().map(|t| t.name.to_string()).collect();
-    tables.insert("documents_fts".into());
+    for fts in ["documents_fts", "threads_fts", "thread_messages_fts"] {
+        tables.insert(fts.into());
+    }
     assert_eq!(names("table"), tables);
     let indexes: BTreeSet<String> = [
         "documents_product_kind_idx",
@@ -151,6 +156,11 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
         "reflections_product_idx",
         "tickets_product_state_idx",
         "activity_product_at_idx",
+        "threads_product_idx",
+        "thread_items_note_idx",
+        "thread_items_open_idx",
+        "thread_queue_thread_idx",
+        "thread_images_thread_idx",
         "trigger_events_state_idx",
         "trigger_runs_agent_idx",
         "trigger_runs_product_idx",
@@ -168,7 +178,7 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
             )?)
         })
         .unwrap();
-    assert_eq!(triggers, 3);
+    assert_eq!(triggers, 9, "three for each search table");
 }
 
 #[test]
@@ -187,9 +197,12 @@ fn the_checks_of_the_type_map_reject_bad_values() {
         ("tickets", "id", t("S001")),
         ("tickets", "author", t("{not json")),
         ("tickets", "links", t("{not json")),
-        ("desk_items", "kind", t("other")),
-        ("desk_items", "body", t("{not json")),
-        ("desk_items", "sent", Value::Integer(2)),
+        ("threads", "draft", t("{not json")),
+        ("threads", "model_for", t("other")),
+        ("thread_agents", "provider", t("other")),
+        ("thread_items", "body", t("{not json")),
+        ("thread_items", "sent", Value::Integer(2)),
+        ("thread_queue", "body", t("{not json")),
     ];
     for (name, col, value) in bad {
         let table = table(name).unwrap();
@@ -248,17 +261,17 @@ fn a_database_of_the_first_migration_opens_with_the_later_migrations() {
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
-    let (version, tickets, desk, products): (i64, i64, i64, i64) = store
+    let (version, tickets, items, products): (i64, i64, i64, i64) = store
         .read(|c| {
             Ok((
                 c.pragma_query_value(None, "user_version", |r| r.get(0))?,
                 c.query_row("select count(*) from tickets", [], |r| r.get(0))?,
-                c.query_row("select count(*) from desk_items", [], |r| r.get(0))?,
+                c.query_row("select count(*) from thread_items", [], |r| r.get(0))?,
                 c.query_row("select count(*) from products", [], |r| r.get(0))?,
             ))
         })
         .unwrap();
-    assert_eq!((version, tickets, desk, products), (newest(), 0, 0, 1));
+    assert_eq!((version, tickets, items, products), (newest(), 0, 0, 1));
 }
 
 #[test]

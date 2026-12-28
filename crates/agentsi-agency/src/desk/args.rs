@@ -1,8 +1,9 @@
 //! The tools of the desk session, its system prompt and its messages.
 
-use crate::provider::McpServer;
+use crate::provider::{Image, McpServer};
+use agentsi_proto::base64;
 use agentsi_proto::desk_session_api::view_tools;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The built-in tools of the desk session. They only read.
 pub const READ_TOOLS: [&str; 3] = ["Read", "Grep", "Glob"];
@@ -46,10 +47,23 @@ pub fn mcp_server(agentsi: &str, socket: &str, session: &str) -> McpServer {
 }
 
 /// One owner message as a stdin line of `--input-format stream-json`, with its newline.
-pub fn user_line(text: &str) -> String {
+pub fn user_line(text: &str, images: &[Image]) -> String {
+    let content = if images.is_empty() {
+        json!(text)
+    } else {
+        let mut blocks: Vec<Value> = images
+            .iter()
+            .map(|i| {
+                json!({"type": "image", "source": {"type": "base64", "media_type": i.mime,
+                    "data": base64::encode(&i.bytes)}})
+            })
+            .collect();
+        blocks.push(json!({"type": "text", "text": text}));
+        Value::Array(blocks)
+    };
     let line = json!({
         "type": "user",
-        "message": {"role": "user", "content": text},
+        "message": {"role": "user", "content": content},
         "parent_tool_use_id": null,
     });
     format!("{line}\n")
@@ -57,6 +71,8 @@ pub fn user_line(text: &str) -> String {
 
 /// What the system prompt names.
 pub struct DeskContext<'a> {
+    /// True: the agent of the front desk. False: another agent that the owner talks to.
+    pub lead: bool,
     pub product: &'a str,
     pub owner: &'a str,
     pub language: &'a str,
@@ -76,7 +92,13 @@ pub fn system_prompt(persona: &str, ctx: &DeskContext) -> String {
     } else {
         ctx.brief
     };
+    let place = if ctx.lead {
+        "# The front desk\n\nYou are at the front desk of the product"
+    } else {
+        "# This conversation\n\nThe owner asks you, and not the front desk, about the product"
+    };
     let desk = include_str!("system.md")
+        .replace("{place}", place)
         .replace("{product}", ctx.product)
         .replace("{owner}", ctx.owner)
         .replace("{language}", ctx.language)
@@ -101,7 +123,6 @@ mod tests {
     use super::*;
     use crate::prompt_inputs::brief_xml;
     use crate::provider::{Access, Spec, claude};
-    use serde_json::Value;
 
     const SESSION: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 
@@ -227,13 +248,49 @@ mod tests {
 
     #[test]
     fn an_owner_message_is_one_stream_json_line() {
-        let line = user_line("What waits\nfor me?");
+        let line = user_line("What waits\nfor me?", &[]);
         assert!(line.ends_with('\n'));
         assert_eq!(line.matches('\n').count(), 1);
         let v: Value = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(v["type"], "user");
         assert_eq!(v["message"]["content"], "What waits\nfor me?");
         assert_eq!(v["parent_tool_use_id"], Value::Null);
+    }
+
+    #[test]
+    fn the_images_go_before_the_text_of_their_message() {
+        let image = Image {
+            mime: "image/png".into(),
+            bytes: b"foo".to_vec(),
+        };
+        let v: Value = serde_json::from_str(&user_line("What is this?", &[image])).unwrap();
+        assert_eq!(
+            v["message"]["content"],
+            json!([
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "Zm9v"}},
+                {"type": "text", "text": "What is this?"},
+            ])
+        );
+    }
+
+    #[test]
+    fn another_agent_does_not_say_that_it_is_the_front_desk() {
+        let text = system_prompt(
+            "You are the developer.",
+            &DeskContext {
+                lead: false,
+                product: "alpha",
+                owner: "Ada",
+                language: "English",
+                cwd: "/work/alpha",
+                brief: "",
+            },
+        );
+        assert!(!text.contains("# The front desk"), "{text}");
+        assert!(
+            text.contains("about the product \"alpha\". Ada talks to you"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -250,6 +307,7 @@ mod tests {
         let text = system_prompt(
             "You are the PM.\n",
             &DeskContext {
+                lead: true,
                 product: "alpha",
                 owner: "Ada",
                 language: "English",
@@ -274,6 +332,7 @@ mod tests {
         let text = system_prompt(
             "You are the PM.",
             &DeskContext {
+                lead: true,
                 product: "alpha",
                 owner: "Ada",
                 language: "English",
