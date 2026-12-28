@@ -2,7 +2,7 @@
 //! `docs/specs/redesign-c2-permissions.md`.
 
 use super::items::{self, Put};
-use super::run::{claim_queue, go};
+use super::run::{claim_queue, go, next_waiting};
 use super::{ask, changed, manage, open_store, registry, resolve, row, rpc_store, sync};
 use crate::state::{Core, lock};
 use agentsi_agency::agents::Agent;
@@ -302,6 +302,9 @@ impl Drop for Hold<'_> {
         };
         if goes_on {
             go(self.core, &self.id);
+        } else {
+            // Its process can be at rest again, and it was no place for the line until now.
+            next_waiting(self.core);
         }
     }
 }

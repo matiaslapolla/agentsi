@@ -258,6 +258,7 @@ pub(super) fn release(core: &Arc<Core>, mut inner: MutexGuard<Inner>, id: &str) 
             inner.slots.remove(id);
         }
     }
+    inner.waiting.retain(|w| w != id);
     sync(core, &mut inner, id);
     drop(inner);
     // This one took a turn and no place, so the next one that waits can have it.
@@ -286,6 +287,8 @@ fn run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
     loop {
         let result = try_run(core, id, next);
         if matches!(result, Ok(Ran::Sent(_) | Ran::Parked(_))) {
+            // It has its place, or it left its turn, so the next one can have one.
+            next_waiting(core);
             return result;
         }
         let mut inner = lock(&core.threads.inner);
@@ -460,13 +463,7 @@ impl Work<'_> {
         }
         slot.provider = self.plan.agent.content.provider;
         if slot.stop_asked || matches!(place, Place::None) {
-            let stopped = slot.stop_asked;
-            let parked = self.park(&mut inner)?;
-            drop(inner);
-            if stopped {
-                next_waiting(core);
-            }
-            return Ok(Some(parked));
+            return self.park(&mut inner).map(Some);
         }
         let alive = matches!(place, Place::Process);
         let Some(recorded) = self.record(alive)? else {
@@ -501,12 +498,14 @@ impl Work<'_> {
             self.start(&mut inner, &recorded, delivery);
         }
         inner.slot(self.row).sending = false;
+        inner.waiting.retain(|w| w != id);
         sync(core, &mut inner, id);
         Ok(Some(Ran::Sent(recorded.seq)))
     }
 
     /// Finds a place for the message. It gives the place of a conversation at rest to this one,
-    /// and it waits for a process that ends.
+    /// and it waits for a process that ends. It takes no free place of a conversation that is
+    /// before it. One in the line ends a process at rest then, and another one goes to the line.
     fn place<'g>(&self, mut inner: MutexGuard<'g, Inner>) -> (MutexGuard<'g, Inner>, Place) {
         let threads = &self.core.threads;
         let deadline = Instant::now() + END_WAIT;
@@ -523,32 +522,16 @@ impl Work<'_> {
             // A process with an older prompt, model or effort ends. The session goes on in the
             // next one.
             inner.end(&self.row.id);
-            let alive: usize = inner.slots.values().map(|s| s.actors).sum();
-            if inner.stopping {
+            let (in_line, ahead) = inner.ahead_of(&self.row.id);
+            if inner.stopping || (alone && inner.alive() + ahead < places()) {
                 return (inner, Place::Free);
             }
-            if alone && alive < places() {
-                // The place that got free is for the ones that wait already. `next_waiting` keeps
-                // the state of the one that it chose, so that one does not stand behind the others.
-                let waits = |s: &super::Slot| s.state == ThreadState::Waiting && !s.deleted;
-                let chosen = inner.slots.get(&self.row.id).is_some_and(waits);
-                let ahead = inner.slots.values().filter(|s| waits(s)).count();
-                return if chosen || alive + ahead < places() {
-                    (inner, Place::Free)
-                } else {
-                    (inner, Place::None)
-                };
+            if !in_line && ahead > 0 {
+                return (inner, Place::None);
             }
-            let held = inner
-                .slots
-                .values()
-                .filter(|s| s.commands.is_some())
-                .count();
-            if alive == held {
+            if !inner.ending() {
                 let rests = inner
-                    .slots
-                    .iter()
-                    .filter(|(_, s)| s.commands.is_some() && !s.is_busy())
+                    .at_rest()
                     .min_by_key(|(_, s)| s.rested)
                     .map(|(id, _)| id.clone());
                 let Some(rests) = rests else {
@@ -567,8 +550,8 @@ impl Work<'_> {
         }
     }
 
-    /// Leaves the message in the queue: the owner stopped it, or all the places work. In the
-    /// second case the conversation waits for its turn.
+    /// Leaves the message in the queue: the owner stopped it, or there is no place. In the second
+    /// case the conversation waits at the end of the line, or keeps its position there.
     fn park(&self, inner: &mut Inner) -> Result<Ran, RpcError> {
         let (core, id) = (self.core, &self.row.id);
         let queued = match self.queued {
@@ -581,7 +564,9 @@ impl Work<'_> {
             slot.set(ThreadState::Idle, None);
         } else {
             slot.set(ThreadState::Waiting, None);
-            inner.waiting.push_back(id.clone());
+            if !inner.waiting.contains(id) {
+                inner.waiting.push_back(id.clone());
+            }
         }
         sync(core, inner, id);
         Ok(Ran::Parked(queued))
@@ -913,9 +898,12 @@ pub(super) fn go(core: &Arc<Core>, id: &str) {
         });
     if let Err(e) = spawned {
         eprintln!("core: the queue of the conversation {id} does not go on: {e}");
-        if let Some(slot) = lock(&core.threads.inner).slots.get_mut(id) {
-            slot.sending = false;
+        let mut inner = lock(&core.threads.inner);
+        if let Some(slot) = inner.slots.get_mut(id) {
+            let text = format!("The agent did not start: {e}");
+            slot.set(ThreadState::Failed, Some(text));
         }
+        release(core, inner, id);
     }
 }
 
@@ -936,7 +924,9 @@ pub(super) fn turn_over(core: &Arc<Core>, id: &str, well: bool, failed: Option<S
         None => slot.set(ThreadState::Idle, None),
     }
     let more = go_on && claim_queue(core, &mut inner, id);
-    let leave = !more && !inner.waiting.is_empty();
+    // One whose turn came has a place already.
+    let waits = |w: &String| inner.slots.get(w).is_some_and(|s| !s.sending);
+    let leave = !more && inner.waiting.iter().any(waits);
     if leave && let Some(slot) = inner.slots.get_mut(id) {
         // In the same step, so no message goes to a process that ends.
         slot.commands = None;
@@ -967,25 +957,13 @@ pub(super) fn claim_queue(core: &Core, inner: &mut Inner, id: &str) -> bool {
     true
 }
 
-/// A place is free: the first conversation that waits takes it.
+/// A place can be free: the first conversation that waits takes it. Each end of a process and
+/// each end of a claim calls this, so the line never stands still.
 pub(super) fn next_waiting(core: &Arc<Core>) {
-    let id = {
-        let mut inner = lock(&core.threads.inner);
-        loop {
-            let Some(id) = inner.waiting.pop_front() else {
-                return;
-            };
-            if let Some(slot) = inner.slots.get_mut(&id)
-                && slot.state == ThreadState::Waiting
-                && !slot.sending
-            {
-                slot.sending = true;
-                slot.stop_asked = false;
-                break id;
-            }
-        }
-    };
-    go(core, &id);
+    let id = lock(&core.threads.inner).next_turn(places());
+    if let Some(id) = id {
+        go(core, &id);
+    }
 }
 
 // ---- `@name` --------------------------------------------------------------------------------
