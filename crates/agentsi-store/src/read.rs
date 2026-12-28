@@ -352,15 +352,6 @@ pub fn memory(c: &Connection, product: &str, agent: &str) -> Result<Vec<MemoryIt
     )
 }
 
-pub fn overlay(c: &Connection, product: &str, agent: &str) -> Result<Option<String>> {
-    Ok(c.query_row(
-        "select body from agent_overlays where product = ?1 and agent = ?2",
-        [product, agent],
-        |r| r.get(0),
-    )
-    .optional()?)
-}
-
 pub fn brief(c: &Connection, product: &str) -> Result<Option<Value>> {
     let text: Option<String> = c
         .query_row(

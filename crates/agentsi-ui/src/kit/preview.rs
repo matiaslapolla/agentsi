@@ -85,3 +85,8 @@ impl Element for Previewed {
         self.child.paint(window, cx);
     }
 }
+
+/// The height of all the content of the [`super::Page`] that drew last.
+pub fn page_height() -> gpui_kit::Pixels {
+    super::page::height()
+}

@@ -286,7 +286,7 @@ impl Method for RolesApply {
     const DESCRIPTION: &'static str = "Checks a staged brief, roster and overlays and compares \
         them with the database. The stage is a folder (`stage_dir`) or inline text (`stage`). \
         With `yes` it writes the brief, the overlays and the `products` row into the store and \
-        the roster into `agentsi.config.json`, and sends `data.changed` of \
+        the roster into the registry, and sends `data.changed` of \
         kind `product`. Without `yes` it writes nothing. It is what `agentsi roles apply` does.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
@@ -338,7 +338,7 @@ impl Method for RolesReset {
     const NAME: &'static str = "roles.reset";
     const DESCRIPTION: &'static str = "Plans the return of an agent, or of the whole product, \
         to the global roles. With `yes` it deletes the overlays (and the brief and the memory \
-        as the plan lists) and edits the roster in `agentsi.config.json`. \
+        as the plan lists) and edits the roster in the registry. \
         Without `yes` it writes nothing. It is what `agentsi reset` does.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = RolesResetParams;
@@ -365,7 +365,7 @@ impl Method for RolesRoster {
     const DESCRIPTION: &'static str = "Sets the roster of a product: the roster picker of the \
         Roles screen adds and removes agents with it. Each agent must resolve. An agent that \
         leaves loses its entry in the brief, and one that joins gets an empty entry. It writes \
-        `agentsi.config.json` and sends `data.changed` of kind `roles`.";
+        the registry and sends `data.changed` of kind `roles`.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
         ErrorKind::Invalid,

@@ -60,6 +60,10 @@ pub struct PlayPart {
 pub struct PlayParams {
     /// One part for a message or a card. For an `@all` thread, the answers in order, then the card.
     pub parts: Vec<PlayPart>,
+    /// Speaks with the local voice also when ElevenLabs is on, so no text leaves the machine: a
+    /// sample of a local voice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -78,7 +82,7 @@ impl Method for Play {
         A play that runs stops first. Code and tables are named and not read, and a path or a link \
         is \"a file\" or \"a link\". It answers busy while a dictation or Talk runs, unavailable \
         when no pill is subscribed, and invalid when the parts hold nothing to speak. With \
-        ElevenLabs on, the text leaves the machine.";
+        ElevenLabs on, the text leaves the machine, unless local is true.";
     const ERRORS: &'static [ErrorKind] =
         &[ErrorKind::Busy, ErrorKind::Invalid, ErrorKind::Unavailable];
     type Params = PlayParams;

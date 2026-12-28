@@ -318,3 +318,49 @@ fn a_name_gives_a_free_id() {
     assert_eq!(id("Watcher"), "watcher-c");
     assert!(crate::roster::is_agent_id(&id("Watcher")));
 }
+
+#[test]
+fn a_restore_brings_the_brief_back_and_never_turns_another_agent_on() {
+    let (_d, c) = db();
+    product(&c, "a", &["pm", "watcher.ci"]);
+    product(&c, "b", &["pm", "watcher.ci"]);
+    let shared = put(&c, ALL, "watcher.ci", "For all.");
+    c.execute(
+        "insert into briefs (product, data)
+         values ('a', '{\"roles\":{\"pm\":\"Leads\",\"watcher.ci\":\"Reads the CI\"}}')",
+        [],
+    )
+    .unwrap();
+    let gone = roster::archive(&c, &shared).unwrap();
+    put(&c, "b", "watcher.ci", "For b, and off.");
+    roster::restore(&c, &gone).unwrap();
+    let brief = agentsi_store::read::brief(&c, "a").unwrap().unwrap();
+    assert_eq!(brief["roles"]["watcher.ci"], "Reads the CI");
+    assert_eq!(roles(&c, "a"), ["pm", "watcher.ci"]);
+    assert_eq!(roles(&c, "b"), ["pm"]);
+}
+
+#[test]
+fn a_text_keeps_the_shared_part_and_the_empty_fields_of_the_agent() {
+    let (_d, c) = db();
+    let dev = shared(&c, "dev").unwrap().unwrap();
+    let mut content = dev.content.clone();
+    content.effort = Some("medium".into());
+    save(&c, &dev, &content, Author::Owner, None).unwrap();
+    content.prompt = text::join("I changed the first half.", "Old.");
+    (content.model, content.effort) = (None, None);
+    let new = New {
+        product: "a",
+        id: "dev",
+        template: Some("dev"),
+        author: Author::Owner,
+        note: None,
+    };
+    add(&c, &new, &content).unwrap();
+    let next = with_text(&c, "a", "dev", "---\nextends: dev\n---\nNew.").unwrap();
+    assert_eq!(
+        next.content.prompt,
+        text::join("I changed the first half.", "New.")
+    );
+    assert_eq!((next.content.model, next.content.effort), (None, None));
+}

@@ -69,33 +69,45 @@ The model or the effort of the `pm` role of the product. With no desk model or d
 The result of the login check of `claude` (`claude auth status --json`): `ready`, `signed_out`, `missing`, `not_read` or `unknown`. The desk conversation shows the message of a state that is not `ready` in place of the input, with a "Check again" button.
 _Avoid_: Login status, session expired
 
-**Role**:
-A fixed perspective with its own persona: PM, social, dev, QA, scout, or a custom role of one product such as SEO. A role lasts; the session that plays it does not.
-_Avoid_: Bot, teammate, persona
-
 **Agent**:
-One seat of a role in a product's roster. It answers in meetings and has its own memory and its own credit for what it proposed.
-_Avoid_: Bot, worker, role (when you mean the seat)
+A worker that the owner makes and changes: a name, a purpose, a provider, a model, a prompt, a memory, permissions and a voice. It works for one product or for all of them. It answers in meetings, owns stories, and has its own credit for what it proposed.
+_Avoid_: Bot, worker, role (in new text)
+
+**Template**:
+The content that a new agent can start from: `pm`, `dev`, `qa`, `scout` and `social`. An agent does not follow its template after it is made.
+_Avoid_: Built-in role, base role
+
+**Agent version**:
+The content of an agent at one save, with its time and its author. No version is deleted, and an old one comes back as a new one.
+_Avoid_: Revision, backup
+
+**Provider**:
+The program that runs an agent: Claude, or OpenAI Codex (Experimental). Each agent names one, and AgentSI never changes it.
+_Avoid_: Backend, engine, vendor
+
+**Role**:
+The old word for an agent. It stays in the screens until unit U2, and in the names `roles.*` of the protocol. The role of an agent with an id such as `dev.backend` is `dev`.
+_Avoid_: Bot, teammate, persona
 
 **Specialist**:
 An agent with a focus inside its role, such as the backend dev and the mobile dev of the same product. Each specialist speaks with its own voice.
 _Avoid_: Sub-role, clone
 
 **Roster**:
-The agents that attend the meetings of one product.
+The agents that are on in one product, in order. They attend its meetings.
 _Avoid_: Team, active roles
 
 **Persona**:
-The style and criteria of a role, the same in every product.
+The style and criteria in the prompt of an agent.
 _Avoid_: Identity, character
 
 **Overlay**:
-What one product adds to or changes in a role for one of its agents: focus, sources, model. The role's persona stays underneath.
+The part `## This product` of the prompt of an agent of one product. Setup, reflection and the present screens still show and write this part alone. It is not stored alone since version 0.3.0.
 _Avoid_: Fork, custom prompt
 
 **General role**:
-A role file of the data root (`plugin/agents/<id>.md`) that is not one of the five builtin roles. It is made once, and the roster of each product can list it. "Make general" moves a custom role of one product to a general role.
-_Avoid_: Shared role, template role
+The word of the present screens for an agent for all products that is not one of the five templates. "Make general" moves an agent of one product to all products.
+_Avoid_: Shared role
 
 **Brief**:
 The product as the owner defined it in setup: what it is, for whom, its stage, its objectives, its north-star docs and what is out of scope.
@@ -152,7 +164,7 @@ A group of text fields and choices inside a screen, with one button that writes 
 _Avoid_: Dialog, wizard
 
 **Health section**:
-The section of the settings screen that shows the result of `core.doctor`: one row for each tool check, with its status and what it blocks.
+The section of the settings screen that shows the result of `core.doctor`: the checks that need the owner first, with what they stop, and then the others.
 _Avoid_: Doctor screen
 
 **Settings section**:
@@ -368,7 +380,7 @@ The state of the pill after a turn went to the pane. The microphone is closed, a
 _Avoid_: Thinking, busy
 
 **Conversation key**:
-The second key of the section "Dictation key" in the settings. One press starts Talk and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
+The second key of the section "Dictate and Talk" in the settings. One press starts Talk and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
 _Avoid_: Talk key, push to talk
 
 **Mode mark**:
@@ -388,7 +400,7 @@ The branch, the upstream, ahead, behind and the count of changed files of one fo
 _Avoid_: git status line, repo state
 
 **Guide screen**:
-The screen of kind `Guide`. It belongs to no product. It draws `docs/guide/README.md` as Markdown, with its images. The program embeds the page and the PNG files, so an installed app with no checkout shows the guide. GitHub renders the same file. The palette and the line "Guide" of the Settings screen open it.
+The screen of kind `Guide`. It belongs to no product. It draws `docs/guide/README.md` as Markdown, with its images. The program embeds the page and the PNG files, so an installed app with no checkout shows the guide. GitHub renders the same file. The palette and the row "Guide" in the list of the settings open it.
 _Avoid_: Help page, manual, user guide page in the browser
 
 **Git config of AgentSI**:
@@ -396,7 +408,7 @@ The settings `git.shared` and `git.product`: the git config of every product, an
 _Avoid_: Git settings, gitconfig
 
 **Appearance**:
-The three choices of the settings screen section "Appearance": color theme, text size and motion. They are the settings `appearance.*`.
+The choices of the settings section "Appearance": theme, text size, motion, and the font of the terminals. They are the settings `appearance.*`.
 _Avoid_: Skin, look settings
 
 **Palette file**:
@@ -456,11 +468,11 @@ The delete of the "Data" section of the settings screen and of `agentsi clear`. 
 _Avoid_: Purge, wipe, reset (`roles.reset` is the reset of role files)
 
 **Tab group**:
-A named, colored set of tabs in one zone. The palette and the context menus make, rename, color, ungroup and close it. No row draws it since zones lost their tab bars. A tab is in one group at most, and a tab that leaves the zone of its group leaves the group. the saved layout keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
+A named, colored set of tabs in one zone. The palette and the context menus make, rename, color, ungroup and close it. No row draws it since zones lost their tab bars. A tab is in one group at most, and a tab that leaves the zone of its group leaves the group. The saved layout keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
 _Avoid_: Tab folder, tab stack, workspace
 
 **Space**:
-The dock of one product: its open things, its tab groups, its zones and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. the saved layout keeps each space (`spaces`, from layout version 3).
+The dock of one product: its open things, its tab groups, its zones and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. The saved layout keeps each space (`spaces`, from layout version 3).
 _Avoid_: Workspace, tab set, window
 
 **Pinned terminal**:
@@ -476,7 +488,7 @@ A saved target with a label: a screen of a product, a folder, or a terminal comm
 _Avoid_: Bookmark, shortcut
 
 **Pane**:
-One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the app menu button counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. the saved layout keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
+One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the app menu button counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. The saved layout keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. With a layout of version 3 or older the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
 _Avoid_: Sidebar mode, panel, tool window
 
 **Sidebar**:
@@ -496,7 +508,7 @@ The product of the shown space. Home has none. Files, Alerts and the top bar fol
 _Avoid_: Active product (when you mean the shown space), selected product
 
 **Screen column**:
-A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. the saved layout keeps one width for each screen column (`columns`).
+A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. The saved layout keeps one width for each screen column (`columns`).
 _Avoid_: Sidebar, side panel
 
 **Top row**:
@@ -531,7 +543,7 @@ The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of t
 _Avoid_: Logo, icon (alone)
 
 **Rail**:
-A collapsed sidebar: a strip of 40 px with one icon for each open pane, in stack order, and the expand button. A click on an icon expands the sidebar with that pane in front. the saved layout keeps the collapsed sides (`collapsed`) and the width of each sidebar for the expand.
+A collapsed sidebar: a strip of 40 px with one icon for each open pane, in stack order, and the expand button. A click on an icon expands the sidebar with that pane in front. The saved layout keeps the collapsed sides (`collapsed`) and the width of each sidebar for the expand.
 _Avoid_: Mini sidebar, icon bar, activity bar
 
 **Pane stack**:
@@ -555,7 +567,7 @@ A screen of one feature that is not a priority of the product: Desk, Git, Voice,
 _Avoid_: Module, extra, plugin
 
 **Feature toggle**:
-The setting `features.<page>` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Features" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
+The setting `features.<page>` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Old layout" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
 _Avoid_: Feature flag
 
 **Agent record**:

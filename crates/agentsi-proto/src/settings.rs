@@ -44,6 +44,14 @@ pub enum Rule {
     Parts(fn(&Value) -> Result<(), String>),
     /// A value that only the window writes.
     Window,
+    /// The same, with a check of its parts.
+    WindowParts(fn(&Value) -> Result<(), String>),
+}
+
+impl Rule {
+    pub fn is_window(&self) -> bool {
+        matches!(self, Window | WindowParts(_))
+    }
 }
 
 #[derive(Debug)]
@@ -224,13 +232,13 @@ pub const SETTINGS: &[Setting] = &[
     ),
     s(
         "keys.dictation",
-        Window,
+        WindowParts(dictation_key),
         "{}",
         "The dictation key. Change it in Settings, because the desktop has it too",
     ),
     s(
         "keys.conversation",
-        Window,
+        WindowParts(conversation_key),
         "{}",
         "The conversation key. Change it in Settings, because the desktop has it too",
     ),
@@ -254,7 +262,7 @@ pub const SETTINGS: &[Setting] = &[
     ),
     s(
         "voice.elevenlabs",
-        Window,
+        WindowParts(check_elevenlabs),
         "{}",
         "The second voice, which sends text to ElevenLabs. Change it in the window",
     ),
@@ -380,7 +388,7 @@ pub fn change(
     let whole = match part {
         None => value,
         Some(part) => {
-            if !matches!(setting.rule, Parts(_) | Window) {
+            if !matches!(setting.rule, Parts(_) | Window | WindowParts(_)) {
                 return Err(unknown());
             }
             let mut whole = old(stored).unwrap_or_else(|| Value::Object(Map::new()));
@@ -451,7 +459,7 @@ pub fn check(setting: &Setting, value: &Value) -> Result<(), String> {
                 step as f64 / 100.
             ),
         ),
-        Parts(check) => return check(value),
+        Parts(check) | WindowParts(check) => return check(value),
         Window => (true, String::new()),
     };
     if ok { Ok(()) } else { Err(why) }
@@ -467,6 +475,49 @@ fn texts(v: &Value) -> Result<(), String> {
         Some((k, _)) => Err(format!("the value of {k} must be text.")),
         None => Ok(()),
     }
+}
+
+/// Refuses each part that `known` does not have.
+fn only(v: &Value, known: &[&str]) -> Result<(), String> {
+    match object(v)?.keys().find(|k| !known.contains(&k.as_str())) {
+        Some(_) => Err(format!("use only the parts {}.", known.join(", "))),
+        None => Ok(()),
+    }
+}
+
+fn dictation_key(v: &Value) -> Result<(), String> {
+    only(v, &["key", "mode"])?;
+    texts(v)?;
+    match v.get("mode").and_then(Value::as_str) {
+        None | Some("hold" | "toggle") => Ok(()),
+        Some(_) => Err("use hold or toggle for mode.".into()),
+    }
+}
+
+fn conversation_key(v: &Value) -> Result<(), String> {
+    only(v, &["key"])?;
+    texts(v)
+}
+
+/// The key itself never goes here: `key` says where it is. No message holds a value.
+pub fn check_elevenlabs(v: &Value) -> Result<(), String> {
+    only(v, &["enabled", "key", "model", "default_voice", "agents"])?;
+    let part = |name: &str, ok: fn(&Value) -> bool| v.get(name).is_none_or(ok);
+    let id = |v: &Value| {
+        v.as_str()
+            .is_some_and(|v| v.len() <= 128 && !v.starts_with("sk_"))
+    };
+    if !part("enabled", Value::is_boolean)
+        || !part("key", |v| matches!(v.as_str(), Some("keyring" | "file")))
+        || !v.get("model").is_none_or(id)
+        || !v.get("default_voice").is_none_or(id)
+        || !v
+            .get("agents")
+            .is_none_or(|a| a.as_object().is_some_and(|a| a.values().all(id)))
+    {
+        return Err("a part of the ElevenLabs settings is not valid.".into());
+    }
+    Ok(())
 }
 
 fn quiet(v: &Value) -> Result<(), String> {
@@ -588,8 +639,29 @@ pub fn git_secret(key: &str, value: &str) -> bool {
     if value.is_empty() {
         return false;
     }
-    name == "extraheader"
-        || ["pass", "password", "token", "secret", "smtppass"].contains(&name.as_str())
+    let text = value.to_ascii_lowercase();
+    let names = [
+        "extraheader",
+        "password",
+        "passwd",
+        "passphrase",
+        "token",
+        "secret",
+        "oauth",
+        "apikey",
+        "api-key",
+    ];
+    // A helper can be a small program with the secret in it.
+    let inside = [
+        "password=",
+        "token=",
+        "secret=",
+        "authorization:",
+        "bearer ",
+    ];
+    names.iter().any(|n| name.contains(n))
+        || name.ends_with("pass")
+        || inside.iter().any(|p| text.contains(p))
         || has_password(key)
         || has_password(value)
 }

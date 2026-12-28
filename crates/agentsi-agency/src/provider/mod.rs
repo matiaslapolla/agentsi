@@ -12,8 +12,10 @@ pub use agentsi_proto::agents_api::ProviderId;
 use crate::meeting::Cancel;
 use crate::story::claude::{Call, SessionCall, SessionResult};
 use agentsi_proto::meeting_api::MeetingUsage;
+use agentsi_proto::roles_api::RoleDef;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long an interrupted turn may take to end before the session stops its process.
@@ -34,7 +36,11 @@ pub const CODEX_TURN_TOKENS_MAX: u64 = 10_000_000;
 pub struct Providers {
     pub claude: claude::Claude,
     pub codex: codex::Codex,
+    /// Learns how each run ended: `None` as the fault means that it went well.
+    pub seen: Option<Arc<Seen>>,
 }
+
+pub type Seen = dyn Fn(ProviderId, Option<&Fault>) + Send + Sync;
 
 impl Providers {
     pub fn get(&self, id: ProviderId) -> &dyn Provider {
@@ -46,7 +52,43 @@ impl Providers {
 
     /// One question to the provider that the call names.
     pub fn call(&self, call: &Call, watch: &Watch) -> Result<Answer, Fault> {
-        self.get(call.provider).call(call, watch)
+        self.told(call.provider, self.get(call.provider).call(call, watch))
+    }
+
+    /// One session that writes the code of a story: see [`Provider::work`].
+    pub fn work(
+        &self,
+        job: &SessionCall,
+        timeout: Duration,
+        on_start: &dyn Fn(Option<u32>),
+    ) -> Result<SessionResult, Fault> {
+        let done = self.get(job.provider).work(job, timeout, on_start);
+        self.told(job.provider, done)
+    }
+
+    fn told<T>(&self, id: ProviderId, done: Result<T, Fault>) -> Result<T, Fault> {
+        if let Some(seen) = &self.seen {
+            seen(id, done.as_ref().err());
+        }
+        done
+    }
+
+    /// Fails when the program of an agent is not on this machine, so a run with more than one
+    /// call pays for none of them. An agent never runs on another provider than its own.
+    pub fn check<'a>(&self, defs: impl IntoIterator<Item = &'a RoleDef>) -> Result<(), String> {
+        for def in defs {
+            if let Err(fault) = self.get(def.provider).installed() {
+                if let Some(seen) = &self.seen {
+                    seen(def.provider, Some(&fault));
+                }
+                return Err(if def.provider.is_claude() {
+                    fault.message
+                } else {
+                    format!("The agent {} cannot run. {fault}", def.id)
+                });
+            }
+        }
+        Ok(())
     }
 }
 

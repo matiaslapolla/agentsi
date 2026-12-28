@@ -11,7 +11,7 @@ use agentsi_proto::agents_api::{
 use agentsi_proto::desk_session_api::AuthState;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub struct Known {
@@ -106,6 +106,18 @@ pub fn worked(core: &Core, id: ProviderId) {
                 resets_at: None,
             },
         );
+    }
+}
+
+/// The programs, with the state here in step with how each run of them ends.
+pub fn watched(core: &Arc<Core>) -> Providers {
+    let core = core.clone();
+    Providers {
+        seen: Some(Arc::new(move |id, fault| match fault {
+            Some(fault) => failed(&core, id, fault),
+            None => worked(&core, id),
+        })),
+        ..Providers::default()
     }
 }
 

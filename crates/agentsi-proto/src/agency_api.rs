@@ -139,8 +139,7 @@ pub struct WhoamiResult {
 
 impl Method for ProductWhoami {
     const NAME: &'static str = "product.whoami";
-    const DESCRIPTION: &'static str = "Finds the product of a folder in the registry \
-        (`agentsi.config.json`), or the product with the given id. With `list` it gives the \
+    const DESCRIPTION: &'static str = "Finds the product of a folder in the registry, or the product with the given id. With `list` it gives the \
         registry, and with `home` the data root. It is what `agentsi whoami` prints.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = WhoamiParams;

@@ -110,7 +110,11 @@ pub fn load_vocabulary(core: &Core) -> Result<Vocabulary, RpcError> {
     }
     let names: Vec<String> = products.into_iter().map(|p| p.name).collect();
     let seed = Vocabulary::seed(&names);
-    store_vocabulary(core, &seed)?;
+    // A stored seed would count as a choice of the owner, and the corrected old file would
+    // never be read.
+    if !core.import_failed(vocabulary::SECTION) {
+        store_vocabulary(core, &seed)?;
+    }
     Ok(seed)
 }
 

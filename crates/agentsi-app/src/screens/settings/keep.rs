@@ -1,4 +1,4 @@
-//! The keep time of the voice models, in the section "Voice models": how long the pill keeps a
+//! The keep time of the voice models, in the section "Voice": how long the pill keeps a
 //! model in memory after its last use, and the memory of the pill now.
 //!
 //! The core writes the choice in the settings and sends it to the pill (`voice.models.keep`).
@@ -7,13 +7,10 @@
 //! dropped or loaded its models. It never reads on a repeating timer.
 
 use agentsi_proto::voice_api::{KeepTime, ModelsKeep, ModelsKeepParams, ModelsKeepResult};
-use agentsi_ui::components::Button;
-use agentsi_ui::tokens::{Status, size, space, text};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{self, Gap, layout};
 use gpui_kit::*;
 
-use super::{SettingsScreen, pair};
-use crate::screens::parts::Load;
+use super::{Load, SettingsScreen, named, problem, why};
 
 /// A drop takes milliseconds and a load about 2 s, so the second read after a change waits this.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -47,14 +44,22 @@ impl Default for KeepState {
     }
 }
 
+#[cfg(test)]
+impl KeepState {
+    pub(super) fn set_for_shot(&mut self) {
+        self.keep = Load::Ready(KeepTime::FiveMinutes);
+        self.pill_kb = Some(Some(143_360));
+    }
+}
+
 pub fn label(keep: KeepTime) -> &'static str {
     match keep {
         KeepTime::OneMinute => "1 minute",
         KeepTime::FiveMinutes => "5 minutes",
         KeepTime::FifteenMinutes => "15 minutes",
         KeepTime::OneHour => "1 hour",
-        KeepTime::Always => "Always",
-        KeepTime::Start => "Load at start",
+        KeepTime::Always => "Always, after the first use",
+        KeepTime::Start => "Always, from the start",
     }
 }
 
@@ -98,7 +103,7 @@ impl SettingsScreen {
             .call::<ModelsKeep>(&ModelsKeepParams { keep: None });
         let clicks = self.keep.clicks;
         cx.spawn(async move |this, cx| {
-            let result = call.await.map(|r| r.keep).map_err(|e| e.to_string());
+            let result = call.await.map(|r| r.keep).map_err(|e| why(&e));
             let _ = this.update(cx, |this, cx| this.keep_read(clicks, result, cx));
         })
         .detach();
@@ -147,7 +152,7 @@ impl SettingsScreen {
             .link
             .call::<ModelsKeep>(&ModelsKeepParams { keep: Some(keep) });
         cx.spawn(async move |this, cx| {
-            let result = call.await.map_err(|e| e.to_string());
+            let result = call.await.map_err(|e| why(&e));
             let _ = this.update(cx, |this, cx| this.keep_set(result, cx));
             cx.background_executor().timer(SETTLE).await;
             let _ = this.update(cx, |this, cx| this.read_pill_memory(cx));
@@ -173,70 +178,40 @@ impl SettingsScreen {
     }
 
     /// The choice "Keep the models in memory", and the memory line under it.
-    pub(super) fn keep_rows(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn keep_choice(&self, cx: &mut Context<Self>) -> Div {
+        let id = "voice-models-keep";
+        let select = |now| {
+            kit::Select::new(
+                id,
+                "Keep the models in memory",
+                KeepTime::ALL.map(label),
+                now,
+            )
+        };
         let choice = match &self.keep.keep {
-            Load::Loading => div()
-                .text_size(size::sm())
-                .text_color(text::secondary())
-                .child("Reading…"),
-            Load::Failed(e) => div()
-                .text_size(size::sm())
-                .text_color(Status::Danger.color())
-                .child(format!("The keep time was not read: {e}")),
+            Load::Loading => select(None).loading(),
+            Load::Failed(e) => {
+                let retry = self.press(cx, |this, _, cx| this.load_keep(cx));
+                select(None).error(e.clone(), retry)
+            }
             Load::Ready(current) => {
-                // A click that waits for the core shows at once.
+                // A choice that waits for the core shows at once.
                 let current = self.keep.queued.or(self.keep.sending).unwrap_or(*current);
-                div()
-                    .debug_selector(|| "voice-models-keep".into())
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(space(2))
-                    .children(KeepTime::ALL.into_iter().map(|keep| {
-                        let button = Button::new(("voice-models-keep", keep as usize))
-                            .small()
-                            .label(label(keep))
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_keep(keep, cx)));
-                        if keep == current {
-                            button.primary()
-                        } else {
-                            button.secondary()
-                        }
-                    }))
+                let choose = self.on(cx, |this, i: usize, _, cx| {
+                    this.set_keep(KeepTime::ALL[i], cx)
+                });
+                select(KeepTime::ALL.iter().position(|k| *k == current)).on_choose(choose)
             }
         };
         let memory = self.keep.pill_kb.map(memory_line);
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(1))
-            .child(pair("Keep the models in memory", choice))
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child(
-                        "A model loads at its first use and drops after this time with no use. \
-                         Load at start loads the models when the pill starts and keeps them.",
-                    ),
-            )
-            .when_some(memory, |el, line| {
-                el.child(
-                    div()
-                        .debug_selector(|| "voice-models-memory".into())
-                        .text_size(size::sm())
-                        .text_color(text::secondary())
-                        .child(line),
-                )
-            })
-            .when_some(self.keep.error.clone(), |el, e| {
-                el.child(
-                    div()
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(format!("The keep time was not saved: {e}")),
-                )
-            })
+        layout::column(Gap::Tight)
+            .child(named(id, choice))
+            .child(kit::Text::meta(
+                "A model loads at its first use, which takes about 2 s, and leaves the memory \
+                 after this time with no use.",
+            ))
+            .children(memory.map(|line| named("voice-models-memory", kit::Text::meta(line))))
+            .children(problem(self.keep.error.clone()))
     }
 }
 
@@ -245,8 +220,8 @@ mod tests {
     use super::{KeepTime, ModelsKeepResult, label, memory_line};
     use crate::screens::parts::Load;
     use crate::screens::settings::Section;
-    use crate::screens::settings::tests::support::setup;
-    use gpui::{Modifiers, TestAppContext};
+    use crate::screens::settings::tests::support::{pick, setup};
+    use gpui::TestAppContext;
     use std::io::Read as _;
 
     /// What the app wrote to the core within a second.
@@ -274,7 +249,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (mut t, cx) = setup(cx, None);
-        t.open(cx, Section::VoiceModels);
+        t.open(cx, Section::Voice);
         t.screen.update(cx, |s, cx| {
             s.keep.keep = Load::Ready(KeepTime::FiveMinutes);
             s.keep.pill_kb = Some(Some(143_360));
@@ -283,20 +258,8 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("voice-models-keep").is_some());
         assert!(cx.debug_bounds("voice-models-memory").is_some());
-        for id in [
-            "button:voice-models-keep-0",
-            "button:voice-models-keep-1",
-            "button:voice-models-keep-2",
-            "button:voice-models-keep-3",
-            "button:voice-models-keep-4",
-            "button:voice-models-keep-5",
-        ] {
-            assert!(cx.debug_bounds(id).is_some(), "{id}");
-        }
-        let hour = cx
-            .debug_bounds("button:voice-models-keep-3")
-            .expect("the button 1 hour");
-        cx.simulate_click(hour.center(), Modifiers::none());
+        // 5 minutes is the choice now, and the second one after it is 1 hour.
+        pick(cx, "voice-models-keep", "down down enter");
         let text = sent(&mut t.core_end, "voice.models.keep");
         assert!(
             text.contains(r#""method":"voice.models.keep","params":{"keep":"1h"}"#),
@@ -316,7 +279,7 @@ mod tests {
     #[gpui::test]
     fn a_read_that_started_before_a_click_does_not_show_the_old_value(cx: &mut TestAppContext) {
         let (mut t, cx) = setup(cx, None);
-        t.open(cx, Section::VoiceModels);
+        t.open(cx, Section::Voice);
         sent(&mut t.core_end, "voice.models.keep");
         t.screen.update(cx, |s, cx| {
             let before = s.keep.clicks;
@@ -340,7 +303,7 @@ mod tests {
     #[gpui::test]
     fn two_quick_clicks_send_one_after_the_other_and_the_last_one_stays(cx: &mut TestAppContext) {
         let (mut t, cx) = setup(cx, None);
-        t.open(cx, Section::VoiceModels);
+        t.open(cx, Section::Voice);
         sent(&mut t.core_end, "voice.models.keep");
         t.screen.update(cx, |s, cx| {
             s.keep.keep = Load::Ready(KeepTime::FiveMinutes);
@@ -395,8 +358,8 @@ mod tests {
                 "5 minutes",
                 "15 minutes",
                 "1 hour",
-                "Always",
-                "Load at start"
+                "Always, after the first use",
+                "Always, from the start"
             ]
         );
     }

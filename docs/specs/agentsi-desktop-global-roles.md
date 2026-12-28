@@ -2,6 +2,8 @@
 
 **Status:** approved 2026-11-21 · **Source:** owner request of 2026-11-21 ("crear roles generales y que estén accesibles a los distintos proyectos")
 
+Version 0.3.0 stores these roles as agents for all projects: `redesign-a1-agents.md`.
+
 ## Problem
 
 The five global roles (pm, dev, qa, scout, social) come with the build. A new role can only be a custom role of one product (`workspace/<p>/agents/<agent>.md`). The app has no way to make a role once and add it to several products.

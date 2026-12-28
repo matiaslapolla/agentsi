@@ -438,6 +438,11 @@ fn describe_voices(values: &Values, lang: Lang) -> Result<VoicesResult, RpcError
         lang: voices.lang,
         default: voices.default.id(),
         default_note,
+        choices: lang
+            .kokoro_voices()
+            .iter()
+            .map(|v| format!("{KOKORO}:{v}"))
+            .collect(),
     })
 }
 
@@ -480,6 +485,15 @@ mod tests {
             (v.lang.as_str(), v.default.as_str()),
             ("es-419", "kokoro:ef_dora")
         );
+        assert_eq!(v.choices.len(), 3);
+        // Each voice of the build is one that the owner can choose.
+        for lang in [Lang::En, Lang::Es] {
+            let v = describe_voices(&Values::new(), lang).unwrap();
+            let used = v.roles.iter().map(|r| &r.voice).chain([&v.default]);
+            for voice in used {
+                assert!(v.choices.contains(voice), "{voice}");
+            }
+        }
     }
 
     #[test]

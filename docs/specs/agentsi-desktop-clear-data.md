@@ -30,7 +30,7 @@ A "Data" section in the settings screen lets the owner select what to delete, se
 | Product | one product | each row of the 17 tables and of the local tables (`tickets`, `desk_sessions`, `desk_items`) with that product, its `workspace/<product>/` folder, its registry entry |
 | Meetings | one product, all or older than a date | minutes, their priorities, decisions, usage, snapshots, listens, meeting log lines, minutes documents, archive records, call folders |
 | Stories | one product, done or rejected only | stories, story logs, their archive records. Worktrees and branches stay |
-| Role learning | one product | memory, agent overlays, briefs, reflections. This is the existing `roles.reset` with memory |
+| Role learning | one product | memory, briefs, reflections, and the agent overlays of version 0.2.0. The agents and their versions stay |
 | Call audio | one product or all | the `audio/` folders and their listens. Minutes stay |
 | Voice transcripts | all, or older than a date | `voice/transcripts/*.md` |
 | Logs | all | `logs/hook.log` |

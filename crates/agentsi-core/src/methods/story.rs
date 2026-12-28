@@ -102,6 +102,7 @@ impl Work {
             self.root.clone(),
             self.product.clone(),
             self.config()?,
+            crate::providers::watched(&self.core),
         );
         let (core, product) = (self.core.clone(), self.product.id.clone());
         ctx.notify = Arc::new(move || changed(&core, &product));
@@ -115,6 +116,7 @@ impl Work {
             self.product.clone(),
             self.config()?,
             self.registry.owner.clone(),
+            crate::providers::watched(&self.core),
         ))
     }
 }
