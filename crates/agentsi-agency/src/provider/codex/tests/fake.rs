@@ -4,7 +4,7 @@
 use super::super::Codex;
 use super::schema::assert_valid;
 use crate::provider::{
-    Access, Decision, Event, Fault, FaultKind, Health, Limit, McpServer, Outcome, Provider,
+    Access, Decision, Event, Fault, FaultKind, Health, Image, Limit, McpServer, Outcome, Provider,
     Session, Spec, StepKind, StepStatus, TurnEnd,
 };
 use serde_json::{Value, json};
@@ -326,6 +326,28 @@ fn failure(events: &[Event]) -> &Fault {
         Outcome::Failed(fault) => fault,
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn an_image_goes_with_its_message() {
+    let fake = Fake::new();
+    let mut lines = started("t1").to_vec();
+    lines.push(completed("t1", "completed", Value::Null));
+    fake.on("turn/start.1", &lines);
+    let mut s = fake.open();
+    let image = Image {
+        mime: "image/png".into(),
+        bytes: b"foo".to_vec(),
+    };
+    s.send_with("What is this?", &[image]).unwrap();
+    until(&mut s, is_end);
+    assert_eq!(
+        fake.sent("turn/start")[0]["params"]["input"],
+        json!([
+            {"type": "text", "text": "What is this?"},
+            {"type": "image", "url": "data:image/png;base64,Zm9v"},
+        ])
+    );
 }
 
 #[test]

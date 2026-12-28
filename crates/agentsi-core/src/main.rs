@@ -137,16 +137,16 @@ async fn run(socket: &SocketPath) -> (ExitCode, Option<server::HeldLock>) {
     }
 }
 
-/// Cancels each meeting, story session and desk process, and waits for them and for the blocking threads
+/// Cancels each meeting, story session and conversation, and waits for them and for the blocking threads
 /// of the requests, which no cancel reaches. The client links are closed already, so a
 /// client does not wait for this. Returns false when work still runs after `STOP_WAIT`.
 async fn stop_work(core: &Core, stopped_at: Instant) -> bool {
     meetings::stop_all();
     stories::stop_all();
-    core.desks.stop_all();
+    core.threads.stop_all();
     while !(meetings::idle()
         && stories::idle()
-        && agentsi_core::desk::idle()
+        && agentsi_core::threads::idle()
         && agentsi_core::blocking::running() == 0)
     {
         if stopped_at.elapsed() >= STOP_WAIT {

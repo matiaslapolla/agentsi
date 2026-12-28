@@ -1,22 +1,20 @@
-//! `desk.*`: the desk conversation of a product. The process logic is in `crate::desk`.
+//! `desk.*`: the calls of the present front desk screen on the newest conversation of a product
+//! (`crate::desk`), and `desk.show`, with which an agent shows a view in its own conversation.
 
 use super::{Ctx, Router};
-use crate::desk::{self, open_store, outbound, registry, store_item, unknown_product};
+use crate::desk;
+use crate::state::Core;
+use crate::threads::{self, known_product, open_store};
 use agentsi_proto::desk_session_api::{
-    AuthState, ChartKind, DeskAuth, DeskAuthParams, DeskAuthResult, DeskCheck, DeskCheckParams,
-    DeskEntry, DeskHistory, DeskHistoryParams, DeskHistoryResult, DeskItem, DeskPage,
-    DeskPageParams, DeskPageResult, DeskProductParams, DeskReset, DeskResetResult, DeskSend,
-    DeskSendParams, DeskSendResult, DeskSeqResult, DeskShow, DeskShowParams, DeskShowResult,
-    DeskState, DeskStop, DeskStopResult, View,
-};
-use agentsi_proto::desk_session_api::{
-    DeskChoice, DeskConfigure, DeskConfigureParams, DeskSettings,
+    ChartKind, DeskAuth, DeskAuthParams, DeskAuthResult, DeskCheck, DeskCheckParams, DeskChoice,
+    DeskConfigure, DeskConfigureParams, DeskHistory, DeskHistoryParams, DeskHistoryResult,
+    DeskPage, DeskPageParams, DeskPageResult, DeskProductParams, DeskReset, DeskResetResult,
+    DeskSend, DeskSendParams, DeskSendResult, DeskSeqResult, DeskSettings, DeskShow,
+    DeskShowParams, DeskShowResult, DeskStop, DeskStopResult, View,
 };
 use agentsi_proto::rpc::{ErrorKind, RpcError};
-use agentsi_store::desk as rows;
-
-/// The items that `desk.history` gives with no `limit`.
-const HISTORY_LIMIT: u32 = 200;
+use agentsi_proto::threads_api::ThreadItem;
+use agentsi_store::threads as rows;
 
 pub fn register(r: Router) -> Router {
     r.add(DeskHistory, history)
@@ -48,61 +46,10 @@ fn store_error(e: agentsi_store::Error) -> RpcError {
     RpcError::internal(e.to_string())
 }
 
-fn known(core: &crate::state::Core, product: &str) -> Result<(), RpcError> {
-    registry(core)?
-        .product(product)
-        .map(|_| ())
-        .map_err(|_| unknown_product(product))
-}
-
 async fn history(ctx: Ctx, p: DeskHistoryParams) -> Result<DeskHistoryResult, RpcError> {
-    crate::blocking::spawn(move || {
-        known(&ctx.core, &p.product)?;
-        let (mut state, mut message) = ctx.core.desks.status(&p.product);
-        // The first desk request checks the login. A check at the start of the core would
-        // run `claude` for each core, also for one that never opens the front desk.
-        let auth = desk::auth(&ctx.core, Some(&p.product), false)?;
-        if state == DeskState::Stopped && auth.state != AuthState::Ready {
-            (state, message) = (DeskState::Auth, auth.message);
-        }
-        let Some(store) = ctx.core.store().map_err(store_error)? else {
-            return Ok(DeskHistoryResult {
-                session: None,
-                state,
-                message,
-                items: Vec::new(),
-            });
-        };
-        let product = p.product.clone();
-        let limit = p.limit.unwrap_or(HISTORY_LIMIT);
-        let (session, found) = store
-            .read(move |c| {
-                Ok((
-                    rows::session(c, &product)?,
-                    rows::items(c, &product, p.before, limit)?,
-                ))
-            })
-            .map_err(store_error)?;
-        let items = found
-            .into_iter()
-            .filter_map(|r| {
-                let item = serde_json::from_str::<DeskItem>(&r.body).ok()?;
-                Some(DeskEntry {
-                    seq: r.seq,
-                    at: r.at,
-                    item: outbound(item),
-                })
-            })
-            .collect();
-        Ok(DeskHistoryResult {
-            session,
-            state,
-            message,
-            items,
-        })
-    })
-    .await
-    .map_err(join)?
+    crate::blocking::spawn(move || desk::history(&ctx.core, &p))
+        .await
+        .map_err(join)?
 }
 
 async fn send(ctx: Ctx, p: DeskSendParams) -> Result<DeskSendResult, RpcError> {
@@ -114,10 +61,7 @@ async fn send(ctx: Ctx, p: DeskSendParams) -> Result<DeskSendResult, RpcError> {
 
 async fn stop(ctx: Ctx, p: DeskProductParams) -> Result<DeskStopResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&ctx.core, &p.product)?;
-        Ok(DeskStopResult {
-            stopped: desk::stop(&ctx.core, &p.product),
-        })
+        desk::stop(&ctx.core, &p.product).map(|stopped| DeskStopResult { stopped })
     })
     .await
     .map_err(join)?
@@ -146,9 +90,9 @@ async fn configure(ctx: Ctx, p: DeskConfigureParams) -> Result<DeskChoice, RpcEr
 async fn auth(ctx: Ctx, p: DeskAuthParams) -> Result<DeskAuthResult, RpcError> {
     crate::blocking::spawn(move || {
         if let Some(product) = &p.product {
-            known(&ctx.core, product)?;
+            known_product(&ctx.core, product)?;
         }
-        let result = desk::auth(&ctx.core, p.product.as_deref(), p.recheck)?;
+        let result = desk::login(&ctx.core, p.product.as_deref(), p.recheck)?;
         Ok(DeskAuthResult {
             state: result.state,
             message: result.message,
@@ -158,27 +102,24 @@ async fn auth(ctx: Ctx, p: DeskAuthParams) -> Result<DeskAuthResult, RpcError> {
     .map_err(join)?
 }
 
+/// Shows a view in the conversation of the session: `agentsi mcp` has the session of one agent
+/// in one conversation.
 async fn show(ctx: Ctx, p: DeskShowParams) -> Result<DeskShowResult, RpcError> {
     crate::blocking::spawn(move || {
         let store = open_store(&ctx.core)?;
-        let session = p.session.clone();
-        let product = store
-            .read(move |c| rows::product_of(c, &session))
+        let member = store
+            .read(|c| rows::by_session(c, &p.session))
             .map_err(store_error)?
             .ok_or_else(|| {
                 RpcError::new(
                     ErrorKind::NotFound,
-                    format!("No product has the desk session \"{}\".", p.session),
-                    "The owner started a new conversation. Answer in text.",
+                    format!("No conversation has the session \"{}\".", p.session),
+                    "The owner deleted the conversation. Answer in text.",
                 )
             })?;
+        let product = threads::row(&store, &member.thread)?.product;
         check_view(&store, &product, &p.view)?;
-        let item = DeskItem::View {
-            view: p.view,
-            checked: Vec::new(),
-            html_len: None,
-        };
-        let view_id = store_item(&ctx.core, &product, item)?;
+        let view_id = threads::show(&ctx.core, &member, p.view)?;
         Ok(DeskShowResult { view_id })
     })
     .await
@@ -319,84 +260,24 @@ fn check_limits(view: &View) -> Result<(), String> {
     }
 }
 
-fn no_item(product: &str, seq: i64) -> RpcError {
-    RpcError::new(
-        ErrorKind::NotFound,
-        format!("The desk conversation of {product} has no item {seq}."),
-        "Read desk.history again.",
-    )
-}
-
-/// The stored item `seq` of a product.
-fn stored_item(
-    store: &agentsi_store::Store,
-    product: &str,
-    seq: i64,
-) -> Result<DeskItem, RpcError> {
-    let p = product.to_string();
-    let body = store
-        .read(move |c| rows::body(c, &p, seq))
-        .map_err(store_error)?
-        .ok_or_else(|| no_item(product, seq))?;
-    serde_json::from_str(&body).map_err(|e| RpcError::internal(e.to_string()))
+/// The conversation of the front desk, or `not_found`.
+fn newest(core: &Core, product: &str) -> Result<String, RpcError> {
+    known_product(core, product)?;
+    threads::newest(core, product).ok_or_else(|| {
+        RpcError::new(
+            ErrorKind::NotFound,
+            format!("{product} has no conversation."),
+            "Read desk.history again.",
+        )
+    })
 }
 
 /// `desk.check`: stores the checked items of a checklist and a desk note. No product data.
 async fn check(ctx: Ctx, p: DeskCheckParams) -> Result<DeskSeqResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&ctx.core, &p.product)?;
-        let store = open_store(&ctx.core)?;
-        let (product, seq) = (p.product.clone(), p.seq);
-        let DeskItem::View {
-            view: View::Checklist { title, items },
-            ..
-        } = stored_item(&store, &product, seq)?
-        else {
-            return Err(RpcError::invalid_params(format!(
-                "Item {seq} is not a checklist."
-            )));
-        };
-        let mut checked = p.checked;
-        checked.sort_unstable();
-        checked.dedup();
-        if let Some(bad) = checked.iter().find(|i| **i as usize >= items.len()) {
-            return Err(RpcError::invalid_params(format!(
-                "The checklist has {} items. Index {bad} is out of range.",
-                items.len()
-            )));
-        }
-        let names: Vec<&str> = checked
-            .iter()
-            .map(|i| items[*i as usize].as_str())
-            .collect();
-        let mut text = format!(
-            "The owner checked {} of {} items of {title}",
-            checked.len(),
-            items.len()
-        );
-        if names.is_empty() {
-            text.push('.');
-        } else {
-            text.push_str(&format!(": {}.", names.join(", ")));
-        }
-        let body = serde_json::to_string(&DeskItem::View {
-            view: View::Checklist {
-                title: title.clone(),
-                items: items.clone(),
-            },
-            checked,
-            html_len: None,
-        })
-        .map_err(|e| RpcError::internal(e.to_string()))?;
-        let p2 = product.clone();
-        let found = store
-            .write(move |tx| rows::set_body(tx, &p2, seq, &body))
-            .map_err(store_error)?;
-        if !found {
-            return Err(no_item(&product, seq));
-        }
-        desk::note(&ctx.core, &product, &text);
-        Ok(DeskSeqResult { seq })
+        let id = newest(&ctx.core, &p.product)?;
+        threads::store_checked(&ctx.core, &id, p.seq, p.checked)?;
+        Ok(DeskSeqResult { seq: p.seq })
     })
     .await
     .map_err(join)?
@@ -405,10 +286,9 @@ async fn check(ctx: Ctx, p: DeskCheckParams) -> Result<DeskSeqResult, RpcError> 
 /// `desk.page`: the HTML of a page view.
 async fn page(ctx: Ctx, p: DeskPageParams) -> Result<DeskPageResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&ctx.core, &p.product)?;
-        let store = open_store(&ctx.core)?;
-        match stored_item(&store, &p.product, p.seq)? {
-            DeskItem::View {
+        let id = newest(&ctx.core, &p.product)?;
+        match threads::item(&ctx.core, &id, p.seq)?.entry.item {
+            ThreadItem::View {
                 view: View::Page { title, html },
                 ..
             } => Ok(DeskPageResult { title, html }),

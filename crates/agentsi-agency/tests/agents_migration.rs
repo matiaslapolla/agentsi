@@ -409,15 +409,13 @@ fn from_schema_4_each_kind_of_role_gives_the_same_prompt_and_memory() {
             use RoleSource::*;
             assert_eq!(sources, [Global, Overlay, Custom, Overlay]);
             // The conversation goes on, and the choice of its model too.
-            let thread = |p: &str| agentsi_store::desk::thread(c, p).unwrap().unwrap();
-            assert_eq!(thread("demo"), ("claude".into(), Some("u-1".into())));
-            assert_eq!(thread("other"), ("claude".into(), None));
-            assert_eq!(
-                agentsi_store::desk::desk_model_effort(c, "demo")?
-                    .0
-                    .as_deref(),
-                Some("opus")
-            );
+            use agentsi_store::threads;
+            let member = |id: &str| threads::member_of(c, id, "pm").unwrap().unwrap();
+            assert_eq!(member("u-1").provider_session.as_deref(), Some("u-1"));
+            assert_eq!(member("u-2").provider_session, None);
+            assert_eq!(member("u-2").provider, "claude");
+            let demo = threads::get(c, "u-1")?.unwrap();
+            assert_eq!(demo.model.as_deref(), Some("opus"));
             Ok(())
         })
         .unwrap();

@@ -120,8 +120,8 @@ pub struct Core {
     pub activity: crate::activity::Activity,
     /// The git watcher, for a registry or a database that changed.
     pub git_watch: crate::methods::git_watch::Handle,
-    /// The desk session of each product.
-    pub desks: crate::desk::Desks,
+    /// The conversations that run.
+    pub threads: crate::threads::Threads,
     /// The last state of the programs that run agents.
     pub providers: crate::providers::Known,
     /// The folders of the file trees that the clients read.
@@ -156,7 +156,7 @@ impl Core {
             dictating: AtomicBool::new(false),
             activity: Default::default(),
             git_watch: Default::default(),
-            desks: crate::desk::Desks::default(),
+            threads: Default::default(),
             providers: Default::default(),
             files: Default::default(),
             converse: Mutex::default(),
@@ -244,6 +244,9 @@ impl Core {
             eprintln!("core: {note}");
         }
         *lock(&self.notes) = notes;
+        if let Err(e) = opened.write(|tx| agentsi_store::threads::close_steps(tx)) {
+            eprintln!("core: the steps of the last run were not closed: {e}");
+        }
         let opened = Arc::new(opened);
         // The git watcher makes its first read of each repo now.
         self.git_watch.reload();

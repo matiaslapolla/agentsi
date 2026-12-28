@@ -108,7 +108,7 @@ fn changed(ctx: &Ctx, product: &str, kind: &str) {
 /// carries the note, and it never fails the write of the owner.
 async fn desk_note(ctx: &Ctx, product: &str, text: String) {
     let (core, product) = (ctx.core.clone(), product.to_string());
-    let _ = crate::blocking::spawn(move || crate::desk::note(&core, &product, &text)).await;
+    let _ = crate::blocking::spawn(move || crate::threads::note(&core, &product, &text)).await;
 }
 
 async fn mark_pending(ctx: Ctx, p: MarkPendingParams) -> Result<MarkPendingResult, RpcError> {

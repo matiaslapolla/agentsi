@@ -268,7 +268,7 @@ fn the_record_keeps_the_newest_entries_and_a_dropped_one_stays_away() {
             actor: None,
             text: "x".into(),
             state: None,
-            open: ActivityRef::Chat,
+            open: ActivityRef::Chat { thread: None },
         })
         .collect();
     w.db.write(move |tx| add(tx, "p", &items)).unwrap();

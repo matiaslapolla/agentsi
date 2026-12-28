@@ -248,11 +248,17 @@
             "type": "object"
           },
           {
-            "description": "The conversation of the project.",
+            "description": "A conversation of the project. An entry of before 0.3.0 has no `thread`.",
             "properties": {
               "kind": {
                 "const": "chat",
                 "type": "string"
+              },
+              "thread": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -1257,6 +1263,83 @@
           "channel"
         ],
         "type": "object"
+      },
+      "Attachment": {
+        "description": "Something that goes with a message.",
+        "oneOf": [
+          {
+            "description": "A file of the project, by its path from the project folder. The agent gets the path and\nreads the file.",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A ticket of the project. The agent gets its present text.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "ticket",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A skill. The agent gets its instructions.",
+            "properties": {
+              "kind": {
+                "const": "skill",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An image that `threads.image_add` stored in this conversation.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "image",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "AuditConfig": {
         "properties": {
@@ -3206,6 +3289,76 @@
           }
         ]
       },
+      "FoundMessage": {
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "owner": {
+            "description": "True: the owner wrote it. False: an agent.",
+            "type": "boolean"
+          },
+          "parts": {
+            "description": "The words around the found ones, in order.",
+            "items": {
+              "$ref": "#/components/schemas/FoundPart"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "owner",
+          "at",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "FoundPart": {
+        "description": "A part of a found text.",
+        "properties": {
+          "hit": {
+            "description": "True: one of the words of the search.",
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "hit"
+        ],
+        "type": "object"
+      },
+      "FoundThread": {
+        "properties": {
+          "in_title": {
+            "description": "The title has the words.",
+            "type": "boolean"
+          },
+          "messages": {
+            "description": "The newest messages with the words, at most 3.",
+            "items": {
+              "$ref": "#/components/schemas/FoundMessage"
+            },
+            "type": "array"
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        },
+        "required": [
+          "thread",
+          "in_title",
+          "messages"
+        ],
+        "type": "object"
+      },
       "GeneralDeleteResult": {
         "properties": {
           "id": {
@@ -4600,6 +4753,21 @@
         ],
         "type": "string"
       },
+      "LinkWay": {
+        "description": "Which way a link goes.",
+        "oneOf": [
+          {
+            "const": "opened",
+            "description": "The message above opened the other conversation.",
+            "type": "string"
+          },
+          {
+            "const": "from",
+            "description": "This conversation comes from the other one.",
+            "type": "string"
+          }
+        ]
+      },
       "ListResult": {
         "properties": {
           "terminals": {
@@ -4642,6 +4810,23 @@
           "status",
           "paths",
           "archived"
+        ],
+        "type": "object"
+      },
+      "LiveText": {
+        "description": "The message of an agent that streams now.",
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/WrittenBy"
+          },
+          "text": {
+            "description": "All of the message up to now. A `threads.delta` with an `offset` below its length in\nbytes is in it already.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "text"
         ],
         "type": "object"
       },
@@ -5048,6 +5233,22 @@
         "required": [
           "item"
         ],
+        "type": "object"
+      },
+      "Message": {
+        "description": "The text and the attachments of a message, of a draft or of a message in the queue.",
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "MinutesCheck": {
@@ -5567,6 +5768,25 @@
           "text",
           "signal",
           "due"
+        ],
+        "type": "object"
+      },
+      "OpenedThread": {
+        "description": "A conversation that a message opened with `@name`.",
+        "properties": {
+          "error": {
+            "description": "Set: the agent cannot run now, and the message is the draft of that conversation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        },
+        "required": [
+          "thread"
         ],
         "type": "object"
       },
@@ -6411,6 +6631,48 @@
           "experimental",
           "state",
           "models"
+        ],
+        "type": "object"
+      },
+      "QueueResult": {
+        "properties": {
+          "queue": {
+            "description": "The next one first.",
+            "items": {
+              "$ref": "#/components/schemas/QueuedMessage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "queue"
+        ],
+        "type": "object"
+      },
+      "QueuedMessage": {
+        "description": "A message that waits for the end of a run.",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at"
         ],
         "type": "object"
       },
@@ -7759,6 +8021,13 @@
         },
         "type": "object"
       },
+      "SkillFrom": {
+        "enum": [
+          "project",
+          "owner"
+        ],
+        "type": "string"
+      },
       "SkipBy": {
         "description": "How far a skip goes.",
         "oneOf": [
@@ -7946,6 +8215,39 @@
           "index"
         ],
         "type": "object"
+      },
+      "StepKind": {
+        "enum": [
+          "command",
+          "read",
+          "search",
+          "edit",
+          "web",
+          "tool"
+        ],
+        "type": "string"
+      },
+      "StepStatus": {
+        "oneOf": [
+          {
+            "enum": [
+              "running",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "denied",
+            "description": "The owner or a rule said no.",
+            "type": "string"
+          },
+          {
+            "const": "stopped",
+            "description": "The run ended before the step did.",
+            "type": "string"
+          }
+        ]
       },
       "Story": {
         "description": "One story. `S014` is a story, `T015` a task. The fields are in the order of\nthe TypeScript code that makes a story.",
@@ -8431,6 +8733,128 @@
         ],
         "type": "object"
       },
+      "SuggestKind": {
+        "oneOf": [
+          {
+            "const": "file",
+            "description": "For `@`: the files of the project that git does not ignore, and no secret one.",
+            "type": "string"
+          },
+          {
+            "const": "ticket",
+            "description": "For `@`: the tickets, the open ones first.",
+            "type": "string"
+          },
+          {
+            "const": "agent",
+            "description": "For `@`: the agents of the project.",
+            "type": "string"
+          },
+          {
+            "const": "skill",
+            "description": "For `/`: the skills of the project and of the owner.",
+            "type": "string"
+          }
+        ]
+      },
+      "Suggestion": {
+        "description": "One line of the list of `@` or `/`.",
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "ticket",
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/TicketState"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "title",
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It goes into the text as `@<id>`. It is no attachment.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "agent",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "provider": {
+                "$ref": "#/components/schemas/ProviderName"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name",
+              "purpose",
+              "provider"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "from": {
+                "$ref": "#/components/schemas/SkillFrom"
+              },
+              "kind": {
+                "const": "skill",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "description",
+              "from"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "SynthesizeResult": {
         "properties": {
           "pcm": {
@@ -8548,6 +8972,718 @@
           "rows",
           "title",
           "running"
+        ],
+        "type": "object"
+      },
+      "ThreadAgent": {
+        "description": "An agent as a conversation names it.",
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "description": "The model that the next message uses. Null: the default of the provider.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name for a person. It is the id when the agent is gone.",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName",
+            "description": "The provider that runs it now. Show its `name` as it is: it carries \"Experimental\"."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "ThreadEntry": {
+        "description": "One item with its place in the conversation.",
+        "properties": {
+          "at": {
+            "description": "ISO 8601 UTC.",
+            "type": "string"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WrittenBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent, its provider and its model. Null for an item of the owner or of the core."
+          },
+          "item": {
+            "$ref": "#/components/schemas/ThreadItem"
+          },
+          "seq": {
+            "description": "The number of the item in its conversation. It only grows.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "turn": {
+            "description": "The `seq` of the owner message that this item belongs to. A message that opened another\nconversation can stand between the items of a run.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "item"
+        ],
+        "type": "object"
+      },
+      "ThreadItem": {
+        "description": "One item of a conversation. An item of a kind that this version does not know comes as\n`text`.",
+        "oneOf": [
+          {
+            "description": "A message of the owner.",
+            "properties": {
+              "attachments": {
+                "items": {
+                  "$ref": "#/components/schemas/Attachment"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "owner",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One message of an agent, in Markdown.",
+            "properties": {
+              "kind": {
+                "const": "reply",
+                "type": "string"
+              },
+              "partial": {
+                "description": "True: the run ended before the message did, so the text can stop in a word.",
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One step of the work of an agent. The same item comes again when the step ends.",
+            "properties": {
+              "files": {
+                "description": "The files that an edit changes.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "has_output": {
+                "description": "True: `threads.item` gives the end of the output, or the diff of an edit.",
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "step",
+                "type": "string"
+              },
+              "ms": {
+                "description": "Null while it runs.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/StepStatus"
+              },
+              "step": {
+                "$ref": "#/components/schemas/StepKind"
+              },
+              "title": {
+                "description": "One line, such as `Read: docs/a.md`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "step",
+              "title",
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A step of a version before 0.3.0, as one line.",
+            "properties": {
+              "kind": {
+                "const": "tool",
+                "type": "string"
+              },
+              "line": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "line"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A view that an agent showed. A page has an empty `html` here, and `threads.item` gives\nit.",
+            "properties": {
+              "checked": {
+                "description": "The items of a checklist that the owner checked, from 0, in order.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "html_len": {
+                "description": "The characters of the HTML of a page.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "view",
+                "type": "string"
+              },
+              "view": {
+                "$ref": "#/components/schemas/View"
+              }
+            },
+            "required": [
+              "kind",
+              "view"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One line about a change of the project. The next message carries it to the agent.",
+            "properties": {
+              "kind": {
+                "const": "note",
+                "type": "string"
+              },
+              "only_here": {
+                "description": "True: it says something only for this conversation.",
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One line for the owner. The agent does not get it.",
+            "properties": {
+              "kind": {
+                "const": "info",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A link to another conversation.",
+            "properties": {
+              "agent": {
+                "description": "The id and the name of the agent of the other conversation.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "link",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "thread": {
+                "type": "string"
+              },
+              "title": {
+                "description": "The title of the other conversation when the link was made.",
+                "type": "string"
+              },
+              "way": {
+                "$ref": "#/components/schemas/LinkWay"
+              }
+            },
+            "required": [
+              "kind",
+              "way",
+              "thread",
+              "agent",
+              "name",
+              "title"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The end of a run.",
+            "properties": {
+              "cost_usd": {
+                "description": "0 for a provider that gives no cost: see `tokens`.",
+                "format": "double",
+                "type": "number"
+              },
+              "duration_ms": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "error": {
+                "description": "Why the run failed.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "end",
+                "type": "string"
+              },
+              "stopped": {
+                "description": "True: the owner stopped the run.",
+                "type": "boolean"
+              },
+              "tokens": {
+                "description": "The tokens of the run, only for a provider that gives no cost.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "cost_usd",
+              "duration_ms"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The agent could not run, or its program stopped.",
+            "properties": {
+              "kind": {
+                "const": "error",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "message"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An item that this version cannot show in its own form.",
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ThreadResult": {
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "type": "object"
+      },
+      "ThreadState": {
+        "description": "What a conversation does now.",
+        "oneOf": [
+          {
+            "const": "idle",
+            "description": "Nothing runs. The next message starts a run.",
+            "type": "string"
+          },
+          {
+            "const": "waiting",
+            "description": "Too many conversations run. The first message of the queue starts when one ends.",
+            "type": "string"
+          },
+          {
+            "const": "starting",
+            "description": "The program of the agent starts.",
+            "type": "string"
+          },
+          {
+            "const": "working",
+            "description": "The agent works on an answer.",
+            "type": "string"
+          },
+          {
+            "const": "stopping",
+            "description": "The owner stopped the run, and it has not ended yet.",
+            "type": "string"
+          },
+          {
+            "const": "auth",
+            "description": "The provider needs the owner, for example for a login. `message` says what to do. The\nnext message checks it again.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "The last run failed. `message` says why. The next message tries again.",
+            "type": "string"
+          }
+        ]
+      },
+      "ThreadView": {
+        "description": "One row of the list of conversations.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/ThreadAgent",
+            "description": "The agent in charge."
+          },
+          "archived_at": {
+            "description": "Set: the conversation is in the archive.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "ISO 8601 UTC.",
+            "type": "string"
+          },
+          "effort": {
+            "description": "The effort that the owner chose for this conversation. Null: the one of the agent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "description": "What the state needs, or why it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "The model that the owner chose for this conversation. Null: the one of the agent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent": {
+            "description": "The conversation where the owner named the agent of this one with `@`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product": {
+            "type": "string"
+          },
+          "queued": {
+            "description": "The messages that wait.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ThreadState"
+          },
+          "title": {
+            "description": "Null until the first message gives it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "description": "The time of the last message. ISO 8601 UTC.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "product",
+          "agent",
+          "state",
+          "created_at",
+          "updated_at",
+          "queued"
+        ],
+        "type": "object"
+      },
+      "ThreadsGetResult": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/Message",
+            "description": "What the owner typed and did not send."
+          },
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ThreadEntry"
+            },
+            "type": "array"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The message that streams now. Its item comes when it is complete."
+          },
+          "more_after": {
+            "description": "There are items after the last one here.",
+            "type": "boolean"
+          },
+          "more_before": {
+            "description": "There are items before the first one here.",
+            "type": "boolean"
+          },
+          "queue": {
+            "description": "The messages that wait, the next one first.",
+            "items": {
+              "$ref": "#/components/schemas/QueuedMessage"
+            },
+            "type": "array"
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        },
+        "required": [
+          "thread",
+          "items",
+          "more_before",
+          "more_after",
+          "queue",
+          "draft"
+        ],
+        "type": "object"
+      },
+      "ThreadsImageAddResult": {
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/Attachment",
+            "description": "For the draft and for the message."
+          }
+        },
+        "required": [
+          "attachment"
+        ],
+        "type": "object"
+      },
+      "ThreadsImageResult": {
+        "properties": {
+          "data": {
+            "description": "The bytes in base64.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "`image/png`, `image/jpeg`, `image/gif` or `image/webp`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mime",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ThreadsItemResult": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/ThreadEntry",
+            "description": "The whole item: a page has its HTML here."
+          },
+          "output": {
+            "description": "The end of the output of a step, or the diff of an edit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "type": "object"
+      },
+      "ThreadsListResult": {
+        "properties": {
+          "next": {
+            "default": null,
+            "description": "For `before` of the next page. Null when this page is the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threads": {
+            "description": "The newest message first.",
+            "items": {
+              "$ref": "#/components/schemas/ThreadView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "threads"
+        ],
+        "type": "object"
+      },
+      "ThreadsSearchResult": {
+        "properties": {
+          "threads": {
+            "description": "The found titles first, then the newest found message.",
+            "items": {
+              "$ref": "#/components/schemas/FoundThread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "threads"
+        ],
+        "type": "object"
+      },
+      "ThreadsSendResult": {
+        "properties": {
+          "opened": {
+            "description": "The conversations that the message opened. When there is one, the message went to them\nand not to the agent of this conversation.",
+            "items": {
+              "$ref": "#/components/schemas/OpenedThread"
+            },
+            "type": "array"
+          },
+          "queued": {
+            "description": "The id in the queue. Null when the message was sent.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "seq": {
+            "description": "The `seq` of the stored message. Null when it went to the queue.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "opened"
+        ],
+        "type": "object"
+      },
+      "ThreadsStopResult": {
+        "properties": {
+          "stopped": {
+            "description": "False when nothing ran.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "type": "object"
+      },
+      "ThreadsSuggestResult": {
+        "properties": {
+          "items": {
+            "description": "Best first.",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -8742,6 +9878,7 @@
           "dictation",
           "models",
           "desk",
+          "threads",
           "git",
           "files",
           "settings",
@@ -9441,6 +10578,41 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "WrittenBy": {
+        "description": "Who wrote an item.",
+        "properties": {
+          "agent": {
+            "description": "The id of the agent.",
+            "type": "string"
+          },
+          "model": {
+            "description": "The model that answered. Null when the program did not say it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The provider that answered. Null when a version before 0.3.0 did not store it."
+          }
+        },
+        "required": [
+          "agent",
+          "name"
+        ],
         "type": "object"
       }
     }
@@ -11495,7 +12667,7 @@
       }
     },
     {
-      "description": "Stops the process of the desk session of a product. The items and the session id stay, so the next owner message resumes the session.",
+      "description": "Stops the run of the newest conversation of a product. The run keeps its text, and the next owner message resumes the session.",
       "errors": [
         {
           "code": -32602,
@@ -11538,7 +12710,7 @@
       }
     },
     {
-      "description": "Starts a new desk conversation: stops the process, deletes the items and gives the product a new session uuid.",
+      "description": "Starts a new conversation with the agent and the model of the present one, and stops its run. The present one stays, and `threads.list` has it.",
       "errors": [
         {
           "code": -32602,
@@ -11940,6 +13112,1515 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/DeskPageResult"
+        }
+      }
+    },
+    {
+      "description": "The conversations of one project or of all, with the newest message first.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Only the conversations with this agent in charge.",
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "description": "Only the conversations with this agent in charge.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "True: the archive. False: the others.",
+          "name": "archived",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "True: the archive. False: the others.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "The `next` of the page before.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "description": "The `next` of the page before.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "100 without it, at most 500.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "100 without it, at most 500.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Null: the conversations of all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: the conversations of all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsListResult"
+        }
+      }
+    },
+    {
+      "description": "Finds words in the titles and the messages of the conversations, also in the archive. To open one at a message, call threads.get with `before` a few items after its seq.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.search",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The most conversations: 20 without it, at most 100.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "The most conversations: 20 without it, at most 100.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Null: all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Words. Each one must be in the title or in one message, and the last one can be the\nstart of a word. The case and the accents do not count.",
+          "name": "query",
+          "required": true,
+          "schema": {
+            "description": "Words. Each one must be in the title or in one message, and the last one can be the\nstart of a word. The case and the accents do not count.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsSearchResult"
+        }
+      }
+    },
+    {
+      "description": "Makes a conversation. When the newest one of the project has the same agent and nothing in it, it gives that one, so empty conversations do not pile up. It starts no program.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.create",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The agent in charge. `pm` when it is missing.",
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "description": "The agent in charge. `pm` when it is missing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadResult"
+        }
+      }
+    },
+    {
+      "description": "Gives a conversation another title.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.rename",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "One line of at most 120 characters.",
+          "name": "title",
+          "required": true,
+          "schema": {
+            "description": "One line of at most 120 characters.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadResult"
+        }
+      }
+    },
+    {
+      "description": "Moves a conversation to the archive. `busy` while it runs. In the archive it can be read and found, and it takes no message.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.archive",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadResult"
+        }
+      }
+    },
+    {
+      "description": "Takes a conversation out of the archive.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.restore",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadResult"
+        }
+      }
+    },
+    {
+      "description": "Deletes a conversation with its messages, its queue, its draft and its images, and stops its run. Nothing brings it back. The client asks first.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.delete",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Chooses the model and the effort of one conversation. A run goes on with what it has, and the next message uses the new values.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.configure",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Null: the one of the agent.",
+          "name": "effort",
+          "required": false,
+          "schema": {
+            "default": null,
+            "description": "Null: the one of the agent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "A model of the provider of the agent, from `agents.providers`. Null: the one of the\nagent.",
+          "name": "model",
+          "required": false,
+          "schema": {
+            "default": null,
+            "description": "A model of the provider of the agent, from `agents.providers`. Null: the one of the\nagent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadResult"
+        }
+      }
+    },
+    {
+      "description": "Gives a conversation: a page of its items, the message that streams now, the queue and the draft.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Only the first items with a larger `seq`. Without `before` and `after`: the last items.",
+          "name": "after",
+          "required": false,
+          "schema": {
+            "description": "Only the first items with a larger `seq`. Without `before` and `after`: the last items.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Only the last items with a smaller `seq`.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "description": "Only the last items with a smaller `seq`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "200 without it, at most 500.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "200 without it, at most 500.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsGetResult"
+        }
+      }
+    },
+    {
+      "description": "Gives one item with the parts that a page of threads.get leaves out.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.item",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "seq",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsItemResult"
+        }
+      }
+    },
+    {
+      "description": "Stores the checked items of a checklist, and a note that the next message carries to the agent.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.check",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "All the items that are checked now, from 0.",
+          "name": "checked",
+          "required": true,
+          "schema": {
+            "description": "All the items that are checked now, from 0.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "The `seq` of the `view` item of a checklist.",
+          "name": "seq",
+          "required": true,
+          "schema": {
+            "description": "The `seq` of the `view` item of a checklist.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Sends a message, and empties the draft. During a run, the message goes to the queue. With `@name` of another agent, by its id or its name, it opens a conversation with that agent. `invalid` for a file outside the project, a secret file, or an attachment that does not exist. `unavailable` when the provider cannot run: then nothing is stored.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.send",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attachments",
+          "required": false,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "text",
+          "required": false,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsSendResult"
+        }
+      }
+    },
+    {
+      "description": "Stops the run and keeps the conversation. The text up to now stays, as a `reply` with `partial`. The queue stays too, and it waits for the next message or for threads.queue_run. A program that does not stop within 5 s is killed.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.stop",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsStopResult"
+        }
+      }
+    },
+    {
+      "description": "Replaces a message that waits. `not_found` when it was sent in the meantime.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.queue_edit",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attachments",
+          "required": false,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "text",
+          "required": false,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/QueueResult"
+        }
+      }
+    },
+    {
+      "description": "Changes the order of the queue.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.queue_order",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The messages that come first, in this order. The others follow as they were.",
+          "name": "ids",
+          "required": true,
+          "schema": {
+            "description": "The messages that come first, in this order. The others follow as they were.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/QueueResult"
+        }
+      }
+    },
+    {
+      "description": "Takes one message out of the queue. `not_found` when it was sent in the meantime.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.queue_remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/QueueResult"
+        }
+      }
+    },
+    {
+      "description": "Empties the queue.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.queue_clear",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/QueueResult"
+        }
+      }
+    },
+    {
+      "description": "Sends the queue now. It stops the run first when there is one. After a stop, a failure or a restart of the core, the queue waits until the owner calls this or sends a message.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.queue_run",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The message to send first. Null: the first one of the queue.",
+          "name": "id",
+          "required": false,
+          "schema": {
+            "description": "The message to send first. Null: the first one of the queue.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Keeps what the owner typed and did not send. An empty message deletes the draft. It checks no attachment, and sends no event. Call it a moment after the last key, not at each key.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.draft",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attachments",
+          "required": false,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "text",
+          "required": false,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "The list for `@` or `/` in the composer. The core keeps the list of the files in memory, so each key can call it.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.suggest",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "kind",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SuggestKind"
+          }
+        },
+        {
+          "description": "20 without it, at most 100.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "20 without it, at most 100.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "What the owner typed after `@` or `/`. Empty: the first ones.",
+          "name": "query",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "What the owner typed after `@` or `/`. Empty: the first ones.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsSuggestResult"
+        }
+      }
+    },
+    {
+      "description": "Stores an image for a message of this conversation. One that no message, no draft and no queue names goes after a day.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.image_add",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The bytes of a PNG, JPEG, GIF or WebP image in base64. At most 5 MB before base64.",
+          "name": "data",
+          "required": true,
+          "schema": {
+            "description": "The bytes of a PNG, JPEG, GIF or WebP image in base64. At most 5 MB before base64.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The name for the owner, such as `screenshot.png`.",
+          "name": "name",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "The name for the owner, such as `screenshot.png`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsImageAddResult"
+        }
+      }
+    },
+    {
+      "description": "Gives the bytes of an image of a conversation.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.image",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsImageResult"
         }
       }
     },
@@ -20371,6 +23052,145 @@
           "schema": {
             "format": "int64",
             "type": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "description": "A conversation is new, or its row of the list changed: the state, the title, the time, the archive mark, the queue or the model.",
+      "name": "threads.changed",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The owner deleted a conversation. A clear of a whole project sends `data.changed` with the kind `clear` instead.",
+      "name": "threads.removed",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "An item is new, or it changed: then its `seq` is one that the client has. A `reply` ends the message that streams.",
+      "name": "threads.item",
+      "params": [
+        {
+          "name": "entry",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ThreadEntry"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The next part of a message of an agent, while it streams.",
+      "name": "threads.delta",
+      "params": [
+        {
+          "description": "The id of the agent that writes.",
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "description": "The id of the agent that writes.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The bytes of the message before this part. 0 starts a new message.",
+          "name": "offset",
+          "required": true,
+          "schema": {
+            "description": "The bytes of the message before this part. 0 starts a new message.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "text",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The queue of a conversation changed.",
+      "name": "threads.queue",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The next one first.",
+          "name": "queue",
+          "required": true,
+          "schema": {
+            "description": "The next one first.",
+            "items": {
+              "$ref": "#/components/schemas/QueuedMessage"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
           }
         }
       ]

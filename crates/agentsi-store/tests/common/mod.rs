@@ -32,12 +32,12 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                 ("tickets", "id") => t("C001"),
                 ("tickets", "kind") => t("note"),
                 ("tickets", "state") => t("open"),
-                ("desk_items", "kind") => t("note"),
                 ("settings", "key") => t("appearance.theme"),
                 ("imports", "state") => t("done"),
                 ("activity", "actor_kind") => t("agent"),
                 ("agent_versions", "author") => t("owner"),
-                ("agent_versions" | "desk_sessions", "provider") => t("codex"),
+                ("agent_versions" | "thread_agents", "provider") => t("codex"),
+                ("threads", "model_for") => t("codex"),
                 ("agent_versions", "access") => t("read"),
                 _ => match c.kind {
                     Kind::Text => t(&format!("{}-{}", table.name, c.name)),
@@ -46,6 +46,7 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                     Kind::Bool => i(1),
                     Kind::Int => i(7),
                     Kind::Real => Value::Real(0.5),
+                    Kind::Blob => Value::Blob(vec![0, 255]),
                 },
             }
         })

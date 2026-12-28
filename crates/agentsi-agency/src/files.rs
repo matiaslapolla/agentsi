@@ -144,6 +144,19 @@ impl Root {
         Ok(resolved)
     }
 
+    /// The file `rel`, with its links resolved. A link that leaves the folder is refused.
+    pub fn file(&self, rel: &str) -> Result<PathBuf> {
+        let names = parts(rel)?;
+        let mut path = self.dir.clone();
+        path.extend(&names);
+        let resolved = path.canonicalize().map_err(|e| io(rel, e))?;
+        let resolved = self.inside(resolved, rel)?;
+        if !resolved.is_file() {
+            return Err(Error::Invalid(format!("{rel} is not a file.")));
+        }
+        Ok(resolved)
+    }
+
     /// The entry `rel`: its folder resolved, and its own name not followed.
     fn entry(&self, rel: &str) -> Result<PathBuf> {
         let names = parts(rel)?;

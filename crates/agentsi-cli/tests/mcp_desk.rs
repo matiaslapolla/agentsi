@@ -75,7 +75,8 @@ fn root(w: &Work) -> PathBuf {
     w.dir.path().join("root")
 }
 
-/// A data root with one desk session of `alpha` and one decision.
+/// A data root with a decision and two conversations of `alpha`. The session of the test is of
+/// the older one.
 fn work() -> Work {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
@@ -85,7 +86,9 @@ fn work() -> Work {
     agentsi_store::db::migrate(&mut conn).unwrap();
     conn.execute_batch(&format!(
         "insert into decisions (id, product, text, why, status, kind) values (1, 'alpha', 'Ship it', 'w', 'pending', 'product');
-         insert into desk_sessions (product, session, created_at) values ('alpha', '{SESSION}', '2026-11-09T10:00:00.000Z');"
+         insert into threads (id, product, agent, created_at, updated_at) values ('t1', 'alpha', 'pm', '2026-11-09T10:00:00.000Z', '2026-11-09T10:00:00.000Z'),
+           ('t2', 'alpha', 'pm', '2026-11-10T10:00:00.000Z', '2026-11-10T10:00:00.000Z');
+         insert into thread_agents (thread, agent, session, provider) values ('t1', 'pm', '{SESSION}', 'claude'), ('t2', 'pm', 'newer', 'claude');"
     ))
     .unwrap();
     Work {
@@ -157,9 +160,7 @@ fn names(list: &Value) -> Vec<&str> {
 fn view_items(w: &Work) -> Vec<String> {
     let conn = rusqlite::Connection::open(agentsi_store::paths::db_path(&root(w))).unwrap();
     let mut stmt = conn
-        .prepare(
-            "select body from desk_items where product = 'alpha' and kind = 'view' order by seq",
-        )
+        .prepare("select body from thread_items where thread = 't1' and kind = 'view' order by seq")
         .unwrap();
     stmt.query_map([], |r| r.get(0))
         .unwrap()

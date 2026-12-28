@@ -805,8 +805,7 @@ fn a_product_clear_stops_its_desk_process_before_it_deletes_the_rows() {
     let db = rusqlite::Connection::open(w.home.join("agentsi.db")).unwrap();
     let rows: i64 = db
         .query_row(
-            "select (select count(*) from desk_items where product = 'alpha')
-                  + (select count(*) from desk_sessions where product = 'alpha')",
+            "select (select count(*) from thread_items) + (select count(*) from threads)",
             [],
             |r| r.get(0),
         )

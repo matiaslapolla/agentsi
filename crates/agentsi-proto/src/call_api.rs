@@ -232,47 +232,15 @@ impl Event for MeetingRender {
     type Params = MeetingRenderParams;
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 /// Samples as the `pcm` text of `call.audio`.
 pub fn encode_pcm(samples: &[i16]) -> String {
     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+    crate::base64::encode(&bytes)
 }
 
 /// The samples of a `pcm` text. `None` for text that is not valid base64 of whole samples.
 pub fn decode_pcm(text: &str) -> Option<Vec<i16>> {
-    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
-    for group in text.as_bytes().chunks(4) {
-        if group.len() != 4 {
-            return None;
-        }
-        let mut n = 0u32;
-        let mut pad = 0;
-        for c in group {
-            n <<= 6;
-            if *c == b'=' {
-                pad += 1;
-            } else {
-                n |= B64.iter().position(|b| b == c)? as u32;
-            }
-        }
-        bytes.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
-    }
+    let bytes = crate::base64::decode(text)?;
     if bytes.len() % 2 != 0 {
         return None;
     }

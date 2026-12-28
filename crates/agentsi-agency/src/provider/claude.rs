@@ -3,9 +3,9 @@
 
 use super::steps::Steps;
 use super::{
-    Access, Answer, Decision, Event, Fault, FaultKind, Health, INTERRUPT_GRACE, Limit, Model,
-    Outcome, Provider, Session, Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker, Watch,
-    dotted, version,
+    Access, Answer, Decision, Event, Fault, FaultKind, Health, INTERRUPT_GRACE, Image, Limit,
+    Model, Outcome, Provider, Session, Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker,
+    Watch, dotted, version,
 };
 use crate::desk::args::{READ_TOOLS, user_line};
 use crate::desk::auth::{AUTH_TIMEOUT, check};
@@ -317,7 +317,7 @@ impl ClaudeSession {
 }
 
 impl Session for ClaudeSession {
-    fn send(&mut self, text: &str) -> Result<(), Fault> {
+    fn send_with(&mut self, text: &str, images: &[Image]) -> Result<(), Fault> {
         if self.closed {
             return Err(Fault::new(FaultKind::Crashed, "Claude stopped."));
         }
@@ -325,7 +325,7 @@ impl Session for ClaudeSession {
             return Err(Fault::new(FaultKind::Busy, "Claude still works."));
         }
         self.process
-            .send(&user_line(text))
+            .send(&user_line(text, images))
             .map_err(|_| Fault::new(FaultKind::Crashed, "Claude stopped."))?;
         self.reader.turn = Some(Instant::now());
         self.stop = None;
