@@ -1,6 +1,7 @@
 //! The commands of the CLI. Each command parses its options, calls the method
 //! of the same name on the core and prints what the TypeScript command prints.
 
+mod activity;
 mod archive;
 mod ask;
 mod audit;
@@ -136,6 +137,12 @@ pub const COMMANDS: &[Command] = &[
         "Product state, pending decisions and last minutes",
         status::USAGE,
         status::run,
+    ),
+    command(
+        "activity",
+        "What happened in a product: commits, agents, tickets, stories, meetings and checks",
+        activity::USAGE,
+        activity::run,
     ),
     command(
         "snapshot",
