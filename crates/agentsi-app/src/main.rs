@@ -46,6 +46,7 @@ mod tree;
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use agentsi_proto::client::{connect_or_start, find_core_bin};
@@ -145,40 +146,54 @@ fn main() -> ExitCode {
                 let events = e.expect("the window opens once");
                 cx.new(|cx| Shell::new(cores, events, open, persist, b, p, window, cx))
             });
-            let (handle, shell) = match opened {
-                Ok(w) => w,
-                Err(e) => {
-                    eprintln!("agentsi-app: cannot open the window: {e}");
-                    cx.quit();
-                    return;
-                }
-            };
-            let s = shell.clone();
-            let _ = handle.update(cx, |_, window, cx| {
-                window
-                    .observe_window_appearance(|_, cx| {
-                        agentsi_ui::appearance::ColorTheme::get(cx).apply(cx)
-                    })
-                    .detach();
-                window.on_window_should_close(cx, move |_, cx| {
-                    s.read(cx).before_quit(cx);
-                    true
+            let (l, p) = (link.clone(), plan.clone());
+            cx.spawn(async move |cx| {
+                let opened = opened.await;
+                cx.update(|cx| match opened {
+                    Ok((handle, shell)) => on_open(handle, shell, l, p, cx),
+                    Err(e) => {
+                        eprintln!("agentsi-app: cannot open the window: {e}");
+                        cx.quit();
+                    }
                 });
-            });
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let (s, l, p) = (shell.downgrade(), link.clone(), plan.clone());
-            cx.on_app_quit(move |cx| {
-                hosts::conn::kill_all();
-                if let Some(shell) = s.upgrade() {
-                    shell.read(cx).before_quit(cx);
-                }
-                if let Some(p) = &p {
-                    p.finish(&l);
-                }
-                async {}
             })
             .detach();
             cx.activate(true);
         });
     ExitCode::SUCCESS
+}
+
+/// Wires the close and the quit of the window that just opened.
+fn on_open(
+    handle: AnyWindowHandle,
+    shell: Entity<Shell>,
+    link: Arc<Link>,
+    plan: Option<BenchPlan>,
+    cx: &mut App,
+) {
+    let s = shell.clone();
+    let _ = handle.update(cx, |_, window, cx| {
+        window
+            .observe_window_appearance(|_, cx| {
+                agentsi_ui::appearance::ColorTheme::get(cx).apply(cx)
+            })
+            .detach();
+        window.on_window_should_close(cx, move |_, cx| {
+            s.read(cx).before_quit(cx);
+            true
+        });
+    });
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    let shell = shell.downgrade();
+    cx.on_app_quit(move |cx| {
+        hosts::conn::kill_all();
+        if let Some(shell) = shell.upgrade() {
+            shell.read(cx).before_quit(cx);
+        }
+        if let Some(p) = &plan {
+            p.finish(&link);
+        }
+        async {}
+    })
+    .detach();
 }

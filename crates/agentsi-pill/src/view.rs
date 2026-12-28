@@ -64,6 +64,7 @@ pub fn run(options: Options) {
         let app = cx.new(|_| PillApp {
             model: start,
             window: None,
+            opening: false,
             link,
             hook,
             armed: 0,
@@ -101,6 +102,8 @@ struct Open {
 struct PillApp {
     model: Model,
     window: Option<Open>,
+    /// A window was asked for and is not open yet.
+    opening: bool,
     link: LinkSender,
     hook: EffectHook,
     /// The generation whose timeout is armed.
@@ -161,7 +164,7 @@ impl PillApp {
                 .update(cx, |_, window, _| window.remove_window());
             self.window = None;
         }
-        if phase != Phase::Hidden && self.window.is_none() {
+        if phase != Phase::Hidden && self.window.is_none() && !self.opening {
             let app = cx.entity();
             let snap = self.snap();
             let opened = Instant::now();
@@ -169,7 +172,7 @@ impl PillApp {
                 origin: point(Pixels::ZERO, Pixels::ZERO),
                 size: window_size(phase),
             };
-            match cx.open_window(
+            let window = cx.open_window(
                 WindowOptions {
                     titlebar: None,
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -192,18 +195,31 @@ impl PillApp {
                     ..Default::default()
                 },
                 move |_, cx| cx.new(|_| PillView { app, snap }),
-            ) {
-                Ok(handle) => {
-                    self.window = Some(Open {
-                        handle,
-                        wide: width_class,
-                    });
-                    if crate::stats_enabled() {
-                        eprintln!("agentsi-pill: window opened in {:?}", opened.elapsed());
+            );
+            self.opening = true;
+            // The task is never dropped early: a drop between the open and this update would
+            // leave a window that nothing closes.
+            cx.spawn(async move |this, cx| {
+                let result = window.await;
+                let _ = this.update(cx, |app, cx| {
+                    app.opening = false;
+                    match result {
+                        Ok(handle) => {
+                            app.window = Some(Open {
+                                handle,
+                                wide: width_class,
+                            });
+                            if crate::stats_enabled() {
+                                eprintln!("agentsi-pill: window opened in {:?}", opened.elapsed());
+                            }
+                            // The phase can change while the window opens.
+                            app.sync(cx);
+                        }
+                        Err(e) => eprintln!("agentsi-pill: cannot open the window: {e}"),
                     }
-                }
-                Err(e) => eprintln!("agentsi-pill: cannot open the window: {e}"),
-            }
+                });
+            })
+            .detach();
         }
         self.arm_limit(cx);
         self.arm_frames(cx);

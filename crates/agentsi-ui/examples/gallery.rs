@@ -663,7 +663,7 @@ fn main() {
                     }
                 })
             })
-            .expect("open the gallery window");
+            .detach_and_log_err(cx);
             cx.activate(true);
         });
 }

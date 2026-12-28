@@ -6,13 +6,15 @@ members = ["crates/*"]
 version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
-rust-version = "1.96"
+rust-version = "1.101"
 
 [workspace.dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.11" }
+gpui = "=0.3.0"
 # Without the `wayland` feature the program has no window and prints nothing.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", features = ["wayland", "x11", "font-kit"] }
-gpui-kit = "=0.9.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
+gpui-kit = "=1.1.0"
+# The text system of the headless renderer, for images with no display.
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["font-kit", "test-support"] }
 agentsi-agency = { path = "crates/agentsi-agency" }
 agentsi-models = { path = "crates/agentsi-models" }
 agentsi-proto = { path = "crates/agentsi-proto" }
