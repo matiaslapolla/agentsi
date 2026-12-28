@@ -7,13 +7,12 @@
 
 use agentsi_proto::files_api::NewKind;
 use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams};
-use agentsi_proto::permission_api::WorkLeft;
 use agentsi_proto::reflect_api::{ReflectRun, ReflectRunParams};
 use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
 use agentsi_proto::threads_api::{
-    ThreadIdParams, ThreadView, ThreadsArchive, ThreadsDelete, ThreadsDeleteParams, ThreadsRename,
-    ThreadsRenameParams, ThreadsRestore,
+    ThreadIdParams, ThreadResult, ThreadsArchive, ThreadsDelete, ThreadsDeleteParams,
+    ThreadsRename, ThreadsRenameParams, ThreadsRestore,
 };
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
 use agentsi_ui::layer::{Layer, layer};
@@ -435,8 +434,7 @@ impl Shell {
             Cmd::OpenStories => ScreenSpec::stories(&p.id),
             Cmd::OpenMeetings => ScreenSpec::minutes(&p.id),
             Cmd::OpenRunning => ScreenSpec::agents(&p.id),
-            Cmd::OpenAgents => ScreenSpec::roles(&p.id),
-            Cmd::OpenMemory => ScreenSpec::memory(&p.id),
+            Cmd::OpenAgents => ScreenSpec::agent_list(&p.id),
             Cmd::UpdateBrief => ScreenSpec::setup(&p.id),
             _ => return self.product_action(p, cmd, window, cx),
         };
@@ -527,23 +525,17 @@ impl Shell {
             Cmd::RenameChat => self.ask(Ask::ChatTitle(id), window, cx),
             Cmd::ArchiveChat => {
                 let call = link.call::<ThreadsArchive>(&params);
-                let call = async move {
-                    let r = call.await?;
-                    let kept = match r.work {
-                        WorkLeft::Kept { message, .. } => Some(message),
-                        _ => None,
-                    };
-                    Ok((r.thread, kept))
-                };
+                // A work copy with changes stays on the disk, and the archive keeps the chat.
+                let call = async move { call.await.map(|r| ThreadResult { thread: r.thread }) };
                 self.chat_changes("The chat was not archived", call, Some((p, id)), window, cx)
             }
             Cmd::RestoreChat => {
                 let call = link.call::<ThreadsRestore>(&params);
-                let call = async move { Ok((call.await?.thread, None)) };
                 self.chat_changes("The chat was not restored", call, None, window, cx)
             }
             Cmd::DeleteChat => {
-                // A chat with changes in its work copy stays, and the failure says so.
+                // With no `discard`, a chat with changes in its work copy stays, and the core says
+                // why.
                 let call = link.call::<ThreadsDelete>(&ThreadsDeleteParams {
                     thread: id.clone(),
                     discard: None,
@@ -572,7 +564,7 @@ impl Shell {
     fn chat_changes(
         &mut self,
         failure: &'static str,
-        call: impl Future<Output = Result<(ThreadView, Option<String>), CallError>> + 'static,
+        call: impl Future<Output = Result<ThreadResult, CallError>> + 'static,
         leaves: Option<(ProductRef, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -580,14 +572,11 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((thread, kept)) => {
+                Ok(r) => {
                     this.core.update(cx, |s, cx| {
-                        s.chats.put(thread);
+                        s.chats.put(r.thread);
                         cx.notify();
                     });
-                    if let Some(message) = kept {
-                        this.notice(&message, cx);
-                    }
                     if let Some((p, id)) = leaves {
                         this.leave_chat(&p, &id, window, cx);
                     }

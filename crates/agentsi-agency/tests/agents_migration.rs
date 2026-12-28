@@ -530,7 +530,11 @@ fn a_later_start_never_undoes_what_the_owner_did_with_an_agent() {
                 "insert into agent_overlays values ('demo', 'guide', 'You guide.')",
                 [],
             )?;
-            agentsi_agency::roles::general::promote(tx, &demo(tx), "guide").unwrap();
+            // What "Make general" did: the agent and its versions go to all projects.
+            tx.execute_batch(
+                "update agents set product = '' where product = 'demo' and id = 'guide';
+                 update agent_versions set product = '' where product = 'demo' and agent = 'guide';",
+            )?;
             let ux = agents::get(tx, "demo", "ux").unwrap();
             agents::roster::restore(tx, &ux).unwrap();
             Ok((agents::all(tx)?, demo(tx).roles))

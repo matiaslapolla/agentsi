@@ -1,4 +1,4 @@
-//! `roles.brief`: the brief of a product as the Roles screen shows it. It only reads.
+//! `roles.brief`: the brief of a product as the setup screen reads it. It only reads.
 
 mod common;
 

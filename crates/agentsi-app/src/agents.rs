@@ -143,7 +143,7 @@ fn tree_list(shown: &[Tree], on_click: impl Fn(PaneRef, &mut App) + Clone + 'sta
                 .py(space(2))
                 .text_size(size::sm())
                 .text_color(text::tertiary())
-                .child("No subagent runs in the terminals of this product."),
+                .child("No subagent runs in the terminals of this project."),
         );
     }
     let mut n: usize = 0;

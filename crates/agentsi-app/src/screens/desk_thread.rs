@@ -112,14 +112,17 @@ pub fn item(i: ThreadItem) -> DeskItem {
             error,
         },
         ThreadItem::Error { message } => DeskItem::Error { message },
-        // The present screen has no cards: each of these shows as text.
-        ThreadItem::Meeting { run } => DeskItem::Note {
-            text: format!("Meeting: {}", run.question),
+        // The chat screen of 0.3.0 draws a meeting with its own parts. Until then each part
+        // shows as its text.
+        ThreadItem::Meeting { .. } => DeskItem::Note {
+            text: "A meeting of the agents".into(),
         },
         ThreadItem::Answer { text, .. } | ThreadItem::Card { text, .. } => DeskItem::Reply { text },
-        ThreadItem::Brief { ask } => DeskItem::Note { text: ask.text },
-        ThreadItem::Permission { permission } => DeskItem::Note {
-            text: format!("{} asks: {}", permission.agent_name, permission.title),
+        ThreadItem::Permission { .. } => DeskItem::Note {
+            text: "The agent asks for a permission.".into(),
+        },
+        ThreadItem::Brief { .. } => DeskItem::Note {
+            text: "The first meeting asks what the project is.".into(),
         },
     }
 }
