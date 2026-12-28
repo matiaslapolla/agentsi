@@ -114,6 +114,8 @@ pub(super) mod measure {
     pub const PAGE: Pixels = px(880.);
     /// From this width, a panel shows a list beside its detail.
     pub const SIDE_BY_SIDE: Pixels = px(640.);
+    /// The height of two lists, one under the other, with what they need around them.
+    pub const LISTS: Pixels = px(600.);
     pub const CHART_LABEL: Pixels = px(120.);
     pub const CHART_BAR: Pixels = px(8.);
     /// A line of a loading block.

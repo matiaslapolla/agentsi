@@ -167,7 +167,7 @@ impl GitScreen {
             layout::rest()
                 .debug_selector(|| "git-commit-files".into())
                 .child(
-                    layout::inset().h_full().child(
+                    layout::edge().h_full().child(
                         kit::Rows::new("git-commit-files", "Files of the commit")
                             .scrolls()
                             .rows(rows),
@@ -198,7 +198,7 @@ impl GitScreen {
             state: self.history.diff.as_ref(),
             truncated: show.truncated,
             cut: "git-commit-cut",
-            wrap: !self.width.side_by_side(),
+            wrap: !self.room.side_by_side(),
         };
         let again = press(cx, |this: &mut Self, _, cx| {
             this.select_commit_file(this.history.file, cx)
@@ -208,7 +208,7 @@ impl GitScreen {
     }
 
     pub(super) fn history_view(&self, cx: &mut Context<Self>) -> Div {
-        let wide = self.width.side_by_side();
+        let wide = self.room.side_by_side();
         // With no commit, a narrow panel has nothing to put below the list.
         if !wide && self.log.value().is_none_or(Vec::is_empty) {
             return self.commit_list(cx);

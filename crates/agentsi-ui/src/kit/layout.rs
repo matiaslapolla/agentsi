@@ -45,7 +45,7 @@ pub fn fill() -> Div {
 }
 
 /// A part with a small space at its left and right: a row of a list at the edge of a panel.
-pub fn inset() -> Div {
+pub fn edge() -> Div {
     div()
         .w_full()
         .min_w_0()
@@ -94,5 +94,26 @@ pub fn separator() -> Div {
 /// Whether an area of this width has room for a list beside its detail. A larger text needs a
 /// wider area.
 pub fn side_by_side(width: Pixels) -> bool {
-    width >= measure::SIDE_BY_SIDE * (f32::from(Type::UI.size()) / Type::UI_SIZE)
+    width >= measure::SIDE_BY_SIDE * grown()
+}
+
+/// Whether a panel of this height has room for a header above two lists, one under the other.
+/// When it has none, the whole panel scrolls and [`lists`] holds them.
+pub fn room_for_lists(height: Pixels) -> bool {
+    height >= measure::LISTS * grown()
+}
+
+/// Two lists one under the other, in a panel that scrolls: a height in which both can be read.
+pub fn lists() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .h(measure::LISTS * grown())
+}
+
+/// How much larger the text is than before the owner changed its size.
+fn grown() -> f32 {
+    f32::from(Type::UI.size()) / Type::UI_SIZE
 }

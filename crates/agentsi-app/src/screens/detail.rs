@@ -42,10 +42,6 @@ impl<T> Fetch<T> {
         self.value.as_ref()
     }
 
-    pub fn value_mut(&mut self) -> Option<&mut T> {
-        self.value.as_mut()
-    }
-
     /// Why the last read failed.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -117,26 +113,32 @@ pub fn markdown(page: &Entity<TextViewState>) -> impl IntoElement {
         })
 }
 
-/// The width that a part of a screen had at its last draw. The screen chooses its layout from it.
+/// The size that a screen had at its last draw. The screen chooses its layout from it.
 #[derive(Clone, Default)]
-pub struct Width(Rc<Cell<Pixels>>);
+pub struct Room(Rc<Cell<Size<Pixels>>>);
 
-impl Width {
+impl Room {
     /// Whether there is room for a list beside its detail. Before the first draw, yes.
     pub fn side_by_side(&self) -> bool {
-        let width = self.0.get();
+        let width = self.0.get().width;
         width.is_zero() || layout::side_by_side(width)
+    }
+
+    /// Whether there is room for two lists under a header. Before the first draw, yes.
+    pub fn tall(&self) -> bool {
+        let height = self.0.get().height;
+        height.is_zero() || layout::room_for_lists(height)
     }
 
     /// An element that measures the area around it. A change that moves the layout draws `view`
     /// again. Put it in a [`frame`].
     pub fn measure(&self, view: EntityId) -> impl IntoElement {
-        let width = self.clone();
+        let room = self.clone();
         canvas(
             move |bounds, window, cx| {
-                let before = width.side_by_side();
-                width.0.set(bounds.size.width);
-                if width.side_by_side() != before {
+                let before = (room.side_by_side(), room.tall());
+                room.0.set(bounds.size);
+                if (room.side_by_side(), room.tall()) != before {
                     window.defer(cx, move |_, cx| cx.notify(view));
                 }
             },

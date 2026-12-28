@@ -20,13 +20,13 @@ use agentsi_proto::git_api::{
     GitDiffParams, GitDiffResult, GitDone, GitLog, GitLogParams, GitLogResult, GitPathsParams,
     GitRepoParams, GitStage, GitStatus, GitStatusResult, GitUnstage,
 };
-use agentsi_ui::kit::{self, CopyButton, Gap, Icon, Notice, Text, Tone, layout};
+use agentsi_ui::kit::{self, CopyButton, Gap, Icon, Notice, Scroller, Text, Tone, layout};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::detail::{self, Fetch, Width};
+use super::detail::{self, Fetch, Room};
 use super::git_config::GitConfigEditor;
 use super::minutes::cursor_after;
 use super::parts::first_screen_ready;
@@ -136,7 +136,7 @@ pub struct GitScreen {
     focus: FocusHandle,
     /// The rows of the file list, which draws only the ones in view.
     files: ListState,
-    width: Width,
+    room: Room,
     _inputs: Vec<Subscription>,
     _columns: Subscription,
 }
@@ -169,7 +169,7 @@ impl GitScreen {
             sync: sync::Sync::default(),
             focus: cx.focus_handle().tab_stop(true),
             files: ListState::new(0, ListAlignment::Top, Default::default()),
-            width: Width::default(),
+            room: Room::default(),
             _inputs: vec![notices],
             _columns: columns::observe(cx),
         };
@@ -613,7 +613,7 @@ impl DiffPane<'_> {
         let cut = self.cut;
         layout::rest()
             .child(
-                layout::inset().flex_none().child(
+                layout::edge().flex_none().child(
                     layout::line(Gap::Small)
                         .items_center()
                         .child(
@@ -630,7 +630,7 @@ impl DiffPane<'_> {
             )
             .when(self.truncated, |el| {
                 el.child(
-                    layout::inset().debug_selector(move || cut.into()).child(
+                    layout::edge().debug_selector(move || cut.into()).child(
                         Text::meta(
                             "The diff is cut at 512 KiB. Read the rest with git in a terminal.",
                         )
@@ -694,7 +694,7 @@ impl GitScreen {
 
     /// The item `i` of the file list: a title with its count, or a file.
     fn file_item(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        layout::inset().child(self.file_row(i, window, cx))
+        layout::edge().child(self.file_row(i, window, cx))
     }
 
     fn file_row(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -793,7 +793,7 @@ impl GitScreen {
             state: self.diff.as_ref(),
             truncated: shown.truncated,
             cut: "git-cut",
-            wrap: !self.width.side_by_side(),
+            wrap: !self.room.side_by_side(),
         };
         let button = kit::Button::secondary("git-toggle", toggle)
             .small()
@@ -857,7 +857,7 @@ impl GitScreen {
             .child(bar)
             .child(
                 layout::rest().debug_selector(|| "git-hook".into()).child(
-                    layout::inset()
+                    layout::edge()
                         .h_full()
                         .child(kit::Code::new("git-hook-output", "Hook output", out).fill()),
                 ),
@@ -876,7 +876,7 @@ impl GitScreen {
                 None => Notice::loading("git-status-loading", "Reading the repo"),
             });
         }
-        let wide = self.width.side_by_side();
+        let wide = self.room.side_by_side();
         // With no changed file, a narrow panel has no room for two empty lists.
         if !wide && self.rows().is_empty() {
             return layout::rest()
@@ -934,13 +934,27 @@ impl Render for GitScreen {
                 detail::body("git-config", "Git config", div().child(self.config.clone()))
             }
         };
-        detail::frame()
-            .child(self.width.measure(cx.entity_id()))
+        let frame = detail::frame().child(self.room.measure(cx.entity_id()));
+        let top = layout::column(Gap::Tight)
+            .gap_0()
+            .flex_none()
             .child(self.header(cx))
             .child(self.tabs(cx))
             .children(self.sync_strip(cx))
-            .children(stale.map(|s| layout::panel(Gap::Tight).flex_none().child(s)))
-            .child(body)
+            .children(stale.map(|s| layout::panel(Gap::Tight).flex_none().child(s)));
+        // A short and narrow panel, or a large text, leaves no room below the header for two
+        // lists. Then the header scrolls away with them.
+        let stacked = matches!(self.tab, Tab::Changes | Tab::History)
+            && !self.room.side_by_side()
+            && !self.room.tall();
+        if stacked {
+            let all = layout::column(Gap::Tight)
+                .gap_0()
+                .child(top)
+                .child(layout::lists().child(body));
+            return frame.child(layout::rest().child(Scroller::new("git-all", "Git", all)));
+        }
+        frame.child(top).child(body)
     }
 }
 
