@@ -21,6 +21,3 @@ pub use input::{MouseAction, MouseButton, MouseEvent, MouseGeometry};
 pub use key::{Key, KeyAction, KeyEvent, Mods};
 pub use status::{AgentState, BlockedKind, StatusRecords, StatusReport};
 pub use terminal::{Damage, Event, Options, RowId, Terminal, mode};
-
-/// Where the linked library came from: `zig <commit>` or `file <path>`.
-pub const LIBRARY_SOURCE: &str = env!("AGENTSI_GHOSTTY_VT_SOURCE");

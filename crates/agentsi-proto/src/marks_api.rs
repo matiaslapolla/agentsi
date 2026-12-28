@@ -13,7 +13,6 @@ pub fn register(c: &mut Catalog) {
     c.method::<DecisionPending>()
         .method::<DecisionDecide>()
         .method::<DecisionUndo>()
-        .method::<DecisionShares>()
         .method::<DecisionAdd>()
         .method::<DecisionArchived>()
         .method::<DecisionGet>()
@@ -174,28 +173,6 @@ pub struct DecisionShare {
     pub pending: u64,
     /// `approved` of `approved` and `rejected`, from 0 to 1. Null before the first verdict.
     pub share: Option<f64>,
-}
-
-pub struct DecisionShares;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct DecisionSharesParams {
-    pub product: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct DecisionSharesResult {
-    /// Each agent that proposed a decision, by its id.
-    pub agents: Vec<DecisionShare>,
-}
-
-impl Method for DecisionShares {
-    const NAME: &'static str = "decision.shares";
-    const DESCRIPTION: &'static str = "The share of the decisions of each agent that the owner \
-        approved in a project, with the counts. A decision with no agent counts for nobody.";
-    const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
-    type Params = DecisionSharesParams;
-    type Result = DecisionSharesResult;
 }
 
 pub struct DecisionAdd;

@@ -395,7 +395,6 @@ fn write(tx: &Transaction, w: WriteJob) -> Result<(ReflectionEntry, Vec<String>)
         candidates: (!candidates.is_empty()).then_some(candidates),
         consumed: Some(w.consumed),
         status: "applied".into(),
-        commit: None,
         cost_usd: Some(w.curation_cost + w.proposed.cost_usd),
     };
     attach_decision(tx, &mut entry, &mut warnings);

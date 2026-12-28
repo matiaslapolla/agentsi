@@ -194,19 +194,8 @@ pub struct ReflectionEntry {
     pub consumed: Option<Vec<String>>,
     /// `applied` or `reverted`.
     pub status: String,
-    /// Always null: the rows have no commit.
-    pub commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
-}
-
-impl ReflectionEntry {
-    /// An applied entry whose memory changed something, and that no later line reverted.
-    pub fn can_revert(&self) -> bool {
-        self.reverts.is_none()
-            && self.status == "applied"
-            && self.memory.iter().any(|m| !m.diff.trim().is_empty())
-    }
 }
 
 /// `Number.prototype.toFixed`: the exact decimal value of the float, with a half rounded up.
@@ -422,22 +411,6 @@ mod tests {
         .unwrap();
         assert_eq!(e.proposal.unwrap().agent, "dev");
         assert!(e.memory.is_empty() && e.consumed.is_none());
-    }
-
-    #[test]
-    fn only_an_applied_entry_with_a_diff_can_be_reverted() {
-        let change = MemoryChange {
-            diff: "@@".into(),
-            ..MemoryChange::default()
-        };
-        let mut e = ReflectionEntry {
-            status: "applied".into(),
-            memory: vec![change],
-            ..ReflectionEntry::default()
-        };
-        assert!(e.can_revert());
-        e.status = "reverted".into();
-        assert!(!e.can_revert());
     }
 
     #[test]

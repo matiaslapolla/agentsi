@@ -24,7 +24,7 @@ pub use manage::{
     set_draft, view_of,
 };
 pub use meeting::{answer_brief, card_changed, close_open};
-pub use run::{clear_queue, edit_queue, order_queue, queue_run, remove_queued, send, stop};
+pub use run::{clear_queue, edit_queue, queue_run, remove_queued, send, stop};
 
 pub use show::show;
 pub use work::{apply, archive, changes, discard, set_mode};

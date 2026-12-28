@@ -57,16 +57,8 @@ fn main() {
 
     if let Some(lib) = env::var_os("AGENTSI_GHOSTTY_VT_LIB") {
         link_file(Path::new(&lib));
-        println!(
-            "cargo:rustc-env=AGENTSI_GHOSTTY_VT_SOURCE=file {}",
-            Path::new(&lib).display()
-        );
     } else {
         build_with_zig(&manifest, &lock);
-        println!(
-            "cargo:rustc-env=AGENTSI_GHOSTTY_VT_SOURCE=zig {}",
-            lock.commit
-        );
     }
 }
 

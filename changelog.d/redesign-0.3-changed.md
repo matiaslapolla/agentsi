@@ -1,0 +1,23 @@
+Changed
+
+- **Before the update, close AgentSI and each Claude Code session that uses it.** If an older AgentSI still runs, the new one says so and waits.
+- **All the data is in one folder**, `~/.local/share/agentsi/data`. If yours is in another folder, the first start copies it, checks the copy and leaves the old folder as it is. Settings, Data says where the old one is.
+- **The settings are in the database.** The first start reads each old file once. The files stay, and a later edit of them has no effect.
+- **Before an update changes the form of your data, AgentSI writes a complete backup** and never deletes it. With no backup it changes nothing. The guide page "Go back to the previous version" has the steps.
+- **The daily backup now holds all that you typed or chose**, also the settings, the list of projects, the agents and the transcripts of Talk. The audio of old calls is not in it.
+- **The window has one sidebar, one chat or up to four terminals in the middle, and one detail** beside them for files, git, tickets, stories, meetings and agents. Your projects and your terminals open as before.
+- **New words.** A product is now a project, a role is an agent, and the front desk is a chat.
+- **New keys.** The search is `Ctrl+Shift+P` and a new terminal is `Ctrl+Shift+N`, so `Ctrl+K` and `Ctrl+T` reach the programs in the terminal. `Ctrl+Shift+D` opens the detail, and `Ctrl+Shift+B` the sidebar. A key that you changed stays, if its action still exists.
+- **A new look**, in light and in dark, with a font that keeps `I`, `l` and `1` apart. The terminals and the voice window use the same colors.
+- **The front desk conversation of each project is its first chat**, with every message. A role that you changed is an agent with its prompt, model, memory and voice. `agentsi roles` is now `agentsi agents`, and the old name still works.
+- Approve and Reject take one press, with 5 seconds to Undo. If you close the app in that time, the decision applies. A merge, a delete and an action that costs money still ask first.
+- A story session works in `~/.local/state/agentsi/worktrees/`, so only its branch is in your repo. A worktree that you have now still works.
+- The window opens also when the core does not run. It says why, and connects again by itself.
+- The steps of an agent fold into one line, such as "40 steps, 3 min, 2 files". An error always shows.
+- When Claude Code no longer has a conversation, the agent gets a copy of the last messages and goes on.
+- The Git, Files, ticket, story and minutes screens work in a narrow panel, with the keyboard alone and with large text.
+- Settings has fewer sections, and each choice applies at once.
+- **One command installs and updates AgentSI**: the programs, the services, the desktop entry and the Claude Code plugin. It lists what it will change and asks. The plugin now comes from GitHub, so Claude Code needs `git`. `agentsi-uninstall` removes AgentSI and keeps your data.
+- The Claude Code plugin needs no Node.
+- All of AgentSI uses the Apache License 2.0. The code of version 0.2.0 and older keeps its license.
+- A build from source needs Rust 1.101.

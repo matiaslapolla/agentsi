@@ -466,15 +466,11 @@ fn a_message_during_a_run_waits_and_the_owner_edits_the_queue() {
         json!({"thread": a, "id": queued[1], "text": "two, better"}),
     );
     assert_eq!(r["queue"][1]["text"], "two, better");
-    c.ok(
-        "threads.queue_order",
-        json!({"thread": a, "ids": [queued[2], queued[1]]}),
-    );
     let r = c.ok(
         "threads.queue_remove",
         json!({"thread": a, "id": queued[3]}),
     );
-    assert_eq!(queue(&r), ["three", "two, better", "one"]);
+    assert_eq!(queue(&r), ["one", "two, better", "three"]);
     let r = c.call(
         "threads.queue_remove",
         json!({"thread": a, "id": queued[3]}),
@@ -485,7 +481,7 @@ fn a_message_during_a_run_waits_and_the_owner_edits_the_queue() {
     c.ok("threads.stop", json!({"thread": a}));
     until(&mut c, &a, "idle");
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(queue(&get(&mut c, &a)), ["three", "two, better", "one"]);
+    assert_eq!(queue(&get(&mut c, &a)), ["one", "two, better", "three"]);
     c.ok("threads.queue_run", json!({"thread": a, "id": queued[1]}));
     wait_until("the queue is sent", || {
         let t = get(&mut c, &a);
@@ -494,7 +490,7 @@ fn a_message_during_a_run_waits_and_the_owner_edits_the_queue() {
     let t = get(&mut c, &a);
     assert_eq!(
         texts(&t, "owner"),
-        ["stream", "two, better", "three", "one"]
+        ["stream", "two, better", "one", "three"]
     );
     assert_eq!(
         texts(&t, "reply")[1..],

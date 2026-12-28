@@ -275,13 +275,11 @@ fn each_agent_answers_as_it_is_ready_and_a_card_follows() {
     assert_eq!(card["cost_usd"], 0.5);
     assert_eq!(all(&t, "end")[0]["item"]["cost_usd"], 0.5);
 
-    // One call gives all the decisions, and the minutes know their conversation.
+    // The minutes have all the decisions, and know their conversation.
     let minutes = card["minutes"].as_str().unwrap().to_string();
-    let whole = c.ok("meeting.card", json!({"minutes": minutes}));
-    assert_eq!(whole["card"]["decisions"].as_array().unwrap().len(), 5);
-    assert_eq!((&whole["thread"], &whole["turn"]), (&json!(id), &seq));
     let m = c.ok("minutes.get", json!({"id": minutes}));
     assert_eq!((&m["thread"], &m["turn"]), (&json!(id), &seq));
+    assert_eq!(m["decisions"].as_array().unwrap().len(), 5);
     assert_eq!(m["roles"].as_array().unwrap().len(), 3);
     let found = c.ok("threads.search", json!({"query": "team agrees"}));
     assert_eq!(found["threads"][0]["thread"]["id"], json!(id));

@@ -17,7 +17,6 @@ pub fn register(c: &mut Catalog) {
         .method::<MeetingAsk>()
         .method::<MeetingCancel>()
         .method::<MinutesCheck>()
-        .method::<MeetingCardGet>()
         .method::<MeetingBrief>()
         .event::<MeetingProgress>();
 }
@@ -188,7 +187,7 @@ impl Event for MeetingProgress {
 
 // ---- A meeting in a conversation -------------------------------------------------------------
 
-/// The most decisions of a card in a conversation. `meeting.card` gives all of them.
+/// The most decisions of a card in a conversation. The minutes have all of them.
 pub const CARD_DECISIONS: usize = 3;
 
 /// Where a meeting stands.
@@ -353,7 +352,7 @@ pub struct MeetingCard {
     pub question: String,
     /// Empty for minutes of a version before 0.3.0.
     pub summary: String,
-    /// The most important first. In a conversation at most 3, and `meeting.card` gives all.
+    /// The most important first. In a conversation at most 3, and the minutes have all.
     pub decisions: Vec<CardDecision>,
     /// All the decisions of the meeting. More than `decisions` has: the screen says so.
     pub decisions_total: u32,
@@ -365,33 +364,6 @@ pub struct MeetingCard {
     pub cost_usd: f64,
     /// The tokens of the providers that give no cost.
     pub tokens: Option<u64>,
-}
-
-pub struct MeetingCardGet;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MeetingCardParams {
-    /// The id of the minutes.
-    pub minutes: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MeetingCardResult {
-    /// The card with all its decisions.
-    pub card: MeetingCard,
-    /// The conversation of the meeting. Null for a meeting outside a conversation.
-    pub thread: Option<String>,
-    /// The `seq` of its owner message there.
-    pub turn: Option<i64>,
-}
-
-impl Method for MeetingCardGet {
-    const NAME: &'static str = "meeting.card";
-    const DESCRIPTION: &'static str = "Gives the card of any minutes with all the decisions, \
-        also of a meeting of the CLI or of an old version. It only reads.";
-    const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
-    type Params = MeetingCardParams;
-    type Result = MeetingCardResult;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
