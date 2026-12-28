@@ -86,7 +86,7 @@ The desktop app:
 - Alerts: a border in the state color, toasts, tones, an Alerts pane with the unseen count on its toggle, and system notifications.
 - A setup screen that creates a product from a folder, with a dry run before it saves.
 - Actions that needed a command before: new decisions, marks, archive and restore, reflect, and "Run in Claude".
-- Settings: owner, appearance (density, corners, text size, Dark or Light theme, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
+- Settings: owner, appearance (theme, text size, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
 - A git panel with a git config for each product, and context menus on products, panes, tabs, stories and meetings.
 
 Voice, on your device:

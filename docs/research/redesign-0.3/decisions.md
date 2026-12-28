@@ -66,7 +66,7 @@ This file is the contract. If a report (`R1.md` to `R8.md`, same folder) says so
 ## Component system
 
 - **ui-1** GPUI stays, with an own kit on `gpui-base`. Upgrade to official `gpui` and `gpui-kit` 1.1. (R7-1, R7-2, R7-10)
-- **ui-2** Ledger structure: lines and space in place of boxes, ink buttons, one accent for selection, focus and running work. Font: Atkinson Hyperlegible Next, accepted. **Owner's change:** the palette is open. Research gives a series of new palettes, and the owner picks. Until then, the kit uses the Ledger values, and a palette is one data file, so a change touches no component. (R7-3, R7-4)
+- **ui-2** Ledger structure: lines and space in place of boxes, ink buttons, one accent for selection, focus and running work. Font: Atkinson Hyperlegible Next, accepted. **Owner's change:** the palette is open. Research gives a series of new palettes, and the owner picks. A palette is one data file, so a change touches no component. **Owner's choice, 2026-12-28:** Tinta (`tinta` in `palettes/palettes.json`), light and dark, with its tints and its 16 terminal colors. The file is `crates/agentsi-ui/palette.json`. (R7-3, R7-4)
 - **ui-3** 19 components with every state. Empty: one sentence and one button. Error: what failed, why, try again. (R7-6, R2-8)
 - **ui-4** Appearance keeps theme, text size and motion. (R7-5)
 - **ui-5** A gallery writes images with no display. Tests check contrast, long text and raw values. Images are looked at, never compared. (R7-7, R7-8)

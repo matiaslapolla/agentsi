@@ -376,19 +376,19 @@ _Avoid_: Help page, manual, user guide page in the browser
 _Avoid_: Git settings, gitconfig
 
 **Appearance**:
-The three choices of the settings screen section "Appearance": density, corners and text size. They live in `<config>/agentsi/appearance.toml`. They change sizes, space and radii. They never change colors.
-_Avoid_: Theme, skin, look settings
+The three choices of the settings screen section "Appearance": color theme, text size and motion. They live in `<config>/agentsi/appearance.toml`.
+_Avoid_: Skin, look settings
 
-**Density**:
-The appearance choice for the room that rows, controls and gaps take: Compact, Normal or Comfortable.
-_Avoid_: Spacing, padding
+**Palette file**:
+`crates/agentsi-ui/palette.json`. The one place that names a color: light and dark, each with 17 tokens and 16 terminal colors. The kit, the terminal pane and the pill read it.
+_Avoid_: Theme file, color constants
 
-**Corners**:
-The appearance choice for the radius of buttons, cards and panels: Square, Subtle or Round.
-_Avoid_: Border radius, roundness
+**Kit**:
+The 19 components of `agentsi_ui::kit`. A screen says what a thing is, and the kit decides how it looks.
+_Avoid_: Design system, component library
 
 **Text size**:
-The appearance choice for the size of the text and of the icons of controls: Small, Medium or Large. A terminal pane keeps its own font size.
+The appearance choice for the size of the text and of the icons of controls: from −2 px to +4 px. A terminal pane keeps its own font size.
 _Avoid_: Zoom, font scale
 
 **Item row**:

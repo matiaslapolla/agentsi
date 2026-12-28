@@ -138,7 +138,7 @@ The focused product is the product of the space on screen. Files and Alerts foll
 - The side columns inside a screen resize the same way: the section list of Settings, the list and the commit list of Git, and the desk conversation. A double click on the edge sets the first width again.
 - The app keeps the panes, their stacks, their places and their sizes for the next start. A pane of the old bottom column opens on the right. An older `layout.json` goes to `layout.v3.json.bak`, and the app starts with the default panes.
 
-The setting "Terminal navigation" in Settings, Appearance, chooses where the terminals show. The change applies at once.
+"Terminal navigation" in the menu ☰ of the top row chooses where the terminals show. The change applies at once.
 
 - Products pane (the default): the tree lists the terminals of each product.
 - Top bar: the top row has the product select, the pinned terminals, one tab for each open terminal and page of the focused product, and a + button for a new terminal. The tree lists no terminal.
@@ -243,12 +243,11 @@ The section "Features" has one switch for each feature page: Desk, Git, Voice, S
 
 The section "Appearance" has these choices, and each applies at once:
 
-- Density: Compact, Normal or Comfortable.
-- Corners: Square, Subtle or Round.
+- Color theme: System, Dark or Light.
 - Text size: from −2 px to +4 px.
-- Color theme and Motion.
+- Motion: System, Reduced or Full. With Reduced, nothing moves.
 
-The section "Fonts" picks the font family of the app and the font family of the terminals. Each list shows the bundled fonts first, then the fonts of your system, with a search field.
+The section "Fonts" picks the font family of the terminals and the code. The list shows the bundled fonts first, then the fonts of your system, with a search field.
 
 The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
 

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 /// How much a file may do.
+#[allow(dead_code, reason = "each crate that includes this file uses one rule")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
     /// The kit styles its elements, with the names of `scale.rs` and of the palette.
