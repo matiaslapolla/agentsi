@@ -8,7 +8,7 @@
 
 mod curate;
 mod decision;
-mod diff;
+pub(crate) mod diff;
 pub mod learned;
 pub mod memory;
 mod proposal;

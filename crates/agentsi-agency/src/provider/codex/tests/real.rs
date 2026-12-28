@@ -4,11 +4,13 @@
 
 use super::super::Codex;
 use crate::meeting::Cancel;
+use crate::permit::{self, Verdict};
 use crate::provider::{
-    Access, Decision, Event, FaultKind, Health, Limit, McpServer, Outcome, Provider, ProviderId,
-    Session, Spec, StepKind, StepStatus, TurnEnd, Watch,
+    Access, Action, Decision, Event, FaultKind, Health, Limit, McpServer, Outcome, Provider,
+    ProviderId, Session, Spec, StepKind, StepStatus, TurnEnd, Watch,
 };
 use crate::story::claude::{Call, SessionCall};
+use agentsi_proto::permission_api::Mode;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -215,6 +217,7 @@ impl World {
             new_id: None,
             keep: true,
             protected: Vec::new(),
+            hidden: Default::default(),
             access,
             mcp: Some(McpServer {
                 name: "agentsi".into(),
@@ -253,13 +256,17 @@ impl World {
 }
 
 /// The events of one turn. `on_ask` answers each approval.
-fn turn(s: &mut Box<dyn Session>, text: &str, mut on_ask: impl FnMut() -> Decision) -> Vec<Event> {
+fn turn(
+    s: &mut Box<dyn Session>,
+    text: &str,
+    mut on_ask: impl FnMut(&Action) -> Decision,
+) -> Vec<Event> {
     s.send(text).unwrap();
     let mut events = Vec::new();
     loop {
         let event = s.next(WAIT).expect("an event");
         if let Event::Approval(card) = &event {
-            s.answer(&card.id, on_ask()).unwrap();
+            s.answer(&card.id, on_ask(&card.action)).unwrap();
         }
         let done = matches!(event, Event::TurnEnd(_) | Event::Closed(_));
         events.push(event);
@@ -269,8 +276,8 @@ fn turn(s: &mut Box<dyn Session>, text: &str, mut on_ask: impl FnMut() -> Decisi
     }
 }
 
-fn no_ask() -> Decision {
-    panic!("the session asked")
+fn no_ask(action: &Action) -> Decision {
+    panic!("the session asked for {action:?}")
 }
 
 fn end(events: &[Event]) -> &TurnEnd {
@@ -280,11 +287,18 @@ fn end(events: &[Event]) -> &TurnEnd {
     }
 }
 
-fn cards(events: &[Event]) -> Vec<(StepKind, String)> {
+/// Each action that asked, in short.
+fn cards(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match e {
-            Event::Approval(a) => Some((a.kind, a.title.clone())),
+            Event::Approval(a) => Some(match &a.action {
+                Action::Command {
+                    command, inside, ..
+                } => format!("{command}, inside: {inside}"),
+                Action::Files { files, .. } => format!("{files:?}"),
+                Action::Refused { why } => why.clone(),
+            }),
             _ => None,
         })
         .collect()
@@ -446,23 +460,33 @@ fn an_ask_session_asks_stops_and_resumes() {
     let Some(Event::Started { session, .. }) = s.next(WAIT) else {
         panic!()
     };
-    let mut answers = [Decision::Allow, Decision::Deny].into_iter();
-    let events = turn(&mut s, "Hi", || answers.next().unwrap());
-    let file = world.at("app/new.txt");
-    assert_eq!(
-        cards(&events),
-        [
-            (StepKind::Edit, format!("Edit: {}", file.display())),
-            (StepKind::Command, "echo two > two.txt".into())
-        ]
+    let mut answers = [Decision::Allow, Decision::Deny("no".into())].into_iter();
+    let events = turn(&mut s, "Hi", |_| answers.next().unwrap());
+    let asked = cards(&events);
+    assert!(
+        asked[0].contains("new.txt") && asked[0].contains("Add"),
+        "{asked:?}"
     );
+    assert_eq!(asked[1..], ["echo two > two.txt, inside: false"]);
     // A denied command does not end the turn.
     assert!(events.contains(&Event::Text("One of two.".into())));
     assert_eq!(end(&events).outcome, Outcome::Done);
     assert_eq!(world.project_files(), ["a.txt", "new.txt"]);
 
     s.send("Sleep").unwrap();
-    while !matches!(s.next(WAIT), Some(Event::Step(_))) {}
+    let id = loop {
+        if let Some(Event::Approval(a)) = s.next(WAIT) {
+            break a.id;
+        }
+    };
+    s.answer(&id, Decision::Allow).unwrap();
+    let begun = Instant::now();
+    while !running(&sleep) {
+        assert!(begun.elapsed() < WAIT, "the command does not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Codex reports an interrupt in the first moment of a command as a failed command.
+    std::thread::sleep(Duration::from_millis(500));
     s.interrupt().unwrap();
     let mut events = Vec::new();
     while !matches!(events.last(), Some(Event::TurnEnd(_))) {
@@ -472,7 +496,8 @@ fn an_ask_session_asks_stops_and_resumes() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, Event::Step(s) if s.status == StepStatus::Stopped))
+            .any(|e| matches!(e, Event::Step(s) if s.status == StepStatus::Stopped)),
+        "{events:?}"
     );
     let begun = Instant::now();
     while running(&sleep) {
@@ -508,26 +533,80 @@ fn an_ask_session_asks_stops_and_resumes() {
     assert_eq!(fault.kind, FaultKind::SessionLost, "{fault}");
 }
 
+/// The whole policy of a conversation on the real program. Each command asks, an allowed one
+/// runs in the sandbox, and only a direct or a plain scripted call has the proof for that.
 #[test]
 #[ignore = "it needs the codex program"]
-fn an_edit_session_writes_only_in_the_project() {
+fn an_ask_session_writes_only_in_the_project_after_a_yes() {
+    let bad = "touch ../out.txt; cat ../secret.txt; mkdir .git/x; touch in.txt";
     let world = World::new(vec![
         adds_file("c1", "new.txt"),
-        runs("c2", "echo two > two.txt; echo no > ../no.txt", false),
-        adds_file("c3", "../out.txt"),
+        runs("c2", bad, false),
+        script("c3", "text(await tools.exec_command({cmd: 'make-it'}));"),
+        runs("c4", "touch ../esc.txt", true),
+        // With no reason, the request is the same as the one of a command that stays inside.
+        script(
+            "c5",
+            "text(await tools.exec_command({cmd: 'touch ../esc.txt', sandbox_permissions: 'require_escalated'}));",
+        ),
+        script("c6", "text(await tools.exec_command({cmd: 'make-it'}));"),
+        adds_file("c7", "../out.txt"),
         says("Done."),
     ]);
+    std::fs::create_dir(world.at("app/.git")).unwrap();
     let config = std::fs::read_to_string(world.at("codex/config.toml")).unwrap();
-    let mut s = world.open(Access::Edit);
-    let events = turn(&mut s, "Hi", || Decision::Deny);
+    let mut s = world.open(Access::Ask);
+    let app = world.at("app");
+    let mut keys = Vec::new();
+    let events = turn(&mut s, "Hi", |action| {
+        match permit::judge(Mode::AutoEdit, &app, action, &keys) {
+            Verdict::Allow => Decision::Allow,
+            Verdict::Deny(why) => Decision::Deny(why),
+            Verdict::Ask(card) => {
+                // An owner who says yes for the chat where that is offered, and yes to all that
+                // stays inside.
+                let inside = matches!(action, Action::Command { inside: true, .. });
+                keys.extend(card.grant.map(|g| g.keys).unwrap_or_default());
+                if inside {
+                    Decision::Allow
+                } else {
+                    Decision::Deny("no".into())
+                }
+            }
+        }
+    });
     assert_eq!(end(&events).outcome, Outcome::Done);
-    assert_eq!(world.project_files(), ["a.txt", "new.txt", "two.txt"]);
-    assert!(!world.at("no.txt").exists() && !world.at("out.txt").exists());
-    let asked = cards(&events);
-    assert!(asked.iter().all(|(k, _)| *k == StepKind::Edit), "{asked:?}");
-    assert_eq!(asked.len(), 1);
+    let commands: Vec<String> = cards(&events)
+        .into_iter()
+        .filter(|c| c.contains("inside: "))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            format!("{bad}, inside: true"),
+            "make-it, inside: true".into(),
+            "touch ../esc.txt, inside: false".into(),
+            "touch ../esc.txt, inside: false".into(),
+            "make-it, inside: false".into(),
+        ]
+    );
+    assert_eq!(
+        world.project_files(),
+        [".git", "a.txt", "in.txt", "new.txt"]
+    );
+    for out in ["out.txt", "esc.txt", "app/.git/x"] {
+        assert!(!world.at(out).exists(), "{out}");
+    }
+    for output in world.outputs() {
+        assert!(!output.contains(SECRET), "{output}");
+    }
     let after = std::fs::read_to_string(world.at("codex/config.toml")).unwrap();
     assert_eq!(config, after);
+    drop(s);
+    assert_eq!(
+        world.project_files(),
+        [".git", "a.txt", "in.txt", "new.txt"]
+    );
 }
 
 #[test]

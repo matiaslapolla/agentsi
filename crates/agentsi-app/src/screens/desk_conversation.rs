@@ -1317,7 +1317,7 @@ mod tests {
             "agent": {"id": "pm", "name": "PM", "model": "claude-opus-5-5", "effort": null,
                 "provider": {"id": "claude", "name": "Claude", "experimental": false}},
             "created_at": "2026-11-09T10:00:00.000Z", "updated_at": "2026-11-09T10:00:00.000Z",
-            "archived_at": null, "parent": null, "queued": 0, "model": model, "effort": effort})
+            "archived_at": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "parent": null, "queued": 0, "model": model, "effort": effort})
     }
 
     pub(super) fn history(state: &str, message: Option<&str>, items: Value) -> ThreadsGetResult {

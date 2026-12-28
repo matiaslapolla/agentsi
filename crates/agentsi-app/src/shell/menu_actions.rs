@@ -11,8 +11,8 @@ use agentsi_proto::reflect_api::{ReflectRun, ReflectRunParams};
 use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
 use agentsi_proto::threads_api::{
-    ThreadIdParams, ThreadResult, ThreadsArchive, ThreadsDelete, ThreadsRename,
-    ThreadsRenameParams, ThreadsRestore,
+    ThreadIdParams, ThreadResult, ThreadsArchive, ThreadsDelete, ThreadsDeleteParams,
+    ThreadsRename, ThreadsRenameParams, ThreadsRestore,
 };
 use agentsi_proto::ticket_api::{PromoteTo, TicketAdd, TicketAddParams, TicketKind, TicketState};
 use agentsi_ui::layer::{Layer, layer};
@@ -524,6 +524,8 @@ impl Shell {
             Cmd::RenameChat => self.ask(Ask::ChatTitle(id), window, cx),
             Cmd::ArchiveChat => {
                 let call = link.call::<ThreadsArchive>(&params);
+                // A work copy with changes stays on the disk, and the archive keeps the chat.
+                let call = async move { call.await.map(|r| ThreadResult { thread: r.thread }) };
                 self.chat_changes("The chat was not archived", call, Some((p, id)), window, cx)
             }
             Cmd::RestoreChat => {
@@ -531,7 +533,12 @@ impl Shell {
                 self.chat_changes("The chat was not restored", call, None, window, cx)
             }
             Cmd::DeleteChat => {
-                let call = link.call::<ThreadsDelete>(&params);
+                // With no `discard`, a chat with changes in its work copy stays, and the core says
+                // why.
+                let call = link.call::<ThreadsDelete>(&ThreadsDeleteParams {
+                    thread: id.clone(),
+                    discard: None,
+                });
                 cx.spawn_in(window, async move |this, cx| {
                     let result = call.await;
                     let _ = this.update_in(cx, |this, window, cx| match result {

@@ -50,7 +50,7 @@ pub fn thread(id: &str, product: &str, title: Option<&str>, state: &str, at: &st
     json!({"id": id, "product": product, "title": title, "state": state,
         "agent": {"id": "pm", "name": "PM", "model": "opus", "effort": null,
             "provider": {"id": "claude", "name": "Claude", "experimental": false}},
-        "created_at": at, "updated_at": at, "archived_at": null, "parent": null, "queued": 0,
+        "created_at": at, "updated_at": at, "archived_at": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "parent": null, "queued": 0,
         "model": null, "effort": null})
 }
 
@@ -264,12 +264,16 @@ impl FakeCore {
                 } else {
                     Value::Null
                 };
-                json!({"thread": t})
+                if away {
+                    json!({"thread": t, "work": {"result": "none"}})
+                } else {
+                    json!({"thread": t})
+                }
             }
             "threads.delete" => {
                 let id = params["thread"].clone();
                 self.data.threads.retain(|t| t["id"] != id);
-                json!({})
+                json!({"work": {"result": "none"}})
             }
             _ => return None,
         })

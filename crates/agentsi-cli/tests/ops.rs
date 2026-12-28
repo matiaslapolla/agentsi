@@ -100,6 +100,7 @@ fn agentsi_env(
         .env("HOME", w.dir.path())
         .env("AGENTSI_HOME", w.dir.path().join("root"))
         .env("XDG_DATA_HOME", w.dir.path().join("data"))
+        .env("XDG_STATE_HOME", w.dir.path().join("state"))
         .env("AGENTSI_CORE_SOCKET", &w.socket)
         .env("AGENTSI_CORE_BIN", &w.core)
         .env("AGENTSI_NO_SHELL_PATH", "1")

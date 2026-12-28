@@ -49,7 +49,7 @@ impl World {
         git(&repo, &["config", "user.name", "Test"]);
         git(&repo, &["config", "user.email", "test@example.invalid"]);
         git(&repo, &["config", "commit.gpgsign", "false"]);
-        std::fs::write(repo.join(".gitignore"), ".worktrees/\n").unwrap();
+        std::fs::write(repo.join("README.md"), "app\n").unwrap();
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
         let pids = dir.0.join("pids");

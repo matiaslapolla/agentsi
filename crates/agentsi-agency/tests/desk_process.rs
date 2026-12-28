@@ -99,6 +99,7 @@ fn two_owner_messages_go_to_the_same_process() {
             keep: true,
             access: Access::Read,
             protected: Vec::new(),
+            hidden: Default::default(),
             mcp: Some(mcp_server("agentsi", "/s", id)),
             schema: None,
             limit: None,

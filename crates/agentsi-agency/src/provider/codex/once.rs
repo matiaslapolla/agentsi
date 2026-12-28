@@ -52,6 +52,7 @@ pub fn call(codex: &Codex, call: &Call, watch: &Watch) -> Result<Answer, Fault> 
         keep: false,
         access: Access::Read,
         protected: Vec::new(),
+        hidden: Default::default(),
         // The code graph of Claude runs outside the sandbox and knows the other projects.
         mcp: None,
         schema: call.schema.as_ref().map(strict),
@@ -102,6 +103,7 @@ pub fn work(
         keep: false,
         access: Access::Work,
         protected: job.deny_write.iter().map(Into::into).collect(),
+        hidden: Default::default(),
         mcp: None,
         schema: None,
         limit: Some(Limit::TurnTokens(

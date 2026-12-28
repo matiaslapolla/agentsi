@@ -157,7 +157,6 @@ story-run-pending	beta	story run S002
 story-run-archived	beta	archive T003 ;; story run T003	fresh
 story-run-session	beta	story run S006
 story-run-usage	beta	story run
-story-run-not-ignored	beta	story run S004
 story-review	beta	@story-branch ;; story review S001	fresh
 story-review-failed	beta	story review S005
 story-review-running	beta	story review S006
@@ -173,7 +172,7 @@ story-exec-not-queued	beta	story _exec S002
 story-approve-yes	beta	story approve S002 ;; story list ;; story show S002	fresh
 story-discard-yes	beta	story discard S002 ;; story list ;; story show S002	fresh
 story-accept-yes	beta	@story-branch ;; story accept S001 ;; story list ;; story review S001 ;; story accept S001 ;; @tree	fresh
-story-reject-yes	beta	story reject S005 ;; story reject S006 ;; story list ;; story review S006 ;; story run S005	fresh
+story-reject-yes	beta	story reject S005 ;; story reject S006 ;; story list ;; story review S006	fresh
 story-result-yes	beta	story result S004 merged_changed --commit {BETA_MAIN} ;; story list ;; story result S004 merged_unchanged --commit {BETA_MAIN}	fresh
 check-ok-alpha	outside	check {WORK}/minutes/ok-alpha.json
 check-ok-roles	outside	check {WORK}/minutes/ok-alpha.json --roles pm,dev

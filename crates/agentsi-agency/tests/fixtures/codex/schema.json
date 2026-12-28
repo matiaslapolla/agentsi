@@ -501,6 +501,27 @@
       "params": {
         "$ref": "#/definitions/ThreadStatusChangedNotification"
       }
+    },
+    "rawResponseItem/completed": {
+      "params": {
+        "type": "object",
+        "required": [
+          "item",
+          "threadId",
+          "turnId"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/definitions/ResponseItem"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "serverRequests": {

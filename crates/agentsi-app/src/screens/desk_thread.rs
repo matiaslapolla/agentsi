@@ -118,6 +118,9 @@ pub fn item(i: ThreadItem) -> DeskItem {
             text: "A meeting of the agents".into(),
         },
         ThreadItem::Answer { text, .. } | ThreadItem::Card { text, .. } => DeskItem::Reply { text },
+        ThreadItem::Permission { .. } => DeskItem::Note {
+            text: "The agent asks for a permission.".into(),
+        },
         ThreadItem::Brief { .. } => DeskItem::Note {
             text: "The first meeting asks what the project is.".into(),
         },
