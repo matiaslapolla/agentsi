@@ -238,11 +238,8 @@ These additions are also part of protocol 1. The methods only read.
 
 #### Setup and registry
 - `roles.apply` takes `stage`, a map from the name of a stage file to its text, in place of `stage_dir`. Send one of the two. Both or neither returns `invalid`. The keys are `brief.json`, `roster.json`, `stories.json` and `agents/<id>.md`. With `yes`, the call also writes the `products` row and sends `data.changed {product, kind: "product"}`.
-- `setup.scan {path}` reads a product folder with code only: the proposed id and name, the registered product, the manifest commands, the north-star docs and the tools on the `PATH`. It returns `invalid` for a path that is not an existing absolute folder.
-- `setup.draft {path, previous?, failures?}` drafts the five forms with one `claude -p` call: model `sonnet`, no tools, a cap of 0.50 USD. It returns `{draft, fields, no_data, cost_usd, seconds}`. The app asks one Confirm before it calls it. A repair sends `previous` and `failures` and asks its own Confirm.
-- `setup.outcome {draft, product, fields}` records `kept`, `edited` or `cleared` for each drafted field. The app calls it after an apply that a draft filled.
 - `registry.get {}` returns `{owner, products}`. `registry.update {owner?, product?}` changes the owner block, or the name and the paths of one product, keeps each other key of `agentsi.config.json`, and makes no commit.
-- The app sequence for a new product: `setup.scan`, then optionally `setup.draft`, then `roles.apply` without `yes` (the plan), then on Confirm `roles.apply` with `yes` and `register`, then `registry.update` for more paths, `decision.add` for the north-star decision and `setup.outcome`.
+- `registry.suggest {}` returns `{folders: [{path, name}], complete}`, and `registry.add {path}` returns `{product, added}`. `roles.brief_set`, `story.configure` and `search.find` are in `redesign-u3-project.md`. The `setup.*` methods are gone since version 0.3.0.
 
 #### Knowledge base (U19)
 

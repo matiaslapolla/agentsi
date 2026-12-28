@@ -249,7 +249,7 @@ impl RenderOnce for Palette {
                     .aria_label("Results")
                     .flex()
                     .flex_col()
-                    .max_h(measure::LIST_MAX_HEIGHT)
+                    .max_h(measure::PALETTE_LIST)
                     .overflow_y_scroll()
                     .track_scroll(&cursor.scroll(cx))
                     .children(rows),

@@ -5,11 +5,11 @@ use agentsi_proto::activity_api::{
     ActivityEntry, ActivityList, ActivityListParams, ActivityOpen, ActivityOpenParams,
     ActivityType, GithubState,
 };
-use agentsi_ui::kit::{Button, Gap, Notice, Row, Rows, Section, Text, Tone, Work, layout};
+use agentsi_ui::kit::{Button, Gap, Notice, Row, Rows, Section, Text, Work, layout};
 use gpui_kit::*;
 
 use super::super::settings::Section as Setting;
-use super::{ALL, ActivityScreen, View, mark, place, press};
+use super::{ALL, ActivityScreen, View, mark, place, press, state_word};
 use crate::format;
 use crate::nav::{Nav, ScreenRequest};
 use crate::screens::detail::{self, Fetch};
@@ -100,7 +100,7 @@ impl ActivityScreen {
                             break Ok(all);
                         }
                     }
-                    Err(e) => break Err(e.to_string()),
+                    Err(e) => break Err(e.said()),
                 }
             };
             let _ = this.update(cx, |this, cx| this.github_loaded(result, cx));
@@ -131,7 +131,7 @@ impl ActivityScreen {
             if let Err(e) = call.await {
                 let _ = this.update(cx, |this, cx| {
                     this.github.again = false;
-                    this.note = Some(e.to_string());
+                    this.note = Some(e.said());
                     cx.notify();
                 });
             }
@@ -185,7 +185,9 @@ impl ActivityScreen {
 
     fn github_row(&self, e: &ActivityEntry, cx: &mut Context<Self>) -> Row {
         let mut parts: Vec<String> = Vec::new();
-        parts.extend(e.state.clone().filter(|_| e.kind == ActivityType::Ci));
+        // An open pull request is open, but a draft says so.
+        let says = e.kind == ActivityType::Ci || e.state.as_deref() == Some("draft");
+        parts.extend(e.state.as_deref().filter(|_| says).map(state_word));
         parts.extend(e.actor.as_ref().map(|a| a.name.clone()));
         let row = Row::new(("github", e.id as u64), e.text.clone()).note(format::when(&e.at));
         let row = if parts.is_empty() {
@@ -197,11 +199,6 @@ impl ActivityScreen {
             Ok(work) => row.status(work),
             Err(icon) => row.icon(icon),
         };
-        let row = if e.state.as_deref() == Some("draft") {
-            row.badge("draft", Tone::Quiet)
-        } else {
-            row
-        };
         let entry = e.clone();
         row.on_open(press(cx, move |this: &mut Self, _, cx| {
             this.open(&entry, cx)
@@ -210,6 +207,7 @@ impl ActivityScreen {
 
     pub(super) fn github_view(&self, cx: &mut Context<Self>) -> Div {
         let state = self.github_state(cx);
+        let answered = state.is_none();
         let again = || press(cx, |this: &mut Self, _, cx| this.read_github(cx));
         let stale = detail::stale(&self.github.data, &self.core, cx, again());
         let body = layout::column(Gap::Wide).children(stale).children(state);
@@ -231,6 +229,11 @@ impl ActivityScreen {
                 .filter(open)
                 .map(|e| self.github_row(e, cx))
                 .collect();
+            // With no answer from GitHub, an empty list does not say that there is none.
+            let unknown = !answered && checks.is_empty() && pulls.is_empty();
+            if unknown {
+                return detail::body("activity-github", "GitHub", body);
+            }
             let part = |title: &'static str, none: &'static str, rows: Vec<Row>| {
                 let section = Section::new(title).count(rows.len());
                 if rows.is_empty() {

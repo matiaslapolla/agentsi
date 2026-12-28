@@ -108,10 +108,22 @@ fn mark(e: &ActivityEntry) -> Result<Work, Icon> {
     })
 }
 
+/// A state of the core in the words of the screen.
+fn state_word(state: &str) -> String {
+    match state {
+        "blocked" => "needs you".into(),
+        "error" => "failed".into(),
+        "pending" => "running".into(),
+        "valid" => "sources checked".into(),
+        "invalid" => "sources not right".into(),
+        other => other.replace('_', " "),
+    }
+}
+
 /// The second line of an entry: its type, its state and who did it.
 fn about(e: &ActivityEntry) -> String {
     let mut parts = vec![word(e.kind).to_string()];
-    parts.extend(e.state.as_ref().map(|s| s.replace('_', " ")));
+    parts.extend(e.state.as_deref().map(state_word));
     parts.extend(e.actor.as_ref().map(|a| a.name.clone()));
     parts.join(" · ")
 }
@@ -212,7 +224,7 @@ impl ActivityScreen {
             .link
             .call::<ActivityList>(&self.params(None));
         cx.spawn(async move |this, cx| {
-            let result = call.await.map_err(|e| e.to_string());
+            let result = call.await.map_err(|e| e.said());
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
                     this.loaded(result, cx);
@@ -339,7 +351,7 @@ impl ActivityScreen {
             .link
             .call::<ActivityList>(&self.params(Some(next)));
         cx.spawn(async move |this, cx| {
-            let result = call.await.map_err(|e| e.to_string());
+            let result = call.await.map_err(|e| e.said());
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
                     this.added(result, cx);

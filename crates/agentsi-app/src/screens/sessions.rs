@@ -7,10 +7,12 @@ use agentsi_proto::sessions_api::{
     LocalSession, SESSIONS_MAX, SESSIONS_PAGE, SessionsList, SessionsListParams,
     SessionsListResult, SessionsResume, SessionsResumeParams,
 };
-use agentsi_ui::kit::{Button, Gap, Header, Icon, Notice, Row, Rows, Text, Tone, Work, layout};
+use agentsi_ui::kit::{
+    Button, Gap, Header, Icon, Notice, Row, Rows, Scroller, Text, Tone, Work, layout,
+};
 use gpui_kit::*;
 
-use super::detail::{self, Fetch};
+use super::detail::{self, Fetch, Room};
 use super::git::press;
 use super::parts::first_screen_ready;
 use crate::format;
@@ -35,6 +37,7 @@ pub struct SessionsScreen {
     /// A terminal opens.
     opening: bool,
     refused: Option<String>,
+    room: Room,
     focus: FocusHandle,
 }
 
@@ -48,6 +51,7 @@ impl SessionsScreen {
             more: false,
             opening: false,
             refused: None,
+            room: Room::default(),
             focus: cx.focus_handle(),
         }
     }
@@ -81,7 +85,7 @@ impl SessionsScreen {
             });
         self.more = !first;
         cx.spawn(async move |this, cx| {
-            let result = call.await.map_err(|e| e.to_string());
+            let result = call.await.map_err(|e| e.said());
             let _ = this.update(cx, |this, cx| {
                 this.more = false;
                 if first {
@@ -165,7 +169,7 @@ impl SessionsScreen {
                         });
                         Terminals::focus(cx, PaneRef { id });
                     }
-                    Err(e) => this.refused = Some(e.to_string()),
+                    Err(e) => this.refused = Some(e.said()),
                 }
                 cx.notify();
             });
@@ -199,10 +203,13 @@ impl SessionsScreen {
     /// What the owner can do with the chosen session.
     fn chosen_part(&self, cx: &mut Context<Self>) -> Option<Div> {
         let s = self.chosen()?;
-        let mut part = layout::panel(Gap::Small)
-            .flex_none()
-            .debug_selector(|| "session-chosen".into())
-            .child(Text::ui(s.title.clone().unwrap_or_else(|| "No title".into())).strong());
+        let mut part =
+            layout::panel(Gap::Small)
+                .flex_none()
+                .debug_selector(|| "session-chosen".into())
+                .children(self.room.tall().then(|| {
+                    Text::ui(s.title.clone().unwrap_or_else(|| "No title".into())).strong()
+                }));
         let mut facts = vec![s.provider.name.clone()];
         facts.extend(s.branch.as_ref().map(|b| format!("on {b}")));
         facts.extend(s.folder.as_deref().map(format::short_home));
@@ -256,14 +263,14 @@ impl SessionsScreen {
                     })),
             );
         }
-        layout::rest().child(
-            layout::edge().h_full().child(
-                Rows::new("sessions", "Local sessions")
-                    .scrolls()
-                    .focus(&self.focus)
-                    .rows(rows),
-            ),
-        )
+        let list = Rows::new("sessions", "Local sessions")
+            .focus(&self.focus)
+            .rows(rows);
+        if self.room.tall() {
+            layout::rest().child(layout::edge().h_full().child(list.scrolls()))
+        } else {
+            layout::edge().child(list)
+        }
     }
 }
 
@@ -276,7 +283,9 @@ impl Render for SessionsScreen {
             "Read the sessions again",
         )
         .on_press(again());
-        let root = detail::frame().child(Header::new("Local sessions").action(refresh));
+        let root = detail::frame()
+            .child(self.room.measure(cx.entity_id()))
+            .child(Header::new("Local sessions").action(refresh));
         let Some(data) = self.data.value() else {
             let notice = detail::not_loaded(&self.data, "the sessions", again());
             return root.child(layout::rest().track_focus(&self.focus).child(notice));
@@ -292,17 +301,27 @@ impl Render for SessionsScreen {
                         .map(|p| layout::said(Work::Failed, p.clone())),
                 )
         });
-        let root = root.children(notes);
         if data.sessions.is_empty() {
             let empty: Notice = detail::empty(
                 "No session of Claude Code or Codex is in the folders of this project.",
                 Button::secondary("sessions-look", "Look again").on_press(again()),
             );
-            return root.child(layout::rest().track_focus(&self.focus).child(empty));
+            return root
+                .children(notes)
+                .child(layout::rest().track_focus(&self.focus).child(empty));
         }
         let chosen = self.chosen_part(cx);
-        root.child(self.list(data, cx))
-            .children(chosen.map(|part| div().flex_none().child(layout::separator()).child(part)))
+        let list = self.list(data, cx);
+        let chosen = chosen.map(|part| div().flex_none().child(layout::separator()).child(part));
+        if self.room.tall() {
+            return root.children(notes).child(list).children(chosen);
+        }
+        // With large text or in a low panel, all of it scrolls. The choice comes first.
+        let all = layout::column(Gap::Small)
+            .children(chosen)
+            .child(list)
+            .children(notes);
+        root.child(layout::rest().child(Scroller::new("sessions-page", "Local sessions", all)))
     }
 }
 

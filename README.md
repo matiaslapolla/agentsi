@@ -53,11 +53,11 @@ You approve every change.
   </tr>
   <tr>
     <td><img alt="One story, Send a reminder the day before, with the buttons Accept and merge and Reject the session, and its criteria." src="docs/guide/img/story.png"></td>
-    <td><img alt="The setup screen of Lumen in update mode. It shows the facts of the folder, the optional Draft with Claude and the Product form." src="docs/guide/img/setup.png"></td>
+    <td><img alt="The Tickets page of Lumen, with an add field and the open tickets." src="docs/guide/img/tickets.png"></td>
   </tr>
   <tr>
     <td><b>Stories.</b> A story runs in a sandboxed git worktree. You review the diff before anything merges.</td>
-    <td><b>Setup.</b> Pick a folder. The app reads its facts, and one optional Claude call drafts the forms. A dry run shows the result before anything saves.</td>
+    <td><b>Tickets.</b> Notes, tasks and questions of a project, from you and from the agents.</td>
   </tr>
 </table>
 
@@ -84,7 +84,7 @@ The desktop app:
 - Tickets: notes, todos and questions, with filters. You promote a ticket to a story.
 - Agent cards on the meeting, call and desk screens. Each card shows the live state of its role.
 - Alerts: a border in the state color, toasts, tones, the list "Needs you", and system notifications.
-- A setup screen that creates a product from a folder, with a dry run before it saves.
+- A project from one click on its folder, one search for everything in it, and a record of what happened.
 - Actions that needed a command before: new decisions, marks, archive and restore, reflect, and "Run in Claude".
 - Settings: owner, appearance (theme, text size, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
 - A git panel with a git config for each product, and context menus on projects, chats, terminals, stories and meetings.

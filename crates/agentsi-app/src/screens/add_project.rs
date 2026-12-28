@@ -57,7 +57,7 @@ impl AddProjectScreen {
             .link
             .call::<RegistrySuggest>(&Default::default());
         cx.spawn(async move |this, cx| {
-            let result = call.await.map_err(|e| e.to_string());
+            let result = call.await.map_err(|e| e.said());
             let _ = this.update(cx, |this, cx| this.suggested(result, cx));
         })
         .detach();
@@ -102,7 +102,7 @@ impl AddProjectScreen {
                         Nav::open(cx, ScreenSpec::desk(&product));
                         this.reload(cx);
                     }
-                    Err(e) => this.refused = Some(e.to_string()),
+                    Err(e) => this.refused = Some(e.said()),
                 }
                 cx.notify();
             });

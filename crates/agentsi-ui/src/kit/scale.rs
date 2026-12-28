@@ -103,6 +103,8 @@ pub(super) mod measure {
     pub const MENU_MAX: Pixels = px(360.);
     pub const LIST_MAX_HEIGHT: Pixels = px(320.);
     pub const DIALOG: Pixels = px(440.);
+    /// The results of the search have more groups than a menu.
+    pub const PALETTE_LIST: Pixels = px(440.);
     pub const PALETTE: Pixels = px(560.);
     pub const TOAST: Pixels = px(360.);
     pub const TAB_MAX: Pixels = px(220.);

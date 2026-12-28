@@ -110,23 +110,27 @@ The word of the present screens for an agent for all products that is not one of
 _Avoid_: Shared role
 
 **Brief**:
-The product as the owner defined it in setup: what it is, for whom, its stage, its objectives, its north-star docs and what is out of scope.
+The product as the owner defined it, when the owner did: what it is, for whom, its stage, its objectives, its north-star docs and what is out of scope.
 _Avoid_: Profile, product config
 
 **North star**:
 A doc of a product that the `north_stars` field of its brief names. The PM ranks the priorities against it. For AgentSI it is `docs/product.md`.
 _Avoid_: Vision doc, mission
 
-**Setup screen**:
-The screen of the app that registers a product or updates its brief in four steps: Folder, Forms, Review and Done. It writes only after the owner's Confirm, through `roles.apply`, `registry.update`, `decision.add` and `setup.outcome`, and never into the product repo.
-_Avoid_: Wizard, onboarding
+**Add a project**:
+The screen that makes a product from one folder (`registry.add`), with the first agents and no brief. It lists the repos of the usual places (`registry.suggest`).
+_Avoid_: Setup, wizard, onboarding
 
-**Setup draft**:
-The field values that one Claude call proposes from the files of a product folder (`setup.draft`, model `sonnet`, no tools, a cap of 0.50 USD). The owner confirms the cost, edits each field, and a field that the files do not answer shows "no data".
-_Avoid_: Autofill, suggestion
+**Activity record**:
+What happened in a product, newest first: commits, branches, agents, tickets, stories, meetings, checks and pull requests.
+_Avoid_: Log, feed, timeline
+
+**Local session**:
+A session of Claude Code or Codex that the owner started outside AgentSI, in a folder of a product.
+_Avoid_: Conversation, thread
 
 **Inline stage**:
-The stage files of `roles.apply` sent as text in the request (`stage`), in place of a folder path (`stage_dir`). The setup screen sends it.
+The stage files of `roles.apply` sent as text in the request (`stage`), in place of a folder path (`stage_dir`).
 _Avoid_: Virtual stage
 
 **Objective**:

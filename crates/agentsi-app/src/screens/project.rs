@@ -120,13 +120,12 @@ impl ProjectScreen {
     /// Reads the project again. What the owner writes in a form stays.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.ask::<RegistryGet>(&Default::default(), cx, |this, r, cx| {
-            this.registry(r.map_err(|e| e.to_string()), cx);
+            this.registry(r.map_err(|e| e.said()), cx);
             first_screen_ready();
         });
         let product = self.product.clone();
         self.ask::<RolesBrief>(&RolesBriefParams { product }, cx, |this, r, _| {
-            this.brief
-                .settle(r.map(|r| r.brief).map_err(|e| e.to_string()));
+            this.brief.settle(r.map(|r| r.brief).map_err(|e| e.said()));
         });
         let params = StoryConfigParams {
             product: self.product.clone(),
@@ -137,7 +136,7 @@ impl ProjectScreen {
                 Ok(c) => Ok(Some(c)),
                 // The core refuses a project with no stories.
                 Err(CallError::Rpc(e)) if e.kind() == ErrorKind::Invalid => Ok(None),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(e.said()),
             });
         });
     }
@@ -177,7 +176,7 @@ impl ProjectScreen {
         };
         self.ask::<RegistryCandidates>(&params, cx, move |this, r, _| {
             if let Some(slot) = this.candidates.get_mut(&position) {
-                slot.settle(r.map_err(|e| e.to_string()));
+                slot.settle(r.map_err(|e| e.said()));
             }
         });
         cx.notify();
@@ -210,7 +209,7 @@ impl ProjectScreen {
                         why: e.message,
                     });
                 }
-                Err(e) => this.failed(Part::Folders, e.to_string()),
+                Err(e) => this.failed(Part::Folders, e.said()),
             }
         });
         cx.notify();
@@ -253,7 +252,7 @@ impl ProjectScreen {
                     this.registry(Ok(r), cx);
                     this.done(part, said);
                 }
-                Err(e) => this.failed(part, e.to_string()),
+                Err(e) => this.failed(part, e.said()),
             }
         });
         cx.notify();
@@ -469,13 +468,7 @@ impl ProjectScreen {
             "Folder"
         } else {
             "Folders"
-        })
-        .action(
-            Button::quiet("project-add-folder", "Add a folder")
-                .small()
-                .disabled(self.busy)
-                .on_press(add),
-        );
+        });
         if folders.is_empty() {
             part = part.child(Text::ui("This project has no folder.").quiet());
         }
@@ -498,26 +491,37 @@ impl ProjectScreen {
             if f.state == FolderState::NotFound {
                 part = part.child(self.lost_part(i as u32, cx));
             }
+            if let Some(other) = self.other.as_ref().filter(|o| o.position as usize == i) {
+                let yes = press(cx, |this: &mut Self, _, cx| this.take_other(cx));
+                let no = press(cx, |this: &mut Self, _, cx| {
+                    this.other = None;
+                    cx.notify();
+                });
+                part = part.child(
+                    layout::column(Gap::Small)
+                        .debug_selector(|| "project-other".into())
+                        .child(layout::said(Work::NeedsYou, other.why.clone()))
+                        .child(Text::mono(format::short_home(&other.path)).path())
+                        .child(
+                            layout::line(Gap::Small)
+                                .child(
+                                    Button::secondary("other-no", "Keep the old one").on_press(no),
+                                )
+                                .child(
+                                    Button::secondary("other-yes", "Use it anyway").on_press(yes),
+                                ),
+                        ),
+                );
+            }
         }
-        if let Some(other) = &self.other {
-            let yes = press(cx, |this: &mut Self, _, cx| this.take_other(cx));
-            let no = press(cx, |this: &mut Self, _, cx| {
-                this.other = None;
-                cx.notify();
-            });
-            part = part.child(
-                layout::column(Gap::Small)
-                    .debug_selector(|| "project-other".into())
-                    .child(layout::said(Work::NeedsYou, other.why.clone()))
-                    .child(Text::mono(format::short_home(&other.path)).path())
-                    .child(
-                        layout::line(Gap::Small)
-                            .child(Button::secondary("other-no", "Keep the old one").on_press(no))
-                            .child(Button::secondary("other-yes", "Use this folder").on_press(yes)),
-                    ),
-            );
-        }
-        part.children(self.note(Part::Folders))
+        part.child(
+            layout::line(Gap::Small).child(
+                Button::secondary("project-add-folder", "Add another folder")
+                    .disabled(self.busy)
+                    .on_press(add),
+            ),
+        )
+        .children(self.note(Part::Folders))
     }
 }
 

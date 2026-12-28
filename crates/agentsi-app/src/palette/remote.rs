@@ -51,7 +51,7 @@ impl<T> Group<T> {
             Ok(hits) => self.hits = hits,
             Err(e) => {
                 self.hits.clear();
-                self.error = Some(e.to_string());
+                self.error = Some(e.said());
             }
         }
     }

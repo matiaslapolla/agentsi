@@ -276,7 +276,7 @@ impl ProjectScreen {
                     this.brief_form = None;
                     this.done(Part::Brief, "The brief is saved.");
                 }
-                Err(e) => this.failed(Part::Brief, e.to_string()),
+                Err(e) => this.failed(Part::Brief, e.said()),
             }
         });
         cx.notify();
@@ -328,7 +328,7 @@ impl ProjectScreen {
                     this.done(Part::Stories, said);
                     this.reload(cx);
                 }
-                Err(e) => this.failed(Part::Stories, e.to_string()),
+                Err(e) => this.failed(Part::Stories, e.said()),
             }
         });
         cx.notify();
@@ -364,7 +364,7 @@ impl ProjectScreen {
         let stage = STAGES.iter().find(|(id, _)| *id == b.stage);
         let mut part = part
             .action(Button::quiet("brief-edit", "Edit").small().on_press(edit))
-            .child(Text::reading(b.what.clone()));
+            .fact("What", b.what.clone());
         if !b.audience.is_empty() {
             part = part.fact("For", b.audience.clone());
         }
