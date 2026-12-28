@@ -8,6 +8,7 @@ use crate::terminal::stream::{Attach, Next};
 use agentsi_proto::frame::{self, Decoder, Frame, Kind, MAX_PAYLOAD};
 use agentsi_proto::rpc::{Id, Outcome, Request, Response, RpcError, V2};
 use agentsi_proto::socket::SocketPath;
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::future::Future;
@@ -108,8 +109,25 @@ impl Drop for Lock {
     }
 }
 
-/// How often a serving core checks that its socket file still exists.
+/// How often a serving core checks that its socket file still exists, when it cannot watch
+/// the folder.
 const SOCKET_WATCH: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Tells `gone` when the socket file leaves its folder. With a watch, a core at rest does not
+/// wake to look for it.
+fn watch_socket(path: &Path, gone: Arc<tokio::sync::Notify>) -> Option<RecommendedWatcher> {
+    let socket = path.to_path_buf();
+    let mut watcher = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
+        if !socket.exists() {
+            gone.notify_one();
+        }
+    })
+    .ok()?;
+    watcher
+        .watch(path.parent()?, RecursiveMode::NonRecursive)
+        .ok()?;
+    Some(watcher)
+}
 
 /// Takes the lock, removes a stale socket and listens with mode 0600.
 pub fn bind(socket: &SocketPath) -> Result<Bound, BindError> {
@@ -168,6 +186,8 @@ impl Bound {
             tokio::net::UnixListener::from_std(self.listener.take().expect("serve runs one time"))?;
         core.terminals.set_socket(self.socket.path.clone());
         tokio::pin!(stop);
+        let gone = Arc::new(tokio::sync::Notify::new());
+        let watched = watch_socket(&self.socket.path, gone.clone());
         let mut watch = tokio::time::interval(SOCKET_WATCH);
         loop {
             tokio::select! {
@@ -182,7 +202,11 @@ impl Bound {
                 },
                 () = core.stopped() => break,
                 () = &mut stop => break,
-                _ = watch.tick() => if !self.socket.path.exists() {
+                () = gone.notified() => {
+                    eprintln!("core: {} is gone, so no client can reach this core. Stopping.", self.socket.path.display());
+                    break;
+                }
+                _ = watch.tick(), if watched.is_none() => if !self.socket.path.exists() {
                     eprintln!("core: {} is gone, so no client can reach this core. Stopping.", self.socket.path.display());
                     break;
                 },

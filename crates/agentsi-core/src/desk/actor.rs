@@ -7,18 +7,16 @@ use super::{
 use crate::state::{Core, lock};
 use agentsi_agency::desk::args::{DeskCall, desk_args, user_line};
 use agentsi_agency::desk::auth::Auth;
-use agentsi_agency::desk::process::{DeskProcess, ProcEvent, first_line};
+use agentsi_agency::desk::process::{DeskProcess, ProcEvent, Waker, first_line};
 use agentsi_agency::desk::session_lost;
 use agentsi_agency::desk::stream::{Out, Reader};
 use agentsi_proto::desk_session_api::{AuthState, DeskDelta, DeskDeltaParams, DeskItem, DeskState};
 use agentsi_proto::doctor::{claude_version, run_tool};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{Duration, Instant};
-
-const POLL: Duration = Duration::from_millis(50);
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 pub(crate) struct Start {
     pub product: String,
@@ -29,6 +27,8 @@ pub(crate) struct Start {
     /// The first owner message, with its desk notes.
     pub first: Delivery,
     pub inbox: Receiver<Cmd>,
+    /// Gets the waker of the process, so a command ends a wait.
+    pub waker: Arc<OnceLock<Waker>>,
     pub limits: Limits,
 }
 
@@ -186,46 +186,8 @@ impl Actor {
         let mut last_owner = Instant::now();
         let mut started = false;
         let mut auth_error = false;
+        let _ = self.s.waker.set(p.waker());
         let end = loop {
-            match p.next(POLL) {
-                Some(ProcEvent::Line(line)) => {
-                    if !started {
-                        started = true;
-                        self.state(DeskState::Working, None);
-                    }
-                    for out in reader.read(&line) {
-                        match out {
-                            Out::Delta(text) => {
-                                if self.current() {
-                                    self.core.publish::<DeskDelta>(&DeskDeltaParams {
-                                        product: self.s.product.clone(),
-                                        text,
-                                    });
-                                }
-                            }
-                            Out::AuthError => auth_error = true,
-                            Out::Item(item) => {
-                                let done = matches!(item, DeskItem::End { .. });
-                                self.item(item);
-                                if done {
-                                    reply_started = None;
-                                    if !auth_error {
-                                        self.state(DeskState::Idle, None);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if auth_error && reply_started.is_none() {
-                        break self.auth_failed();
-                    }
-                }
-                Some(ProcEvent::Closed { stderr }) => {
-                    let code = p.exit_code();
-                    break self.closed(&stderr, code);
-                }
-                None => {}
-            }
             match self.s.inbox.try_recv() {
                 Ok(Cmd::Send(delivery)) => {
                     if let Err(e) = self.deliver(&mut p, &delivery) {
@@ -263,6 +225,50 @@ impl Actor {
                     state: DeskState::Stopped,
                     message: None,
                 };
+            }
+            // The next limit. A command and a line of the process end the wait.
+            let due = match reply_started {
+                Some(t) => t + self.s.limits.reply,
+                None => last_owner + self.s.limits.idle,
+            };
+            match p.next(due.saturating_duration_since(Instant::now())) {
+                Some(ProcEvent::Line(line)) => {
+                    if !started {
+                        started = true;
+                        self.state(DeskState::Working, None);
+                    }
+                    for out in reader.read(&line) {
+                        match out {
+                            Out::Delta(text) => {
+                                if self.current() {
+                                    self.core.publish::<DeskDelta>(&DeskDeltaParams {
+                                        product: self.s.product.clone(),
+                                        text,
+                                    });
+                                }
+                            }
+                            Out::AuthError => auth_error = true,
+                            Out::Item(item) => {
+                                let done = matches!(item, DeskItem::End { .. });
+                                self.item(item);
+                                if done {
+                                    reply_started = None;
+                                    if !auth_error {
+                                        self.state(DeskState::Idle, None);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if auth_error && reply_started.is_none() {
+                        break self.auth_failed();
+                    }
+                }
+                Some(ProcEvent::Closed { stderr }) => {
+                    let code = p.exit_code();
+                    break self.closed(&stderr, code);
+                }
+                None => {}
             }
         };
         p.kill();
