@@ -127,7 +127,19 @@ fn setup(dir: &TempDir) -> World {
 }
 
 fn start(dir: &TempDir, w: &World) -> CoreProc {
-    CoreProc::start_with(dir, &[("AGENTSI_HOME", w.home.as_path())])
+    let core = CoreProc::start_with(dir, &[("AGENTSI_HOME", w.home.as_path())]);
+    // The core notes the start of the activity record of each product by itself. A test that
+    // compares the files before and after a call must not see that write in between.
+    let db = Connection::open(w.home.join("agentsi.db")).unwrap();
+    wait_until("the activity record starts", || {
+        db.query_row(
+            "select count(*) from activity_state where key = 'base'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .is_ok_and(|n| n == 2)
+    });
+    core
 }
 
 fn kind(reply: &Value) -> &str {
@@ -517,6 +529,11 @@ fn a_product_with_a_running_pane_is_busy_and_the_other_product_is_not() {
     assert_eq!(kind(&reply), "busy");
 
     c.ok("terminal.kill", json!({"id": id}));
+    // The answer comes before the process ends.
+    wait_until("the terminal ends", || {
+        let list = c.ok("terminal.list", json!({}));
+        !list.to_string().contains(&id)
+    });
     let items = json!([item("meetings", Some("alpha"), None)]);
     let (_, done) = plan_and_clear(&mut c, items);
     assert!(done["rows"].as_u64().unwrap() > 0);
