@@ -26,10 +26,7 @@ struct Ui<'a> {
 }
 
 fn mine() -> ProductRef {
-    ProductRef {
-        host: None,
-        id: "a".into(),
-    }
+    ProductRef { id: "a".into() }
 }
 
 fn entry(name: &str, kind: FileKind, git: Option<FileGit>) -> FileEntry {

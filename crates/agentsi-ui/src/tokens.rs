@@ -188,7 +188,7 @@ pub mod status {
     }
 }
 
-/// A program state or a host state, with its color.
+/// A program state or a link state, with its color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Ok,

@@ -156,10 +156,7 @@ fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
                 .is_some_and(|t| t.product.as_deref() == Some(product))
         })
         .map(|(id, agents)| Tree {
-            pane: PaneRef {
-                host: core.remote.clone(),
-                id: id.clone(),
-            },
+            pane: PaneRef { id: id.clone() },
             title: crate::pane::shown(core, id, cx).title,
             rows: ordered(agents)
                 .into_iter()
@@ -407,8 +404,8 @@ mod tests {
         use std::{cell::Cell, rc::Rc};
 
         cx.update(agentsi_ui::init);
-        let t = crate::model::two_cores::two_cores(cx);
-        let core = t.cores.local.clone();
+        let t = crate::model::test_core::test_core(cx);
+        let core = t.core.clone();
         let tree = |id: &str, n: usize| AgentTree {
             id: id.into(),
             agents: (0..n)

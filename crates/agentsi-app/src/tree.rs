@@ -107,8 +107,8 @@ fn state_word(t: &Term) -> &'static str {
     }
 }
 
-fn pane(t: &Term, look: &LookData, host: Option<&str>) -> Item {
-    let style = look.pane(host, &t.id);
+fn pane(t: &Term, look: &LookData) -> Item {
+    let style = look.pane(&t.id);
     let program = Some(t.title.clone()).filter(|p| !p.is_empty());
     let (title, tooltip) = match style.label {
         Some(label) => (label, program),
@@ -179,14 +179,13 @@ pub fn items(
     look: &LookData,
     product: &str,
 ) -> Vec<Item> {
-    let host = core.remote.as_deref();
     let mut panes: Vec<&Term> = core
         .terminals
         .values()
         .filter(|t| t.product.as_deref() == Some(product))
         .collect();
     panes.sort_by_key(|t| serial(&t.id));
-    let mut out: Vec<Item> = panes.into_iter().map(|t| pane(t, look, host)).collect();
+    let mut out: Vec<Item> = panes.into_iter().map(|t| pane(t, look)).collect();
     if let Some(m) = meetings
         .and_then(|m| m.live(product))
         .filter(|m| m.running())
@@ -252,7 +251,6 @@ pub fn with_tabs(
     tabs: &[TabRow],
     elsewhere: &dyn Fn(&str) -> bool,
 ) -> Vec<Item> {
-    let host = core.remote.as_deref();
     let mut ordered: Vec<&TabRow> = tabs.iter().filter(|t| t.pinned).collect();
     ordered.extend(tabs.iter().filter(|t| !t.pinned));
     let mut out = Vec::new();
@@ -260,7 +258,7 @@ pub fn with_tabs(
         let found = items.iter().position(|i| stands_for(&i.key, &tab.key));
         let item = match (found, &tab.key) {
             (Some(at), _) => Some(items.remove(at)),
-            (None, ItemKey::Pane(id)) => core.terminals.get(id).map(|t| pane(t, look, host)),
+            (None, ItemKey::Pane(id)) => core.terminals.get(id).map(|t| pane(t, look)),
             (None, ItemKey::Screen(kind, arg)) => Some(screen(*kind, arg.clone())),
             (None, _) => None,
         };
@@ -295,14 +293,13 @@ pub fn without_hidden_pages(items: Vec<Item>, features: Features) -> Vec<Item> {
 /// The rows of the Pinned section: each pinned terminal that `core` knows, in pin order, with the
 /// id of its product (empty for no product) and the color of that product.
 pub fn pinned(core: &CoreState, look: &LookData, pinned: &[String]) -> Vec<(String, Item)> {
-    let host = core.remote.as_deref();
     pinned
         .iter()
         .filter_map(|id| core.terminals.get(id))
         .map(|t| {
             let product = t.product.clone().unwrap_or_default();
-            let mut item = pane(t, look, host);
-            item.hue = look.product(host, &product).hue.or(item.hue);
+            let mut item = pane(t, look);
+            item.hue = look.product(&product).hue.or(item.hue);
             item.pinned = true;
             (product, item)
         })

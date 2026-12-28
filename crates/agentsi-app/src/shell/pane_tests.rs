@@ -465,7 +465,6 @@ fn the_app_menu_button_counts_the_unseen_alerts_also_when_the_pane_is_hidden(
             let center = Alerts::try_get(cx).unwrap();
             center.update(cx, |c, cx| {
                 c.take(
-                    None,
                     &n,
                     &|_| Name {
                         title: "claude".into(),
@@ -529,10 +528,7 @@ fn hiding_one_tree_keeps_the_focus_in_the_other(cx: &mut TestAppContext) {
         let b = s.product("b").cloned().unwrap();
         s.set_products(vec![a, b], cx);
     });
-    let a = crate::model::ProductRef {
-        id: "a".into(),
-        host: None,
-    };
+    let a = crate::model::ProductRef { id: "a".into() };
     f.shell
         .update_in(cx, |s, window, cx| s.select_product(&a, window, cx));
     cx.dispatch_action(crate::actions::ShowFiles);

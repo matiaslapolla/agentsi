@@ -247,9 +247,7 @@ impl Shell {
     /// new key press drops the request that waits.
     fn find_files(&mut self, query: String, cx: &mut Context<Self>) {
         let product = self.core.read(cx).active.clone();
-        let core = product
-            .as_ref()
-            .and_then(|p| self.cores.of(p.host.as_deref()).cloned());
+        let core = product.is_some().then(|| self.core.clone());
         let Some(palette) = self.palette.as_mut() else {
             return;
         };

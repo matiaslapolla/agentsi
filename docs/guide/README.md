@@ -105,7 +105,7 @@ The window has the top row at the top, a sidebar at each side, and the main area
 
 ### The sidebar tree
 
-The sidebar lists your products, grouped by host. A host that does not answer shows "device off".
+The sidebar lists your products. The header "This device" shows the link to the core.
 
 Each product opens like a folder. Under it you see what runs or stays open:
 
@@ -225,7 +225,7 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 | Roles | `Ctrl+Shift+R` | The roster, the overlays and the specialists |
 | Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
 | Setup | Palette: "Set up a new product" | Register a product or update its brief |
-| Settings | `Ctrl+,` | Look, voice, keys, hosts, guide, health of the tools, backup and data |
+| Settings | `Ctrl+,` | Look, voice, keys, guide, health of the tools, backup and data |
 
 Other keys: `Ctrl+T` opens a terminal in the active product. `Ctrl+Shift+T` opens `claude`. `Ctrl+1` to `Ctrl+9` select a product. On macOS, `Cmd` takes the place of `Ctrl`.
 
@@ -235,7 +235,7 @@ The app binds no key that a terminal program needs, such as `Ctrl+C` or `Ctrl+W`
 
 The Settings screen lists its sections at the left. A click shows one section at the right. When the list has the focus, `Up` and `Down` move in it. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
 
-The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory, Hosts and Guide. Each switch is off at the first start, and `features.toml` keeps it. The change applies at once.
+The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start, and `features.toml` keeps it. The change applies at once.
 
 - When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice models, Vocabulary, Voices and Dictation key.
 - A tab of the page that is open stays open until you close it.
@@ -251,7 +251,7 @@ The section "Fonts" picks the font family of the terminals and the code. The lis
 
 The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
 
-The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the SSH hosts, the Git config, Health and Data. The section "Guide" shows this page in place.
+The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the Git config, Health and Data. The section "Guide" shows this page in place.
 
 The Health section shows one row for each check of `agentsi doctor`: the tool, its status and what a failed check blocks. "Check again" runs the checks again. In the Data section, "Back up now" copies the database and the registry into the backups folder, and shows the paths of both copies.
 

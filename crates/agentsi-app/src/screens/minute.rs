@@ -103,10 +103,6 @@ impl Writes for MinuteScreen {
     fn state(&mut self) -> (&mut bool, &mut Option<Flash>) {
         (&mut self.busy, &mut self.flash)
     }
-
-    fn core(&self) -> &Entity<CoreState> {
-        &self.core
-    }
 }
 
 impl MinuteScreen {
@@ -338,7 +334,7 @@ impl MinuteScreen {
     pub fn listen(&mut self, cx: &mut Context<Self>) {
         self.touch(cx);
         if let Some(product) = self.detail().map(|m| m.product.clone()) {
-            Nav::open(cx, &self.core, ScreenRequest::call(&product, &self.id));
+            Nav::open(cx, ScreenRequest::call(&product, &self.id));
         }
     }
 
@@ -1154,21 +1150,14 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_mark_lands_on_the_core_of_the_screen_when_two_cores_have_the_same_minutes(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::model::two_cores::{methods, two_cores};
-        use gpui_kit::AppContext as _;
+    fn a_mark_goes_to_the_core(cx: &mut gpui::TestAppContext) {
+        use crate::model::test_core::{methods, test_core};
         cx.update(agentsi_ui::init);
-        let mut t = two_cores(cx);
-        let studio = t.cores.of(Some("studio")).unwrap().clone();
-        let local = t.cores.local.clone();
-        let (_local_screen, cx) =
-            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), local, cx));
-        let screen =
-            cx.update(|_, cx| cx.new(|cx| super::MinuteScreen::new("m1".into(), studio, cx)));
-        assert_eq!(methods(&mut t.local), ["minutes.get"]);
-        assert_eq!(methods(&mut t.studio), ["minutes.get"]);
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
+        assert_eq!(methods(&mut t.sent), ["minutes.get"]);
         let one = detail(
             r#"{"priorities": [{"idx": 0, "title": "A", "why": "w", "owner_role": "pm",
                 "objective": null, "mark": null, "is_new": false, "sources": []}]}"#,
@@ -1177,8 +1166,7 @@ mod tests {
             s.data = Load::Ready(Box::new(one));
             s.mark_selected(super::Mark::Accepted, cx);
         });
-        assert_eq!(methods(&mut t.studio), ["mark.set"]);
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
+        assert_eq!(methods(&mut t.sent), ["mark.set"]);
     }
 
     fn call_get(extra: &str) -> super::CallGetResult {

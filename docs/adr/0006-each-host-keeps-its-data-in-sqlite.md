@@ -1,5 +1,7 @@
 # Each host keeps the agency data in one SQLite file, and Postgres goes away
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). The app talks to the core of this device only, and `agentsi-core connect` is gone. The rest of this record stands.
+
 **Status:** accepted 2026-11-02 · Supersedes the Postgres part of ADR 0003
 
 ## Context

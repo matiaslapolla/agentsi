@@ -271,7 +271,7 @@ impl Shell {
             .collect()
     }
 
-    /// Loads the saved spaces. Returns the terminals and the hosts of the panels that `known` did
+    /// Loads the saved spaces. Returns the terminals of the panels that `known` did
     /// not list.
     pub(super) fn restore_spaces(
         &mut self,

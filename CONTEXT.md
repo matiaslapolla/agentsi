@@ -114,7 +114,7 @@ The field values that one Claude call proposes from the files of a product folde
 _Avoid_: Autofill, suggestion
 
 **Inline stage**:
-The stage files of `roles.apply` sent as text in the request (`stage`), in place of a folder path (`stage_dir`). It works for a product on an SSH host.
+The stage files of `roles.apply` sent as text in the request (`stage`), in place of a folder path (`stage_dir`). The setup screen sends it.
 _Avoid_: Virtual stage
 
 **Objective**:
@@ -396,7 +396,7 @@ A sidebar row under a product for one running or open thing: an open terminal or
 _Avoid_: Child row, sub-item
 
 **Product group**:
-A named, ordered set of products in the sidebar, inside one host group. A product with no group stays above the groups. A group collapses. Removing a group keeps its products.
+A named, ordered set of products in the sidebar. A product with no group stays above the groups. A group collapses. Removing a group keeps its products.
 _Avoid_: Folder, workspace
 
 **Look file**:
@@ -531,7 +531,7 @@ The navigation of top bar mode, inside the top row. It holds the product select,
 _Avoid_: Top row (the whole row), toolbar
 
 **Feature page**:
-A screen of one feature that is not a priority of the product: Desk, Git, Voice, Setup, Roles, Memory, Hosts or Guide. The palette opens it always.
+A screen of one feature that is not a priority of the product: Desk, Git, Voice, Setup, Roles, Memory or Guide. The palette opens it always.
 _Avoid_: Module, extra, plugin
 
 **Feature toggle**:

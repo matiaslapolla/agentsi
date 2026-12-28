@@ -21,7 +21,6 @@ mod files;
 mod format;
 mod git_marks;
 mod guide;
-mod hosts;
 mod keys;
 mod layout;
 mod link;
@@ -58,6 +57,7 @@ use gpui_kit::*;
 use crate::bench::BenchPlan;
 use crate::link::Link;
 use crate::model::CoreState;
+use crate::screens::meeting::{MeetingFeed, Meetings};
 use crate::shell::{Open, Persist, Shell, register_panels};
 
 fn fail(message: impl std::fmt::Display) -> ExitCode {
@@ -86,7 +86,7 @@ fn main() -> ExitCode {
         Ok(s) => s,
         Err(e) => return fail(format!("no core: {e}")),
     };
-    let (link, events) = match Link::start(stream, "agentsi-app", None) {
+    let (link, events) = match Link::start(stream, "agentsi-app") {
         Ok(l) => l,
         Err(e) => return fail(format!("the core does not answer: {e}")),
     };
@@ -124,10 +124,11 @@ fn main() -> ExitCode {
             // The name of the system notifications. Without it they show the program name.
             cx.set_app_identity("agentsi-app", "AgentSI");
             let core = cx.new(|_| CoreState::new(link.clone()));
-            let (remote, cores) = hosts::start(core, cx);
-            cx.set_global(hosts::HostsGlobal(remote));
+            let feed = cx.new(|_| MeetingFeed(Meetings::default()));
+            core.update(cx, |s, _| s.meetings = Some(feed));
+            git_marks::GitMarks::install(&core, cx);
             let open = Rc::new(RefCell::new(Open::default()));
-            register_panels(&cores, &open, cx);
+            register_panels(&core, &open, cx);
             let opts = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -144,7 +145,7 @@ fn main() -> ExitCode {
             let (b, p, e) = (bench.clone(), plan.clone(), events.take());
             let opened = gpui_kit::open_window(opts, cx, move |window, cx| {
                 let events = e.expect("the window opens once");
-                cx.new(|cx| Shell::new(cores, events, open, persist, b, p, window, cx))
+                cx.new(|cx| Shell::new(core, events, open, persist, b, p, window, cx))
             });
             let (l, p) = (link.clone(), plan.clone());
             cx.spawn(async move |cx| {
@@ -186,7 +187,6 @@ fn on_open(
     cx.on_window_closed(|cx, _| cx.quit()).detach();
     let shell = shell.downgrade();
     cx.on_app_quit(move |cx| {
-        hosts::conn::kill_all();
         if let Some(shell) = shell.upgrade() {
             shell.read(cx).before_quit(cx);
         }

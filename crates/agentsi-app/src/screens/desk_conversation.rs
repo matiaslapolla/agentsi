@@ -37,7 +37,7 @@ use super::memory::decision_flash;
 use super::parts::{Flash, Live, Load, failed_text, flash_line, mono, notice};
 use crate::format;
 use crate::link::CallError;
-use crate::model::{CoreEvent, CoreState, DeskNotice};
+use crate::model::{CoreState, DeskNotice};
 
 #[path = "desk_views.rs"]
 mod desk_views;
@@ -135,12 +135,6 @@ impl DeskConversation {
     pub fn new(product: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let notices = cx.subscribe(&core, |this, _, e: &DeskNotice, cx| this.take(&e.0, cx));
-        // A host that came back may have sent events that this view missed.
-        let up = cx.subscribe(&core, |this, _, e: &CoreEvent, cx| {
-            if *e == CoreEvent::Up {
-                this.reload(cx);
-            }
-        });
         let mut me = DeskConversation {
             product,
             core,
@@ -170,7 +164,7 @@ impl DeskConversation {
             picked_while_working: false,
             configuring: false,
             queued: None,
-            _subs: vec![notices, up],
+            _subs: vec![notices],
         };
         me.reload(cx);
         me
@@ -735,12 +729,11 @@ impl DeskConversation {
                 decision: id,
                 status: verdict,
             });
-        let core = self.core.clone();
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| this.decide_done(id, result, cx));
             // The left column of the front desk reads the new data too.
-            cx.update(|cx| Live::reload_core(&core, cx));
+            cx.update(Live::reload_all);
         })
         .detach();
     }
@@ -1334,7 +1327,7 @@ mod tests {
     };
     use crate::link::Link;
     use crate::model::CoreState;
-    use crate::model::two_cores::received;
+    use crate::model::test_core::received;
     use agentsi_proto::events::DataChanged;
     use gpui_kit::{AppContext as _, Entity};
 
