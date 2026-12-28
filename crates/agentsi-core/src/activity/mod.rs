@@ -18,8 +18,8 @@ use agentsi_proto::activity_api::{
     ActivityLineEvent, ActivityRef, ActivityType, Actor, ActorKind, CiState, GithubState,
 };
 use agentsi_proto::core_api::Topic;
-use agentsi_proto::desk_session_api::{DeskState, DeskStateEvent, DeskStateParams};
 use agentsi_proto::events::{DataChanged, ProgramState};
+use agentsi_proto::threads_api::ThreadState;
 use agentsi_store::Store;
 use agentsi_store::activity as store;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -38,10 +38,13 @@ pub enum Msg {
     Agent(AgentReport),
     /// A terminal left, or its program stopped.
     Gone(String),
-    /// The chat of a project changed its state.
+    /// A conversation changed its state.
     Chat {
         product: String,
-        state: DeskState,
+        thread: String,
+        /// The name of the provider of its agent.
+        who: &'static str,
+        state: ThreadState,
         message: Option<String>,
     },
     /// Something that the line of a project shows changed.
@@ -63,8 +66,8 @@ pub struct AgentReport {
 struct Live {
     /// The product and the state of each terminal that reported one.
     terminals: BTreeMap<String, (String, ProgramState)>,
-    /// The products whose chat works.
-    desks: HashSet<String>,
+    /// The product of each conversation that works.
+    threads: BTreeMap<String, String>,
 }
 
 /// The line that the clients have, and when it was sent. A line with nothing to say starts no
@@ -105,22 +108,13 @@ impl Default for Activity {
 impl Activity {
     /// Takes what the record needs from an event that the core sends.
     pub(crate) fn observe(&self, name: &str, params: &impl serde::Serialize) {
-        if name != DataChanged::NAME && name != DeskStateEvent::NAME {
+        if name != DataChanged::NAME {
             return;
         }
-        let Ok(params) = serde_json::to_value(params) else {
-            return;
-        };
-        if name == DataChanged::NAME {
-            if let Some(product) = params["product"].as_str() {
-                self.send(Msg::Sync(product.to_string()));
-            }
-        } else if let Ok(p) = serde_json::from_value::<DeskStateParams>(params) {
-            self.send(Msg::Chat {
-                product: p.product,
-                state: p.state,
-                message: p.message,
-            });
+        if let Ok(params) = serde_json::to_value(params)
+            && let Some(product) = params["product"].as_str()
+        {
+            self.send(Msg::Sync(product.to_string()));
         }
     }
 
@@ -191,10 +185,12 @@ fn run(core: Weak<Core>, inbox: Receiver<Msg>, started: i64) {
             }
             Some(Msg::Chat {
                 product,
+                thread,
+                who,
                 state,
                 message,
             }) => {
-                desk(&core, &product, state, message);
+                chat(&core, &product, thread, who, state, message);
                 lines.insert(product);
             }
             Some(Msg::Line(product)) => {
@@ -308,19 +304,30 @@ fn agent(core: &Core, report: AgentReport) -> Option<String> {
     Some(product)
 }
 
-/// Records the end of a reply of the chat, or its failure.
-fn desk(core: &Core, product: &str, state: DeskState, message: Option<String>) {
+/// Records the end of an answer in a conversation, or its failure.
+fn chat(
+    core: &Core,
+    product: &str,
+    thread: String,
+    who: &str,
+    state: ThreadState,
+    message: Option<String>,
+) {
     let worked = {
         let mut live = lock(&core.activity.live);
-        if state == DeskState::Working {
-            live.desks.insert(product.to_string());
-            return;
+        match state {
+            ThreadState::Working => {
+                live.threads.insert(thread, product.to_string());
+                return;
+            }
+            // It still works until the program stops.
+            ThreadState::Stopping => return,
+            _ => live.threads.remove(&thread).is_some(),
         }
-        live.desks.remove(product)
     };
     let (word, text) = match state {
-        DeskState::Idle if worked => ("done", "Claude answered in the chat".to_string()),
-        DeskState::Failed => (
+        ThreadState::Idle if worked => ("done", format!("{who} answered in the chat")),
+        ThreadState::Failed => (
             "error",
             format!("The chat failed: {}", message.unwrap_or_default()),
         ),
@@ -330,15 +337,17 @@ fn desk(core: &Core, product: &str, state: DeskState, message: Option<String>) {
         let now = clock::now_ms();
         let item = Item {
             kind: ActivityType::Agent,
-            key: format!("chat:{word}:{now}"),
+            key: format!("chat:{thread}:{word}:{now}"),
             at_ms: now,
             actor: Some(Actor {
                 kind: ActorKind::Agent,
-                name: "Claude".into(),
+                name: who.into(),
             }),
             text,
             state: Some(word.into()),
-            open: ActivityRef::Chat,
+            open: ActivityRef::Chat {
+                thread: Some(thread),
+            },
         };
         record(core, &db, product, item);
     }
@@ -406,8 +415,9 @@ fn line(core: &Core, product: &str) -> ActivityLine {
             );
         }
         let working = in_state(ProgramState::Working);
-        let chat = usize::from(live.desks.contains(product));
-        let count = working.len() + chat;
+        let mut chats = live.threads.iter().filter(|(_, p)| *p == product);
+        let chat = chats.next().map(|(id, _)| id.clone());
+        let count = working.len() + usize::from(chat.is_some()) + chats.count();
         if count > 0 {
             let text = match count {
                 1 => "1 agent works".to_string(),
@@ -416,7 +426,7 @@ fn line(core: &Core, product: &str) -> ActivityLine {
             let open = working
                 .first()
                 .and_then(|id| terminal(id))
-                .or(Some(ActivityRef::Chat));
+                .or(Some(ActivityRef::Chat { thread: chat }));
             return say(ActivityFact::Working, text, open);
         }
     }

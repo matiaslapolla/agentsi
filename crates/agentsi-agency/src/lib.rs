@@ -9,6 +9,7 @@ pub mod archive;
 pub mod audit;
 pub mod call;
 pub mod clock;
+pub mod compose;
 pub mod desk;
 pub mod error;
 pub mod files;

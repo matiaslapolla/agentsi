@@ -1069,7 +1069,7 @@ impl DeskConversation {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("Delete this conversation and start a new one?"),
+                    .child("Start a new conversation? This one stays in the project."),
             )
             .child(
                 div()
@@ -1077,7 +1077,7 @@ impl DeskConversation {
                     .gap(space(2))
                     .child(
                         Button::new("deskc-reset-confirm")
-                            .danger()
+                            .primary()
                             .small()
                             .label("Confirm")
                             .disabled(self.busy)

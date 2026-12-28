@@ -31,6 +31,7 @@ mod setup;
 mod speech;
 mod story;
 mod terminal;
+mod threads;
 mod tickets;
 mod vocabulary;
 mod voice;
@@ -55,6 +56,7 @@ pub fn router() -> Router {
         .group(vocabulary::register)
         .group(desk::register)
         .group(desk_session::register)
+        .group(threads::register)
         .group(agency::register)
         .group(marks::register)
         .group(knowledge::register)

@@ -6,7 +6,7 @@ pub mod backup;
 pub mod calls;
 pub mod clear;
 pub mod db;
-pub mod desk;
+
 pub mod error;
 pub mod folders;
 pub mod meeting;
@@ -19,6 +19,7 @@ pub mod schema;
 pub mod search;
 pub mod settings;
 pub mod stories;
+pub mod threads;
 pub mod upgrade;
 
 pub use db::Store;

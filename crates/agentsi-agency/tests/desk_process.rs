@@ -135,7 +135,7 @@ fn a_crash_closes_the_stream_with_the_stderr() {
     let dir = tempfile::tempdir().unwrap();
     let program = fake(dir.path(), "{}");
     let mut p = DeskProcess::start(program.to_str().unwrap(), &[], dir.path(), &[]).unwrap();
-    p.send(&user_line("crash now")).unwrap();
+    p.send(&user_line("crash now", &[])).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         assert!(Instant::now() < deadline, "no close");

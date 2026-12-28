@@ -125,6 +125,15 @@ pub fn list(c: &Connection, p: &TicketListParams) -> Result<Vec<Ticket>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Every ticket of a product, in the order of `ticket.list`.
+pub fn every(c: &Connection, product: &str) -> Result<Vec<Ticket>> {
+    let mut stmt = c.prepare_cached(&format!(
+        "select {COLUMNS} from tickets where product = ?1 order by {ORDER}"
+    ))?;
+    let rows = stmt.query_map([product], ticket_of)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The open tickets of a product, in the order of `ticket.list`. With a scope, only the
 /// tickets of that scope and the tickets with no scope.
 pub fn open(c: &Connection, product: &str, scope: Option<&str>) -> Result<Vec<Ticket>> {

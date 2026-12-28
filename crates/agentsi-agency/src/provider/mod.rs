@@ -96,7 +96,11 @@ pub trait Provider: Send + Sync {
 /// `Spec::resume` continues it.
 pub trait Session: Send {
     /// Starts a turn. It is [`FaultKind::Busy`] while a turn runs: the caller owns the queue.
-    fn send(&mut self, text: &str) -> Result<(), Fault>;
+    fn send(&mut self, text: &str) -> Result<(), Fault> {
+        self.send_with(text, &[])
+    }
+    /// [`Session::send`] with images.
+    fn send_with(&mut self, text: &str, images: &[Image]) -> Result<(), Fault>;
     /// The next event, or `None` when none came within `wait` or a [`Waker`] fired.
     fn next(&mut self, wait: Duration) -> Option<Event>;
     /// Answers the approval `id` of an [`Event::Approval`].
@@ -107,6 +111,14 @@ pub trait Session: Send {
     fn interrupt(&mut self) -> Result<(), Fault>;
     /// Ends a wait in `next` from another thread, so that a session at rest needs no poll.
     fn waker(&self) -> Waker;
+}
+
+/// An image that goes with a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub mime: String,
+    pub bytes: Vec<u8>,
 }
 
 /// What a session may do.

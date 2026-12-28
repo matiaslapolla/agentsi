@@ -18,7 +18,7 @@ pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backu
 
 /// Each table with the work of the owner, children first. The settings, the agents for all
 /// projects and their old role files stay.
-pub const TABLES: [&str; 24] = [
+pub const TABLES: [&str; 27] = [
     "priorities",
     "usage",
     "documents",
@@ -38,8 +38,11 @@ pub const TABLES: [&str; 24] = [
     "reflections",
     "archive_records",
     "tickets",
-    "desk_items",
-    "desk_sessions",
+    "thread_images",
+    "thread_queue",
+    "thread_items",
+    "thread_agents",
+    "threads",
     "voice_transcripts",
     "product_folders",
     "products",
@@ -368,11 +371,23 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "delete from archive_records where product = ?1",
                 ),
                 ("tickets", "delete from tickets where product = ?1"),
-                ("desk_items", "delete from desk_items where product = ?1"),
                 (
-                    "desk_sessions",
-                    "delete from desk_sessions where product = ?1",
+                    "thread_images",
+                    "delete from thread_images where thread in (select id from threads where product = ?1)",
                 ),
+                (
+                    "thread_queue",
+                    "delete from thread_queue where thread in (select id from threads where product = ?1)",
+                ),
+                (
+                    "thread_items",
+                    "delete from thread_items where thread in (select id from threads where product = ?1)",
+                ),
+                (
+                    "thread_agents",
+                    "delete from thread_agents where thread in (select id from threads where product = ?1)",
+                ),
+                ("threads", "delete from threads where product = ?1"),
                 (
                     "product_folders",
                     "delete from product_folders where product = ?1",
@@ -629,7 +644,7 @@ pub fn product_ids(conn: &Connection) -> Result<Vec<String>> {
         "select distinct product from memory",
         "select distinct product from decisions",
         "select distinct product from tickets",
-        "select product from desk_sessions",
+        "select distinct product from threads",
         "select distinct product from activity",
     ] {
         ids.extend(strings(conn, sql, [])?);
@@ -768,8 +783,11 @@ mod tests {
                ('{p}', 'story', 'S003'), ('{p}', 'decision', (select id from decisions where product = '{p}' and minutes_id = '{m1}'));
              insert into tickets (product, id, kind, state, title, author, updated_by, created_at, updated_at)
                values ('{p}', 'C001', 'note', 'open', 't', '{{}}', '{{}}', 'x', 'x');
-             insert into desk_sessions (product, session, created_at) values ('{p}', 'u-{p}', 'x');
-             insert into desk_items (product, seq, kind, body, at) values ('{p}', 1, 'owner', '{{}}', 'x');
+             insert into threads (id, product, agent, created_at, updated_at) values ('u-{p}', '{p}', 'pm', 'x', 'x');
+             insert into thread_agents (thread, agent, session, provider) values ('u-{p}', 'pm', 'u-{p}', 'claude');
+             insert into thread_items (thread, seq, kind, body, at) values ('u-{p}', 1, 'owner', '{{}}', 'x');
+             insert into thread_queue (thread, position, body, at) values ('u-{p}', 1, '{{}}', 'x');
+             insert into thread_images (id, thread, name, mime, bytes, at) values ('i-{p}', 'u-{p}', 'a', 'image/png', x'00', 'x');
              insert into activity (product, at, type, key, text, ref) values
                ('{p}', 'x', 'meeting', 'meeting:{m1}', 't', '{{\"minutes\":\"{m1}\"}}'),
                ('{p}', 'x', 'story', 's1', 't', '{{\"id\":\"S001\"}}'),
@@ -835,6 +853,9 @@ mod tests {
                 let pred = match *t {
                     "priorities" | "usage" => by_minutes,
                     "products" => "id = ?1",
+                    "thread_images" | "thread_queue" | "thread_items" | "thread_agents" => {
+                        "thread in (select id from threads where product = ?1)"
+                    }
                     _ => "product = ?1",
                 };
                 let n = c

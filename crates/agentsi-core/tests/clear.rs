@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const TABLES: [&str; 23] = [
+const TABLES: [&str; 26] = [
     "priorities",
     "usage",
     "documents",
@@ -30,8 +30,11 @@ const TABLES: [&str; 23] = [
     "reflections",
     "archive_records",
     "tickets",
-    "desk_items",
-    "desk_sessions",
+    "thread_images",
+    "thread_queue",
+    "thread_items",
+    "thread_agents",
+    "threads",
     "product_folders",
     "products",
 ];
@@ -82,8 +85,11 @@ fn seed(c: &Connection, p: &str) {
            ('{p}', 'minutes', '{m1}'), ('{p}', 'story', 'S001'), ('{p}', 'story', 'S003');
          insert into tickets (product, id, kind, state, title, author, updated_by, created_at, updated_at)
            values ('{p}', 'C001', 'note', 'open', 't', '{{}}', '{{}}', 'x', 'x');
-         insert into desk_sessions (product, session, created_at) values ('{p}', 'u-{p}', 'x');
-         insert into desk_items (product, seq, kind, body, at) values ('{p}', 1, 'owner', '{{}}', 'x');"
+         insert into threads (id, product, agent, created_at, updated_at) values ('u-{p}', '{p}', 'pm', 'x', 'x');
+         insert into thread_agents (thread, agent, session, provider) values ('u-{p}', 'pm', 'u-{p}', 'claude');
+         insert into thread_items (thread, seq, kind, body, at) values ('u-{p}', 1, 'owner', '{{}}', 'x');
+         insert into thread_queue (thread, position, body, at) values ('u-{p}', 1, '{{}}', 'x');
+         insert into thread_images (id, thread, name, mime, bytes, at) values ('i-{p}', 'u-{p}', 'a', 'image/png', x'00', 'x');"
     ))
     .unwrap();
 }
@@ -155,6 +161,9 @@ fn counts(home: &Path, p: &str) -> BTreeMap<&'static str, i64> {
             let pred = match *t {
                 "priorities" | "usage" => by_minutes,
                 "products" => "id = ?1",
+                "thread_images" | "thread_queue" | "thread_items" | "thread_agents" => {
+                    "thread in (select id from threads where product = ?1)"
+                }
                 _ => "product = ?1",
             };
             let n = c
@@ -267,7 +276,7 @@ fn each_item_deletes_its_data_and_the_other_product_keeps_every_row_and_file() {
         assert_eq!(counts(&w.home, "beta"), beta_rows, "{name}: beta rows");
         if name == "product" {
             let alpha = counts(&w.home, "alpha");
-            assert_eq!((alpha["desk_sessions"], alpha["desk_items"]), (0, 0));
+            assert_eq!((alpha["threads"], alpha["thread_items"]), (0, 0));
         }
         assert_eq!(
             tree(&w.home.join("workspace/beta")),

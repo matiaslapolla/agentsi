@@ -473,7 +473,10 @@ fn the_front_desk_and_a_question_run_on_codex_with_a_token_limit() {
     let files = &starts[1]["params"]["config"]["permissions"]["agentsi-session"]["filesystem"];
     assert_eq!(files["/home/ada/.codex"], "deny");
     assert_eq!(files[":workspace_roots"], "read");
-    assert_eq!(cell(&w.home, "select thread from desk_sessions"), THREAD);
+    assert_eq!(
+        cell(&w.home, "select provider_session from thread_agents"),
+        THREAD
+    );
 
     // A new core continues the thread. An agent that goes back to Claude starts a new one there.
     let (_core, mut c) = start(&dir, &w);

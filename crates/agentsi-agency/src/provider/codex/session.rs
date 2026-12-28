@@ -6,9 +6,10 @@ use crate::desk::args::MCP_SERVER;
 use crate::desk::stream::{is_show_tool, tool_line};
 use crate::provider::steps::{Steps, title};
 use crate::provider::{
-    Access, Approval, Decision, Event, Fault, FaultKind, INTERRUPT_GRACE, Outcome, Session, Spec,
-    Step, StepKind, StepStatus, TurnEnd, Usage, Waker,
+    Access, Approval, Decision, Event, Fault, FaultKind, INTERRUPT_GRACE, Image, Outcome, Session,
+    Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker,
 };
+use agentsi_proto::base64;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -573,17 +574,19 @@ impl CodexSession {
 }
 
 impl Session for CodexSession {
-    fn send(&mut self, text: &str) -> Result<(), Fault> {
+    fn send_with(&mut self, text: &str, images: &[Image]) -> Result<(), Fault> {
         if self.closed {
             return Err(Fault::new(FaultKind::Crashed, "Codex stopped."));
         }
         if self.turn.is_some() {
             return Err(Fault::new(FaultKind::Busy, "Codex still works."));
         }
-        let mut params = json!({
-            "threadId": self.thread,
-            "input": [{"type": "text", "text": text}],
-        });
+        let mut input = vec![json!({"type": "text", "text": text})];
+        input.extend(images.iter().map(|i| {
+            let data = base64::encode(&i.bytes);
+            json!({"type": "image", "url": format!("data:{};base64,{data}", i.mime)})
+        }));
+        let mut params = json!({"threadId": self.thread, "input": input});
         if let Some(schema) = &self.schema {
             params["outputSchema"] = schema.clone();
         }

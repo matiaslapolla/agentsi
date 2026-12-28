@@ -5,6 +5,7 @@
 
 use super::{Ctx, Router};
 use crate::state::{Core, lock};
+use crate::threads;
 use agentsi_agency::meeting::running;
 use agentsi_agency::registry::{Registry, normalize};
 use agentsi_agency::story;
@@ -345,18 +346,24 @@ fn running_work(core: &Core, items: &[Item]) -> Vec<String> {
     out
 }
 
-/// Stops the desk processes whose rows a delete of `items` removes. A stopped actor stores
-/// no more items, so no row comes back after the delete.
-fn stop_desks(core: &Core, items: &[Item]) {
-    let everything = items.iter().any(|i| i.kind == Kind::Everything);
-    for product in core.desks.running() {
-        let covered = items
-            .iter()
-            .any(|i| i.kind == Kind::Product && i.product.as_deref() == Some(product.as_str()));
-        if everything || covered {
-            crate::desk::stop(core, &product);
-        }
-    }
+/// The projects whose conversations a delete of `items` removes. `None` in the list: all.
+fn cleared(items: &[Item]) -> Vec<Option<&str>> {
+    items
+        .iter()
+        .filter_map(|i| match i.kind {
+            Kind::Everything => Some(None),
+            Kind::Product => Some(i.product.as_deref()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ends the conversations whose rows a delete of `items` removes, so no row comes back after
+/// it.
+fn end_threads(core: &Core, items: &[Item]) -> Result<(), RpcError> {
+    cleared(items)
+        .into_iter()
+        .try_for_each(|product| threads::end_product(core, product))
 }
 
 enum Outcome {
@@ -390,11 +397,22 @@ async fn clear_data(ctx: Ctx, p: DataClearParams) -> Result<DataClearResult, Rpc
             "Stop that work or wait until it ends, then delete again.",
         ));
     }
-    stop_desks(&ctx.core, &items);
     let core = ctx.core.clone();
+    let ending = items.clone();
+    crate::blocking::spawn(move || end_threads(&core, &ending))
+        .await
+        .map_err(internal)??;
+    let core = ctx.core.clone();
+    let forgotten: Vec<Option<String>> = cleared(&items)
+        .into_iter()
+        .map(|p| p.map(String::from))
+        .collect();
     let done = crate::blocking::spawn(move || run_clear(&core, items, planned))
         .await
         .map_err(internal)??;
+    for product in &forgotten {
+        ctx.core.threads.forget(product.as_deref());
+    }
     for product in &done.touched {
         ctx.core.publish::<DataChanged>(&DataChangedParams {
             product: product.clone(),
