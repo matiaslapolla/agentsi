@@ -5,7 +5,7 @@ mod common;
 use agentsi_store::backup::{backup, backup_dates, backup_due};
 use agentsi_store::search::{SearchOptions, get_doc, search};
 use agentsi_store::{Store, read};
-use common::{MemSource, i, t};
+use common::{i, insert, t};
 use rusqlite::Connection;
 use std::time::{Duration, SystemTime};
 
@@ -195,26 +195,25 @@ fn backup_writes_a_sound_file_and_the_restore_drill_gives_the_same_counts() {
     let root = dir.path();
     std::fs::write(root.join("agentsi.config.json"), "{\"products\":[]}").unwrap();
     let db = root.join("agentsi.db");
-    let mut src = MemSource::default();
-    for n in 0..5 {
-        src.add("decisions", &[("id", i(n + 1)), ("product", t("alpha"))]);
-        src.add(
-            "documents",
-            &[
-                ("id", i(n + 1)),
-                ("product", t("alpha")),
-                ("ref", t(&format!("r{n}"))),
-            ],
-        );
-    }
-    src.add("products", &[("id", t("alpha"))]);
-    assert!(
-        agentsi_store::import::import_file(&db, &mut src, &mut |_| {})
-            .unwrap()
-            .ok()
-    );
-
     let store = Store::open(&db).unwrap();
+    store
+        .with_writer(|c| {
+            for n in 0..5 {
+                insert(c, "decisions", &[("id", i(n + 1)), ("product", t("alpha"))]);
+                insert(
+                    c,
+                    "documents",
+                    &[
+                        ("id", i(n + 1)),
+                        ("product", t("alpha")),
+                        ("ref", t(&format!("r{n}"))),
+                    ],
+                );
+            }
+            insert(c, "products", &[("id", t("alpha"))]);
+            Ok(())
+        })
+        .unwrap();
     assert!(backup_due(root, at(NOV_2)).unwrap());
     let to = root.to_path_buf();
     let result = store
@@ -284,7 +283,7 @@ fn backup_keeps_the_newest_backups_and_their_registry_copies() {
             "agentsi.config-2026-11-04.json",
             "agentsi.config-2026-11-05.json",
         ],
-        "the Postgres dumps of the TypeScript CLI stay"
+        "the dumps of version 0.2.0 and older stay"
     );
     assert!(
         store

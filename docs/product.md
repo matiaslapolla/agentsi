@@ -19,8 +19,7 @@ The `due` of each objective is the date of the monthly review. The data is in `a
    - Sections of `ROADMAP.md`:
      - UI polish,
      - File management and day-to-day tasks,
-     - More git,
-     - The switch-over.
+     - More git.
    - Signal 1: 20 days or more in each month with an owner message at the front desk of any product. The days are UTC days. The query gives the number of days:
 
      ```sh

@@ -13,7 +13,7 @@ const STOP_POLL: Duration = Duration::from_millis(20);
 /// The time that a writer needs to send the last reply to a client, after the grace.
 const LINK_FLUSH: Duration = Duration::from_millis(500);
 
-const USAGE: &str = "usage: agentsi-core serve [--detach] | connect | hook <event> | dictate <start|stop|toggle> | converse <start|stop|toggle> | --version\n       agentsi-core import-postgres <url> [--fresh] [--data-root <dir>]\n       agentsi-core backup [--keep <n>] [--data-root <dir>]";
+const USAGE: &str = "usage: agentsi-core serve [--detach] | connect | hook <event> | dictate <start|stop|toggle> | converse <start|stop|toggle> | --version\n       agentsi-core backup [--keep <n>] [--data-root <dir>]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,7 +29,6 @@ fn main() -> ExitCode {
         ["dictate", rest @ ..] => agentsi_core::dictate::run(rest),
         ["converse", rest @ ..] => agentsi_core::converse::run(rest),
         ["hook", rest @ ..] => agentsi_core::hook::run(rest),
-        ["import-postgres", rest @ ..] => agentsi_core::import::run(rest),
         ["backup", rest @ ..] => agentsi_core::backup::run(rest),
         _ => {
             eprintln!("{USAGE}");

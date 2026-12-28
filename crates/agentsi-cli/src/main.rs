@@ -1,7 +1,6 @@
 //! The `agentsi` command. It keeps the names, the options, the exit codes and
-//! the output of the TypeScript CLI for the commands that it ports. Each
-//! command is a client of the core. A command that is not ported prints one
-//! line that says so and stops with exit code 1.
+//! the output of the TypeScript CLI of version 0.2.0. Each command is a client
+//! of the core.
 
 mod args;
 mod commands;
@@ -51,22 +50,11 @@ fn main() -> ExitCode {
             }
         };
     }
-    // `clear` is Rust only, so it is not in the help, which keeps the TypeScript text.
-    let found = COMMANDS
-        .iter()
-        .find(|c| c.name == name)
-        .or_else(|| (name == commands::clear::COMMAND.name).then_some(&commands::clear::COMMAND));
-    let Some(command) = found else {
+    let Some(command) = COMMANDS.iter().find(|c| c.name == name) else {
         eprintln!("Unknown command \"{name}\"\n\n{}", help());
         return ExitCode::from(1);
     };
-    let Some(run) = command.run else {
-        eprintln!(
-            "agentsi {name}: not ported to the Rust CLI yet. Use the TypeScript CLI for this command."
-        );
-        return ExitCode::from(1);
-    };
-    match run(rest) {
+    match (command.run)(rest) {
         Ok(code) => ExitCode::from(code as u8),
         Err(Fail::NoProduct(text)) => {
             eprintln!("{text}\nUsage: {}", command.usage);

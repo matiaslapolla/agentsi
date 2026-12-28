@@ -24,20 +24,6 @@ fn lines(bytes: &[u8]) -> Vec<String> {
 }
 
 #[test]
-fn no_command_of_the_help_says_it_is_not_ported() {
-    let help = String::from_utf8_lossy(&agentsi(&["help"], &[]).stdout).into_owned();
-    for line in help.lines().filter(|l| l.starts_with("  ")) {
-        let name = line.split_whitespace().next().unwrap();
-        if name == "mcp" {
-            continue;
-        }
-        let out = agentsi(&[name, "--anything"], &[]);
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(!err.contains("not ported"), "{name}: {err}");
-    }
-}
-
-#[test]
 fn data_import_says_where_it_went_in_one_line_and_fails() {
     let out = agentsi(&["data", "import", "x"], &[]);
     assert_eq!(out.status.code(), Some(1));
@@ -45,17 +31,17 @@ fn data_import_says_where_it_went_in_one_line_and_fails() {
     assert_eq!(
         lines(&out.stderr),
         [
-            "agentsi data: Removed. Use `agentsi-core import-postgres` to move data of an old data root."
+            "agentsi data: Removed. AgentSI 0.2.0 is the last version that imports data from Postgres. The guide has the steps."
         ]
     );
 }
 
 #[test]
-fn every_command_of_the_typescript_cli_is_in_the_help() {
+fn every_command_is_in_the_help() {
     let out = agentsi(&["help"], &[]);
     let help = String::from_utf8_lossy(&out.stdout).into_owned();
     for name in [
-        "up", "doctor", "migrate", "data", "backup", "whoami", "desk", "index", "status",
+        "up", "doctor", "migrate", "data", "backup", "clear", "whoami", "desk", "index", "status",
         "snapshot", "check", "audit", "meet", "ask", "decide", "decision", "story", "mark",
         "archive", "restore", "roles", "reset", "reflect", "render", "voice", "web", "mcp",
     ] {

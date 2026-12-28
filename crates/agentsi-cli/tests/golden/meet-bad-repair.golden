@@ -15,8 +15,6 @@ Top priorities:
   2. Fuente rota (dev)
   3. Sin objetivo (dev)
 Cost: $0.4050 in <SECONDS>s
-Web: http://127.0.0.1:3361/p/alpha/m/<STAMP>-badrepair-what-now
-Call: http://127.0.0.1:3361/p/alpha/m/<STAMP>-badrepair-what-now/call
 
 --- stderr
 [index] index started

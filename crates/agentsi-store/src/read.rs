@@ -447,9 +447,10 @@ pub fn archived(c: &Connection, product: &str) -> Result<Vec<ArchiveRecord>> {
     )
 }
 
-/// The row count of each table, in the order of `schema::all`.
+/// The row count of each table, in the order of `schema::TABLES`.
 pub fn counts(c: &Connection) -> Result<Vec<(&'static str, i64)>> {
-    crate::schema::all()
+    crate::schema::TABLES
+        .iter()
         .map(|t| {
             Ok((
                 t.name,

@@ -1,6 +1,6 @@
 # An old call
 
-`call.webm` and `timings.json` come from the Python package `packages/voice`, run on synthetic text:
+`call.webm` and `timings.json` come from the Python package `packages/voice` of version 0.2.0, run on synthetic text:
 
 ```
 agentsi-voice render script.json <out>

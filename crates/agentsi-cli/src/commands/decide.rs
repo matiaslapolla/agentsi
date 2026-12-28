@@ -38,9 +38,6 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
     if let Some(reason) = done.refused {
         return Err(Fail::Error(reason));
     }
-    if let Some(error) = &done.commit_error {
-        eprintln!("Commit skipped: {error}");
-    }
     if done.status == Outcome::Stale {
         eprintln!(
             "Decision {id} not applied: the target changed since the proposal, so it is now stale."

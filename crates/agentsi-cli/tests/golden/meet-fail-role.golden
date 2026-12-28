@@ -9,8 +9,6 @@ Top priorities:
   1. Ordenar el importador (pm)
   2. Cortar el build (dev)
 Cost: $0.1125 in <SECONDS>s
-Web: http://127.0.0.1:3361/p/alpha/m/<STAMP>-failrole-what-now
-Call: http://127.0.0.1:3361/p/alpha/m/<STAMP>-failrole-what-now/call
 
 --- stderr
 [index] index started

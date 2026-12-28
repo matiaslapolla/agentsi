@@ -275,18 +275,7 @@ fn apply(argv: &[String]) -> Result<i32, Fail> {
             "the stage changed since the plan, and nothing was written. Run it again.".into(),
         ));
     }
-    let commit = done.commit.unwrap_or_default();
-    println!(
-        "\n{}",
-        if commit.committed {
-            "Aplicado y commiteado."
-        } else {
-            "Aplicado, sin commit nuevo."
-        }
-    );
-    if let Some(error) = commit.error {
-        eprintln!("Commit skipped: {error}");
-    }
+    println!("\nAplicado.");
     Ok(0)
 }
 

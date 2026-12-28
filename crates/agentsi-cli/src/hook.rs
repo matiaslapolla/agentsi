@@ -1,5 +1,5 @@
 //! `agentsi hook pre-tool-use`: the push guard. It is a port of
-//! `plugin/hooks/push-guard.mjs`. When the Bash command of a tool call runs
+//! the Node guard of version 0.2.0. When the Bash command of a tool call runs
 //! `git push` or `gh pr create`, it prints an `ask` decision. For any other
 //! command, or a payload that it cannot read, it prints nothing. It always
 //! exits with 0, so the normal permission flow decides.

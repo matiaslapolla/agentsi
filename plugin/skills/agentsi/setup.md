@@ -152,7 +152,7 @@ If the repo has no north-star doc (no vision, product or roadmap doc), do not wr
 3. If it fails, it prints the failures and exits 1. Fix the staged files, not the validation, and run the dry run again. Show the owner what you fixed.
 4. If it passes, it prints the roster change and a diff of every file. When the stories block changes, it also prints a `Stories:` line. Show that output in the chat, shortened if it is long. Say in two lines what changes for the meetings.
 5. Ask the owner to apply it. Wait for the owner's explicit yes. A silence, or a "go on" about something else, is not a yes.
-6. Run the same command with `--yes`. It moves the files into `workspace/<product>/`. It updates the roster and the stories block in the registry. It makes one commit.
+6. Run the same command with `--yes`. It moves the files into `workspace/<product>/`. It updates the roster and the stories block in the registry. It makes no commit.
 7. Run `agentsi roles validate`. Report its result.
 
 If the owner says no, change the stage, or stop and leave the scratch dir. Nothing was written.
@@ -161,7 +161,6 @@ If the owner says no, change the stage, or stop and leave the scratch dir. Nothi
 
 Tell the owner in at most 6 lines:
 - the roster and the objectives set;
-- the commit that applied it;
 - the north-star decision, if section 6 applied;
 - that the next meeting uses the new roster;
 - with Stories mode on, that `/agentsi story` works, and that "new story <text>" starts one;

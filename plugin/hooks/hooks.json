@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/push-guard.mjs\""
+            "command": "command -v agentsi >/dev/null 2>&1 || exit 0; agentsi hook pre-tool-use"
           }
         ]
       },
@@ -25,10 +25,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/voice-mode.mjs\" prompt"
-          },
-          {
-            "type": "command",
             "command": "command -v agentsi-core >/dev/null 2>&1 || exit 0; agentsi-core hook UserPromptSubmit 2>/dev/null; exit 0"
           }
         ]
@@ -37,10 +33,6 @@
     "Stop": [
       {
         "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/voice-mode.mjs\" stop"
-          },
           {
             "type": "command",
             "command": "command -v agentsi-core >/dev/null 2>&1 || exit 0; agentsi-core hook Stop 2>/dev/null; exit 0"

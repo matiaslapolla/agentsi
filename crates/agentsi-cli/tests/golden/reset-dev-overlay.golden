@@ -8,7 +8,7 @@ Roster: pm, dev, qa -> pm, dev, qa
 Base de datos (brief y overlays):
   nuevo  alpha/agents/dev.md
 
-Aplicado, sin commit nuevo.
+Aplicado.
 
 --- stderr
 
@@ -36,7 +36,7 @@ exit: 0
 --- stdout
 Se resetea dev en alpha al rol global.
   elimina  alpha/agents/dev.md
-Reseteado, sin commit nuevo.
+Reseteado.
 
 --- stderr
 

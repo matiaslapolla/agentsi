@@ -1,11 +1,10 @@
 //! The push guard, `agentsi hook pre-tool-use`. It must give the verdict of
-//! `plugin/hooks/push-guard.mjs` for each command: a verdict that differs is a
+//! the Node guard of version 0.2.0 for each command: a verdict that differs is a
 //! push that goes through.
 //!
 //! `push_guard_cases.json` holds the table. The `node-test` rows are the cases
-//! of `push-guard.test.mjs`. The `added` rows are new, and the Node guard gave
-//! their verdicts (`node-verdicts.mjs` in the U24 report checks the whole file
-//! against the Node guard).
+//! of the test of the Node guard. The `added` rows are new, and the Node guard gave
+//! their verdicts.
 
 use serde_json::{Value, json};
 use std::io::Write;

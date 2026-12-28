@@ -1,20 +1,17 @@
-//! The tables, their columns and their keys, as data. `TABLES` holds the 17
-//! tables of Postgres, and the import reads only that list. `LOCAL_TABLES`
-//! holds the tables that exist only in SQLite. A test checks both lists
-//! against the SQL schema.
+//! The tables, their columns and their keys, as data. A test checks
+//! the list against the SQL schema.
 
-/// How a column maps from Postgres to SQLite (the type map of the data spec).
+/// What a column holds (the type map of the data spec).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Text,
-    /// `jsonb` or `json` in Postgres, JSON text in SQLite.
+    /// JSON text.
     Json,
-    /// `timestamptz` in Postgres, ISO 8601 UTC text in SQLite.
+    /// ISO 8601 UTC text.
     Time,
-    /// `boolean` in Postgres, 0 or 1 in SQLite.
+    /// 0 or 1.
     Bool,
     Int,
-    /// `numeric` in Postgres, REAL in SQLite.
     Real,
 }
 
@@ -28,14 +25,8 @@ pub struct Column {
 pub struct Table {
     pub name: &'static str,
     pub columns: &'static [Column],
-    /// The primary key. `usage` has none in Postgres, so it is empty there.
+    /// The primary key. `usage` has none, so it is empty there.
     pub key: &'static [&'static str],
-}
-
-impl Table {
-    pub fn column(&self, name: &str) -> Option<usize> {
-        self.columns.iter().position(|c| c.name == name)
-    }
 }
 
 const fn c(name: &'static str, kind: Kind) -> Column {
@@ -44,8 +35,6 @@ const fn c(name: &'static str, kind: Kind) -> Column {
 
 use Kind::*;
 
-/// In import order: `minutes` comes first, because its renamed ids change
-/// the rows of the other tables.
 pub const TABLES: &[Table] = &[
     Table {
         name: "minutes",
@@ -215,10 +204,6 @@ pub const TABLES: &[Table] = &[
         columns: &[c("product", Text), c("kind", Text), c("ref", Text)],
         key: &["product", "kind", "ref"],
     },
-];
-
-/// The tables that only SQLite has. A module that adds a local table adds it here.
-pub const LOCAL_TABLES: &[Table] = &[
     Table {
         name: "tickets",
         columns: &[
@@ -266,11 +251,6 @@ pub const LOCAL_TABLES: &[Table] = &[
     },
 ];
 
-/// Each table of SQLite: the tables of Postgres, then the local tables.
-pub fn all() -> impl Iterator<Item = &'static Table> {
-    TABLES.iter().chain(LOCAL_TABLES)
-}
-
 pub fn table(name: &str) -> Option<&'static Table> {
-    all().find(|t| t.name == name)
+    TABLES.iter().find(|t| t.name == name)
 }

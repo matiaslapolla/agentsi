@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 pub const USAGE: &str =
     "agentsi meet [--product <id>] --question \"<q>\" [--roles pm,dev] [--audio]";
 
-const WEB: &str = "http://127.0.0.1:3361";
 /// How long the last events may take after the reply.
 const LAST_EVENTS: Duration = Duration::from_secs(5);
 
@@ -143,7 +142,7 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
         }
     }
 
-    let (id, product, status) = (text(m, "id"), text(m, "product"), text(m, "status"));
+    let (id, status) = (text(m, "id"), text(m, "status"));
     let check = m.get("check").cloned().unwrap_or(Value::Null);
     let repaired = check.get("repaired").and_then(Value::as_bool) == Some(true);
     let passed = check.get("passed").and_then(Value::as_bool) == Some(true);
@@ -174,8 +173,6 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
         fixed(res.total_cost_usd, 4),
         fixed(started.elapsed().as_secs_f64(), 0)
     );
-    println!("Web: {WEB}/p/{product}/m/{id}");
-    println!("Call: {WEB}/p/{product}/m/{id}/call");
     Ok(if status == "valid" { 0 } else { 1 })
 }
 

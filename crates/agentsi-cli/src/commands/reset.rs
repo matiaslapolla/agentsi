@@ -87,17 +87,6 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
             "the data changed since the plan, and nothing was written. Run it again.".into(),
         ));
     }
-    let commit = done.commit.unwrap_or_default();
-    println!(
-        "{}",
-        if commit.committed {
-            "Reseteado y commiteado."
-        } else {
-            "Reseteado, sin commit nuevo."
-        }
-    );
-    if let Some(error) = commit.error {
-        eprintln!("Commit skipped: {error}");
-    }
+    println!("Reseteado.");
     Ok(0)
 }

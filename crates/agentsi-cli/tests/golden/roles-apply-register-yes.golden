@@ -9,7 +9,7 @@ Roster: (ninguno) -> pm, dev
 Base de datos (brief y overlays):
   nuevo  delta/brief.json
 
-Aplicado y commiteado.
+Aplicado.
 
 --- stderr
 
@@ -50,7 +50,6 @@ exit: 0
 ## @commits
 exit: 0
 --- stdout
-roles(delta): register and set roster
 chore: the registry
 
 --- stderr

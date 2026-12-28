@@ -7,7 +7,7 @@ Se resetea alpha a los roles globales.
   elimina  alpha/memory/dev.json
   elimina  alpha/memory/pm.json
   roster   pm, dev, qa -> pm, dev
-Reseteado y commiteado.
+Reseteado.
 
 --- stderr
 

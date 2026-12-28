@@ -8,8 +8,6 @@ Status: invalid
   check failure: Call script is empty.
 Top priorities:
 Cost: $0.2925 in <SECONDS>s
-Web: http://127.0.0.1:3361/p/alpha/m/<STAMP>-nosynth-what-now
-Call: http://127.0.0.1:3361/p/alpha/m/<STAMP>-nosynth-what-now/call
 
 --- stderr
 [index] index started

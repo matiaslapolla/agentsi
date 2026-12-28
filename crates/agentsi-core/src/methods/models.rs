@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 /// `agentsi_voice::tts::Voices` reads the same file, but it sits behind the `tts` feature,
 /// which links ONNX Runtime into the core. So the core repeats its rules here.
-const VOICES: &str = include_str!("../../../../packages/voice/voices.toml");
+const VOICES: &str = include_str!("../../../agentsi-voice/voices.toml");
 /// The engines that `voices.toml` may name. The pill speaks only Kokoro, and uses the
 /// default voice for a role with another engine.
 const ENGINES: [&str; 3] = ["kokoro", "piper", "chatterbox"];

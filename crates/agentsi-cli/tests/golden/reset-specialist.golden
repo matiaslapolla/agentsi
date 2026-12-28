@@ -36,7 +36,7 @@ Base de datos (brief y overlays):
        },
        "updated_at": "2026-10-01T10:00:00.000Z"
 
-Aplicado y commiteado.
+Aplicado.
 
 --- stderr
 Agent "dev.api": dropped tools not allowed in meetings: Bash
@@ -48,7 +48,7 @@ Se resetea dev.api en alpha al rol global.
   elimina  alpha/agents/dev.api.md
   edita    alpha/brief.json
   roster   pm, dev, qa, dev.api -> pm, dev, qa
-Reseteado y commiteado.
+Reseteado.
 
 --- stderr
 
@@ -79,8 +79,6 @@ exit: 0
 ## @commits
 exit: 0
 --- stdout
-reset(alpha): dev.api
-roles(alpha): set roster
 chore: the registry
 
 --- stderr

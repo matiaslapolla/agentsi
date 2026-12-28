@@ -211,9 +211,6 @@ pub fn run(
                 continue;
             }
         };
-        if let Some(error) = &res.commit_error {
-            let _ = writeln!(err, "Commit skipped: {error}");
-        }
         if res.status == Outcome::Stale {
             fail(
                 err,
@@ -322,7 +319,6 @@ mod tests {
                     Outcome::Rejected
                 },
                 action: Some("Run it".into()),
-                commit_error: None,
                 refused: None,
             })
         }

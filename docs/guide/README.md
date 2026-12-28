@@ -658,7 +658,7 @@ The second row, "Conversation key", starts and stops conversation mode. It uses 
 
 ## Data
 
-The data root is the folder that holds your registry and your data. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. Without either, it is the `data/` folder of the code checkout.
+The data root is the folder that holds your registry and your data. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. The install script makes `~/.local/share/agentsi/data` and names it there.
 
 | In the data root | What it holds |
 |---|---|
@@ -668,7 +668,7 @@ The data root is the folder that holds your registry and your data. `AGENTSI_HOM
 | `voice/` | The transcripts of voice mode |
 | `backups/` | The daily backups |
 
-The data root is not a git repo, and AgentSI makes no commits in it. Only the core opens the SQLite file.
+AgentSI never makes a git commit in the data root. If you keep the folder in a git repo, that repo and its history stay as they are, and you make the commits. Only the core opens the SQLite file.
 
 The config folder (`~/.config/agentsi`) holds the files of this device: `keys.toml`, the bind file, `vocabulary.toml`, `appearance.toml`, `git.toml`, `look.toml` and `layout.json`.
 
@@ -679,6 +679,16 @@ The core makes a backup each day. It writes `backups/agentsi-<date>.db` and a co
 To go back to a daily backup of the same version, stop the core. Copy the backup file over `agentsi.db`, and delete `agentsi.db-wal` and `agentsi.db-shm` if they exist. Then start the core.
 
 An update can change the form of your data. Before that, the core writes one more backup, `backups/agentsi-schema-<number>-<date>.db`, and checks it. Without this backup, the core does not change your data, and the app says why. AgentSI never deletes these backups. To undo an update, read [Go back to the previous version](go-back.md).
+
+### Old data in Postgres
+
+Early versions of AgentSI kept the data in Postgres. **Version 0.2.0 is the last version that imports it.** This version does not read Postgres, and it changes nothing there. If you still have data in it, import it with 0.2.0 before you start a newer version. A newer version can change `agentsi.db`, and 0.2.0 cannot open the file after that.
+
+1. Get the code of 0.2.0 in a new folder: `git clone --branch v0.2.0 https://github.com/matiaslapolla/agentsi agentsi-0.2.0`. Build it there with `cargo build --release`. The next step also needs Docker, Node 24 and pnpm.
+2. In that folder, run `pnpm install`, then `node packages/cli/bin/agentsi.mjs up`. It starts the database and brings its tables to the last form.
+3. Close the app and stop the core: `systemctl --user stop agentsi-core`.
+4. Run `target/release/agentsi-core import-postgres postgres://agentsi:agentsi@127.0.0.1:5561/agentsi`. It adds the rows that `agentsi.db` does not have. It replaces no row.
+5. Read the result. Each table must say `ok`. Then start this version.
 
 ### Clear data
 

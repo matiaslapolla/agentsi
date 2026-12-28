@@ -1029,24 +1029,6 @@
         ],
         "type": "object"
       },
-      "CommitInfo": {
-        "description": "What the commit of the registry did. `error` is set when git failed.",
-        "properties": {
-          "committed": {
-            "type": "boolean"
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "committed"
-        ],
-        "type": "object"
-      },
       "ConverseAction": {
         "oneOf": [
           {
@@ -1391,13 +1373,6 @@
         "properties": {
           "action": {
             "description": "What to run once the decision is approved.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "commit_error": {
-            "description": "Why the commit of a global role file failed. The approval stands.",
             "type": [
               "string",
               "null"
@@ -2202,16 +2177,12 @@
       },
       "GeneralDeleteResult": {
         "properties": {
-          "commit": {
-            "$ref": "#/components/schemas/CommitInfo"
-          },
           "id": {
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "commit"
+          "id"
         ],
         "type": "object"
       },
@@ -2302,17 +2273,12 @@
       },
       "GeneralWriteResult": {
         "properties": {
-          "commit": {
-            "$ref": "#/components/schemas/CommitInfo",
-            "description": "The commit of the role file in the data root."
-          },
           "role": {
             "$ref": "#/components/schemas/GeneralRole"
           }
         },
         "required": [
-          "role",
-          "commit"
+          "role"
         ],
         "type": "object"
       },
@@ -5779,16 +5745,6 @@
             "description": "true when the core wrote the plan.",
             "type": "boolean"
           },
-          "commit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CommitInfo"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "failures": {
             "description": "Why the stage is not valid. Empty when there is a plan.",
             "items": {
@@ -5905,16 +5861,6 @@
           "applied": {
             "type": "boolean"
           },
-          "commit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CommitInfo"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "plan": {
             "$ref": "#/components/schemas/ResetPlan"
           }
@@ -5927,9 +5873,6 @@
       },
       "RolesRosterResult": {
         "properties": {
-          "commit": {
-            "$ref": "#/components/schemas/CommitInfo"
-          },
           "product": {
             "type": "string"
           },
@@ -5942,8 +5885,7 @@
         },
         "required": [
           "product",
-          "roster",
-          "commit"
+          "roster"
         ],
         "type": "object"
       },
@@ -10644,7 +10586,7 @@
       }
     },
     {
-      "description": "Checks a staged brief, roster and overlays and compares them with the database. The stage is a folder (`stage_dir`) or inline text (`stage`). With `yes` it writes the brief, the overlays and the `products` row into the store and the roster into `agentsi.config.json`, commits that file and sends `data.changed` of kind `product`. Without `yes` it writes nothing. It is what `agentsi roles apply` does.",
+      "description": "Checks a staged brief, roster and overlays and compares them with the database. The stage is a folder (`stage_dir`) or inline text (`stage`). With `yes` it writes the brief, the overlays and the `products` row into the store and the roster into `agentsi.config.json`, and sends `data.changed` of kind `product`. Without `yes` it writes nothing. It is what `agentsi roles apply` does.",
       "errors": [
         {
           "code": -32602,
@@ -10747,7 +10689,7 @@
       }
     },
     {
-      "description": "Plans the return of an agent, or of the whole product, to the global roles. With `yes` it deletes the overlays (and the brief and the memory as the plan lists), edits the roster in `agentsi.config.json` and commits that file. Without `yes` it writes nothing. It is what `agentsi reset` does.",
+      "description": "Plans the return of an agent, or of the whole product, to the global roles. With `yes` it deletes the overlays (and the brief and the memory as the plan lists) and edits the roster in `agentsi.config.json`. Without `yes` it writes nothing. It is what `agentsi reset` does.",
       "errors": [
         {
           "code": -32602,
@@ -10829,7 +10771,7 @@
       }
     },
     {
-      "description": "Sets the roster of a product: the roster picker of the Roles screen adds and removes agents with it. Each agent must resolve. An agent that leaves loses its entry in the brief, and one that joins gets an empty entry. It writes `agentsi.config.json`, commits it and sends `data.changed` of kind `roles`.",
+      "description": "Sets the roster of a product: the roster picker of the Roles screen adds and removes agents with it. Each agent must resolve. An agent that leaves loses its entry in the brief, and one that joins gets an empty entry. It writes `agentsi.config.json` and sends `data.changed` of kind `roles`.",
       "errors": [
         {
           "code": -32602,
@@ -10926,7 +10868,7 @@
       }
     },
     {
-      "description": "Writes `<data root>/plugin/agents/<id>.md` with the front matter of the builtin roles, commits it and sends `data.changed` of kind `roles`. An id of a builtin role, of an existing role or with a bad form is `invalid`.",
+      "description": "Writes `<data root>/plugin/agents/<id>.md` with the front matter of the builtin roles and sends `data.changed` of kind `roles`. An id of a builtin role, of an existing role or with a bad form is `invalid`.",
       "errors": [
         {
           "code": -32602,
@@ -10996,7 +10938,7 @@
       }
     },
     {
-      "description": "Replaces the name, the description and the body of a general role. The other front matter keys stay. It commits the file and sends `data.changed` of kind `roles`.",
+      "description": "Replaces the name, the description and the body of a general role. The other front matter keys stay. It sends `data.changed` of kind `roles`.",
       "errors": [
         {
           "code": -32602,
@@ -11073,7 +11015,7 @@
       }
     },
     {
-      "description": "Deletes a general role file and commits it. A role that the roster of a product uses is `invalid`, and the message names the products.",
+      "description": "Deletes a general role file. A role that the roster of a product uses is `invalid`, and the message names the products.",
       "errors": [
         {
           "code": -32602,
@@ -11123,7 +11065,7 @@
       }
     },
     {
-      "description": "Moves a custom role of a product to a general role: it writes the role file, deletes the overlay, and the roster of the product then uses the general role. It commits the file and sends `data.changed` of kind `roles`.",
+      "description": "Moves a custom role of a product to a general role: it writes the role file, deletes the overlay, and the roster of the product then uses the general role. It sends `data.changed` of kind `roles`.",
       "errors": [
         {
           "code": -32602,

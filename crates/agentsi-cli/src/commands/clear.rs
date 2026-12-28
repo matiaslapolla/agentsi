@@ -1,10 +1,9 @@
 //! `agentsi clear <item> [--product <id>] [--before <date>] [--yes]`: the delete of the
 //! "Data" section of the app. With no `--yes` it prints the clear plan and deletes
 //! nothing. With `--yes` it asks the core for the plan, then deletes that plan. The core
-//! runs `data.backup` first. The command is not in `agentsi help`, which keeps the
-//! text of the TypeScript CLI until the switch-over writes it again.
+//! runs `data.backup` first.
 
-use super::{Command, Fail};
+use super::Fail;
 use crate::args::{self, Kind};
 use crate::core::Core;
 use agentsi_proto::clear_api::{
@@ -13,13 +12,6 @@ use agentsi_proto::clear_api::{
 };
 
 pub const USAGE: &str = "agentsi clear <item> [--product <id>] [--before <date>] [--yes]\n  item: product, meetings, stories, role-learning, call-audio, voice-transcripts, logs, backups, everything\n  --product: required for product, meetings, stories and role-learning, optional for call-audio\n  --before:  YYYY-MM-DD, for meetings and voice-transcripts\n  --yes:     delete (a backup runs first). Without it, the command prints the plan and deletes nothing.";
-
-pub const COMMAND: Command = Command {
-    name: "clear",
-    summary: "Delete a product, old meetings, call audio, transcripts, logs or backups; --yes deletes",
-    usage: USAGE,
-    run: Some(run),
-};
 
 fn kind(name: &str) -> Option<ClearKind> {
     Some(match name.replace('_', "-").as_str() {

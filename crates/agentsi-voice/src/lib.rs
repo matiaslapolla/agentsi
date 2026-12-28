@@ -1,7 +1,7 @@
 //! Speech in and out on ONNX Runtime.
 //!
 //! - [`text`]: the text rules of voice mode, what part of a reply the pill speaks,
-//!   and the transcript of a turn. They port `plugin/hooks/voice-mode.mjs`.
+//!   and the transcript of a turn.
 //! - [`tts`]: Kokoro on ONNX Runtime, with phonemes from the `espeak-ng` program.
 //! - [`stt`]: Parakeet TDT on ONNX Runtime, from 16 kHz samples to text.
 //! - [`vad`]: Silero VAD on ONNX Runtime, and the cutter that splits speech at the pauses.

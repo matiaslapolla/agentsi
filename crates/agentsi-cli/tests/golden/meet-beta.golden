@@ -7,8 +7,6 @@ Status: invalid (repaired)
 Top priorities:
   1. Publicar (dev)
 Cost: $0.0400 in <SECONDS>s
-Web: http://127.0.0.1:3361/p/beta/m/<STAMP>-gitrepo-is-it-ready
-Call: http://127.0.0.1:3361/p/beta/m/<STAMP>-gitrepo-is-it-ready/call
 
 --- stderr
 [index] index started

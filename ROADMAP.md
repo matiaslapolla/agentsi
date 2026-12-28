@@ -65,12 +65,6 @@ AgentSI is open source and free forever. It is made in Argentina. This file list
 
 - Connect more devices to the same agency.
 
-## The switch-over
-
-The switch-over is in progress.
-
-- Run the switch-over: the Rust programs replace the TypeScript app, and the repo drops `apps/` and `packages/`.
-
 ## And much more
 
 The list above is a start. If you have an idea, open an issue.

@@ -167,10 +167,3 @@ fn clear_refuses_a_bad_item_a_missing_product_and_a_bad_date() {
     assert!(err.contains("Bad date"), "{err}");
     assert_eq!(minutes(&w), ["m-x", "m-y"]);
 }
-
-#[test]
-fn clear_is_not_in_the_help_that_keeps_the_typescript_text() {
-    let w = work();
-    let (_, out, _) = agentsi(&w, &["help"]);
-    assert!(!out.contains("clear"), "{out}");
-}

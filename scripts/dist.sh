@@ -12,7 +12,7 @@
 #   --out <dir>  Where the tarball goes. Default: dist/ of this checkout.
 #
 # The tarball holds: bin/ (the 4 programs), install.sh, the folders of packaging/ in `assets=`,
-# the Claude Code plugin with the hooks that need no Node, INSTALL.md, VERSION and SHA256SUMS.
+# the Claude Code plugin, INSTALL.md, VERSION and SHA256SUMS.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 portable=0
@@ -82,10 +82,7 @@ for f in $(cd "$root/packaging" && git ls-files $assets); do
   cp "$root/packaging/$f" "$pkg/$f"
 done
 
-# The plugin with the hooks of the switch-over: no Node, no test files.
 cp -R "$root/plugin" "$pkg/plugin"
-cp "$root/packaging/hooks.json" "$pkg/plugin/hooks/hooks.json"
-find "$pkg/plugin/hooks" -type f ! -name hooks.json -delete
 cp "$root/.claude-plugin/marketplace.json" "$pkg/.claude-plugin/marketplace.json"
 
 cp "$root/packaging/INSTALL.md" "$pkg/INSTALL.md"
