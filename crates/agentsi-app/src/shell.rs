@@ -56,7 +56,7 @@ mod alert_actions;
 mod centre;
 mod detail;
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 mod link;
 mod menu_actions;
 mod palette_actions;

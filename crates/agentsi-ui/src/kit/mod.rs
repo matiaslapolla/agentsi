@@ -50,7 +50,7 @@ pub use choice::Choice;
 pub use code::Code;
 pub use composer::{Composer, Composing, Suggestions};
 pub use decision::{Decision, DecisionBlock, Verdict};
-pub use field::{Area, Field, Line, area, line, secret};
+pub use field::{Area, Field, Line, area, line, message_area, secret};
 pub use frame::{Frame, WidthDrag};
 pub use header::Header;
 pub use icon::{Assets, Icon};

@@ -884,6 +884,9 @@ fn first_lines(text: &str, most: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    // `gpui_kit::*` has a macro with the same name.
+    use core::prelude::v1::test;
+
     use super::*;
 
     fn question(text: &str, options: &[&str]) -> Question {

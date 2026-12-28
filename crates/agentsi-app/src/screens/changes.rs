@@ -127,6 +127,11 @@ impl ChangesScreen {
         .detach();
     }
 
+    #[cfg(test)]
+    pub(crate) fn ask_apply(&mut self) {
+        self.ask = Some(Ask::Apply);
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.data.value() else { return };
         let Some(into) = d.into.clone() else { return };

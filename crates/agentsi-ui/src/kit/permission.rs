@@ -147,6 +147,7 @@ impl RenderOnce for PermissionBlock {
         };
         let actions = open.then(|| {
             bar(Gap::Small)
+                .debug_selector(|| "permission-answers".into())
                 .flex_wrap()
                 .child(
                     Button::primary(part("allow"), "Allow")
@@ -185,6 +186,10 @@ impl RenderOnce for PermissionBlock {
             .children(self.note.map(Text::meta))
             .children(why)
             .children(actions)
-            .children(self.in_chat.filter(|_| open).map(Text::meta))
+            .children(
+                self.in_chat
+                    .filter(|_| open)
+                    .map(|covers| Text::meta(format!("Allow in this chat covers this: {covers}"))),
+            )
     }
 }

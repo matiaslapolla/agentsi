@@ -5,7 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::Button;
-use super::field::{Area, bare_area, frame};
+use super::field::{Area, bare_area, frame, tab_leaves};
 use super::icon::Icon;
 use super::preview::{self, Preview};
 use super::row::Row;
@@ -224,7 +224,7 @@ impl RenderOnce for Composer {
                     })
                     .child(
                         // Only the text gives its keys to the composer, not the controls below it.
-                        div()
+                        if listed { div() } else { tab_leaves(div()) }
                             .capture_action(move |action: &Enter, window, cx| {
                                 // While an input method composes, or while a list is open,
                                 // Enter belongs to them.
@@ -269,11 +269,17 @@ impl RenderOnce for Composer {
                             .child(input),
                     )
                     .child(
+                        // Send stays at the right, also when the controls need two lines.
                         bar(Gap::Small)
-                            .flex_wrap()
+                            .items_end()
                             .p(Gap::Small.px())
-                            .children(self.controls)
-                            .child(div().flex_1())
+                            .child(
+                                bar(Gap::Small)
+                                    .flex_wrap()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .children(self.controls),
+                            )
                             .when_some(stop, |el, f| {
                                 el.child(
                                     Button::secondary((id.clone(), "stop"), "Stop")

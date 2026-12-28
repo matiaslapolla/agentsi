@@ -378,7 +378,7 @@ impl ChatScreen {
             .into_any_element()
     }
 
-    fn send_brief(&mut self, seq: i64, answer: bool, cx: &mut Context<Self>) {
+    pub(super) fn send_brief(&mut self, seq: i64, answer: bool, cx: &mut Context<Self>) {
         let Some(form) = self.meeting.0.get_mut(&seq).filter(|f| !f.sending) else {
             return;
         };
@@ -437,6 +437,9 @@ impl ChatScreen {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    // `gpui_kit::*` has a macro with the same name.
+    use core::prelude::v1::test;
 
     use super::*;
 

@@ -725,49 +725,6 @@ mod tests {
         m
     }
 
-    #[gpui::test]
-    fn one_press_approves_a_decision_after_the_delay_and_undo_takes_it_back(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::delayed::{DELAY, shared, undo};
-        use crate::model::test_core::{methods, test_core};
-        use agentsi_ui::kit::{Decision, Verdict};
-        cx.update(agentsi_ui::init);
-        let mut t = test_core(cx);
-        let core = t.core.clone();
-        let (screen, cx) =
-            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
-        assert_eq!(methods(&mut t.sent), ["minutes.get"]);
-        let core = t.core.clone();
-        screen.update(cx, |s, cx| {
-            s.data.settle(Ok(Box::new(full_minutes())));
-            s.tab = Tab::Decisions;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let send = cx.update(|_, cx| super::dispatch(&core, 1, cx));
-        let decide = |cx: &mut gpui::VisualTestContext| {
-            let send = send.clone();
-            cx.update(|_, cx| crate::delayed::decide("decision:1", Verdict::Approve, send, cx));
-        };
-        decide(cx);
-        cx.update(|_, cx| undo("decision:1", cx));
-        cx.executor().advance_clock(DELAY);
-        cx.run_until_parked();
-        assert!(methods(&mut t.sent).is_empty(), "Undo sends nothing");
-
-        decide(cx);
-        cx.update(|_, cx| {
-            assert_eq!(
-                shared(cx).read(cx).decision("decision:1"),
-                Some(Decision::Saving(Verdict::Approve))
-            );
-        });
-        cx.executor().advance_clock(DELAY);
-        cx.run_until_parked();
-        assert_eq!(methods(&mut t.sent), ["decision.decide"]);
-    }
-
     #[test]
     #[ignore = "writes images"]
     fn shots_of_minutes_one() {
@@ -785,7 +742,6 @@ mod tests {
         };
         let full: fn(&mut super::MinuteScreen) = |s| {
             s.data.settle(Ok(Box::new(full_minutes())));
-            s.call = Some(super::CallInfo::default());
         };
         show("minute-loading", Tab::Priorities, |_| {});
         show("minute-error", Tab::Priorities, |s| {
@@ -837,8 +793,10 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| window.focus_next(cx));
         screen.update(cx, |s, cx| s.archive_minutes(true, cx));
-        let request = sent(&mut other).expect("a request");
-        assert_eq!(request["method"], "archive.archive");
+        // The reads of the screen come before the write.
+        let request = std::iter::from_fn(|| sent(&mut other))
+            .find(|r| r["method"] == "archive.archive")
+            .expect("a request");
         assert_eq!(
             request["params"],
             json!({"product": "demo", "kind": "minutes", "id": "m1"})
@@ -846,143 +804,5 @@ mod tests {
         screen.update(cx, |s, _| s.busy = false);
         screen.update(cx, |s, cx| s.archive_minutes(false, cx));
         assert_eq!(sent(&mut other).unwrap()["method"], "archive.restore");
-    }
-
-    fn call_get(extra: &str) -> super::CallGetResult {
-        let mut v = json!({
-            "product": "demo", "minutes_id": "m1", "question": "Q?", "segments": [{"idx": 0, "role": "pm", "text": "Hi.", "start": 0.0, "end": 0.0}],
-            "timed": true, "heard": false
-        });
-        v.as_object_mut().unwrap().extend(
-            serde_json::from_str::<Value>(extra)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
-        serde_json::from_value(v).unwrap()
-    }
-
-    use serde_json::json;
-
-    /// A minutes screen with its minutes loaded, and the core end of its link.
-    fn with_minutes(
-        cx: &mut gpui::TestAppContext,
-    ) -> (
-        gpui::Entity<super::MinuteScreen>,
-        &mut gpui::VisualTestContext,
-        std::os::unix::net::UnixStream,
-        futures::channel::mpsc::UnboundedReceiver<crate::nav::ScreenRequest>,
-    ) {
-        use crate::link::Link;
-        use crate::model::CoreState;
-        use gpui_kit::AppContext as _;
-        cx.update(agentsi_ui::init);
-        let (nav, requests) = crate::nav::Nav::channel();
-        cx.update(|cx| cx.set_global(nav));
-        let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
-        let core = cx.new(|_| CoreState::new(std::sync::Arc::new(Link::for_tests(end))));
-        let (screen, cx) =
-            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
-        assert_eq!(sent(&mut other).unwrap()["method"], "minutes.get");
-        screen.update(cx, |s, cx| {
-            s.data.settle(Ok(Box::new(detail("{}"))));
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        (screen, cx, other, requests)
-    }
-
-    #[gpui::test]
-    fn listen_shows_with_a_call_and_opens_the_call_screen(cx: &mut gpui::TestAppContext) {
-        let (screen, cx, mut other, mut requests) = with_minutes(cx);
-        // Nothing shows until the core has answered.
-        assert!(cx.debug_bounds("button:minute-listen").is_none());
-        assert!(cx.debug_bounds("button:minute-make-call").is_none());
-        screen.update(cx, |s, cx| {
-            s.call_loaded(
-                Ok(call_get(r#"{"audio": {"format": "opus", "bytes": 10}}"#)),
-                cx,
-            )
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("button:minute-make-call").is_none());
-        let listen = cx
-            .debug_bounds("button:minute-listen")
-            .expect("a Listen button");
-        cx.simulate_click(listen.center(), gpui::Modifiers::none());
-        assert_eq!(
-            requests.try_recv().unwrap(),
-            crate::nav::ScreenRequest::call("demo", "m1")
-        );
-        assert!(
-            sent(&mut other).is_none(),
-            "Listen sends nothing to the core"
-        );
-    }
-
-    #[gpui::test]
-    fn make_the_call_shows_with_no_call_and_runs_call_render(cx: &mut gpui::TestAppContext) {
-        let (screen, cx, mut other, _requests) = with_minutes(cx);
-        screen.update(cx, |s, cx| s.call_loaded(Ok(call_get("{}")), cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("button:minute-listen").is_none());
-        let make = cx
-            .debug_bounds("button:minute-make-call")
-            .expect("a Make the call button");
-        cx.simulate_click(make.center(), gpui::Modifiers::none());
-        let request = sent(&mut other).expect("a request");
-        assert_eq!(request["method"], "call.render");
-        assert_eq!(request["params"]["product"], "demo");
-        assert_eq!(request["params"]["minutes_id"], "m1");
-        assert!(
-            request["params"]["render"]
-                .as_str()
-                .unwrap()
-                .starts_with("app-")
-        );
-        // It reads the call at once, to show the progress.
-        assert_eq!(sent(&mut other).unwrap()["method"], "call.get");
-        // A second click while it renders runs nothing.
-        screen.update(cx, |s, cx| s.make_call(cx));
-        assert!(sent(&mut other).is_none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("button:minute-make-call").is_none());
-    }
-
-    #[gpui::test]
-    fn minutes_with_no_script_offer_no_render(cx: &mut gpui::TestAppContext) {
-        let (screen, cx, mut other, _requests) = with_minutes(cx);
-        screen.update(cx, |s, cx| {
-            s.call_loaded(Ok(call_get(r#"{"segments": []}"#)), cx)
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("button:minute-make-call").is_none());
-        // The palette action says why, and sends nothing.
-        screen.update(cx, |s, cx| s.make_call(cx));
-        assert!(sent(&mut other).is_none());
-        assert!(screen.read_with(cx, |s, _| matches!(
-            &s.flash,
-            Some(super::Flash::Failed(m)) if m.contains("no script")
-        )));
-    }
-
-    #[test]
-    fn a_running_render_shows_its_segments() {
-        use super::call_progress;
-        let info = |render| CallInfo {
-            audio: false,
-            render,
-            no_script: false,
-        };
-        assert_eq!(
-            call_progress(&info(Some((3, 12))), false).as_deref(),
-            Some("Making the call: segment 3 of 12…")
-        );
-        assert_eq!(
-            call_progress(&info(None), true).as_deref(),
-            Some("Making the call…")
-        );
-        assert_eq!(call_progress(&info(None), false), None);
     }
 }

@@ -440,7 +440,7 @@ impl ChatScreen {
     }
 
     /// The agent waits for this, so the answer goes at once.
-    fn answer(&mut self, id: &str, answer: Answer, cx: &mut Context<Self>) {
+    pub(super) fn answer(&mut self, id: &str, answer: Answer, cx: &mut Context<Self>) {
         if matches!(self.answers.get(id), Some(Asked::Answering(_))) {
             return;
         }

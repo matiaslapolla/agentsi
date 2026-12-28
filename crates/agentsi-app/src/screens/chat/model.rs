@@ -93,7 +93,7 @@ mod tests {
             ("Default", "")
         );
         let all: Vec<ProviderView> = serde_json::from_value(json!([{
-            "id": "claude", "name": "Claude", "experimental": false, "state": {"state": "ready"},
+            "id": "claude", "name": "Claude", "experimental": false, "state": {"kind": "ready", "message": null, "version": null, "resets_at": null},
             "models": [
                 {"id": "big", "name": "Big", "description": "", "efforts": ["low", "high"], "default": true},
                 {"id": "fast", "name": "Fast", "description": "", "efforts": [], "default": false}],

@@ -318,6 +318,8 @@ fn trend(id: &ElementId, points: Vec<(SharedString, f64)>) -> impl IntoElement {
                 .x(|p: &(SharedString, f64)| p.0.clone())
                 .y(|p: &(SharedString, f64)| p.1)
                 .stroke(ink().text_2)
+                // A curve would show values that nobody measured.
+                .linear()
                 .dot(),
         )
 }

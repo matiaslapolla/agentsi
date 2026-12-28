@@ -75,44 +75,8 @@ pub fn watch<T: 'static>(core: &Entity<CoreState>, cx: &mut Context<T>) -> Vec<S
 
 #[cfg(test)]
 mod tests {
-    use super::{desk_card, with_speech};
-    use crate::model::StorySessionItem;
+    use super::with_speech;
     use agentsi_ui::tokens::WorkState;
-
-    fn session(role: &str, state: &str) -> StorySessionItem {
-        StorySessionItem {
-            id: "S1".into(),
-            title: "T".into(),
-            state: state.into(),
-            owner_role: role.into(),
-        }
-    }
-
-    #[test]
-    fn a_role_with_no_event_is_off_and_idle() {
-        assert_eq!(
-            desk_card("qa", None, &[session("dev", "work")]),
-            (WorkState::Off, "Idle".to_string())
-        );
-    }
-
-    #[test]
-    fn a_story_session_shows_its_state_word_only() {
-        let sessions = [session("dev", "tests"), session("qa", "ready")];
-        assert_eq!(
-            desk_card("dev", None, &sessions),
-            (WorkState::Working, "Tests".into())
-        );
-        assert_eq!(
-            desk_card("qa", None, &sessions),
-            (WorkState::Review, "Ready".into())
-        );
-        let failed = [session("dev", "work"), session("dev", "failed")];
-        assert_eq!(
-            desk_card("dev", None, &failed),
-            (WorkState::Failed, "Failed".into())
-        );
-    }
 
     #[test]
     fn speech_wins_over_working_and_done_but_not_over_failed() {

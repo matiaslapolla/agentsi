@@ -57,6 +57,19 @@ pub fn picture(image: std::sync::Arc<Image>, name: impl Into<SharedString>) -> i
         .rounded(radius::CONTROL)
 }
 
+/// Lines over the composer. Many of them, or a large text, scroll in a part of the window, so the
+/// composer stays in view. None gives nothing.
+pub fn notices(id: &'static str, parts: Vec<Div>, window: &Window) -> Option<impl IntoElement> {
+    (!parts.is_empty()).then(|| {
+        super::scroll::ScrollArea::plain(
+            id,
+            "Notices".into(),
+            stack(Gap::Small).children(parts),
+            window.viewport_size().height * measure::NOTICES,
+        )
+    })
+}
+
 /// The parts at the foot of a conversation, in the column of its messages.
 pub fn foot() -> Div {
     stack(Gap::Small)

@@ -14,7 +14,11 @@ mod meeting;
 pub mod model;
 mod parts;
 mod rows;
+#[cfg(test)]
+mod shots;
 mod suggest;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -979,7 +983,7 @@ impl ChatScreen {
 }
 
 impl Render for ChatScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The state of the conversation can come after its last item.
         self.sync(cx);
         let body = self.body(cx);
@@ -988,6 +992,7 @@ impl Render for ChatScreen {
         let state = self.state_line(cx);
         let changes = self.changes_line(cx);
         let voice = self.voice_line(cx);
+        let lines = [voice, state, changes].into_iter().flatten().collect();
         let voice_on = self.core.clone();
         detail::frame()
             // Esc stops the voice from each place of the chat. The composer has its own Esc.
@@ -1005,9 +1010,7 @@ impl Render for ChatScreen {
             .child(layout::rest().child(body))
             .children(ready.then(|| {
                 layout::foot()
-                    .children(voice)
-                    .children(state)
-                    .children(changes)
+                    .children(layout::notices("notices", lines, window))
                     .child(self.composer.clone())
             }))
     }

@@ -69,6 +69,8 @@ pub struct Composer {
     /// The draft of the core came, so a key can change it.
     drafted: bool,
     draft: Option<Task<()>>,
+    /// The draft that the core has.
+    saved: Message,
     providers: Vec<ProviderView>,
     /// What a work copy of the project would not have.
     folder: Option<Folder>,
@@ -90,11 +92,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Composer {
-        let text = kit::area(
-            "Ask, or give work. @ for agents and files, / for skills",
-            window,
-            cx,
-        );
+        let text = kit::message_area("Ask, or use @ and /", window, cx);
         let typed = cx.subscribe_in(&text, window, |this, _, e: &InputEvent, _, cx| match e {
             InputEvent::Change => this.typed(cx),
             InputEvent::Blur => this.close_list(cx),
@@ -123,6 +121,7 @@ impl Composer {
             asked: 0,
             drafted: false,
             draft: None,
+            saved: Message::default(),
             providers: Vec::new(),
             folder: None,
             choosing: None,
@@ -155,8 +154,11 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.take_queue(queue, cx);
-        if !self.drafted && self.message(cx).is_empty() {
-            self.put(draft, window, cx);
+        if !self.drafted {
+            self.saved = draft.clone();
+            if self.message(cx).is_empty() && !draft.is_empty() {
+                self.put(draft, window, cx);
+            }
         }
         self.drafted = true;
         self.check_folder(cx);
@@ -174,7 +176,7 @@ impl Composer {
         self.typed(cx);
     }
 
-    fn message(&self, cx: &App) -> Message {
+    pub(super) fn message(&self, cx: &App) -> Message {
         Message {
             text: self.text.read(cx).value().to_string(),
             attachments: self.attachments.clone(),
@@ -184,15 +186,15 @@ impl Composer {
     // ---- The draft --------------------------------------------------------------------
 
     fn typed(&mut self, cx: &mut Context<Self>) {
+        if self.failed.take().is_some() {
+            cx.notify();
+        }
         self.look_for_a_list(cx);
         self.changed(cx);
     }
 
     /// The message changed: the draft follows after a pause.
     fn changed(&mut self, cx: &mut Context<Self>) {
-        if self.failed.take().is_some() {
-            cx.notify();
-        }
         if !self.drafted {
             return;
         }
@@ -204,16 +206,18 @@ impl Composer {
 
     /// Sends the draft now, when it waits: the owner leaves the conversation, or the app closes.
     pub fn save_draft(&mut self, cx: &mut Context<Self>) {
-        if self.draft.take().is_none() || self.sending {
+        let message = self.message(cx);
+        if self.draft.take().is_none() || self.sending || message == self.saved {
             return;
         }
+        self.saved = message.clone();
         let call = self
             .core
             .read(cx)
             .link
             .call::<ThreadsDraft>(&ThreadsDraftParams {
                 thread: self.thread.clone(),
-                message: self.message(cx),
+                message,
             });
         cx.background_spawn(async move {
             let _ = call.await;
@@ -458,6 +462,7 @@ impl Composer {
                     Ok(r) => {
                         this.text.update(cx, |t, cx| t.set_value("", window, cx));
                         this.attachments.clear();
+                        this.saved = Message::default();
                         // The agent of the other conversation cannot run: the message is its draft.
                         if let Some(why) = r.opened.into_iter().find_map(|o| o.error) {
                             this.failed = Some(why.into());
@@ -490,6 +495,7 @@ impl Composer {
                 match result {
                     Ok(_) => {
                         cx.emit(Said::Sent);
+                        this.saved = Message::default();
                         this.changed(cx);
                     }
                     Err(e) => this.failed = Some(e.to_string().into()),
@@ -534,7 +540,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn edit(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(q) = self.queue.iter().find(|q| q.id == id).cloned() else {
             return;
         };
@@ -549,7 +555,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_edit(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &self.editing else { return };
         let message = Message {
             text: e.text.read(cx).value().to_string(),
@@ -572,7 +578,7 @@ impl Composer {
         });
     }
 
-    fn remove(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub(super) fn remove(&mut self, id: i64, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
@@ -596,7 +602,7 @@ impl Composer {
     }
 
     /// Sends a message of the queue now: the first one, or `id`.
-    fn run(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+    pub(super) fn run(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
@@ -773,6 +779,34 @@ impl Composer {
         .detach();
     }
 
+    #[cfg(test)]
+    pub(super) fn has_list(&self) -> bool {
+        self.list.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn error(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn queued(&self) -> &[QueuedMessage] {
+        &self.queue
+    }
+
+    #[cfg(test)]
+    pub(super) fn folder(&self) -> Option<&Folder> {
+        self.folder.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_edit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let area = self.editing.as_ref().map(|e| e.text.clone());
+        if let Some(area) = area {
+            area.update(cx, |t, cx| t.set_value(text.to_string(), window, cx));
+        }
+    }
+
     // ---- Drawing ----------------------------------------------------------------------
 
     fn button(
@@ -812,19 +846,25 @@ impl Composer {
         if row.mode.can.len() < 2 {
             return None;
         }
-        let can = row.mode.can.clone();
         let now = self.choosing.unwrap_or(row.mode.now);
-        let at = can.iter().position(|m| *m == now).unwrap_or(0);
-        let me = cx.weak_entity();
-        let names: Vec<&str> = can.iter().map(|m| mode_name(*m)).collect();
+        let menu = kit::Menu::new("mode", format!("Mode: {}", mode_name(now)));
         Some(
-            kit::Choice::one_of("mode", "Mode", names, at, move |i, _, cx| {
-                let Some(mode) = can.get(i).copied() else {
-                    return;
-                };
-                let _ = me.update(cx, |this, cx| this.choose_mode(mode, cx));
-            })
-            .into_any_element(),
+            row.mode
+                .can
+                .iter()
+                .fold(menu, |menu, mode| {
+                    let (me, mode) = (cx.weak_entity(), *mode);
+                    let name = format!("{}: {}", mode_name(mode), mode_means(mode));
+                    let item = kit::MenuItem::new(name, move |_, cx| {
+                        let _ = me.update(cx, |this, cx| this.choose_mode(mode, cx));
+                    });
+                    menu.item(if mode == now {
+                        item.icon(kit::Icon::Check)
+                    } else {
+                        item
+                    })
+                })
+                .into_any_element(),
         )
     }
 
@@ -844,8 +884,10 @@ impl Composer {
                     .map(|m| layout::said(kit::Work::NeedsYou, m.clone()).into_any_element()),
             )
             .chain(folder.missing_lockfiles.iter().enumerate().map(|(i, m)| {
-                layout::line(Gap::Small)
-                    .child(layout::said(kit::Work::NeedsYou, m.message.clone()))
+                layout::split()
+                    .child(
+                        layout::rest().child(layout::said(kit::Work::NeedsYou, m.message.clone())),
+                    )
                     .child(kit::CopyButton::new(("lockfile", i), m.command.clone()))
                     .into_any_element()
             }))
@@ -959,7 +1001,7 @@ impl Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.weak_entity();
         let Some(row) = self.row(cx).cloned() else {
             return layout::column(Gap::Small);
@@ -1015,6 +1057,8 @@ impl Render for Composer {
         let next = (busy && row.model != row.agent.model && row.model.is_some())
             .then_some("The next message uses the model that you chose.");
         let reads = (row.mode.can.len() < 2).then(|| "Read only".to_string());
+        let lines = [self.queue_view(&row, cx), self.folder_notes(&row, cx)];
+        let lines = lines.into_iter().flatten().collect();
         let composer = kit::Composer::new("composer", &self.text, now, move |_, window, cx| {
             send(window, cx)
         })
@@ -1033,11 +1077,18 @@ impl Render for Composer {
         .children(self.menu(Field::Model, cx))
         .children(self.menu(Field::Effort, cx));
         layout::column(Gap::Small)
-            .children(self.queue_view(&row, cx))
-            .children(self.folder_notes(&row, cx))
+            .children(layout::notices("waits", lines, window))
             .child(composer)
             .children(row.mode.why.clone().map(|why| kit::Text::meta(why).quiet()))
             .children(next.map(|n| kit::Text::meta(n).quiet()))
+    }
+}
+
+fn mode_means(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Read => "it changes nothing",
+        Mode::Ask => "it asks before each change",
+        Mode::AutoEdit => "it changes files in a copy",
     }
 }
 

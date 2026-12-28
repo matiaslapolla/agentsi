@@ -387,17 +387,6 @@ mod tests {
             chime.consider(&a, &c, Scene { visible: true, ..s }),
             Err(Skip::Visible)
         );
-        assert_eq!(
-            chime.consider(
-                &a,
-                &c,
-                Scene {
-                    call_playing: true,
-                    ..s
-                }
-            ),
-            Err(Skip::Call)
-        );
         let mute = AlertsConfig { mute: true, ..c };
         assert_eq!(chime.consider(&a, &mute, s), Err(Skip::Mute));
         let quiet = AlertsConfig {

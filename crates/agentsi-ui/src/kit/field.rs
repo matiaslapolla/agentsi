@@ -1,4 +1,6 @@
-use gpui_kit::component::input::{Escape, Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    Escape, IndentInline, Input, InputState, OutdentInline, Textarea, TextareaState,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -38,6 +40,16 @@ pub fn area(example: impl Into<SharedString>, window: &mut Window, cx: &mut App)
         TextareaState::new(window, cx)
             .placeholder(example)
             .auto_grow(3, 10)
+    })
+}
+
+/// The text of a [`super::Composer`]: one line, which grows with what the owner writes.
+pub fn message_area(example: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Area {
+    let example = example.into();
+    cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .placeholder(example)
+            .auto_grow(1, 10)
     })
 }
 
@@ -119,6 +131,19 @@ pub(super) fn bare_area(area: &Area, name: SharedString) -> Textarea {
         .aria_label(name)
 }
 
+/// The Tab key goes to the next control. An area with several lines would take it as a character,
+/// so nobody could leave it with the keyboard.
+pub(super) fn tab_leaves(el: Div) -> Div {
+    el.capture_action(|_: &IndentInline, window, cx| {
+        window.focus_next(cx);
+        cx.stop_propagation();
+    })
+    .capture_action(|_: &OutdentInline, window, cx| {
+        window.focus_prev(cx);
+        cx.stop_propagation();
+    })
+}
+
 /// The frame of a text: its border, its ground and its focus ring.
 pub(super) fn frame(focused: bool, error: bool) -> Div {
     let c = ink();
@@ -184,7 +209,7 @@ impl RenderOnce for Field {
                     }),
             )
             .child(
-                frame(focused, has_error)
+                tab_leaves(frame(focused, has_error))
                     .flex()
                     .items_center()
                     .min_h(measure::CONTROL)

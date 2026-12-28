@@ -183,7 +183,7 @@ impl Verdicts {
     }
 
     /// Where the decision is. `status` is what the data of the view says, until the core answers.
-    fn now(&self, id: i64, status: &str) -> Decision {
+    pub(crate) fn now(&self, id: i64, status: &str) -> Decision {
         match self.steps.get(&id) {
             Some(Step::Sending(v)) => return Decision::Saving(*v),
             Some(Step::Failed(v, why)) => return Decision::Failed(*v, why.clone()),

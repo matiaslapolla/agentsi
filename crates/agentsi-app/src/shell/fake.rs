@@ -27,10 +27,16 @@ pub struct Data {
     pub stories: BTreeMap<String, Vec<Value>>,
     pub tickets: Vec<Value>,
     pub items: Vec<Value>,
+    /// The conversation has the items 1 to the first one of `items` too.
+    pub older: bool,
+    pub queue: Vec<Value>,
+    pub draft: Value,
     pub notices: Vec<String>,
     pub files: Vec<Value>,
     /// The first screen of a terminal, by its id.
     pub screens: BTreeMap<String, String>,
+    /// The answer of a method, in place of the one of this core.
+    pub answers: BTreeMap<&'static str, Value>,
     /// The methods that fail, with the message.
     pub fails: BTreeMap<&'static str, &'static str>,
 }
@@ -53,6 +59,17 @@ pub fn thread(id: &str, product: &str, title: Option<&str>, state: &str, at: &st
         "created_at": at, "updated_at": at, "archived_at": null, "parent": null, "queued": 0,
         "model": null, "effort": null, "permissions": 0, "work": null,
         "mode": {"now": "read", "can": ["read", "ask", "auto_edit"], "why": null}})
+}
+
+/// A message of the agent PM.
+pub fn said(seq: i64, text: &str) -> Value {
+    item(seq, json!({"kind": "reply", "text": text}))
+}
+
+/// An item of the agent PM.
+pub fn item(seq: i64, item: Value) -> Value {
+    json!({"seq": seq, "turn": null, "at": "2026-12-28T14:32:00Z", "item": item,
+        "by": {"agent": "pm", "name": "PM", "provider": null, "model": null}})
 }
 
 pub fn line(product: &str, fact: &str, text: &str) -> Value {
@@ -183,6 +200,9 @@ impl FakeCore {
     }
 
     fn result(&mut self, method: &str, params: &Value) -> Option<Value> {
+        if let Some(answer) = self.data.answers.get(method) {
+            return Some(answer.clone());
+        }
         let product = params["product"].as_str().unwrap_or_default().to_string();
         Some(match method {
             "core.subscribe" => json!({"topics": params["topics"]}),
@@ -213,6 +233,7 @@ impl FakeCore {
             "story.list" => {
                 json!({"product": product, "stories": self.data.stories.get(&product).cloned().unwrap_or_default()})
             }
+            "threads.permissions" => json!({"permissions": []}),
             "ticket.list" => json!({"tickets": self.data.tickets}),
             "files.list" => {
                 json!({"path": params["path"], "entries": self.data.files, "truncated": false})
@@ -240,8 +261,20 @@ impl FakeCore {
             }
             "threads.get" => {
                 let items = self.data.items.clone();
-                json!({"thread": self.thread(params)?, "items": items, "more_before": false,
-                    "more_after": false, "live": null, "queue": [], "draft": {}})
+                let more = params["before"].is_null() && self.data.older;
+                let mut answer = json!({"thread": self.thread(params)?, "items": items,
+                    "more_before": more, "more_after": false, "live": null,
+                    "queue": self.data.queue,
+                    "draft": if self.data.draft.is_null() { json!({}) } else { self.data.draft.clone() }});
+                if let Some(before) = params["before"].as_i64() {
+                    let page: Vec<i64> = (before - 200..before).filter(|n| *n > 0).collect();
+                    answer["items"] = page
+                        .iter()
+                        .map(|n| said(*n, &format!("Old message {n}")))
+                        .collect();
+                    answer["more_before"] = json!(page.first().is_some_and(|n| *n > 1));
+                }
+                answer
             }
             "threads.create" => {
                 self.made += 1;

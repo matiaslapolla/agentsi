@@ -37,10 +37,10 @@ pub struct Shot {
 }
 
 /// Each theme at each width, and the narrow and the full width with text at 200%.
-fn all() -> Vec<(Shot, String)> {
+fn all(widths: &[f32]) -> Vec<(Shot, String)> {
     let mut shots = Vec::new();
     for (name, theme) in [("light", ColorTheme::Light), ("dark", ColorTheme::Dark)] {
-        for width in WIDTHS {
+        for width in widths.iter().copied() {
             let shot = Shot {
                 width,
                 theme,
@@ -49,7 +49,8 @@ fn all() -> Vec<(Shot, String)> {
             shots.push((shot, format!("{width}-{name}")));
         }
     }
-    for width in [280., 880.] {
+    let ends = [widths.first(), widths.last()];
+    for width in ends.into_iter().flatten().copied() {
         let shot = Shot {
             width,
             theme: ColorTheme::Light,
@@ -71,6 +72,17 @@ pub fn core(cx: &mut App) -> (Entity<CoreState>, UnixStream) {
 /// `build` makes the view, puts its data in it and gives it back. The second value keeps the
 /// other end of the socket open until the image is done.
 pub fn take<K: 'static>(state: &str, build: impl Fn(&mut Window, &mut App) -> (AnyView, K)) {
+    take_with(state, &WIDTHS, build, |_, _, _| 0);
+}
+
+/// [`take`] at `widths`. `answer` runs until it gives 0: a fake core answers what the view asks, and
+/// the owner acts. It gets the number of the round.
+pub fn take_with<K: 'static>(
+    state: &str,
+    widths: &[f32],
+    build: impl Fn(&mut Window, &mut App) -> (AnyView, K),
+    answer: impl Fn(&mut K, &mut HeadlessAppContext, AnyWindowHandle) -> usize,
+) {
     let dir =
         PathBuf::from(std::env::var_os("AGENTSI_SHOTS").expect("AGENTSI_SHOTS names a folder"));
     std::fs::create_dir_all(&dir).expect("create the folder");
@@ -83,7 +95,11 @@ pub fn take<K: 'static>(state: &str, build: impl Fn(&mut Window, &mut App) -> (A
         agentsi_ui::init(cx);
         Motion::Reduced.apply(cx);
     });
-    for (shot, name) in all() {
+    let only = std::env::var("AGENTSI_SHOTS_ONLY").unwrap_or_default();
+    for (shot, name) in all(widths) {
+        if !format!("{state}-{name}").contains(&only) {
+            continue;
+        }
         cx.update(|cx| {
             shot.theme.apply(cx);
             Appearance {
@@ -100,15 +116,25 @@ pub fn take<K: 'static>(state: &str, build: impl Fn(&mut Window, &mut App) -> (A
             })
             .expect("open the window");
         cx.run_until_parked();
+        if let Some(kept) = &mut keep {
+            while answer(kept, &mut cx, window.into()) > 0 {
+                cx.run_until_parked();
+            }
+        }
         // A loading notice shows after a delay.
         cx.advance_clock(Duration::from_millis(400));
         // A screen measures its width in one frame, and lays out in the next.
-        for _ in 0..3 {
+        for _ in 0..5 {
             let _ = cx.update_window(window.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);
                 window.refresh();
             });
             cx.run_until_parked();
+            if let Some(kept) = &mut keep {
+                while answer(kept, &mut cx, window.into()) > 0 {
+                    cx.run_until_parked();
+                }
+            }
         }
         cx.capture_screenshot(window.into())
             .expect("render the window")

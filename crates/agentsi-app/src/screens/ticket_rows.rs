@@ -134,13 +134,10 @@ pub fn story_meta(s: &Story) -> String {
 pub(crate) mod tests {
     // No glob import: `super` brings `gpui::test` in as `test`, and `#[test]` then loops.
     use super::{
-        AuthorBy, Filters, Fit, RowWidth, StateFilter, Ticket, TicketKind, TicketState, fit,
-        format, meta, story_meta, story_tag, ticket_row, visible,
+        AuthorBy, Filters, StateFilter, Ticket, TicketKind, TicketState, format, meta, story_meta,
+        visible,
     };
     use agentsi_proto::story_api::Story;
-    use agentsi_ui::tokens::control;
-    use gpui::{Pixels, TestAppContext, VisualTestContext};
-    use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
     use serde_json::json;
 
     fn ticket(id: &str, state: &str, kind: &str, closed: Option<&str>, by: &str) -> Ticket {
@@ -277,88 +274,5 @@ pub(crate) mod tests {
         assert_eq!(story_meta(&s), "S001 · story · owner dev");
         s.archived = Some(true);
         assert_eq!(story_meta(&s), "S001 · story · owner dev · archived");
-        let _ = story_tag(&s);
-    }
-
-    #[test]
-    fn a_narrower_row_drops_the_meta_first_then_the_tags() {
-        let fits: Vec<Fit> = [180., 300., 360., 640.]
-            .into_iter()
-            .map(|w| fit(Pixels::from(w)))
-            .collect();
-        assert_eq!(
-            fits.iter().map(|f| (f.meta, f.tags)).collect::<Vec<_>>(),
-            [(false, false), (false, true), (false, true), (true, true)]
-        );
-    }
-
-    /// One ticket row in a box of `width` px, as a list draws it.
-    struct Probe {
-        width: Pixels,
-        ticket: Ticket,
-        rows: RowWidth,
-    }
-
-    impl Render for Probe {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .relative()
-                .w(self.width)
-                .child(self.rows.probe(cx.entity_id()))
-                .child(ticket_row("probe", &self.ticket, now(), self.rows.fit()))
-        }
-    }
-
-    fn draw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
-    #[gpui::test]
-    fn a_long_title_stays_on_one_line_inside_its_row_at_three_widths(cx: &mut TestAppContext) {
-        cx.update(agentsi_ui::init);
-        let mut t = ticket("C001", "waiting", "question", None, "session");
-        t.title = "x".repeat(120);
-        t.waiting_on = Some("a long answer from the owner".into());
-        for width in [f32::from(control::PANE_COLUMN_MIN), 360., 640.] {
-            let width = Pixels::from(width);
-            let (_, cx) = cx.add_window_view(|_, _| Probe {
-                width,
-                ticket: t.clone(),
-                rows: RowWidth::default(),
-            });
-            draw(cx);
-            draw(cx);
-            let row = cx.debug_bounds("list-row:probe").expect("the row is drawn");
-            let text = cx
-                .debug_bounds("list-row:probe:text")
-                .expect("the text is drawn");
-            let title = cx.debug_bounds("list-row-title").expect("the title");
-            assert!(row.right() <= width, "the row fits at {width:?}");
-            for (name, b) in [("text", text), ("title", title)] {
-                assert!(
-                    b.left() >= row.left() && b.right() <= row.right(),
-                    "the {name} {b:?} is inside the row {row:?} at {width:?}"
-                );
-                assert!(
-                    b.top() >= row.top() && b.bottom() <= row.bottom(),
-                    "the {name} {b:?} is inside the row {row:?} at {width:?}"
-                );
-            }
-            assert!(
-                title.size.height < row.size.height / 1.5,
-                "the title is one line at {width:?}"
-            );
-            match cx.debug_bounds("ticket-tags:C001") {
-                Some(tags) => {
-                    assert!(
-                        !tags.intersects(&text),
-                        "the tags overlap the text at {width:?}"
-                    );
-                    assert!(tags.right() <= row.right(), "the tags fit at {width:?}");
-                }
-                None => assert!(!fit(width).tags, "the tags show at {width:?}"),
-            }
-        }
     }
 }

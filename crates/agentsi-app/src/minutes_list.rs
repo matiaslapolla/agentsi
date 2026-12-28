@@ -212,7 +212,7 @@ impl Render for MinutesList {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{CallInfo, MinutesList, MinutesRow, cursor_after};
+    use super::{MinutesList, MinutesRow, cursor_after};
     use crate::link::Link;
     use crate::model::CoreState;
     use crate::nav::{Nav, ScreenRequest};
@@ -304,12 +304,6 @@ pub(crate) mod tests {
                 .into();
             many[1].status = Some("invalid".into());
             l.data.settle(Ok(many));
-            let call = CallInfo {
-                no_script: false,
-                audio: true,
-                render: None,
-            };
-            l.calls.insert("m0".into(), call);
         });
     }
 
@@ -363,9 +357,7 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    fn a_play_mark_on_a_row_with_a_call_opens_the_call_screen_and_not_the_minutes(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_press_on_a_row_opens_its_minutes(cx: &mut TestAppContext) {
         cx.update(agentsi_ui::init);
         let (nav, mut requests) = Nav::channel();
         cx.update(|cx| cx.set_global(nav));
@@ -374,46 +366,8 @@ pub(crate) mod tests {
         let (list, cx) = cx.add_window_view(|_, cx| MinutesList::new("demo".into(), core, cx));
         assert_eq!(sent(&mut other).unwrap()["method"], "minutes.list");
         fill(&list, rows(3), cx);
-        // The rows in view ask for their call, once each.
-        for id in ["m0", "m1", "m2"] {
-            let request = sent(&mut other).expect("a call.get");
-            assert_eq!(request["method"], "call.get");
-            assert_eq!(
-                request["params"],
-                serde_json::json!({"product": "demo", "minutes_id": id})
-            );
-        }
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(sent(&mut other).is_none());
-
-        // Only m1 has a call.
-        let audio = CallInfo {
-            audio: true,
-            render: None,
-            no_script: false,
-        };
-        list.update(cx, |s, cx| {
-            s.call_loaded("m0".into(), Ok(CallInfo::default()), cx);
-            s.call_loaded("m1".into(), Ok(audio), cx);
-            s.call_loaded("m2".into(), Err("not found".into()), cx);
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("button:minutes-play-0").is_none());
-        assert!(cx.debug_bounds("button:minutes-play-2").is_none());
-        let mark = cx
-            .debug_bounds("button:minutes-play-1")
-            .expect("a play mark");
-        cx.simulate_click(mark.center(), gpui::Modifiers::none());
-        assert_eq!(
-            requests.try_recv().unwrap(),
-            ScreenRequest::call("demo", "m1")
-        );
-        assert!(
-            requests.try_recv().is_err(),
-            "the row did not open the minutes"
-        );
-
-        // A click on the row itself still opens the minutes.
+        assert!(sent(&mut other).is_none(), "a row asks for nothing");
         let row = cx.debug_bounds("list-row:minutes-row-1").expect("a row");
         cx.simulate_click(
             row.origin + gpui::point(gpui::Pixels::from(4.), gpui::Pixels::from(4.)),
@@ -423,23 +377,5 @@ pub(crate) mod tests {
             requests.try_recv().unwrap(),
             ScreenRequest::minute("demo", "m1")
         );
-    }
-
-    #[gpui::test]
-    fn a_read_of_the_list_asks_for_the_calls_in_view_again(cx: &mut TestAppContext) {
-        cx.update(agentsi_ui::init);
-        let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
-        let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
-        let (list, cx) = cx.add_window_view(|_, cx| MinutesList::new("demo".into(), core, cx));
-        fill(&list, rows(1), cx);
-        let methods = |other: &mut std::os::unix::net::UnixStream| {
-            std::iter::from_fn(|| sent(other))
-                .map(|r| r["method"].as_str().unwrap().to_string())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(methods(&mut other), ["minutes.list", "call.get"]);
-        list.update(cx, |s, cx| s.reload(cx));
-        fill(&list, rows(1), cx);
-        assert_eq!(methods(&mut other), ["minutes.list", "call.get"]);
     }
 }
