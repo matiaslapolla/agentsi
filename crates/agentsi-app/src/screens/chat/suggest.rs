@@ -20,9 +20,9 @@ pub struct Word {
 /// for nothing.
 pub fn word(text: &str, cursor: usize) -> Option<Word> {
     let before = text.get(..cursor)?;
-    let start = before
-        .rfind(char::is_whitespace)
-        .map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+    let start = before.rfind(char::is_whitespace).map_or(0, |i| {
+        i + before[i..].chars().next().map_or(1, char::len_utf8)
+    });
     let query = &before[start..];
     let mark = query.chars().next().filter(|c| "@/".contains(*c))?;
     let query = &query[1..];
@@ -72,9 +72,10 @@ impl Pick {
                 format!("{path} "),
                 Some(Attachment::File { path: path.clone() }),
             ),
-            Pick::One(Suggestion::Ticket { id, .. }) => {
-                (format!("{id} "), Some(Attachment::Ticket { id: id.clone() }))
-            }
+            Pick::One(Suggestion::Ticket { id, .. }) => (
+                format!("{id} "),
+                Some(Attachment::Ticket { id: id.clone() }),
+            ),
             Pick::One(Suggestion::Skill { name, .. }) => (
                 String::new(),
                 Some(Attachment::Skill { name: name.clone() }),
@@ -103,11 +104,11 @@ impl Pick {
                     .icon(kit::Icon::File)
                     .note(folder.to_string())
             }
-            Pick::One(Suggestion::Ticket { id: ticket, title, .. }) => {
-                kit::Row::new(id, title.clone())
-                    .icon(kit::Icon::Ticket)
-                    .note(ticket.clone())
-            }
+            Pick::One(Suggestion::Ticket {
+                id: ticket, title, ..
+            }) => kit::Row::new(id, title.clone())
+                .icon(kit::Icon::Ticket)
+                .note(ticket.clone()),
             Pick::One(Suggestion::Skill {
                 name, description, ..
             }) => kit::Row::new(id, format!("/{name}"))

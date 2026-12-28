@@ -6,6 +6,7 @@
 //! The behavior comes from `gpui-base`. The colors come from `palette.json`, and the measures
 //! from `scale.rs`.
 mod button;
+mod chip;
 mod choice;
 mod code;
 mod composer;
@@ -44,6 +45,7 @@ use std::rc::Rc;
 use gpui_kit::{App, Window};
 
 pub use button::Button;
+pub use chip::Chip;
 pub use choice::Choice;
 pub use code::Code;
 pub use composer::{Composer, Composing, Suggestions};
@@ -52,7 +54,7 @@ pub use field::{Area, Field, Line, area, line, secret};
 pub use frame::{Frame, WidthDrag};
 pub use header::Header;
 pub use icon::{Assets, Icon};
-pub use message::{Body, CopyButton, Message, Reply};
+pub use message::{Body, CopyButton, Message, Reply, mark_sentence};
 pub use notice::Notice;
 pub use object::{Object, ObjectBlock};
 pub use overlay::{Dialog, Menu, MenuItem, Popover};

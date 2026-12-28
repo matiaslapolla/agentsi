@@ -31,13 +31,12 @@ use crate::screens::settings::SettingsFeed;
 use crate::shelf::Shelf;
 
 /// The topics that the window follows.
-const TOPICS: [Topic; 11] = [
+const TOPICS: [Topic; 10] = [
     Topic::Terminal,
     Topic::Data,
     Topic::Models,
     Topic::Meeting,
     Topic::Voice,
-    Topic::Desk,
     Topic::Threads,
     Topic::Activity,
     Topic::Git,

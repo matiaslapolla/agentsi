@@ -43,7 +43,7 @@ use gpui_kit::component::dock::{DockLayout, DockPlacement, panel_handle};
 use gpui_kit::*;
 
 use crate::grid::GridId;
-use crate::model::{CoreState, DeskNotice, ProductRef};
+use crate::model::{ChatNotice, CoreState, ProductRef};
 use crate::pane::{AttentionProbe, TerminalPanel};
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::Shell;
@@ -453,7 +453,7 @@ async fn drive_stream(
             .await;
     }
     let send = |n: Notification, cx: &mut AsyncApp| {
-        core.update(cx, |_, cx| cx.emit(DeskNotice(n)));
+        core.update(cx, |_, cx| cx.emit(ChatNotice(n)));
     };
     let reply = stream_reply();
     let parts = parts(&reply);

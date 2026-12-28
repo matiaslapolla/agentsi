@@ -26,7 +26,7 @@ macro_rules! images {
     };
 }
 
-const IMAGES: [(&str, &[u8]); 17] = images![
+const IMAGES: [(&str, &[u8]); 16] = images![
     "call",
     "front-desk",
     "git",

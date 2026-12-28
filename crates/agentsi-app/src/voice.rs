@@ -4,7 +4,8 @@
 //! Spec: `docs/specs/redesign-v1-voice.md` and `docs/specs/redesign-u1-chat.md`.
 
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::models_api::{ModelParams, ModelsDone, ModelsDownload, ModelsError};
+use agentsi_proto::events::{ModelsDone, ModelsError};
+use agentsi_proto::models_api::{ModelParams, ModelsDownload};
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::{
     Engine, Play, PlayParams, PlayPart, PlayState, Skip, SkipBy, SkipParams, Speed, SpeedParams,
@@ -247,11 +248,7 @@ impl Voice {
         if self.now.is_none() {
             return;
         }
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<Skip>(&SkipParams { by });
+        let call = self.core.read(cx).link.call::<Skip>(&SkipParams { by });
         cx.background_spawn(async move {
             let _ = call.await;
         })

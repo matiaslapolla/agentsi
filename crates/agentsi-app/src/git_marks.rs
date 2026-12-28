@@ -13,7 +13,7 @@ use agentsi_proto::events::{GitChanged, Lagged};
 use agentsi_proto::git_api::{GitSummary, GitSummaryInfo, GitSummaryParams};
 use gpui_kit::*;
 
-use crate::model::{CoreState, DeskNotice, GitNotice};
+use crate::model::{ChatNotice, CoreState, GitNotice};
 
 /// What a summary is of.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,7 +57,7 @@ impl GitMarks {
                         this.changed(&p.product, cx);
                     }
                 }),
-                cx.subscribe(core, |this, _, e: &DeskNotice, cx| {
+                cx.subscribe(core, |this, _, e: &ChatNotice, cx| {
                     if e.0.method == Lagged::NAME {
                         this.read_all(cx);
                     }
@@ -427,7 +427,7 @@ mod tests {
             });
         }
         reads(&mut socket);
-        core.update(cx, |_, cx| cx.emit(crate::model::DeskNotice(lagged)));
+        core.update(cx, |_, cx| cx.emit(crate::model::ChatNotice(lagged)));
         cx.run_until_parked();
         assert_eq!(reads(&mut socket).len(), 4);
     }

@@ -9,12 +9,9 @@
 use gpui_kit::component::IconName;
 use gpui_kit::{Action, App, Context};
 
-use crate::screens::call::{CallScreen, Calls};
-use crate::screens::desk::DeskScreen;
 use crate::screens::minute::MinuteScreen;
 use crate::screens::parts::Live;
 use crate::screens::settings::Section;
-use agentsi_proto::desk_session_api::{DESK_EFFORTS, DESK_MODELS};
 
 gpui_kit::actions!(
     agentsi,
@@ -74,24 +71,6 @@ gpui_kit::actions!(
         ApproveProposal,
         /// Rejects the newest pending proposal of the memory of the active product.
         RejectProposal,
-        /// Opens the call of the open minutes, or of the last meeting.
-        OpenCall,
-        /// Makes the call of the open minutes with the voices of the core.
-        MakeCall,
-        /// Plays or pauses the call on the call screen.
-        PlayCall,
-        /// Marks the call as listened, or removes the mark.
-        ToggleCallHeard,
-        /// Renders the call of the call screen with the voices of the core.
-        RenderCall,
-        /// Stops the render of the call on the call screen.
-        CancelCallRender,
-        /// Moves the call to the previous segment.
-        PreviousCallSegment,
-        /// Moves the call to the next segment.
-        NextCallSegment,
-        /// Changes the speed of the call: 1, 1.25, 1.5 or 2.
-        CycleCallSpeed,
         /// Reads the open screens from the core again.
         ReloadScreens,
         /// Starts Talk with the focused pane, or stops it. The pill listens, sends
@@ -115,26 +94,22 @@ gpui_kit::actions!(
         ShowMeetingContext,
         /// Opens the meeting of the active product at the field "Ask one role".
         AskMeetingRole,
-        /// Updates the knowledge index of the active product from the front desk.
+        /// Updates the knowledge index of the active product.
         UpdateIndex,
-        /// Opens the form "New decision" on the front desk of the active product.
+        /// Opens the decisions of the active product that wait for the owner.
+        OpenDecisions,
+        /// Shows what the chat in view changed in its work copy.
+        OpenChanges,
+        /// Opens the form of a new decision of the active product.
         NewDecision,
-        /// Puts the focus in the input of the desk conversation of the front desk.
-        AskDesk,
-        /// Asks for the model of the desk conversation of the front desk, as a second step.
-        DeskChooseModel,
-        /// Asks for the effort of the desk conversation of the front desk, as a second step.
-        DeskChooseEffort,
-        /// Shows or hides the archived decisions of the front desk.
+        /// Puts the focus in the text of the chat in view.
+        WriteInChat,
+        /// Asks for the model of the chat in view, as a second step.
+        ChooseChatModel,
+        /// Asks for the effort of the chat in view, as a second step.
+        ChooseChatEffort,
+        /// Shows or hides the archived decisions of the active product.
         ShowArchivedDecisions,
-        /// Opens a Claude pane with the action of the decision approved last.
-        RunApprovedInClaude,
-        /// Approves the pending decision under the cursor of the front desk.
-        ApproveDecision,
-        /// Rejects the pending decision under the cursor of the front desk.
-        RejectDecision,
-        /// Archives the pending decision under the cursor of the front desk.
-        ArchiveDecision,
         /// Archives the open minutes.
         ArchiveMinutes,
         /// Brings the open minutes back from the archive.
@@ -351,42 +326,11 @@ key_table! {
 /// with the focus on a pane, so the focus does not name a screen. Each handler is global, and
 /// it runs when no element in the focus path takes the action.
 fn on_writes(cx: &mut App) {
-    use agentsi_proto::marks_api::Verdict;
-    fn desk(cx: &mut App, f: impl FnOnce(&mut DeskScreen, &mut Context<DeskScreen>)) {
-        if let Some(d) = Live::desk(cx) {
-            d.update(cx, |s, cx| f(s, cx));
-        }
-    }
     fn minute(cx: &mut App, f: impl FnOnce(&mut MinuteScreen, &mut Context<MinuteScreen>)) {
         if let Some(m) = Live::minute(cx) {
             m.update(cx, |s, cx| f(s, cx));
         }
     }
-    cx.on_action(|_: &ApproveDecision, cx| {
-        desk(cx, |s, cx| s.decide_selected(Verdict::Approved, cx))
-    });
-    cx.on_action(|_: &RejectDecision, cx| {
-        desk(cx, |s, cx| s.decide_selected(Verdict::Rejected, cx))
-    });
-    cx.on_action(|_: &ArchiveDecision, cx| desk(cx, |s, cx| s.archive_selected(cx)));
-    cx.on_action(|_: &UpdateIndex, cx| desk(cx, |s, cx| s.update_index(cx)));
-    cx.on_action(|_: &NewDecision, cx| desk(cx, |s, cx| s.new_decision(cx)));
-    cx.on_action(|_: &AskDesk, cx| desk(cx, |s, cx| s.ask(cx)));
-    cx.on_action(|_: &ShowArchivedDecisions, cx| desk(cx, |s, cx| s.toggle_archived(cx)));
-    cx.on_action(|_: &RunApprovedInClaude, cx| desk(cx, |s, cx| s.run_in_claude(cx)));
-    fn call(cx: &mut App, f: impl FnOnce(&mut CallScreen, &mut Context<CallScreen>)) {
-        if let Some(c) = Calls::last(cx) {
-            c.update(cx, |s, cx| f(s, cx));
-        }
-    }
-    cx.on_action(|_: &PlayCall, cx| call(cx, |s, cx| s.toggle_play(cx)));
-    cx.on_action(|_: &ToggleCallHeard, cx| call(cx, |s, cx| s.toggle_heard(cx)));
-    cx.on_action(|_: &RenderCall, cx| call(cx, |s, cx| s.render_call(cx)));
-    cx.on_action(|_: &CancelCallRender, cx| call(cx, |s, cx| s.cancel_render(cx)));
-    cx.on_action(|_: &PreviousCallSegment, cx| call(cx, |s, cx| s.step(-1, cx)));
-    cx.on_action(|_: &NextCallSegment, cx| call(cx, |s, cx| s.step(1, cx)));
-    cx.on_action(|_: &CycleCallSpeed, cx| call(cx, |s, cx| s.cycle_speed(cx)));
-    cx.on_action(|_: &MakeCall, cx| minute(cx, |s, cx| s.make_call(cx)));
     cx.on_action(|_: &ArchiveMinutes, cx| minute(cx, |s, cx| s.archive_minutes(true, cx)));
     cx.on_action(|_: &RestoreMinutes, cx| minute(cx, |s, cx| s.archive_minutes(false, cx)));
 }
@@ -423,38 +367,6 @@ pub struct Entry {
     pub keywords: &'static [&'static str],
     pub action: MakeAction,
 }
-
-/// The keywords of "Chat: Choose the model…": the words, then each id of `DESK_MODELS`.
-const DESK_MODEL_KEYWORDS: [&str; 4 + DESK_MODELS.len()] = {
-    let mut k = [""; 4 + DESK_MODELS.len()];
-    let words = ["chat", "model", "claude", "conversation"];
-    let mut i = 0;
-    while i < k.len() {
-        k[i] = if i < words.len() {
-            words[i]
-        } else {
-            DESK_MODELS[i - words.len()].0
-        };
-        i += 1;
-    }
-    k
-};
-
-/// The keywords of "Chat: Choose the effort…": the words, then each level of `DESK_EFFORTS`.
-const DESK_EFFORT_KEYWORDS: [&str; 5 + DESK_EFFORTS.len()] = {
-    let mut k = [""; 5 + DESK_EFFORTS.len()];
-    let words = ["chat", "effort", "claude", "thinking", "conversation"];
-    let mut i = 0;
-    while i < k.len() {
-        k[i] = if i < words.len() {
-            words[i]
-        } else {
-            DESK_EFFORTS[i - words.len()]
-        };
-        i += 1;
-    }
-    k
-};
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
@@ -733,82 +645,10 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(CancelMeeting),
     },
     Entry {
-        label: "Open the call of the open minutes",
-        icon: IconName::Mic,
-        keywords: &["call", "audio", "listen", "play", "voice"],
-        action: || Box::new(OpenCall),
-    },
-    Entry {
-        label: "Make the call of the open minutes (minutes)",
-        icon: IconName::Mic,
-        keywords: &["call", "make", "render", "audio", "voice"],
-        action: || Box::new(MakeCall),
-    },
-    Entry {
-        label: "Play or pause the call (call)",
-        icon: IconName::Mic,
-        keywords: &["call", "audio", "play", "pause", "listen"],
-        action: || Box::new(PlayCall),
-    },
-    Entry {
-        label: "Mark the call as listened, or remove the mark (call)",
-        icon: IconName::Check,
-        keywords: &["call", "listened", "heard", "mark"],
-        action: || Box::new(ToggleCallHeard),
-    },
-    Entry {
-        label: "Render the call with the voices (call)",
-        icon: IconName::Mic,
-        keywords: &["call", "render", "audio", "voice", "kokoro"],
-        action: || Box::new(RenderCall),
-    },
-    Entry {
-        label: "Stop the render of the call (call)",
-        icon: IconName::CircleX,
-        keywords: &["call", "render", "cancel", "stop"],
-        action: || Box::new(CancelCallRender),
-    },
-    Entry {
-        label: "Go to the previous segment of the call (call)",
-        icon: IconName::Mic,
-        keywords: &["call", "previous", "back", "segment"],
-        action: || Box::new(PreviousCallSegment),
-    },
-    Entry {
-        label: "Go to the next segment of the call (call)",
-        icon: IconName::Mic,
-        keywords: &["call", "next", "skip", "segment"],
-        action: || Box::new(NextCallSegment),
-    },
-    Entry {
-        label: "Change the speed of the call (call)",
-        icon: IconName::Mic,
-        keywords: &["call", "speed", "faster", "slower"],
-        action: || Box::new(CycleCallSpeed),
-    },
-    Entry {
         label: "Read the open screens again",
         icon: IconName::RefreshCw,
         keywords: &["refresh", "update", "desk"],
         action: || Box::new(ReloadScreens),
-    },
-    Entry {
-        label: "Approve the pending decision under the cursor (chat)",
-        icon: IconName::Check,
-        keywords: &["decide", "decision", "approve", "yes"],
-        action: || Box::new(ApproveDecision),
-    },
-    Entry {
-        label: "Reject the pending decision under the cursor (chat)",
-        icon: IconName::Close,
-        keywords: &["decide", "decision", "reject", "no"],
-        action: || Box::new(RejectDecision),
-    },
-    Entry {
-        label: "Archive the pending decision under the cursor (chat)",
-        icon: IconName::FileText,
-        keywords: &["decision", "archive", "hide"],
-        action: || Box::new(ArchiveDecision),
     },
     Entry {
         label: "Archive the open minutes",
@@ -1089,34 +929,48 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(NewDecision),
     },
     Entry {
+        label: "Open the decisions of the project",
+        icon: IconName::Check,
+        keywords: &["decision", "approve", "reject", "waiting", "pending"],
+        action: || Box::new(OpenDecisions),
+    },
+    Entry {
+        label: "Show the changes of the chat",
+        icon: IconName::File,
+        keywords: &[
+            "changes",
+            "diff",
+            "apply",
+            "discard",
+            "work copy",
+            "worktree",
+            "allowed",
+        ],
+        action: || Box::new(OpenChanges),
+    },
+    Entry {
         label: "Write in the chat",
         icon: IconName::Bot,
         keywords: &["ask", "claude", "conversation", "chat", "desk", "question"],
-        action: || Box::new(AskDesk),
+        action: || Box::new(WriteInChat),
     },
     Entry {
         label: "Chat: Choose the model…",
         icon: IconName::Bot,
-        keywords: &DESK_MODEL_KEYWORDS,
-        action: || Box::new(DeskChooseModel),
+        keywords: &["model", "claude", "codex", "opus", "sonnet", "haiku"],
+        action: || Box::new(ChooseChatModel),
     },
     Entry {
         label: "Chat: Choose the effort…",
         icon: IconName::Bot,
-        keywords: &DESK_EFFORT_KEYWORDS,
-        action: || Box::new(DeskChooseEffort),
+        keywords: &["effort", "thinking", "low", "medium", "high", "max"],
+        action: || Box::new(ChooseChatEffort),
     },
     Entry {
         label: "Show the archived decisions",
         icon: IconName::Folder,
         keywords: &["archive", "restore", "decisions"],
         action: || Box::new(ShowArchivedDecisions),
-    },
-    Entry {
-        label: "Run the action of the approved decision in Claude",
-        icon: IconName::Bot,
-        keywords: &["claude", "approve", "action", "run"],
-        action: || Box::new(RunApprovedInClaude),
     },
     Entry {
         label: "Check the health of the tools",

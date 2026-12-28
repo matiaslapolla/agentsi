@@ -147,8 +147,7 @@ impl RenderOnce for Transcript {
                     "end" => keys.to_end(),
                     _ => return,
                 }
-                keys.away
-                    .set(keys.list.is_scrolled_to_end() == Some(false));
+                keys.away.set(keys.list.is_scrolled_to_end() == Some(false));
                 window.refresh();
                 cx.stop_propagation();
             })

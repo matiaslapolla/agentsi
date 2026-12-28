@@ -50,6 +50,9 @@ pub fn title(t: &ThreadView) -> String {
 
 /// The state that a row shows. A conversation at rest shows none.
 pub fn work(t: &ThreadView) -> Option<Work> {
+    if t.permissions > 0 {
+        return Some(Work::NeedsYou);
+    }
     match t.state {
         ThreadState::Idle => None,
         ThreadState::Waiting

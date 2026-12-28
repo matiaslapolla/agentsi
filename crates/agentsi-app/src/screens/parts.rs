@@ -3,18 +3,16 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use agentsi_ui::components::{neutral_tag, status_tag};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
     Status, WorkState, control, font, radius, shadow, size, space, status, surface, text, weight,
 };
-use gpui_kit::component::tag::Tag;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::minutes_list::MinutesList;
 
-use super::desk::DeskScreen;
+use super::chat::ChatScreen;
 use super::minute::MinuteScreen;
 
 /// Set when the first screen of the app has its data (or its error). The start bench
@@ -42,38 +40,6 @@ impl<T> Load<T> {
             Err(e) => Load::Failed(e),
         };
     }
-}
-
-/// What a screen knows about the call of one minutes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CallInfo {
-    /// An audio file exists, so the owner can listen.
-    pub audio: bool,
-    /// A render runs: segments done and segments of the script.
-    pub render: Option<(u32, u32)>,
-    /// The minutes have no script, so a render can only fail.
-    pub no_script: bool,
-}
-
-impl From<&agentsi_proto::call_api::CallGetResult> for CallInfo {
-    fn from(c: &agentsi_proto::call_api::CallGetResult) -> Self {
-        CallInfo {
-            audio: c.audio.is_some(),
-            render: c.render.as_ref().map(|r| (r.done, r.of)),
-            no_script: c.segments.is_empty(),
-        }
-    }
-}
-
-static NEXT_RENDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// A name for the events of a render that this app starts. The core tells it from a render of the CLI.
-pub fn render_name() -> String {
-    format!(
-        "app-{}-{}",
-        std::process::id(),
-        NEXT_RENDER.fetch_add(1, Ordering::Relaxed)
-    )
 }
 
 /// A centered line of text: the loading state, an empty list or an error.
@@ -172,29 +138,6 @@ pub fn mono(s: impl Into<SharedString>) -> Div {
         .text_size(size::xs())
         .text_color(text::tertiary())
         .child(s.into())
-}
-
-/// The tag of a minutes status.
-pub fn minutes_status(status: Option<&str>) -> Tag {
-    match status {
-        Some("valid") => status_tag("valid", Status::Ok),
-        Some("invalid") => status_tag("invalid", Status::Danger),
-        Some(other) => neutral_tag(other.to_string()),
-        None => neutral_tag("no status"),
-    }
-}
-
-/// The tag of a decision status. A decision with no row in the store is "not recorded".
-pub fn decision_tag(status: &str, recorded: bool) -> Tag {
-    if !recorded && status == "pending" {
-        return neutral_tag("not recorded");
-    }
-    match status {
-        "approved" => status_tag("approved", Status::Ok),
-        "rejected" => status_tag("rejected", Status::Danger),
-        "pending" => status_tag("pending", Status::Warn),
-        other => neutral_tag(other.to_string()),
-    }
 }
 
 /// The meta line of a minutes row: id, date, `decisions: 1 waiting, 2 approved` and `heard`.
@@ -329,7 +272,7 @@ pub fn write_through_with<T: Writes, R: 'static>(
 /// the owner used last. A hidden tab is no target.
 #[derive(Default)]
 pub struct Live {
-    desks: Vec<WeakEntity<DeskScreen>>,
+    chats: Vec<WeakEntity<ChatScreen>>,
     minutes: Vec<WeakEntity<MinuteScreen>>,
     lists: Vec<WeakEntity<MinutesList>>,
     clock: u64,
@@ -345,10 +288,10 @@ impl Live {
         live.clock
     }
 
-    pub fn add_desk(cx: &mut App, screen: WeakEntity<DeskScreen>) {
+    pub fn add_chat(cx: &mut App, screen: WeakEntity<ChatScreen>) {
         let live = cx.default_global::<Live>();
-        live.desks.retain(|w| w.upgrade().is_some());
-        live.desks.push(screen);
+        live.chats.retain(|w| w.upgrade().is_some());
+        live.chats.push(screen);
     }
 
     pub fn add_minute(cx: &mut App, screen: WeakEntity<MinuteScreen>) {
@@ -363,10 +306,10 @@ impl Live {
         live.lists.push(list);
     }
 
-    /// The front desk on screen that the owner used last.
-    pub fn desk(cx: &App) -> Option<Entity<DeskScreen>> {
+    /// The chat on screen that the owner used last.
+    pub fn chat(cx: &App) -> Option<Entity<ChatScreen>> {
         let live = cx.try_global::<Live>()?;
-        live.desks
+        live.chats
             .iter()
             .filter_map(WeakEntity::upgrade)
             .filter(|d| d.read(cx).shown())
@@ -388,16 +331,12 @@ impl Live {
         let Some(live) = cx.try_global::<Live>() else {
             return;
         };
-        let desks: Vec<_> = live.desks.iter().filter_map(WeakEntity::upgrade).collect();
         let minutes: Vec<_> = live
             .minutes
             .iter()
             .filter_map(WeakEntity::upgrade)
             .collect();
         let lists: Vec<_> = live.lists.iter().filter_map(WeakEntity::upgrade).collect();
-        for d in desks {
-            d.update(cx, |s, cx| s.reload(cx));
-        }
         for m in minutes {
             m.update(cx, |s, cx| s.reload(cx));
         }

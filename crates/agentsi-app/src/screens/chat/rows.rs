@@ -32,10 +32,6 @@ impl Items {
         self.0.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     pub fn first(&self) -> Option<i64> {
         self.0.first().map(|(e, _)| e.seq)
     }

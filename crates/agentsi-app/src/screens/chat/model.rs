@@ -88,7 +88,10 @@ mod tests {
         let mut t = crate::chats::tests::thread("c", "a", "idle", None);
         let none = models(&t, &[]);
         assert_eq!(none.len(), 1);
-        assert_eq!((none[0].label.as_str(), none[0].value.as_str()), ("Default", ""));
+        assert_eq!(
+            (none[0].label.as_str(), none[0].value.as_str()),
+            ("Default", "")
+        );
         let all: Vec<ProviderView> = serde_json::from_value(json!([{
             "id": "claude", "name": "Claude", "experimental": false, "state": {"state": "ready"},
             "models": [

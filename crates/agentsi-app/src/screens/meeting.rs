@@ -12,7 +12,6 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use agentsi_proto::agency_api::{DataSnapshot, SnapshotParams};
-use agentsi_proto::call_api::{CallGet, CallGetParams, CallGetResult};
 use agentsi_proto::events::{Lagged, MeetingEvent};
 use agentsi_proto::meeting_api::{
     MeetingAsk, MeetingAskParams, MeetingAskResult, MeetingCancel, MeetingCancelParams,
@@ -26,14 +25,13 @@ use agentsi_ui::tokens::{
     Status, WorkState, control, font, radius, shadow, size, space, surface, text, weight,
 };
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::parts::{CallInfo, first_screen_ready, notice};
+use super::parts::{first_screen_ready, notice};
 use crate::link::CallError;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
@@ -569,10 +567,6 @@ pub struct MeetingScreen {
     /// The width of the role card grid at the last paint, and the column count drawn with it.
     grid_width: Rc<Cell<Pixels>>,
     grid_columns: Rc<Cell<usize>>,
-    /// What `call.get` said about the minutes of the last meeting that ended.
-    call: Option<(String, CallInfo)>,
-    /// The minutes whose call is being read.
-    asking: Option<String>,
     /// The agents of the roster and whether each attends. `pm` always attends.
     roster: Vec<(String, bool)>,
     /// The question field of "Ask one agent", and the role it asks.
@@ -596,7 +590,6 @@ impl MeetingScreen {
         if let Some(feed) = &feed {
             subscriptions.push(cx.observe(feed, |this, _, cx| {
                 this.follow(cx);
-                this.check_call(cx);
                 cx.notify();
             }));
         }
@@ -613,8 +606,6 @@ impl MeetingScreen {
             scrolls: HashMap::new(),
             grid_width: Rc::default(),
             grid_columns: Rc::new(Cell::new(1)),
-            call: None,
-            asking: None,
             roster: Vec::new(),
             ask_input: None,
             ask_role: 0,
@@ -625,7 +616,6 @@ impl MeetingScreen {
             _subscriptions: subscriptions,
         };
         screen.load_roster(cx);
-        screen.check_call(cx);
         screen
     }
 
@@ -751,50 +741,6 @@ impl MeetingScreen {
             });
         })
         .detach();
-    }
-
-    /// The minutes of the meeting on screen, once it is done.
-    fn minutes_id(&self, cx: &App) -> Option<String> {
-        match &self.live(cx)?.state {
-            MeetingState::Done(id) => Some(id.clone()),
-            _ => None,
-        }
-    }
-
-    /// When the meeting on screen has ended, asks the core whether its minutes have a call.
-    fn check_call(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.minutes_id(cx) else {
-            return;
-        };
-        let known = self.call.as_ref().is_some_and(|(known, _)| *known == id);
-        if known || self.asking.as_ref() == Some(&id) {
-            return;
-        }
-        self.asking = Some(id.clone());
-        let reply = self.core.read(cx).link.call::<CallGet>(&CallGetParams {
-            product: self.product.clone(),
-            minutes_id: id.clone(),
-        });
-        cx.spawn(async move |this, cx| {
-            let result = reply.await.map_err(|e| e.to_string());
-            let _ = this.update(cx, |this, cx| this.call_loaded(id, result, cx));
-        })
-        .detach();
-    }
-
-    /// Keeps what `call.get` said. A call that cannot be read is no call to listen to.
-    fn call_loaded(
-        &mut self,
-        id: String,
-        result: Result<CallGetResult, String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.asking.as_ref() == Some(&id) {
-            self.asking = None;
-        }
-        let info = result.as_ref().map(CallInfo::from).unwrap_or_default();
-        self.call = Some((id, info));
-        cx.notify();
     }
 
     fn live<'a>(&self, cx: &'a App) -> Option<&'a LiveMeeting> {
@@ -969,11 +915,6 @@ impl MeetingScreen {
                 )
             })
             .when_some(minutes, |el, id| {
-                let listen = self
-                    .call
-                    .as_ref()
-                    .is_some_and(|(known, info)| *known == id && info.audio);
-                let call_id = id.clone();
                 el.child(
                     Button::new("meeting-minutes")
                         .secondary()
@@ -983,18 +924,6 @@ impl MeetingScreen {
                             Nav::open(cx, ScreenRequest::minute(&this.product, &id));
                         })),
                 )
-                .when(listen, |el| {
-                    el.child(
-                        Button::new("meeting-listen")
-                            .secondary()
-                            .small()
-                            .icon(IconName::Play)
-                            .label("Listen")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                Nav::open(cx, ScreenRequest::call(&this.product, &call_id));
-                            })),
-                    )
-                })
             })
     }
 
@@ -1365,7 +1294,6 @@ mod tests {
     use crate::link::tests::FakeCore;
     use crate::model::CoreState;
     use agentsi_proto::Event as _;
-    use agentsi_proto::call_api::CallGetResult;
     use agentsi_proto::events::MeetingEventParams;
     use agentsi_proto::meeting_api::{MeetingAskResult, MeetingStartResult};
     use agentsi_proto::rpc::V2;
@@ -1530,67 +1458,6 @@ mod tests {
         ui.feed.read_with(ui.cx, |f, _| {
             assert_eq!(f.0.minutes_of("alpha"), Some("2026-a"));
         });
-    }
-
-    #[gpui::test]
-    fn listen_shows_after_the_minutes_of_the_meeting_have_a_call(cx: &mut TestAppContext) {
-        let (nav, mut requests) = crate::nav::Nav::channel();
-        cx.update(|cx| cx.set_global(nav));
-        let mut ui = ui(cx);
-        ui.ask("Why now?");
-        let req = ui.fake.request();
-        let name = req["params"]["meeting"].as_str().unwrap().to_string();
-        let shown = name.clone();
-        ui.feed(&progress("start", "start", move |p| {
-            p.meeting = shown.clone()
-        }));
-        let reply = MeetingStartResult {
-            meeting: name.clone(),
-            minutes: json!({"id": "2026-a"}),
-            usage: Vec::new(),
-            total_cost_usd: 0.0,
-        };
-        ui.start_reply(&name, Ok(reply));
-        ui.cx.update(|window, cx| window.draw(cx).clear(cx));
-        // The meeting ended: the screen asks whether the minutes have a call.
-        let ask = ui.fake.request();
-        assert_eq!(ask["method"], "call.get");
-        assert_eq!(
-            ask["params"],
-            json!({"product": "alpha", "minutes_id": "2026-a"})
-        );
-        assert!(ui.cx.debug_bounds("button:meeting-minutes").is_some());
-        assert!(ui.cx.debug_bounds("button:meeting-listen").is_none());
-
-        let call = |extra: serde_json::Value| -> CallGetResult {
-            let mut v = json!({"product": "alpha", "minutes_id": "2026-a", "question": "Q?",
-                "segments": [], "timed": true, "heard": false});
-            v.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            serde_json::from_value(v).unwrap()
-        };
-        ui.screen.update(ui.cx, |s, cx| {
-            s.call_loaded("2026-a".into(), Ok(call(json!({}))), cx)
-        });
-        ui.cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(ui.cx.debug_bounds("button:meeting-listen").is_none());
-
-        ui.screen.update(ui.cx, |s, cx| {
-            let audio = json!({"audio": {"format": "opus", "bytes": 10}});
-            s.call_loaded("2026-a".into(), Ok(call(audio)), cx)
-        });
-        ui.cx.update(|window, cx| window.draw(cx).clear(cx));
-        let listen = ui
-            .cx
-            .debug_bounds("button:meeting-listen")
-            .expect("a Listen button");
-        ui.cx
-            .simulate_click(listen.center(), gpui::Modifiers::none());
-        assert_eq!(
-            requests.try_recv().unwrap(),
-            crate::nav::ScreenRequest::call("alpha", "2026-a")
-        );
     }
 
     #[test]

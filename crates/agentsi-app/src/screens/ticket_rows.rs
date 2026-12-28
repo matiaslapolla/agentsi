@@ -1,19 +1,7 @@
-//! The filters and the words of the ticket and story lists, and the old rows that the front desk
-//! still draws. The Tickets and Stories screens draw their own rows with the kit, so the old rows
-//! go when the desk moves.
-//!
-//! At each width an old row keeps its title on one line with an ellipsis. When the row has no
-//! room, the meta goes first, then the tags, so that the title keeps at least `TITLE_MIN`
-//! characters.
-
-use std::cell::Cell;
-use std::rc::Rc;
+//! The filters and the words of the ticket and story lists.
 
 use agentsi_proto::story_api::Story;
 use agentsi_proto::ticket_api::{AuthorBy, Ticket, TicketKind, TicketState};
-use agentsi_ui::components::{ListRow, Tag, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, control, size, space};
-use gpui_kit::*;
 
 use crate::format;
 
@@ -114,26 +102,6 @@ pub fn meta(t: &Ticket, now: i64) -> String {
     parts.join(" · ")
 }
 
-fn kind_tag(kind: TicketKind) -> Tag {
-    neutral_tag(kind.as_str())
-}
-
-/// The tag of the state of a ticket, with the wait target while it waits.
-fn state_tag(t: &Ticket) -> Tag {
-    match t.state {
-        TicketState::Open => status_tag("open", Status::Info),
-        TicketState::Waiting => status_tag(
-            match &t.waiting_on {
-                Some(w) => format!("waiting on {w}"),
-                None => "waiting".into(),
-            },
-            Status::Warn,
-        ),
-        TicketState::Done => status_tag("done", Status::Ok),
-        TicketState::Dropped => neutral_tag("dropped"),
-    }
-}
-
 /// Where a story is, in words: its session state while it has a session, else its status or
 /// approval. A story that the owner rejected has the status `discarded`.
 pub fn story_state(s: &Story) -> String {
@@ -149,24 +117,6 @@ pub fn story_state(s: &Story) -> String {
     }
 }
 
-/// The tag of a story on the front desk.
-pub fn story_tag(s: &Story) -> Tag {
-    let status = match (&s.session, s.status.as_str(), s.approval.as_str()) {
-        (Some(x), ..) if x.state == "ready" => Some(Status::Ok),
-        (Some(x), ..) if x.state == "failed" => Some(Status::Danger),
-        (Some(_), ..) => Some(Status::Info),
-        (None, "implemented", _) => Some(Status::Ok),
-        (None, "discarded", _) => None,
-        (None, _, "approved") => Some(Status::Info),
-        (None, _, "changes_requested") => Some(Status::Warn),
-        (None, ..) => None,
-    };
-    match status {
-        Some(status) => status_tag(story_state(s), status),
-        None => neutral_tag(story_state(s)),
-    }
-}
-
 /// The line under the title of a row: id, type, owner and the archive mark.
 pub fn story_meta(s: &Story) -> String {
     let mut parts = vec![
@@ -178,90 +128,6 @@ pub fn story_meta(s: &Story) -> String {
         parts.push("archived".into());
     }
     parts.join(" · ")
-}
-
-/// The fewest characters of the title that a row keeps beside its tags.
-const TITLE_MIN: f32 = 12.;
-/// The meta shows only when its line holds this many characters.
-const META_MIN: f32 = 24.;
-/// The width of an average character, as a part of the text size.
-const CHAR_EM: f32 = 0.6;
-
-/// The parts of a row that its width leaves room for. The title always shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fit {
-    pub meta: bool,
-    pub tags: bool,
-}
-
-impl Fit {
-    pub const ALL: Fit = Fit {
-        meta: true,
-        tags: true,
-    };
-}
-
-/// The parts of a row `width` px wide: the meta goes first, then the tags.
-pub fn fit(width: Pixels) -> Fit {
-    let text = f32::from(width) - 2. * f32::from(space(4));
-    let beside_tags = text - f32::from(space(3)) - f32::from(control::TRAILING_MAX);
-    let tags = beside_tags >= TITLE_MIN * CHAR_EM * f32::from(size::sm());
-    let meta = tags && beside_tags >= META_MIN * CHAR_EM * f32::from(size::xs());
-    Fit { meta, tags }
-}
-
-/// The width that a list of rows had in its last frame. Until the first frame the rows show
-/// all their parts.
-#[derive(Clone, Default)]
-pub struct RowWidth(Rc<Cell<Option<Pixels>>>);
-
-impl RowWidth {
-    pub fn fit(&self) -> Fit {
-        self.0.get().map_or(Fit::ALL, fit)
-    }
-
-    /// A canvas over the list that notes its width. When the fit changes, `view` draws again
-    /// after this frame: a view cannot be marked dirty while it draws.
-    pub fn probe(&self, view: EntityId) -> impl IntoElement {
-        let width = self.0.clone();
-        canvas(
-            move |bounds, _, cx| {
-                let before = width.get().map_or(Fit::ALL, fit);
-                width.set(Some(bounds.size.width));
-                if fit(bounds.size.width) != before {
-                    cx.defer(move |cx| cx.notify(view));
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-    }
-}
-
-/// The row of a ticket: its title, and its meta and tags as `fit` leaves room for them.
-pub fn ticket_row(id: impl Into<ElementId>, t: &Ticket, now: i64, fit: Fit) -> ListRow {
-    let row = ListRow::new(id, t.title.clone());
-    let row = if fit.meta {
-        row.meta(meta(t, now))
-    } else {
-        row
-    };
-    if !fit.tags {
-        return row;
-    }
-    let tags = format!("ticket-tags:{}", t.id);
-    row.trailing(
-        div()
-            .debug_selector(move || tags)
-            .flex()
-            .min_w_0()
-            .gap(space(2))
-            .child(kind_tag(t.kind))
-            .child(state_tag(t)),
-    )
 }
 
 #[cfg(test)]

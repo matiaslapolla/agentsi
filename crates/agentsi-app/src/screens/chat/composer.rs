@@ -8,7 +8,7 @@ use agentsi_proto::agents_api::{AgentsProviders, AgentsProvidersParams, Provider
 use agentsi_proto::base64;
 use agentsi_proto::permission_api::{Mode, ThreadsMode, ThreadsModeParams};
 use agentsi_proto::threads_api::{
-    Attachment, IMAGE_BYTES_MAX, Message, QueuedMessage, ThreadIdParams, ThreadState, ThreadView,
+    Attachment, IMAGE_BYTES_MAX, Message, QueuedMessage, ThreadIdParams, ThreadView,
     ThreadsConfigure, ThreadsConfigureParams, ThreadsDraft, ThreadsDraftParams, ThreadsImageAdd,
     ThreadsImageAddParams, ThreadsQueueClear, ThreadsQueueEdit, ThreadsQueueEditParams,
     ThreadsQueueIdParams, ThreadsQueueRemove, ThreadsQueueRun, ThreadsQueueRunParams, ThreadsSend,
@@ -90,7 +90,11 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Composer {
-        let text = kit::area("Ask, or give work. @ for agents and files, / for skills", window, cx);
+        let text = kit::area(
+            "Ask, or give work. @ for agents and files, / for skills",
+            window,
+            cx,
+        );
         let typed = cx.subscribe_in(&text, window, |this, _, e: &InputEvent, _, cx| match e {
             InputEvent::Change => this.typed(cx),
             InputEvent::Blur => this.close_list(cx),
@@ -160,15 +164,10 @@ impl Composer {
 
     /// Puts `message` in the composer, for the owner to change and send.
     pub fn put(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
-        let end = message.text.len();
         self.text.update(cx, |t, cx| {
-            t.set_value(message.text, window, cx);
-            let at = t.text().offset_to_point(end);
-            t.set_cursor_position(
-                gpui_kit::component::input::Position::new(at.row as u32, at.column as u32),
-                window,
-                cx,
-            );
+            t.set_value("", window, cx);
+            // It puts the cursor at the end, and takes no focus.
+            t.insert(message.text, window, cx);
         });
         self.attachments = message.attachments;
         self.close_list(cx);
@@ -208,10 +207,14 @@ impl Composer {
         if self.draft.take().is_none() || self.sending {
             return;
         }
-        let call = self.core.read(cx).link.call::<ThreadsDraft>(&ThreadsDraftParams {
-            thread: self.thread.clone(),
-            message: self.message(cx),
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsDraft>(&ThreadsDraftParams {
+                thread: self.thread.clone(),
+                message: self.message(cx),
+            });
         cx.background_spawn(async move {
             let _ = call.await;
         })
@@ -350,7 +353,9 @@ impl Composer {
                     self.attach(Attachment::File { path }, cx);
                 }
                 None => self.fail(
-                    format!("{name} is not in the folder of the project, so the agent cannot read it"),
+                    format!(
+                        "{name} is not in the folder of the project, so the agent cannot read it"
+                    ),
                     cx,
                 ),
             }
@@ -437,10 +442,14 @@ impl Composer {
         self.failed = None;
         self.draft = None;
         self.close_list(cx);
-        let call = self.core.read(cx).link.call::<ThreadsSend>(&ThreadsSendParams {
-            thread: self.thread.clone(),
-            message,
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsSend>(&ThreadsSendParams {
+                thread: self.thread.clone(),
+                message,
+            });
         cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -466,10 +475,14 @@ impl Composer {
 
     /// Sends `message` at once, and leaves the text of the composer alone.
     pub fn say(&mut self, message: Message, cx: &mut Context<Self>) {
-        let call = self.core.read(cx).link.call::<ThreadsSend>(&ThreadsSendParams {
-            thread: self.thread.clone(),
-            message,
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsSend>(&ThreadsSendParams {
+                thread: self.thread.clone(),
+                message,
+            });
         // `threads.send` empties the draft, so what the owner types now goes there again.
         cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -488,9 +501,13 @@ impl Composer {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        let call = self.core.read(cx).link.call::<ThreadsStop>(&ThreadIdParams {
-            thread: self.thread.clone(),
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsStop>(&ThreadIdParams {
+                thread: self.thread.clone(),
+            });
         self.after(call, cx, |_, _, _| {});
     }
 
@@ -652,10 +669,14 @@ impl Composer {
 
     pub fn choose_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.choosing = Some(mode);
-        let call = self.core.read(cx).link.call::<ThreadsMode>(&ThreadsModeParams {
-            thread: self.thread.clone(),
-            mode,
-        });
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<ThreadsMode>(&ThreadsModeParams {
+                thread: self.thread.clone(),
+                mode,
+            });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -896,9 +917,7 @@ impl Composer {
             let edit = kit::Button::icon(key("edit-queued"), kit::Icon::Edit, "Edit");
             let remove = kit::Button::icon(key("remove-queued"), kit::Icon::Close, "Remove");
             layout::split()
-                .child(
-                    layout::rest().child(kit::Text::ui(super::one_line(&q.message)).one_line()),
-                )
+                .child(layout::rest().child(kit::Text::ui(super::one_line(&q.message)).one_line()))
                 .child(self.button(now, cx, move |this, _, cx| this.run(Some(id), cx)))
                 .child(self.button(edit, cx, move |this, window, cx| this.edit(id, window, cx)))
                 .child(self.button(remove, cx, move |this, _, cx| this.remove(id, cx)))
@@ -913,17 +932,18 @@ impl Composer {
             .enumerate()
             .map(|(i, a)| {
                 let (icon, name) = super::attached(a);
-                let remove = kit::Button::secondary(("attached", i), name)
-                    .with_icon(icon)
-                    .closes();
-                self.button(remove, cx, move |this, _, cx| {
-                    if i < this.attachments.len() {
-                        this.attachments.remove(i);
-                        this.changed(cx);
-                        cx.notify();
-                    }
-                })
-                .into_any_element()
+                let me = cx.weak_entity();
+                kit::Chip::new(("attached", i), icon, name)
+                    .on_remove(move |_, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            if i < this.attachments.len() {
+                                this.attachments.remove(i);
+                                this.changed(cx);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element()
             })
             .collect();
         if self.adding > 0 {
@@ -993,7 +1013,7 @@ impl Render for Composer {
         let attach = kit::Button::icon("attach", kit::Icon::Add, "Add files or images");
         let busy = row.state.is_busy();
         let next = (busy && row.model != row.agent.model && row.model.is_some())
-            .then(|| "The next message uses the model that you chose.");
+            .then_some("The next message uses the model that you chose.");
         let reads = (row.mode.can.len() < 2).then(|| "Read only".to_string());
         let composer = kit::Composer::new("composer", &self.text, now, move |_, window, cx| {
             send(window, cx)
@@ -1016,12 +1036,7 @@ impl Render for Composer {
             .children(self.queue_view(&row, cx))
             .children(self.folder_notes(&row, cx))
             .child(composer)
-            .children(
-                row.mode
-                    .why
-                    .clone()
-                    .map(|why| kit::Text::meta(why).quiet()),
-            )
+            .children(row.mode.why.clone().map(|why| kit::Text::meta(why).quiet()))
             .children(next.map(|n| kit::Text::meta(n).quiet()))
     }
 }
@@ -1032,11 +1047,6 @@ pub fn mode_name(mode: Mode) -> &'static str {
         Mode::Ask => "Ask",
         Mode::AutoEdit => "Auto-edit",
     }
-}
-
-/// The state that says that the agent needs the owner before it can run.
-pub fn needs_login(row: &ThreadView) -> bool {
-    row.state == ThreadState::Auth
 }
 
 fn is_image(path: &Path) -> bool {

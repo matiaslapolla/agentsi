@@ -2,7 +2,7 @@
 //! priorities, the disagreements, the decisions, the answer of each agent and the
 //! usage. The decision status comes from the store tables.
 //!
-//! Approve and Reject of a decision take one press, with 5 s to Undo (`crate::delayed`). An
+//! Approve and Reject of a decision take one press, with 5 s to Undo (`crate::verdicts`). An
 //! approved decision with an action has "Run in Claude". A button archives or restores the
 //! minutes, and the palette has an entry for each action.
 //!
@@ -10,36 +10,20 @@
 //! no call. "Make the call" runs `call.render` and reads `call.get` each second to show the progress that
 //! `meeting.render` reports, as the Call screen does.
 
-use std::rc::Rc;
-use std::time::Duration;
-
-use agentsi_proto::call_api::{
-    CallGet, CallGetParams, CallGetResult, CallRender, CallRenderParams,
-};
 use agentsi_proto::desk_api::{MinutesDecision, MinutesDetail, MinutesGet, MinutesGetParams};
-use agentsi_proto::marks_api::{
-    ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore, DecideParams, DecisionDecide,
-    Verdict as DecideVerdict,
-};
-use agentsi_ui::kit::{
-    Badge, Button, Choice, Decision, Gap, Header, Icon, Status, Text, Tone, Verdict, Work, layout,
-};
+use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore};
+use agentsi_ui::kit::{Badge, Button, Choice, Gap, Header, Icon, Status, Text, Tone, Work, layout};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::detail::{self, Fetch};
-use super::memory::decision_flash;
-use super::parts::{
-    CallInfo, Flash, Live, Writes, first_screen_ready, render_name, role_label, write_through,
-};
-use crate::delayed::{self, Dispatch, Settled};
+use super::parts::{Flash, Live, Writes, first_screen_ready, role_label, write_through};
 use crate::format;
 use crate::model::CoreState;
 use crate::nav::{Nav, Runs, ScreenRequest};
-
-/// How often the screen reads a call that renders.
-const POLL: Duration = Duration::from_secs(1);
+use crate::verdicts;
+use crate::voice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -77,11 +61,6 @@ impl Tab {
     }
 }
 
-/// The key of a decision in `crate::delayed`.
-fn key_of(id: i64) -> String {
-    format!("decision:{id}")
-}
-
 pub struct MinuteScreen {
     pub(super) id: String,
     pub(super) core: Entity<CoreState>,
@@ -96,12 +75,7 @@ pub struct MinuteScreen {
     stamp: u64,
     pub(super) busy: bool,
     flash: Option<Flash>,
-    /// What `call.get` said. `None` until it answers.
-    call: Option<CallInfo>,
-    /// The name of the render that this screen started and that has no reply yet.
-    render: Option<String>,
-    poll: Option<Task<()>>,
-    _delayed: [Subscription; 2],
+    _subs: [Subscription; 2],
 }
 
 impl Writes for MinuteScreen {
@@ -112,28 +86,22 @@ impl Writes for MinuteScreen {
 
 impl MinuteScreen {
     pub fn new(id: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
-        let record = delayed::shared(cx);
-        let subs = [
-            cx.observe(&record, |_, _, cx| cx.notify()),
-            cx.subscribe(&record, |this, record, e: &Settled, cx| {
-                this.settled(&record, &e.key, cx)
-            }),
-        ];
+        let verdicts = verdicts::shared(&core, cx);
+        let verdicts = cx.observe(&verdicts, |_, _, cx| cx.notify());
+        let voice = voice::shared(&core, cx);
+        let voice = cx.observe(&voice, |_, _, cx| cx.notify());
         let mut screen = MinuteScreen {
             id,
             core,
             data: Fetch::default(),
             tab: Tab::Priorities,
             answers: Vec::new(),
-            _delayed: subs,
+            _subs: [verdicts, voice],
             focus: cx.focus_handle().tab_stop(true),
             stamp: 0,
             shown: true,
             busy: false,
             flash: None,
-            call: None,
-            render: None,
-            poll: None,
         };
         screen.stamp = Live::tick(cx);
         let me = cx.weak_entity();
@@ -167,11 +135,6 @@ impl MinuteScreen {
 
     pub(super) fn detail(&self) -> Option<&MinutesDetail> {
         self.data.value().map(|m| &**m)
-    }
-
-    pub(super) fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.flash = Some(Flash::Failed(message.into()));
-        cx.notify();
     }
 
     /// Archives or restores these minutes. The record stays in the store.
@@ -216,43 +179,11 @@ impl MinuteScreen {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.data.settle(result);
-                this.forget_closed(cx);
                 first_screen_ready();
-                this.read_call(cx);
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    /// The record of a decision that the data shows as closed can go.
-    fn forget_closed(&self, cx: &mut Context<Self>) {
-        let closed: Vec<i64> = self
-            .detail()
-            .into_iter()
-            .flat_map(|m| &m.decisions)
-            .filter(|d| d.status != "pending")
-            .filter_map(|d| d.id)
-            .collect();
-        for id in closed {
-            delayed::forget(&key_of(id), cx);
-        }
-    }
-
-    /// A verdict reached the core, or it did not. The line says why it did not.
-    fn settled(&mut self, record: &Entity<delayed::Delayed>, key: &str, cx: &mut Context<Self>) {
-        let ours = self.detail().is_some_and(|m| {
-            m.decisions
-                .iter()
-                .any(|d| d.id.map(key_of).as_deref() == Some(key))
-        });
-        if !ours {
-            return;
-        }
-        if let Some(Decision::Failed(_, why)) = record.read(cx).decision(key) {
-            self.flash = Some(Flash::Failed(why.to_string()));
-        }
-        self.reload(cx);
     }
 
     /// Makes the Markdown of the answers again when they changed.
@@ -281,89 +212,6 @@ impl MinuteScreen {
                 (t, page)
             })
             .collect();
-    }
-
-    /// Reads whether the minutes have a call. The product comes from the minutes.
-    fn read_call(&mut self, cx: &mut Context<Self>) {
-        let Some(product) = self.detail().map(|m| m.product.clone()) else {
-            return;
-        };
-        let call = self.core.read(cx).link.call::<CallGet>(&CallGetParams {
-            product,
-            minutes_id: self.id.clone(),
-        });
-        cx.spawn(async move |this, cx| {
-            let result = call.await.map_err(|e| e.to_string());
-            let _ = this.update(cx, |this, cx| this.call_loaded(result, cx));
-        })
-        .detach();
-    }
-
-    /// Keeps what `call.get` said, and reads again each second while a render runs.
-    fn call_loaded(&mut self, result: Result<CallGetResult, String>, cx: &mut Context<Self>) {
-        // A call that cannot be read is a call to make: the render reports the real error.
-        self.call = Some(result.as_ref().map(CallInfo::from).unwrap_or_default());
-        let rendering = self.call.as_ref().is_some_and(|c| c.render.is_some());
-        self.poll = (rendering || self.render.is_some()).then(|| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(POLL).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.poll = None;
-                    this.read_call(cx);
-                });
-            })
-        });
-        cx.notify();
-    }
-
-    /// Opens the Call screen of these minutes.
-    pub fn listen(&mut self, cx: &mut Context<Self>) {
-        self.touch(cx);
-        if let Some(product) = self.detail().map(|m| m.product.clone()) {
-            Nav::open(cx, ScreenRequest::call(&product, &self.id));
-        }
-    }
-
-    /// Renders the call of these minutes with the voices of the core. It takes minutes.
-    pub fn make_call(&mut self, cx: &mut Context<Self>) {
-        self.touch(cx);
-        let Some(product) = self.detail().map(|m| m.product.clone()) else {
-            return;
-        };
-        let rendering = self.call.as_ref().is_some_and(|c| c.render.is_some());
-        if self.render.is_some() || rendering {
-            return;
-        }
-        if self.call.as_ref().is_some_and(|c| c.no_script) {
-            self.fail("These minutes have no script for a call.", cx);
-            return;
-        }
-        let name = render_name();
-        self.render = Some(name.clone());
-        self.flash = None;
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<CallRender>(&CallRenderParams {
-                product,
-                minutes_id: self.id.clone(),
-                render: Some(name),
-            });
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| {
-                this.render = None;
-                this.flash = Some(match result {
-                    Ok(_) => Flash::Done("The call is ready.".into()),
-                    Err(e) => Flash::Failed(e.to_string()),
-                });
-                this.read_call(cx);
-            });
-        })
-        .detach();
-        self.read_call(cx);
-        cx.notify();
     }
 }
 
@@ -431,29 +279,6 @@ fn disagreements(m: &MinutesDetail) -> AnyElement {
         .into_any_element()
 }
 
-/// Sends a verdict of decision `id`. A reply that did not do what the owner asked is an error.
-fn dispatch(core: &Entity<CoreState>, id: i64, cx: &App) -> Dispatch {
-    let link = core.read(cx).link.clone();
-    Rc::new(move |verdict, cx: &mut App| {
-        let call = link.call::<DecisionDecide>(&DecideParams {
-            decision: id,
-            status: match verdict {
-                Verdict::Approve => DecideVerdict::Approved,
-                Verdict::Reject => DecideVerdict::Rejected,
-            },
-            reason: None,
-            delay_ms: None,
-        });
-        cx.background_spawn(async move {
-            let reply = call.await.map_err(|e| e.to_string())?;
-            match decision_flash(id, &reply) {
-                Flash::Done(_) => Ok(()),
-                Flash::Failed(why) => Err(why),
-            }
-        })
-    })
-}
-
 fn decision(
     i: usize,
     d: &MinutesDecision,
@@ -461,20 +286,12 @@ fn decision(
     core: &Entity<CoreState>,
     cx: &mut Context<MinuteScreen>,
 ) -> Div {
-    let now = match d.status.as_str() {
-        "pending" => Some(Decision::Pending),
-        "approved" => Some(Decision::Approved),
-        "rejected" => Some(Decision::Rejected),
-        _ => None,
-    };
+    let known = matches!(d.status.as_str(), "pending" | "approved" | "rejected");
     let mut approved = d.status == "approved";
-    let block = match (d.id, now) {
-        (Some(id), Some(now)) => {
-            let key = key_of(id);
-            let record = delayed::shared(cx).read(cx).decision(&key);
-            approved |= record == Some(Decision::Approved);
-            let send = dispatch(core, id, cx);
-            let block = delayed::block(("decision", i), d.text.clone(), key, now, send, cx);
+    let block = match (d.id, known) {
+        (Some(id), true) => {
+            let (block, now) = verdicts::block(core, product, id, d.text.clone(), &d.status, cx);
+            approved = now;
             match &d.why {
                 Some(why) => block.reason(why.clone()),
                 None => block,
@@ -598,63 +415,6 @@ fn usage(m: &MinutesDetail) -> AnyElement {
             t.cost_usd,
         ))
         .into_any_element()
-}
-
-/// The words of the call state next to the call button.
-fn call_progress(call: &CallInfo, own_render: bool) -> Option<String> {
-    match (call.render, own_render) {
-        (Some((done, of)), _) => Some(format!("Making the call: segment {done} of {of}…")),
-        (None, true) => Some("Making the call…".into()),
-        (None, false) => None,
-    }
-}
-
-/// "Listen" with a call, "Make the call" with a script and no call, and the progress of a
-/// render. Nothing shows until `call.get` has answered.
-fn call_controls(
-    call: Option<&CallInfo>,
-    own_render: bool,
-    cx: &mut Context<MinuteScreen>,
-) -> Vec<AnyElement> {
-    let Some(call) = call else {
-        return Vec::new();
-    };
-    let me = cx.weak_entity();
-    let mut out = Vec::new();
-    if call.audio {
-        let me = me.clone();
-        out.push(
-            div()
-                .debug_selector(|| "button:minute-listen".into())
-                .child(
-                    Button::secondary("minute-listen", "Listen")
-                        .with_icon(Icon::Play)
-                        .on_press(move |_, cx| {
-                            let _ = me.update(cx, |this, cx| this.listen(cx));
-                        }),
-                )
-                .into_any_element(),
-        );
-    }
-    let progress = call_progress(call, own_render);
-    if !call.audio && !call.no_script && progress.is_none() {
-        out.push(
-            div()
-                .debug_selector(|| "button:minute-make-call".into())
-                .child(
-                    Button::secondary("minute-make-call", "Make the call").on_press(
-                        move |_, cx| {
-                            let _ = me.update(cx, |this, cx| this.make_call(cx));
-                        },
-                    ),
-                )
-                .into_any_element(),
-        );
-    }
-    if let Some(line) = progress {
-        out.push(Status::word(Work::Running).text(line).into_any_element());
-    }
-    out
 }
 
 impl Render for MinuteScreen {
@@ -792,14 +552,46 @@ impl Render for MinuteScreen {
             Tab::Usage => usage(m),
         };
 
+        // The answers of the meeting, each one with the voice of its agent.
+        let parts: Vec<voice::Part> = m
+            .roles
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.answer.is_empty())
+            .map(|(i, r)| voice::Part {
+                thread: self.id.clone(),
+                seq: i as i64,
+                agent: r.role.clone(),
+                text: r.answer.clone(),
+            })
+            .collect();
+        let play = (!parts.is_empty()).then(|| {
+            let voice = voice::shared(&self.core, cx);
+            let plays = parts
+                .iter()
+                .any(|p| voice.read(cx).speaks(&p.thread, p.seq).is_some());
+            let (name, icon) = if plays {
+                ("Stop", Icon::Stop)
+            } else {
+                ("Play", Icon::Play)
+            };
+            Button::secondary("minute-play", name)
+                .with_icon(icon)
+                .on_press(move |_, cx| {
+                    voice.update(cx, |v, cx| {
+                        if plays {
+                            v.stop(cx)
+                        } else {
+                            v.play(parts.clone(), cx)
+                        }
+                    })
+                })
+        });
+
         let page = layout::column(Gap::Wide)
             .child(Text::title(m.question.clone()))
             .child(facts)
-            .child(
-                layout::line(Gap::Small)
-                    .children(call_controls(self.call.as_ref(), self.render.is_some(), cx))
-                    .child(archive),
-            )
+            .child(layout::line(Gap::Small).children(play).child(archive))
             .children(flash)
             .children(failed_check)
             .child(figures)
@@ -1177,7 +969,7 @@ mod tests {
 
     #[test]
     fn a_running_render_shows_its_segments() {
-        use super::{CallInfo, call_progress};
+        use super::call_progress;
         let info = |render| CallInfo {
             audio: false,
             render,
