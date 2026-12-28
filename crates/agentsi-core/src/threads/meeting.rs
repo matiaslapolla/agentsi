@@ -322,6 +322,7 @@ fn begin(
         let slot = inner.slot(row);
         slot.sending = false;
         slot.set(ThreadState::Idle, None);
+        inner.waiting.retain(|w| w != id);
         sync(core, &mut inner, id);
         drop(inner);
         // This one took a turn and no place, so the next one that waits can have it.
@@ -345,6 +346,7 @@ fn begin(
     slot.meeting = true;
     slot.sending = false;
     slot.set(ThreadState::Working, None);
+    inner.waiting.retain(|w| w != id);
     sync(core, &mut inner, id);
     drop(inner);
 

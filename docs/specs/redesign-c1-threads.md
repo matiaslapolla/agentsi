@@ -48,6 +48,8 @@ The provider of an old answer is Claude when the desk was on Claude. When it was
 
 - Each conversation has a slot with its state, process and limits: 10 min for an answer, and 10 min with no message until the process ends.
 - At most 6 processes run. A new run takes the place of a conversation at rest, the one that rests longest. When all work, the conversation is `waiting`, its message is the first of the queue, and it starts when a place is free.
+- The conversations that wait are in one line. A new message takes no place that this line needs: its conversation goes to the end. The first one keeps its position until it has its place. A message for a process that is at rest and still fits goes to that process, and so does the queue after a run that ended well. A new `@all` does not wait: its meeting starts at once, also with a line, and counts as one of the processes. Those that wait stay in their order.
+- Each end of a process, and each turn that leads to nothing (a stop, a delete, an error before the start, an empty queue, a process that does not end within 10 s), looks for the next one in the line.
 - A new process waits until the old one of its conversation is gone. Two processes never have one session.
 - One lock covers the slots, the rows and the events, so the events come in the order of the rows. A login check, a read of an attachment and the start of a program run with no lock.
 - The thread of a process waits with a deadline. A command and a line of the program end the wait. Nothing polls.
@@ -103,6 +105,7 @@ A change of the project makes one row, in the newest conversation with a message
 - [x] A desk conversation of schema 4 (0.2.0) and of schema 7 has each row, session and cost after the update (`upgrade`: `the_desk_conversation_becomes_a_conversation_with_each_row`).
 - [x] Two conversations of one project run at the same time, and a crash of a third one touches neither (`conversations_run_at_the_same_time_…`).
 - [x] With all places in use a conversation waits, and one at rest gives its place (`a_conversation_waits_for_a_place_…`).
+- [x] A new message takes no place before those that wait, and each way in which a place becomes free wakes the next one (`a_new_message_takes_no_place_…`, `each_end_of_a_process_…`, `a_turn_…`, `a_process_that_does_not_end_in_time_…`).
 - [x] A process at rest ends, and the core wakes for nothing while it rests (`a_conversation_at_rest_gives_its_process_back_…`).
 - [x] `@name` opens a conversation with a link in both (`a_name_in_a_message_…`).
 - [x] The queue is edited, ordered, emptied and sent, and it and the draft survive a restart (`a_message_during_a_run_…`, `a_restart_keeps_…`).
