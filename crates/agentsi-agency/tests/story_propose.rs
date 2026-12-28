@@ -30,6 +30,10 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::write(repo.join("src/app.ts"), "export {}\n").unwrap();
     let store = Arc::new(Store::open(&root.join("agentsi.db")).unwrap());
+    store
+        .try_write(|tx| agentsi_agency::agents::bring::run(tx))
+        .unwrap()
+        .unwrap();
     let product = Product {
         id: "p".into(),
         name: "P".into(),
@@ -64,6 +68,7 @@ fn usage(role: &str) -> StoryUsage {
         cache_write: 0,
         cost_usd: 0.25,
         duration_ms: 10,
+        provider: Default::default(),
     }
 }
 

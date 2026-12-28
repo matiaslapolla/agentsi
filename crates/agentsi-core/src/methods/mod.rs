@@ -6,6 +6,7 @@
 
 mod activity;
 mod agency;
+mod agents;
 mod call;
 mod core_api;
 mod data;
@@ -60,6 +61,7 @@ pub fn router() -> Router {
         .group(models::register)
         .group(roles::register)
         .group(general_roles::register)
+        .group(agents::register)
         .group(story::register)
         .group(meeting::register)
         .group(call::register)

@@ -3,20 +3,21 @@
 //! The model calls run first and read only. One transaction then writes the memory,
 //! the entry and the decision. A failure or a cancel before that write leaves no row.
 
-use super::curate::{Applied, Deltas, apply_deltas, curation_call, validate_deltas};
+use super::curate::{Applied, Deltas, apply_deltas, curation_call, of_agent, validate_deltas};
 use super::decision::record_decision;
 use super::memory::{active, retire};
 use super::proposal::{ProposeInput, ProposeResult, decision_text, propose_for_ready};
 use super::replay::Caller;
 use super::signals::{collect_signals, consumed_by, is_consumed};
 use super::{Error, Result, list, text, unified_diff};
+use crate::agents;
 use crate::audit;
 use crate::clock;
 use crate::knowledge::memory_text::{is_agent_id, render_for_prompt};
 use crate::meeting::Cancel;
-use crate::meeting::claude::{ClaudeResult, claude};
 use crate::meeting::minutes::local_stamp;
 use crate::prompt_inputs::brief_xml;
+use crate::provider::{Answer, Providers, Watch};
 use crate::registry::{Product, Registry};
 use agentsi_proto::agency_api::ReadyAgent;
 use agentsi_proto::reflect_api::{
@@ -38,8 +39,8 @@ pub struct Env<'a> {
     pub root: &'a Path,
     pub registry: &'a Registry,
     pub cancel: &'a Cancel,
-    /// The program to run: `claude`, or a fake one in a test.
-    pub claude: &'a str,
+    /// The programs to run. A test has a fake one.
+    pub providers: &'a Providers,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -204,13 +205,21 @@ fn curate(
         }
         let items = read_items(env.store, product, agent)?;
         let own: Vec<&Signal> = e.signals.iter().filter(|s| s.agent == *agent).collect();
-        inputs.push((agent, items, own));
+        // The memory of an agent that is gone still gets its lessons.
+        let def = env
+            .store
+            .read(|c| Ok(agents::load(c, product, agent).ok()))?;
+        inputs.push((agent, items, own, def));
     }
-    let results: Vec<std::result::Result<ClaudeResult, String>> = std::thread::scope(|scope| {
+    let results: Vec<std::result::Result<Answer, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = inputs
             .iter()
-            .map(|(agent, items, own)| {
+            .map(|(agent, items, own, def)| {
                 let request = curation_call(agent, items, own, e.brief_xml.as_deref(), env.root);
+                let request = match def {
+                    Some(def) => of_agent(def, request),
+                    None => request,
+                };
                 scope.spawn(move || call(&request))
             })
             .collect();
@@ -224,7 +233,7 @@ fn curate(
     }
     let mut curated = Vec::new();
     let mut cost = 0.0;
-    for ((agent, items, own), result) in inputs.iter().zip(results) {
+    for ((agent, items, own, _), result) in inputs.iter().zip(results) {
         let done = result.map_err(Error::Failed)?;
         cost += done.usage.cost_usd;
         let (deltas, dropped) = validate_deltas(&done.output, items, own);
@@ -342,7 +351,13 @@ pub fn reflect(env: &Env, product_id: &str, o: &Options) -> Result<ReflectOutcom
         return Ok(ReflectOutcome::default());
     }
 
-    let call = |c: &crate::story::claude::Call| claude(env.claude, c, &|_| {}, env.cancel);
+    let call = |c: &crate::story::claude::Call| {
+        let watch = Watch {
+            on_line: Some(&|_| {}),
+            cancel: env.cancel,
+        };
+        env.providers.call(c, &watch).map_err(|f| f.message)
+    };
     let (curated, curation_cost) = curate(env, &p, &agents, &e, &call)?;
     let now_iso = clock::iso(now_ms);
 

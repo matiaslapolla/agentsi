@@ -6,7 +6,8 @@
 
 use super::roles::{blocking, read, write};
 use super::{Ctx, Router};
-use agentsi_agency::roles::{general, picker};
+use agentsi_agency::agents;
+use agentsi_agency::roles::general;
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::roles_api::{
@@ -40,7 +41,7 @@ async fn roles_roster(ctx: Ctx, p: RolesRosterParams) -> Result<RolesRosterResul
         let roster = p.roles.clone();
         let target = product.clone();
         write(&w.store, move |tx| {
-            picker::write_roster(tx, &target, &roster)
+            Ok(agents::roster::write(tx, &target.id, &roster)?)
         })?;
         Ok(RolesRosterResult {
             product: product.id,
@@ -67,7 +68,7 @@ async fn general_list(ctx: Ctx, _: GeneralListParams) -> Result<GeneralListResul
         })?;
         Ok(GeneralListResult {
             roles,
-            builtin: agentsi_agency::roles::files::BUILTIN_ROLES
+            builtin: agents::templates::IDS
                 .iter()
                 .map(|r| r.to_string())
                 .collect(),

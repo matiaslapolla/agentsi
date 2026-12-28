@@ -2,11 +2,12 @@ exit: 1
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 La etapa no es válida:
   - Agent "pm" is repeated in the roster.
   - Agent id "Dev" does not match /^[a-z]+(-[a-z]+)*(\.[a-z]+(-[a-z]+)*)?$/.
-  - Agent "ghost": Unknown role "ghost" (no role file ghost.md)
-  - Agent "dev.x": Specialist "dev.x" has no overlay in alpha
+  - Agent "ghost": There is no agent "ghost" for all projects.
+  - Agent "dev.x": There is no agent "dev.x" for all projects.
   - Overlay "Stray.md" is not named after a valid agent id.
   - Overlay "qa.md" belongs to an agent that is not in the roster.
   - Brief: product.stage "dreaming" is not one of idea, building, launched, growing, maintenance.

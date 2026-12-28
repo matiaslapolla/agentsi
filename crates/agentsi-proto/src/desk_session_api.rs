@@ -232,7 +232,11 @@ pub enum DeskItem {
     Note { text: String },
     /// The end of a reply.
     End {
+        /// 0 for a provider that gives no cost: see `tokens`.
         cost_usd: f64,
+        /// The tokens of the reply, only for a provider that gives no cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tokens: Option<u64>,
         duration_ms: u64,
         /// The error of the reply, if it failed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -514,6 +518,10 @@ pub struct DeskAuthParams {
     /// Run `claude auth status --json` again. Else the core gives the last result.
     #[serde(default)]
     pub recheck: bool,
+    /// The product whose front desk needs the login. Its agent can run on another provider than
+    /// Claude. Null: Claude.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -676,6 +684,7 @@ mod tests {
             end,
             DeskItem::End {
                 cost_usd: 0.1,
+                tokens: None,
                 duration_ms: 5,
                 error: None
             }

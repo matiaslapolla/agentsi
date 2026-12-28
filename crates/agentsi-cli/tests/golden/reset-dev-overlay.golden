@@ -11,6 +11,7 @@ Base de datos (brief y overlays):
 Aplicado.
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## roles dev --json
 exit: 0
@@ -30,6 +31,7 @@ exit: 0
 }
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## reset dev --yes
 exit: 0
@@ -57,6 +59,7 @@ exit: 0
 }
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## @registry
 exit: 0

@@ -109,12 +109,14 @@
   "overlays": [
     {
       "agent": "qa",
-      "body": "---\nmodel: haiku\n---\nYou are the QA of Alpha.",
+      "author": "migration",
+      "body": "You are the QA of Alpha.",
       "product": "alpha"
     },
     {
       "agent": "ghost",
-      "body": "---\nextends: nobody\n---\nA lost overlay.",
+      "author": "migration",
+      "body": "A lost overlay.",
       "product": "beta"
     }
   ],

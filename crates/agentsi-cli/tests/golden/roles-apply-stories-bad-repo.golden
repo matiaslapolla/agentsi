@@ -2,6 +2,7 @@ exit: 1
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 La etapa no es válida:
   - stories.json repo must be an existing absolute path to a directory, got "relative/path".
 

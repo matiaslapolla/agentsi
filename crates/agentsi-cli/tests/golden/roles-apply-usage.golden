@@ -2,6 +2,7 @@ exit: 1
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 agentsi roles [agent] [--json] [--product <id>]
        agentsi roles validate [--json] [--product <id>]
        agentsi roles apply <staging-dir> [--yes] [--register --product <id> --name <n> --path <abs>]

@@ -1,11 +1,7 @@
-//! The arguments of the desk process, its system prompt and its stdin lines.
-//!
-//! The desk process runs the owner's installed `claude`, so it never takes `--bare`: bare mode
-//! does not read the login of the owner. It never takes `--no-session-persistence` either,
-//! because a restart of the core resumes the session.
+//! The tools of the desk session, its system prompt and its messages.
 
+use crate::provider::McpServer;
 use agentsi_proto::desk_session_api::view_tools;
-use agentsi_proto::doctor::CLAUDE_FRESH_PROMPT;
 use serde_json::json;
 
 /// The built-in tools of the desk session. They only read.
@@ -29,98 +25,24 @@ pub const MCP_SERVER: &str = "agentsi";
 /// The environment name that tells `agentsi mcp` the uuid of its desk session.
 pub const SESSION_ENV: &str = "AGENTSI_DESK_SESSION";
 
-/// One start of the desk process of a product.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct DeskCall {
-    pub model: String,
-    pub effort: Option<String>,
-    pub system: String,
-    /// The `agentsi` program, which serves `agentsi mcp`.
-    pub agentsi: String,
-    /// The socket of the core, for `agentsi mcp`.
-    pub socket: String,
-    /// The uuid of the desk session.
-    pub session: String,
-    /// True: `--resume` the stored session. False: `--session-id` starts it.
-    pub resume: bool,
-    /// The version of the `claude` that runs. `None` counts as an old one.
-    pub claude: Option<[u32; 3]>,
-}
-
-/// The tools of `--allowedTools`: the read tools, the read tools of `agentsi mcp` and one
-/// show tool for each view.
-pub fn allowed_tools() -> Vec<String> {
-    READ_TOOLS
-        .iter()
-        .map(|t| t.to_string())
-        .chain(
-            MCP_READ_TOOLS
-                .iter()
-                .map(|t| format!("mcp__{MCP_SERVER}__{t}")),
-        )
-        .chain(
-            view_tools()
-                .into_iter()
-                .map(|t| format!("mcp__{MCP_SERVER}__{}", t.name)),
-        )
-        .collect()
-}
-
-/// The JSON of `--mcp-config`: `agentsi mcp`, with the desk session and the socket.
-pub fn mcp_config(c: &DeskCall) -> String {
-    json!({"mcpServers": {MCP_SERVER: {
-        "type": "stdio",
-        "command": c.agentsi,
-        "args": ["mcp"],
-        "env": {SESSION_ENV: c.session, agentsi_proto::socket::SOCKET_ENV: c.socket},
-    }}})
-    .to_string()
-}
-
-pub fn desk_args(c: &DeskCall) -> Vec<String> {
-    let mut args: Vec<String> = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--model",
-        &c.model,
-        "--system-prompt",
-        &c.system,
-        "--mcp-config",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    args.push(mcp_config(c));
-    args.extend(
-        [
-            "--strict-mcp-config",
-            "--restricted",
-            "--disable-slash-commands",
-            "--permission-mode",
-            "dontAsk",
-            "--permission-prompts",
-            "none",
-        ]
-        .map(String::from),
-    );
-    args.push(format!("--tools={}", READ_TOOLS.join(",")));
-    args.extend(["--allowedTools".into(), allowed_tools().join(",")]);
-    if let Some(e) = &c.effort {
-        args.extend(["--effort".into(), e.clone()]);
+/// `agentsi mcp` for the desk session `session`, with the tools that the session may use: the
+/// read tools and one show tool for each view. `agentsi` is the program, and `socket` is the
+/// one of the core.
+pub fn mcp_server(agentsi: &str, socket: &str, session: &str) -> McpServer {
+    McpServer {
+        name: MCP_SERVER.into(),
+        command: agentsi.into(),
+        args: vec!["mcp".into()],
+        env: vec![
+            (SESSION_ENV.into(), session.into()),
+            (agentsi_proto::socket::SOCKET_ENV.into(), socket.into()),
+        ],
+        tools: MCP_READ_TOOLS
+            .iter()
+            .map(|t| t.to_string())
+            .chain(view_tools().into_iter().map(|t| t.name.to_string()))
+            .collect(),
     }
-    // Without it, a resumed session keeps the system prompt of its first request. An older
-    // Claude Code refuses the flag.
-    if c.claude >= Some(CLAUDE_FRESH_PROMPT) {
-        args.extend(["--system-prompt-snapshot".into(), "off".into()]);
-    }
-    let session = if c.resume { "--resume" } else { "--session-id" };
-    args.extend([session.into(), c.session.clone()]);
-    args
 }
 
 /// One owner message as a stdin line of `--input-format stream-json`, with its newline.
@@ -178,24 +100,37 @@ pub fn owner_text(notes: &[String], text: &str) -> String {
 mod tests {
     use super::*;
     use crate::prompt_inputs::brief_xml;
+    use crate::provider::{Access, Spec, claude};
     use serde_json::Value;
 
-    fn call(resume: bool) -> DeskCall {
-        DeskCall {
-            model: "opus".into(),
+    const SESSION: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+
+    /// The arguments of Claude Code for a desk session.
+    fn desk_args(resume: bool) -> Vec<String> {
+        let spec = Spec {
+            cwd: "/work/alpha".into(),
+            model: Some("opus".into()),
             effort: Some("high".into()),
-            system: "the system".into(),
-            agentsi: "/opt/agentsi/agentsi".into(),
-            socket: "/run/core.sock".into(),
-            session: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
-            resume,
-            claude: Some([2, 1, 257]),
-        }
+            instructions: "the system".into(),
+            resume: resume.then(|| SESSION.into()),
+            new_id: None,
+            keep: true,
+            access: Access::Read,
+            protected: Vec::new(),
+            mcp: Some(mcp_server(
+                "/opt/agentsi/agentsi",
+                "/run/core.sock",
+                SESSION,
+            )),
+            schema: None,
+            limit: None,
+        };
+        claude::args(&spec, SESSION, Some([2, 1, 257]))
     }
 
     #[test]
     fn the_arguments_are_those_of_the_spec() {
-        let args = desk_args(&call(false));
+        let args = desk_args(false);
         let at = |name: &str| {
             let i = args.iter().position(|a| a == name).unwrap();
             args[i + 1].as_str()
@@ -244,7 +179,7 @@ mod tests {
                 "env": {"AGENTSI_DESK_SESSION": "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
                         "AGENTSI_CORE_SOCKET": "/run/core.sock"}})
         );
-        let resumed = desk_args(&call(true));
+        let resumed = desk_args(true);
         assert!(!resumed.iter().any(|a| a == "--session-id"));
         let i = resumed.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(resumed[i + 1], "1b4e28ba-2fa1-41d2-883f-0016d3cca427");
@@ -253,7 +188,7 @@ mod tests {
     #[test]
     fn the_desk_session_never_gets_bare_mode_or_a_tool_that_writes() {
         for resume in [false, true] {
-            let text = desk_args(&call(resume)).join(" ");
+            let text = desk_args(resume).join(" ");
             for banned in [
                 "--bare",
                 "--no-session-persistence",
@@ -275,12 +210,11 @@ mod tests {
 
     #[test]
     fn the_desk_session_reads_tickets_and_names_no_tool_that_writes_them() {
-        let allowed = allowed_tools();
-        for read in ["mcp__agentsi__list_tickets", "mcp__agentsi__get_ticket"] {
+        let allowed = mcp_server("a", "s", SESSION).tools;
+        for read in ["list_tickets", "get_ticket", "show_tickets"] {
             assert!(allowed.iter().any(|t| t == read), "{read}");
         }
-        assert!(allowed.iter().any(|t| t == "mcp__agentsi__show_tickets"));
-        let args = desk_args(&call(false)).join(" ");
+        let args = desk_args(false).join(" ");
         for write in [
             "add_ticket",
             "update_ticket",

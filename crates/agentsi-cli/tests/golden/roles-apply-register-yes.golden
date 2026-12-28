@@ -12,6 +12,7 @@ Base de datos (brief y overlays):
 Aplicado.
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## whoami --list
 exit: 0
@@ -31,6 +32,7 @@ Roster de delta:
   dev  dev  global  sonnet
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## @registry
 exit: 0

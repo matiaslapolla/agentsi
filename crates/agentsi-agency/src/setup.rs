@@ -415,8 +415,8 @@ pub fn draft_call(dir: &Path, prompt: String) -> Call {
         schema: Some(draft_schema()),
         effort: None,
         timeout: DRAFT_TIMEOUT,
-        mcp: None,
         budget_usd: Some(DRAFT_BUDGET_USD),
+        ..Call::default()
     }
 }
 

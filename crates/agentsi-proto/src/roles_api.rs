@@ -7,6 +7,7 @@
 //! `roles.roster` and `role.general.*` are the writes of the roles screen. Spec:
 //! `docs/specs/agentsi-desktop-global-roles.md`. Each write sends `data.changed` of kind `roles`.
 
+use crate::agents_api::{Access, ProviderId};
 use crate::method::{Catalog, Method};
 use crate::rpc::ErrorKind;
 use schemars::JsonSchema;
@@ -63,7 +64,20 @@ pub struct RoleDef {
     /// The built-in tools that a meeting grants. Absent when the file lists none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    /// What runs the agent. Absent for Claude. OpenAI Codex is experimental.
+    #[serde(default, skip_serializing_if = "ProviderId::is_claude")]
+    pub provider: ProviderId,
+    /// The most tokens of one answer of Codex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_tokens: Option<u64>,
+    /// Absent for an agent that can write the code of a story.
+    #[serde(default = "work", skip_serializing_if = "Access::is_work")]
+    pub access: Access,
     pub body: String,
+}
+
+fn work() -> Access {
+    Access::Work
 }
 
 pub struct RolesList;

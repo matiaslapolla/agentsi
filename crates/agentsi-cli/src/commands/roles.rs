@@ -10,6 +10,12 @@ use serde_json::{Value, json};
 
 pub const USAGE: &str = "agentsi roles [agent] [--json] [--product <id>]\n       agentsi roles validate [--json] [--product <id>]\n       agentsi roles apply <staging-dir> [--yes] [--register --product <id> --name <n> --path <abs>]";
 
+/// The old name of `agentsi agents`.
+pub fn alias(argv: &[String]) -> Result<i32, Fail> {
+    eprintln!("agentsi roles is now agentsi agents.");
+    run(argv)
+}
+
 pub fn run(argv: &[String]) -> Result<i32, Fail> {
     match argv.split_first() {
         Some((sub, rest)) if sub == "validate" => validate(rest),

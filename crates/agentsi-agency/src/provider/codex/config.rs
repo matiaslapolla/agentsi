@@ -41,7 +41,7 @@ pub struct Facts {
 
 pub fn approval_policy(access: Access) -> &'static str {
     match access {
-        Access::Read => "never",
+        Access::Read | Access::Work => "never",
         Access::Ask | Access::Edit => "on-request",
     }
 }
@@ -54,6 +54,9 @@ pub fn thread_params(spec: &Spec, cwd: &Path, facts: &Facts) -> Map<String, Valu
     // Without this, Codex lets a model approve the requests of a session that can write.
     params.insert("approvalsReviewer".into(), "user".into());
     params.insert("permissions".into(), PROFILE.into());
+    if !spec.keep {
+        params.insert("ephemeral".into(), true.into());
+    }
     params.insert(
         "developerInstructions".into(),
         spec.instructions.clone().into(),
@@ -72,7 +75,7 @@ fn config(spec: &Spec, cwd: &Path, facts: &Facts) -> Value {
         .collect();
     let mut config = json!({
         "default_permissions": PROFILE,
-        "permissions": {PROFILE: profile(spec.access, facts)},
+        "permissions": {PROFILE: profile(spec, facts)},
         // The configuration, hooks and rules of the project folder stay unread, and Codex does
         // not write into the owner's configuration that it trusts the folder.
         "projects": {cwd.to_string_lossy(): {"trust_level": "untrusted"}},
@@ -91,16 +94,19 @@ fn config(spec: &Spec, cwd: &Path, facts: &Facts) -> Value {
     config
 }
 
-fn profile(access: Access, facts: &Facts) -> Value {
-    let project = match access {
+fn profile(spec: &Spec, facts: &Facts) -> Value {
+    let project = match spec.access {
         Access::Read | Access::Ask => json!("read"),
-        Access::Edit => json!({".": "write", ".git": "read"}),
+        Access::Edit | Access::Work => json!({".": "write", ".git": "read"}),
     };
     let mut files = json!({
         // The programs and libraries of the system.
         ":minimal": "read",
         ":workspace_roots": project,
     });
+    for path in &spec.protected {
+        files[path.to_string_lossy().as_ref()] = "read".into();
+    }
     // Besides the login of the owner, this protects the profile: Codex runs a command that an
     // allow rule of the owner names outside its sandbox, but not when a profile denies a read.
     for path in &facts.denied {

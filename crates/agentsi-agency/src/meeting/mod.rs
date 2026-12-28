@@ -1,5 +1,5 @@
 //! Meetings: `agentsi meet`, `ask` and `check`. U22 ports `meeting.ts`,
-//! `meeting-log.ts`, `check.ts` and `claude.ts`. A role is one `claude -p` run.
+//! `meeting-log.ts`, `check.ts` and `claude.ts`. A role is one run of its provider.
 //! The functions block, so the core calls them off its event loop.
 
 pub mod check;
@@ -12,7 +12,7 @@ pub mod running;
 
 pub use claude::Cancel;
 pub(crate) use run::product_cwd;
-pub use run::{AskOutcome, Env, MeetingOptions, MeetingOutcome, Sink, ask_role, run_meeting};
+pub use run::{AskOutcome, Env, MeetingOptions, MeetingOutcome, Sink, ask, ask_role, run_meeting};
 
 use std::fmt;
 
@@ -43,6 +43,17 @@ impl std::error::Error for Error {}
 impl From<crate::Error> for Error {
     fn from(e: crate::Error) -> Error {
         Error::Agency(e)
+    }
+}
+
+impl From<crate::agents::Error> for Error {
+    fn from(e: crate::agents::Error) -> Error {
+        use crate::agents::Error as E;
+        match e {
+            E::Invalid(m) | E::Conflict(m) => Error::Invalid(m),
+            E::NotFound(m) => Error::Agency(crate::Error::NotFound(m)),
+            E::Agency(e) => Error::Agency(e),
+        }
     }
 }
 

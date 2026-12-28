@@ -1,11 +1,10 @@
 //! `roles reset`: `reset.ts`. Returns one agent, or the whole product, to the
-//! global roles. It deletes overlays (and the brief and the memory when the
-//! plan says so) and changes the roster, in one transaction.
+//! global roles. It archives the agents of the product (and deletes the brief and the memory
+//! when the plan says so) and changes the roster, in one transaction.
 
-use super::files::RoleFiles;
 use super::{Result, invalid};
+use crate::agents;
 use crate::registry::{self, Product};
-use crate::roster::read_overlays;
 use agentsi_proto::roles_api::ResetPlan;
 use agentsi_store::read;
 use rusqlite::{Connection, Transaction};
@@ -29,15 +28,12 @@ pub fn plan_reset(
     agent: Option<&str>,
     memory: bool,
 ) -> Result<Planned> {
-    let files = RoleFiles::load(c)?;
-    let globals = files
-        .names()
-        .map_err(|e| super::Error::Agency(crate::error::Error::Unavailable(e)))?;
+    let globals = super::globals(c)?;
     let roster_before = product.roles.clone();
     let brief = read::brief(c, &product.id)?;
     // Sorted as file names, as `reset.ts` sorts them: `dev.api.md` before `dev.md`.
-    let mut overlays: Vec<String> = read_overlays(c, &product.id)?
-        .into_keys()
+    let mut overlays: Vec<String> = super::overlays(c, &product.id)?
+        .into_iter()
         .map(|id| format!("{id}.md"))
         .collect();
     overlays.sort();
@@ -139,10 +135,8 @@ pub fn write_reset(tx: &Transaction, planned: &Planned) -> Result<()> {
             tx.execute("delete from briefs where product = ?1", [id])?;
         } else if let Some(file) = rel.strip_prefix("agents/") {
             let agent = file.strip_suffix(".md").unwrap_or(file);
-            tx.execute(
-                "delete from agent_overlays where product = ?1 and agent = ?2",
-                [id.as_str(), agent],
-            )?;
+            let own = agents::get(tx, id, agent)?;
+            agents::set_archived(tx, &own, &[])?;
         } else if let Some(file) = rel.strip_prefix("memory/") {
             let agent = file.strip_suffix(".json").unwrap_or(file);
             tx.execute(
@@ -197,6 +191,7 @@ mod tests {
                 .to_vec(),
         };
         registry::add(&conn, &product).unwrap();
+        agents::bring::run(&conn).unwrap();
         Env {
             conn,
             product,
@@ -250,7 +245,8 @@ mod tests {
         let tx = e.conn.transaction().unwrap();
         write_reset(&tx, &planned).unwrap();
         tx.commit().unwrap();
-        assert!(read::overlay(&e.conn, "p", "growth").unwrap().is_none());
+        let growth = agents::get(&e.conn, "p", "growth").unwrap();
+        assert!(growth.archived_at.is_some(), "its text stays");
         assert!(read::memory_agents(&e.conn, "p").unwrap().is_empty());
         assert_eq!(
             read::brief(&e.conn, "p").unwrap().unwrap().to_string(),
@@ -277,7 +273,9 @@ mod tests {
             "Resetting \"growth\" would leave p with an empty roster."
         );
         e.product.roles = vec!["pm".into()];
-        e.conn.execute("delete from agent_overlays", []).unwrap();
+        e.conn
+            .execute("delete from agents where product = 'p'", [])
+            .unwrap();
         assert!(plan(&e, Some("pm"), false).unwrap().plan.noop);
         assert!(plan(&e, None, false).unwrap().plan.removals == ["brief.json"]);
     }

@@ -72,6 +72,8 @@ table_tests!(
     story_logs,
     memory,
     agent_overlays,
+    agents,
+    agent_versions,
     briefs,
     meeting_log,
     snapshots,

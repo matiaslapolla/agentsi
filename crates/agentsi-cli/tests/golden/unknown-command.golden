@@ -21,15 +21,16 @@ Usage: agentsi <command> [options]
   check       Run the pass/fail check on a minutes file
   audit       Health of the product's config, meetings, marks and memory (deterministic)
   meet        Run a meeting
-  ask         Ask one role one question
+  ask         Ask one agent one question
   decide      Approve or reject a pending decision
   decision    Record a pending decision outside a meeting
   story       Stories mode: propose, approve, run and review stories
   mark        Mark priorities of a minutes file, or walk through everything pending
   archive     Hide a minutes file, a pending decision or a story from the lists and counts; nothing is deleted
   restore     Bring an archived minutes file, decision or story back to the lists
-  roles       Roster of the product (validate: check it; apply: install a staged brief and roster)
-  reset       Return an agent (or the whole product) to the global roles; --all drops brief, overlays, specialists and custom roles
+  agents      List, make, change, draft and try the agents of the product
+  roles       The old name of agents, with the output of before
+  reset       Return an agent (or the whole product) to the agents for all products; --all archives the ones of the product and deletes the brief
   reflect     Curate each agent's memory, then propose one prompt change gated by replay (revert: undo one)
   render      Render the audio of a meeting
   settings    List, read and change the settings

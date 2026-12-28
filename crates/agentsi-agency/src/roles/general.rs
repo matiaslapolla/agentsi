@@ -1,52 +1,16 @@
-//! General roles: role files that are not one of the five builtin roles. Every product can add one to its roster. Spec:
-//! `docs/specs/agentsi-desktop-global-roles.md`.
-//!
-//! The first write also stores the roles that were in effect, so the builtin roles keep
-//! loading: `RoleFiles::load` reads only the table once it has a row.
+//! The calls of the present Roles screen for the agents for all projects that are not a
+//! template: `role.general.*`. Unit U2 of the redesign replaces the screen, and these go with it.
+//! Spec: `docs/specs/redesign-a1-agents.md`.
 
-use super::files::{RoleFiles, is_builtin};
 use super::{Error, Result, invalid};
+use crate::agents::{self, ALL, Agent, New, check, templates};
 use crate::registry::{Product, Registry};
-use crate::roster::{is_role_id, parse_agent_file, read_overlays};
+use crate::roster::is_role_id;
+use agentsi_proto::agents_api::{Access, AgentContent, Author};
 use agentsi_proto::roles_api::GeneralRole;
 use rusqlite::Connection;
 
-fn unavailable(e: String) -> Error {
-    Error::Agency(crate::error::Error::Unavailable(e))
-}
-
-/// Stores a role file, after the files in effect when the table is empty.
-fn store(c: &Connection, id: &str, text: &str) -> Result<()> {
-    let before = RoleFiles::load(c)?;
-    if !matches!(before, RoleFiles::Stored(_)) {
-        for name in before.names().map_err(unavailable)? {
-            if let Some(text) = before.read(&name) {
-                put(c, &name, &text)?;
-            }
-        }
-    }
-    put(c, id, text)
-}
-
-fn put(c: &Connection, name: &str, text: &str) -> Result<()> {
-    c.execute(
-        "insert into role_files (name, body, updated_at)
-         values (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-         on conflict (name) do update set body = excluded.body, updated_at = excluded.updated_at",
-        [name, text],
-    )?;
-    Ok(())
-}
-
-fn one_line(field: &str, value: &str) -> Result<String> {
-    let v = value.trim();
-    if v.contains('\n') || v.contains('\r') {
-        return invalid(format!("The {field} must be one line."));
-    }
-    Ok(v.to_string())
-}
-
-fn check(role: &GeneralRole) -> Result<GeneralRole> {
+fn checked(role: &GeneralRole, base: AgentContent) -> Result<AgentContent> {
     if !is_role_id(&role.id) {
         return invalid(format!(
             "\"{}\" is not a role id: use lowercase words joined by single hyphens, such as \
@@ -54,124 +18,31 @@ fn check(role: &GeneralRole) -> Result<GeneralRole> {
             role.id
         ));
     }
-    if is_builtin(&role.id) {
+    if templates::is_template(&role.id) {
         return invalid(format!(
             "\"{}\" is a builtin role. A product overlay (extends: {}) changes it.",
             role.id, role.id
         ));
     }
-    let body = role.body.trim();
-    if body.is_empty() {
-        return invalid("The body of a role cannot be empty.");
-    }
-    if body.lines().next() == Some("---") {
-        return invalid("The body cannot start with a front matter line (---).");
-    }
-    let name = one_line("name", &role.name)?;
-    Ok(GeneralRole {
-        id: role.id.clone(),
-        name: if name.is_empty() {
-            role.id.clone()
-        } else {
-            name
-        },
-        description: one_line("description", &role.description)?,
-        body: body.to_string(),
-    })
-}
-
-/// The text of a new role file: the front matter keys of the builtin roles. `name` is the
-/// role id, as Claude Code reads it; `title` is the name that a person reads.
-fn render(role: &GeneralRole) -> String {
-    format!(
-        "---\nname: {}\ntitle: {}\ndescription: {}\nmodel: sonnet\neffort: medium\n\
-         tools: Read, Grep, Glob\nmaxTurns: 12\n---\n\n{}\n",
-        role.id, role.name, role.description, role.body
-    )
-}
-
-/// `text` with `title` and `description` set and the body replaced. The other front matter
-/// lines stay as they were, in their order.
-fn edit(text: &str, role: &GeneralRole) -> String {
-    let front: Vec<&str> = text
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .map(|(fm, _)| fm.lines().collect())
-        .unwrap_or_default();
-    let mut lines: Vec<String> = Vec::new();
-    let (mut title, mut description) = (false, false);
-    for line in front {
-        if line.starts_with("title:") {
-            lines.push(format!("title: {}", role.name));
-            title = true;
-        } else if line.starts_with("description:") {
-            lines.push(format!("description: {}", role.description));
-            description = true;
-        } else {
-            lines.push(line.to_string());
-        }
-    }
-    if lines.is_empty() {
-        return render(role);
-    }
-    let at = lines
-        .iter()
-        .position(|l| l.starts_with("name:"))
-        .map_or(0, |i| i + 1);
-    if !description {
-        lines.insert(at, format!("description: {}", role.description));
-    }
-    if !title {
-        lines.insert(at, format!("title: {}", role.name));
-    }
-    format!("---\n{}\n---\n\n{}\n", lines.join("\n"), role.body)
-}
-
-/// The role in a role file.
-fn parse(id: &str, text: &str) -> GeneralRole {
-    let (fm, body) = parse_agent_file(text);
-    GeneralRole {
-        id: id.into(),
-        name: fm
-            .get("title")
-            .filter(|t| !t.is_empty())
-            .cloned()
-            .unwrap_or_else(|| id.into()),
-        description: fm.get("description").cloned().unwrap_or_default(),
-        body,
-    }
-}
-
-/// The general roles, by id.
-pub fn list(c: &Connection) -> Result<Vec<GeneralRole>> {
-    let files = RoleFiles::load(c)?;
-    let mut roles: Vec<GeneralRole> = files
-        .names()
-        .map_err(unavailable)?
-        .into_iter()
-        .filter(|n| !is_builtin(n))
-        .filter_map(|n| Some(parse(&n, &files.read(&n)?)))
-        .collect();
-    roles.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(roles)
-}
-
-pub fn create(c: &Connection, role: &GeneralRole) -> Result<GeneralRole> {
-    let role = check(role)?;
-    if RoleFiles::load(c)?.has(&role.id) {
-        return invalid(format!("A role \"{}\" exists already.", role.id));
-    }
-    store(c, &role.id, &render(&role))?;
-    Ok(role)
-}
-
-pub fn update(c: &Connection, role: &GeneralRole) -> Result<GeneralRole> {
-    let role = check(role)?;
-    let Some(text) = RoleFiles::load(c)?.read(&role.id) else {
-        return Err(not_found(&role.id));
+    let name = match role.name.trim() {
+        "" => role.id.clone(),
+        name => name.to_string(),
     };
-    store(c, &role.id, &edit(&text, &role))?;
-    Ok(role)
+    Ok(check::content(&AgentContent {
+        name,
+        purpose: role.description.clone(),
+        prompt: role.body.clone(),
+        ..base
+    })?)
+}
+
+fn view(agent: &Agent) -> GeneralRole {
+    GeneralRole {
+        id: agent.id.clone(),
+        name: agent.content.name.clone(),
+        description: agent.content.purpose.clone(),
+        body: agent.content.prompt.clone(),
+    }
 }
 
 fn not_found(id: &str) -> Error {
@@ -180,36 +51,75 @@ fn not_found(id: &str) -> Error {
     )))
 }
 
-/// True when agent `agent` of a roster plays role `id`: its overlay extends the role, or it
-/// has no overlay and is the role or a specialist of it. An overlay with no `extends` is a
-/// custom role of its product, whatever its id.
-fn plays(agent: &str, id: &str, overlay: Option<&String>) -> bool {
-    match overlay {
-        Some(o) => parse_agent_file(o).0.get("extends").map(String::as_str) == Some(id),
-        None => agent.split('.').next() == Some(id),
-    }
+/// The live agent for all with this id.
+fn live(c: &Connection, id: &str) -> Result<Agent> {
+    agents::find(c, ALL, id)?
+        .filter(|a| a.archived_at.is_none())
+        .ok_or_else(|| not_found(id))
 }
 
-/// The products whose roster plays role `id`, in registry order.
+/// The general roles, by id.
+pub fn list(c: &Connection) -> Result<Vec<GeneralRole>> {
+    Ok(agents::of(c, ALL)?
+        .iter()
+        .filter(|a| a.archived_at.is_none() && !templates::is_template(&a.id))
+        .map(view)
+        .collect())
+}
+
+pub fn create(c: &Connection, role: &GeneralRole) -> Result<GeneralRole> {
+    let base = AgentContent {
+        effort: Some("medium".into()),
+        access: Access::Work,
+        ..AgentContent::default()
+    };
+    let content = checked(role, base)?;
+    let new = New {
+        product: ALL,
+        id: &role.id,
+        template: None,
+        author: Author::Owner,
+        note: None,
+    };
+    Ok(view(&agents::add(c, &new, &content)?))
+}
+
+pub fn update(c: &Connection, role: &GeneralRole) -> Result<GeneralRole> {
+    checked(role, AgentContent::default())?;
+    let agent = live(c, &role.id)?;
+    let content = checked(role, agent.content.clone())?;
+    Ok(view(&agents::save(
+        c,
+        &agent,
+        &content,
+        Author::Owner,
+        None,
+    )?))
+}
+
+/// The products whose roster has an agent that plays role `id`, in registry order.
 pub fn used_by(c: &Connection, products: &[Product], id: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for p in products {
-        let overlays = read_overlays(c, &p.id)?;
-        if p.roles.iter().any(|a| plays(a, id, overlays.get(a))) {
+        let plays = |agent: &String| {
+            agents::resolve(c, &p.id, agent).is_ok_and(|a| match &a.template {
+                Some(t) => t == id,
+                None => a.is_shared() && a.id == id,
+            })
+        };
+        if p.roles.iter().any(plays) {
             out.push(p.id.clone());
         }
     }
     Ok(out)
 }
 
-/// Deletes a general role that no roster uses.
+/// Archives a general role that no roster uses.
 pub fn delete(c: &Connection, registry: &Registry, id: &str) -> Result<()> {
-    if is_builtin(id) {
+    if templates::is_template(id) {
         return invalid(format!("\"{id}\" is a builtin role. It cannot be deleted."));
     }
-    if !is_role_id(id) || !RoleFiles::load(c)?.has(id) {
-        return Err(not_found(id));
-    }
+    let agent = live(c, id)?;
     let users = used_by(c, &registry.products, id)?;
     if !users.is_empty() {
         return invalid(format!(
@@ -217,68 +127,48 @@ pub fn delete(c: &Connection, registry: &Registry, id: &str) -> Result<()> {
             users.join(", ")
         ));
     }
-    c.execute("delete from role_files where name = ?1", [id])?;
+    agents::roster::archive(c, &agent)?;
     Ok(())
 }
 
-/// Moves the custom role `agent` of `product` to a general role.
-pub fn promote(tx: &rusqlite::Transaction, product: &Product, agent: &str) -> Result<GeneralRole> {
-    let overlays = read_overlays(tx, &product.id)?;
-    let Some(text) = overlays.get(agent) else {
-        return Err(Error::Agency(crate::error::Error::NotFound(format!(
-            "{} has no custom role \"{agent}\".",
-            product.id
-        ))));
-    };
-    let (fm, body) = parse_agent_file(text);
-    if fm.get("extends").is_some_and(|e| !e.is_empty()) {
+/// Moves the custom role `agent` of `product` to a general role, with its versions.
+pub fn promote(tx: &rusqlite::Transaction, product: &Product, id: &str) -> Result<GeneralRole> {
+    let agent = agents::find(tx, &product.id, id)?
+        .filter(|a| a.archived_at.is_none())
+        .ok_or_else(|| {
+            Error::Agency(crate::error::Error::NotFound(format!(
+                "{} has no custom role \"{id}\".",
+                product.id
+            )))
+        })?;
+    if agent.template.is_some() {
         return invalid(format!(
-            "\"{agent}\" extends a global role: it is an overlay, not a custom role."
+            "\"{id}\" extends a global role: it is an overlay, not a custom role."
         ));
     }
-    if !is_role_id(agent) {
+    if !is_role_id(id) {
         return invalid(format!(
-            "\"{agent}\" is a specialist. Only a custom role with no specialty can be general."
+            "\"{id}\" is a specialist. Only a custom role with no specialty can be general."
         ));
     }
-    let role = check(&GeneralRole {
-        id: agent.into(),
-        name: fm.get("title").cloned().unwrap_or_default(),
-        description: fm.get("description").cloned().unwrap_or_default(),
-        body,
-    })?;
-    if RoleFiles::load(tx)?.has(agent) {
-        return invalid(format!("A global role \"{agent}\" exists already."));
+    if templates::is_template(id) || agents::find(tx, ALL, id)?.is_some() {
+        return invalid(format!("A global role \"{id}\" exists already."));
     }
     tx.execute(
-        "delete from agent_overlays where product = ?1 and agent = ?2",
-        [product.id.as_str(), agent],
+        "update agents set product = '' where product = ?1 and id = ?2",
+        [&product.id, id],
     )?;
-    let mut keys = String::new();
-    for (key, v) in &fm {
-        let own = ["name", "title", "description", "extends"].contains(&key.as_str());
-        if !own && !v.is_empty() {
-            keys.push_str(&format!("{key}: {v}\n"));
-        }
-    }
-    let text = if keys.is_empty() {
-        render(&role)
-    } else {
-        format!(
-            "---\nname: {}\ntitle: {}\ndescription: {}\n{keys}---\n\n{}\n",
-            role.id, role.name, role.description, role.body
-        )
-    };
-    store(tx, agent, &text)?;
-    Ok(role)
+    tx.execute(
+        "update agent_versions set product = '' where product = ?1 and agent = ?2",
+        [&product.id, id],
+    )?;
+    Ok(view(&live(tx, id)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roles::load::load_role;
     use agentsi_proto::roles_api::RoleSource;
-    use std::collections::BTreeMap;
 
     fn role(id: &str) -> GeneralRole {
         GeneralRole {
@@ -292,11 +182,8 @@ mod tests {
     fn db() -> (tempfile::TempDir, Connection) {
         let dir = tempfile::tempdir().unwrap();
         let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        agents::bring::run(&conn).unwrap();
         (dir, conn)
-    }
-
-    fn body(c: &Connection, name: &str) -> Option<String> {
-        RoleFiles::load(c).unwrap().read(name)
     }
 
     fn message(r: Result<impl std::fmt::Debug>) -> String {
@@ -316,33 +203,34 @@ mod tests {
         }
     }
 
+    fn overlay(c: &Connection, product: &str, id: &str, text: &str) {
+        c.execute(
+            "insert into agent_overlays (product, agent, body) values (?1, ?2, ?3)",
+            [product, id, text],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn a_new_role_is_stored_and_the_builtin_roles_still_load() {
         let (_dir, conn) = db();
         let made = create(&conn, &role("designer")).unwrap();
         assert_eq!(made, role("designer"));
-        let text = body(&conn, "designer").unwrap();
-        assert!(text.starts_with("---\nname: designer\ntitle: Designer\n"));
-        assert!(text.ends_with("---\n\nYou are the designer.\n"));
-
-        let files = RoleFiles::load(&conn).unwrap();
         assert_eq!(
-            files.names().unwrap(),
+            crate::roles::globals(&conn).unwrap(),
             ["pm", "social", "dev", "qa", "scout", "designer"]
         );
-        let mut warnings = Vec::new();
         for product in ["a", "b"] {
-            let def =
-                load_role("designer", product, &files, &BTreeMap::new(), &mut warnings).unwrap();
+            let def = agents::load(&conn, product, "designer").unwrap();
             assert_eq!(def.source, RoleSource::Global);
             assert_eq!(def.body, "You are the designer.");
-            assert_eq!(def.tools.unwrap(), ["Read", "Grep", "Glob"]);
+            assert_eq!(
+                (def.model.as_str(), def.effort.as_deref()),
+                ("sonnet", Some("medium"))
+            );
         }
-        let pm = load_role("pm", "a", &files, &BTreeMap::new(), &mut warnings).unwrap();
-        assert_eq!(
-            pm.body,
-            parse_agent_file(&RoleFiles::Builtin.read("pm").unwrap()).1
-        );
+        let pm = agents::load(&conn, "a", "pm").unwrap();
+        assert_eq!(pm.body, templates::get("pm").unwrap().prompt);
         assert_eq!(list(&conn).unwrap(), [role("designer")]);
     }
 
@@ -350,7 +238,7 @@ mod tests {
     fn a_builtin_a_taken_or_a_bad_id_is_invalid() {
         let (_dir, conn) = db();
         assert!(message(create(&conn, &role("dev"))).contains("builtin role"));
-        assert_eq!(RoleFiles::load(&conn).unwrap(), RoleFiles::Builtin);
+        assert_eq!(agents::all(&conn).unwrap().len(), 5);
         for bad in ["Designer", "ux.lead", "ux--lead", ""] {
             assert!(
                 message(create(&conn, &role(bad))).contains("not a role id"),
@@ -368,21 +256,23 @@ mod tests {
     }
 
     #[test]
-    fn an_update_keeps_the_other_front_matter_keys() {
+    fn an_update_keeps_the_model_and_makes_a_version() {
         let (_dir, conn) = db();
-        put(
-            &conn,
-            "seo",
-            "---\nname: seo\ndescription: old\nmodel: haiku\n---\nOld body.\n",
+        conn.execute(
+            "insert into role_files values ('seo', ?1, 'x')",
+            ["---\nname: seo\ndescription: old\nmodel: haiku\n---\nOld body.\n"],
         )
         .unwrap();
+        agents::bring::run(&conn).unwrap();
         let mut next = role("seo");
         next.name = "SEO".into();
         update(&conn, &next).unwrap();
-        assert_eq!(
-            body(&conn, "seo").unwrap(),
-            "---\nname: seo\ntitle: SEO\ndescription: Reads the screens.\nmodel: haiku\n---\n\nYou are the designer.\n"
-        );
+        let agent = agents::get(&conn, ALL, "seo").unwrap();
+        assert_eq!(agent.version, 2);
+        assert_eq!(agent.content.name, "SEO");
+        assert_eq!(agent.content.purpose, "Reads the screens.");
+        assert_eq!(agent.content.model.as_deref(), Some("haiku"));
+        assert_eq!(agent.content.prompt, "You are the designer.");
         assert!(message(update(&conn, &role("ghost"))).starts_with("agency: There is no"));
         assert!(message(update(&conn, &role("qa"))).contains("builtin"));
     }
@@ -390,17 +280,17 @@ mod tests {
     #[test]
     fn a_role_that_a_roster_uses_is_not_deleted() {
         let (_dir, conn) = db();
-        conn.execute(
-            "insert into agent_overlays (product, agent, body) values ('c', 'ux', '---\nextends: designer\n---\nx')",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "insert into agent_overlays (product, agent, body) values ('e', 'designer', 'Own.')",
-            [],
-        )
-        .unwrap();
         create(&conn, &role("designer")).unwrap();
+        let file = agents::text_of(&conn, &agents::get(&conn, ALL, "designer").unwrap()).unwrap();
+        conn.execute(
+            "insert into role_files values ('designer', ?1, 'x')",
+            [file],
+        )
+        .unwrap();
+        overlay(&conn, "c", "ux", "---\nextends: designer\n---\nx");
+        overlay(&conn, "b", "designer.web", "---\nextends: designer\n---\nx");
+        overlay(&conn, "e", "designer", "Own.");
+        agents::bring::run(&conn).unwrap();
         let registry = |products: Vec<Product>| Registry {
             owner: Registry::parse("{}").unwrap().owner,
             products,
@@ -419,26 +309,23 @@ mod tests {
         assert!(message(delete(&conn, &users, "dev")).contains("builtin"));
         assert!(message(delete(&conn, &users, "ghost")).contains("no general role"));
         delete(&conn, &registry(vec![product("d", &["pm"])]), "designer").unwrap();
-        assert_eq!(body(&conn, "designer"), None);
+        assert!(list(&conn).unwrap().is_empty());
+        let kept = agents::get(&conn, ALL, "designer").unwrap();
+        assert!(kept.archived_at.is_some(), "its text stays");
     }
 
     #[test]
     fn a_custom_role_moves_to_a_general_role_and_the_roster_keeps_it() {
         let (_dir, mut conn) = db();
-        for (agent, body) in [
-            (
-                "seo",
-                "---\nmodel: haiku\nmaxTurns: 4\ndescription: Search\n---\nYou rank pages.",
-            ),
-            ("dev", "---\nextends: dev\n---\nUse Go."),
-            ("growth.data", "Count users."),
-        ] {
-            conn.execute(
-                "insert into agent_overlays (product, agent, body) values ('a', ?1, ?2)",
-                [agent, body],
-            )
-            .unwrap();
-        }
+        overlay(
+            &conn,
+            "a",
+            "seo",
+            "---\nmodel: haiku\ndescription: Search\n---\nYou rank pages.",
+        );
+        overlay(&conn, "a", "dev", "---\nextends: dev\n---\nUse Go.");
+        overlay(&conn, "a", "growth.data", "Count users.");
+        agents::bring::run(&conn).unwrap();
         let a = product("a", &["pm", "seo", "dev", "growth.data"]);
         let tx = conn.transaction().unwrap();
         assert!(message(promote(&tx, &a, "dev")).contains("not a custom role"));
@@ -448,23 +335,15 @@ mod tests {
         tx.commit().unwrap();
         assert_eq!(
             (made.name.as_str(), made.description.as_str()),
-            ("seo", "Search")
+            ("Seo", "Search")
         );
-        assert!(
-            agentsi_store::read::overlay(&conn, "a", "seo")
-                .unwrap()
-                .is_none()
-        );
-
-        let files = RoleFiles::load(&conn).unwrap();
-        let overlays = read_overlays(&conn, "a").unwrap();
-        let def = load_role("seo", "a", &files, &overlays, &mut Vec::new()).unwrap();
+        assert!(agents::find(&conn, "a", "seo").unwrap().is_none());
+        assert_eq!(agents::versions(&conn, ALL, "seo").unwrap().len(), 1);
+        let def = agents::load(&conn, "a", "seo").unwrap();
         assert_eq!(
             (def.source, def.model.as_str(), def.body.as_str()),
             (RoleSource::Global, "haiku", "You rank pages.")
         );
         assert_eq!(list(&conn).unwrap()[0].id, "seo");
-        let text = body(&conn, "seo").unwrap();
-        assert!(text.contains("maxTurns: 4\n"), "{text}");
     }
 }

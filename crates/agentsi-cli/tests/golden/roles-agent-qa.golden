@@ -5,4 +5,5 @@ exit: 0
 You are the QA of Alpha.
 
 --- stderr
+agentsi roles is now agentsi agents.
 

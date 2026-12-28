@@ -20,6 +20,7 @@ use std::time::UNIX_EPOCH;
 const FOLDERS: &str = "folders";
 const REGISTRY: &str = "registry";
 const ROLES: &str = "roles";
+const AGENTS: &str = "agents";
 const TRANSCRIPTS: &str = "transcripts";
 
 /// Where the old files are.
@@ -38,6 +39,8 @@ enum Read {
     Absent,
     /// A line for the owner. The next start tries again.
     Failed(String),
+    /// It waits for another source, which has the line for the owner.
+    Waits,
 }
 
 /// Reads each old file that no start has read yet. Returns the lines for the owner.
@@ -56,6 +59,7 @@ pub fn run(store: &Store, from: &Sources) -> Result<Vec<String>> {
                 Read::Done(note) => ("done", note),
                 Read::Absent => ("absent", None),
                 Read::Failed(note) => ("failed", Some(note)),
+                Read::Waits => ("failed", None),
             };
             tx.execute(
                 "insert into imports (source, path, state, note, at)
@@ -90,6 +94,7 @@ pub fn run(store: &Store, from: &Sources) -> Result<Vec<String>> {
     one(FOLDERS, &from.data, old_folders)?;
     one(REGISTRY, &from.data.join(FILE), registry_file)?;
     one(ROLES, &from.data.join("plugin/agents"), role_files)?;
+    one(AGENTS, &from.data, agents)?;
     one(
         TRANSCRIPTS,
         &from.data.join("voice/transcripts"),
@@ -111,7 +116,9 @@ fn settled(c: &Connection, source: &str) -> Result<bool> {
 
 /// The lines about the old files that could not be read.
 pub fn problems(c: &Connection) -> Result<Vec<String>> {
-    let mut stmt = c.prepare("select note from imports where state = 'failed' order by source")?;
+    let mut stmt = c.prepare(
+        "select note from imports where state = 'failed' and note is not null order by source",
+    )?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -423,6 +430,21 @@ fn role_files(c: &Connection, _: &str, path: &Path) -> Result<Read> {
                 [name, text],
                 |r| r.get(0),
             )?)
+    })
+}
+
+/// The roles become agents. Their files and the registry are in the database now.
+fn agents(c: &Connection, _: &str, _: &Path) -> Result<Read> {
+    let notes = crate::agents::bring::run(c).map_err(|e| Error::Other(e.to_string()))?;
+    let missing: i64 = c.query_row(
+        "select count(*) from imports where source in (?1, ?2) and state = 'failed'",
+        [ROLES, REGISTRY],
+        |r| r.get(0),
+    )?;
+    Ok(if missing > 0 {
+        Read::Waits
+    } else {
+        Read::Done((!notes.is_empty()).then(|| notes.join(" ")))
     })
 }
 

@@ -8,6 +8,7 @@ use super::{Ctx, Router};
 use crate::state::Core;
 use agentsi_agency::knowledge::index_product;
 use agentsi_agency::meeting::running::{self, Entry, Refused};
+use agentsi_agency::provider::Providers;
 use agentsi_agency::reflect::{
     self, Env, Error as ReflectError, Options, ReflectOutcome, memory, reflect as run_reflection,
     revert,
@@ -16,7 +17,6 @@ use agentsi_agency::registry::{Product, Registry};
 use agentsi_agency::{Error as AgencyError, clock};
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
-use agentsi_proto::path;
 use agentsi_proto::reflect_api::{
     MemoryList, MemoryListParams, MemoryListResult, MemoryRetire, MemoryRetireParams,
     MemoryRetireResult, ReflectCancel, ReflectCancelParams, ReflectCancelResult, ReflectRevert,
@@ -137,14 +137,12 @@ async fn run(ctx: Ctx, p: ReflectRunParams) -> Result<ReflectRunResult, RpcError
     let done: ReflectOutcome = blocking(&ctx, move |w| {
         // The blocking work owns its entry: an aborted handler must not free the product.
         let _entry = entry;
-        let claude = path::claude().map_err(ReflectError::Failed)?;
-        let claude = claude.to_string_lossy();
         let env = Env {
             store: &w.store,
             root: &w.root,
             registry: &w.registry,
             cancel: &cancel,
-            claude: &claude,
+            providers: &Providers::default(),
         };
         let mut done = run_reflection(&env, &product, &options)?;
         if done.entry.is_some() {

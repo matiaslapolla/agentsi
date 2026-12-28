@@ -2,21 +2,21 @@
 //! `askRole` of `packages/core/src/meeting.ts`.
 
 use super::check::{check, resolve_source, source_context};
-use super::claude::{Cancel, ClaudeResult, claude, total_input_tokens};
+use super::claude::{Cancel, total_input_tokens};
 use super::log::{AgentAnswerLog, build_log_entry, js_number, sha256};
 use super::minutes::{MinutesMeta, build_minutes, empty_answer, new_minutes_id, to_role_answer};
 use super::prompts::{
     Repair, RoleContext, SynthesisContext, compact_snapshot, role_call, synthesis_call,
 };
 use super::{Error, Result};
+use crate::agents::{self, LEAD};
 use crate::knowledge::repos::repo_targets;
 use crate::knowledge::{code_graph, index_product};
 use crate::prompt_inputs::memory_for_prompt;
+use crate::provider::{Answer, Fault, Providers, Watch};
 use crate::registry::{Product, Registry};
-use crate::roles::files::RoleFiles;
-use crate::roles::load::load_role;
 use crate::story::claude::Call;
-use crate::{clock, roster, snapshot};
+use crate::{clock, snapshot};
 use agentsi_proto::meeting_api::{MeetingProgressParams, MeetingUsage};
 use agentsi_proto::roles_api::RoleDef;
 use agentsi_store::meeting::{self as write, MinutesHead, UsageWrite};
@@ -41,8 +41,8 @@ pub struct Env<'a> {
     pub registry: &'a Registry,
     pub sink: &'a dyn Sink,
     pub cancel: &'a Cancel,
-    /// The program to run: `claude`, or a fake one in a test.
-    pub claude: &'a str,
+    /// The programs to run. A test has a fake one.
+    pub providers: &'a Providers,
 }
 
 pub struct MeetingOptions {
@@ -67,8 +67,6 @@ pub struct MeetingOutcome {
 pub struct AskOutcome {
     pub answer: String,
     pub usage: MeetingUsage,
-    /// What TypeScript prints on stderr: tools that a meeting does not allow.
-    pub warnings: Vec<String>,
 }
 
 const CANCELED: &str = "The meeting was canceled. Nothing was saved.";
@@ -105,7 +103,7 @@ fn seconds(started: Instant) -> f64 {
     started.elapsed().as_secs_f64()
 }
 
-fn usage_of(role: &str, r: &ClaudeResult) -> MeetingUsage {
+fn usage_of(role: &str, r: &Answer) -> MeetingUsage {
     MeetingUsage {
         role: role.into(),
         ..r.usage.clone()
@@ -120,23 +118,16 @@ struct Agent {
 
 /// The definition and the memory of each agent, and the pm that writes the synthesis.
 /// It fails before any call is paid.
-fn prepare_agents(
-    c: &Connection,
-    product: &str,
-    ids: &[String],
-    warnings: &mut Vec<String>,
-) -> Result<(Vec<Agent>, RoleDef)> {
-    let files = RoleFiles::load(c)?;
-    let overlays = roster::read_overlays(c, product).map_err(Error::Agency)?;
+fn prepare_agents(c: &Connection, product: &str, ids: &[String]) -> Result<(Vec<Agent>, RoleDef)> {
     let mut agents = Vec::new();
     for id in ids {
-        let def = load_role(id, product, &files, &overlays, warnings).map_err(Error::Invalid)?;
+        let def = agents::load(c, product, id)?;
         agents.push(Agent {
             def,
             memory: memory_for_prompt(c, product, id)?,
         });
     }
-    let pm = load_role("pm", product, &files, &overlays, warnings).map_err(Error::Invalid)?;
+    let pm = agents::load(c, product, LEAD)?;
     Ok((agents, pm))
 }
 
@@ -174,7 +165,7 @@ impl Emit<'_> {
         stage: &str,
         role: &str,
         started: Instant,
-        result: &std::result::Result<&ClaudeResult, &String>,
+        result: &std::result::Result<&Answer, &Fault>,
     ) {
         let mut event = MeetingProgressParams {
             role: Some(role.into()),
@@ -186,19 +177,33 @@ impl Emit<'_> {
                 event.cost_usd = Some(r.usage.cost_usd);
                 event.input_tokens = Some(total_input_tokens(&r.usage));
             }
-            Err(e) => event.error = Some((*e).clone()),
+            Err(e) => event.error = Some(e.message.clone()),
         }
         self.sink.progress(event);
     }
 
-    fn run(&self, env: &Env, role: &str, call: &Call) -> std::result::Result<ClaudeResult, String> {
-        claude(
-            env.claude,
-            call,
-            &|line| self.sink.line(role, line),
-            env.cancel,
-        )
+    fn run(&self, env: &Env, role: &str, call: &Call) -> std::result::Result<Answer, Fault> {
+        let watch = Watch {
+            on_line: Some(&|line| self.sink.line(role, line)),
+            cancel: env.cancel,
+        };
+        env.providers.call(call, &watch)
     }
+}
+
+/// Fails before any call is paid, when the program of an agent is not on this machine. An agent
+/// never runs on another provider than its own.
+fn installed<'a>(env: &Env, defs: impl Iterator<Item = &'a RoleDef>) -> Result<()> {
+    for def in defs {
+        if let Err(fault) = env.providers.get(def.provider).installed() {
+            return Err(Error::Failed(if def.provider.is_claude() {
+                fault.message
+            } else {
+                format!("The agent {} cannot run. {fault}", def.id)
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// The index, the code graph and the snapshot, or the frozen snapshot.
@@ -322,13 +327,8 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
     } else {
         o.roles.clone()
     };
-    let mut warnings = Vec::new();
-    let (agents, pm) = reading(env.store, |c| {
-        prepare_agents(c, &product.id, &role_names, &mut warnings)
-    })?;
-    for w in &warnings {
-        emit.warn(w);
-    }
+    let (agents, pm) = reading(env.store, |c| prepare_agents(c, &product.id, &role_names))?;
+    installed(env, agents.iter().map(|a| &a.def).chain([&pm]))?;
     let cwd = product_cwd(&product, scope)?;
     let brief = reading(env.store, |c| Ok(read::brief(c, &product.id)?))?;
     let (snap, code_graph_projects) = context_of(env, emit, &product, scope, o.frozen.as_deref())?;
@@ -385,8 +385,8 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
                             to_role_answer(&r.output, &r.usage.model)
                         }
                         Err(e) => {
-                            log.error = Some(e.clone());
-                            empty_answer(&agent.def.model, e)
+                            log.error = Some(e.message.clone());
+                            empty_answer(&agent.def.model, &e.message)
                         }
                     };
                     emit.call_end("role", id, started, &result.as_ref());
@@ -575,7 +575,8 @@ fn store_meeting(
                 output_tokens: u.output_tokens,
                 cache_read: u.cache_read,
                 cache_write: u.cache_write,
-                cost_usd: u.cost_usd,
+                // Codex says no cost.
+                cost_usd: u.provider.is_claude().then_some(u.cost_usd),
                 duration_ms: u.duration_ms,
             })
             .collect();
@@ -618,30 +619,34 @@ pub fn ask_role(
     question: &str,
 ) -> Result<AskOutcome> {
     let product = env.registry.product(product_id)?.clone();
-    let mut warnings = Vec::new();
     let (def, memory) = reading(env.store, |c| {
-        let overlays = roster::read_overlays(c, &product.id).map_err(Error::Agency)?;
-        let def = load_role(
-            role,
-            &product.id,
-            &RoleFiles::load(c)?,
-            &overlays,
-            &mut warnings,
-        )
-        .map_err(Error::Invalid)?;
+        let def = agents::load(c, &product.id, role)?;
         let memory = memory_for_prompt(c, &product.id, &def.id)?;
         Ok((def, memory))
     })?;
+    ask(env, &product, scope, &def, &memory, question)
+}
+
+/// One question to `def`, which can be an agent that nobody saved. It only reads.
+pub fn ask(
+    env: &Env,
+    product: &Product,
+    scope: Option<&str>,
+    def: &RoleDef,
+    memory: &str,
+    question: &str,
+) -> Result<AskOutcome> {
+    installed(env, [def].into_iter())?;
     let emit = Emit {
         meeting: "",
         product: &product.id,
         sink: env.sink,
     };
-    let cwd = product_cwd(&product, scope)?;
-    index_product(env.store, &product, false)?;
+    let cwd = product_cwd(product, scope)?;
+    index_product(env.store, product, false)?;
     let (snap, brief) = reading(env.store, |c| {
         Ok((
-            snapshot::snapshot(c, &product, scope).map_err(Error::Agency)?,
+            snapshot::snapshot(c, product, scope).map_err(Error::Agency)?,
             read::brief(c, &product.id)?,
         ))
     })?;
@@ -649,7 +654,7 @@ pub fn ask_role(
     let ctx = RoleContext {
         question,
         snapshot: &snap,
-        memory: &memory,
+        memory,
         scope,
         cwd: &cwd,
         brief: brief.as_ref(),
@@ -657,12 +662,12 @@ pub fn ask_role(
         code_graph: &[],
     };
     let r = emit
-        .run(env, &def.id, &role_call(&def, &ctx, false))
+        .run(env, &def.id, &role_call(def, &ctx, false))
         .map_err(|e| {
             if env.cancel.is_set() {
                 Error::Conflict(CANCELED.into())
             } else {
-                Error::Failed(e)
+                Error::Failed(e.message)
             }
         })?;
     let answer = match &r.output {
@@ -672,7 +677,6 @@ pub fn ask_role(
     Ok(AskOutcome {
         answer,
         usage: usage_of(&def.id, &r),
-        warnings,
     })
 }
 

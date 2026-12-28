@@ -10,6 +10,7 @@ use agentsi_agency::meeting::running::{self, Entry, Refused};
 use agentsi_agency::meeting::{
     self, Env, Error as MeetingError, MeetingOptions, Sink, ask_role, run_meeting,
 };
+use agentsi_agency::provider::Providers;
 use agentsi_agency::registry::Registry;
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams, MeetingEvent, MeetingEventParams};
@@ -18,7 +19,6 @@ use agentsi_proto::meeting_api::{
     MeetingCancelResult, MeetingProgress, MeetingProgressParams, MeetingStart, MeetingStartParams,
     MeetingStartResult, MinutesCheck, MinutesCheckParams, MinutesCheckResult,
 };
-use agentsi_proto::path;
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::{Store, read};
 use serde_json::Value;
@@ -34,7 +34,7 @@ static NEXT_NAME: AtomicU64 = AtomicU64::new(1);
 
 /// The registry entry of a new meeting. The blocking work must own it, so the
 /// entry lives as long as the Claude runs, also when the client goes away.
-fn register_meeting(name: Option<String>, product: &str) -> Result<Entry, RpcError> {
+pub(super) fn register_meeting(name: Option<String>, product: &str) -> Result<Entry, RpcError> {
     let name = name.unwrap_or_else(|| {
         format!(
             "meeting-{}-{}",
@@ -76,7 +76,7 @@ fn rpc(e: MeetingError) -> RpcError {
         MeetingError::Invalid(m) => RpcError::new(
             ErrorKind::Invalid,
             m,
-            "Run agentsi roles validate for the state of the roster.",
+            "Use agents.list for the agents of the project.",
         ),
         MeetingError::Conflict(m) => RpcError::new(
             ErrorKind::Conflict,
@@ -88,10 +88,10 @@ fn rpc(e: MeetingError) -> RpcError {
 }
 
 /// What a handler works with.
-struct Work {
-    root: PathBuf,
-    registry: Registry,
-    store: Arc<Store>,
+pub(super) struct Work {
+    pub root: PathBuf,
+    pub registry: Registry,
+    pub store: Arc<Store>,
 }
 
 fn work(core: &Core) -> meeting::Result<Work> {
@@ -105,14 +105,8 @@ fn work(core: &Core) -> meeting::Result<Work> {
     })
 }
 
-/// The `claude` program of each role. Tests put a fake one first on the `PATH`.
-fn claude() -> meeting::Result<String> {
-    let program = path::claude().map_err(MeetingError::Failed)?;
-    Ok(program.to_string_lossy().into_owned())
-}
-
 /// Runs `f` off the event loop.
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     ctx: &Ctx,
     f: impl FnOnce(Arc<Core>, Work) -> meeting::Result<T> + Send + 'static,
 ) -> Result<T, RpcError> {
@@ -126,9 +120,9 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// Publishes the events of one meeting.
-struct Events {
-    core: Arc<Core>,
-    meeting: String,
+pub(super) struct Events {
+    pub core: Arc<Core>,
+    pub meeting: String,
 }
 
 impl Sink for Events {
@@ -152,7 +146,6 @@ async fn start(ctx: Ctx, p: MeetingStartParams) -> Result<MeetingStartResult, Rp
     let entry = register_meeting(p.meeting.clone(), &p.product)?;
     let name = entry.name.clone();
     let outcome = blocking(&ctx, move |core, w| {
-        let claude = claude()?;
         let events = Events {
             core: core.clone(),
             meeting: entry.name.clone(),
@@ -164,7 +157,7 @@ async fn start(ctx: Ctx, p: MeetingStartParams) -> Result<MeetingStartResult, Rp
                 registry: &w.registry,
                 sink: &events,
                 cancel: &entry.cancel,
-                claude: &claude,
+                providers: &Providers::default(),
             },
             &MeetingOptions {
                 meeting: entry.name.clone(),
@@ -193,7 +186,6 @@ async fn start(ctx: Ctx, p: MeetingStartParams) -> Result<MeetingStartResult, Rp
 async fn ask(ctx: Ctx, p: MeetingAskParams) -> Result<MeetingAskResult, RpcError> {
     let entry = register_meeting(p.meeting.clone(), &p.product)?;
     let outcome = blocking(&ctx, move |core, w| {
-        let claude = claude()?;
         let events = Events {
             core,
             meeting: entry.name.clone(),
@@ -205,7 +197,7 @@ async fn ask(ctx: Ctx, p: MeetingAskParams) -> Result<MeetingAskResult, RpcError
                 registry: &w.registry,
                 sink: &events,
                 cancel: &entry.cancel,
-                claude: &claude,
+                providers: &Providers::default(),
             },
             &p.product,
             p.scope.as_deref(),
@@ -217,7 +209,7 @@ async fn ask(ctx: Ctx, p: MeetingAskParams) -> Result<MeetingAskResult, RpcError
     Ok(MeetingAskResult {
         answer: outcome.answer,
         usage: outcome.usage,
-        warnings: outcome.warnings,
+        warnings: Vec::new(),
     })
 }
 

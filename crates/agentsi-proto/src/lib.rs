@@ -5,6 +5,7 @@
 
 pub mod activity_api;
 pub mod agency_api;
+pub mod agents_api;
 pub mod call_api;
 pub mod clear_api;
 pub mod client;

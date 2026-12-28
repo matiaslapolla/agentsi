@@ -2,6 +2,7 @@ exit: 1
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 La etapa no es válida:
   - Stage has no brief.json.
   - Stage has no roster.json.

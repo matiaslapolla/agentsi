@@ -2,6 +2,7 @@
 //! cases of `agentsi-cli` compare the same flow with the TypeScript code.
 
 use super::*;
+use crate::provider::claude::Claude;
 use crate::registry::Registry;
 use agentsi_proto::meeting_api::MeetingProgressParams;
 use serde_json::Value;
@@ -31,7 +32,7 @@ struct World {
     store: Store,
     registry: Registry,
     recorder: Recorder,
-    program: String,
+    providers: Providers,
 }
 
 const REPLIES: &str = r##"#!/bin/sh
@@ -73,6 +74,10 @@ fn world(reply: &str) -> World {
     .unwrap();
     let store = Store::open(&root.join("agentsi.db")).unwrap();
     store
+        .try_write(|tx| crate::agents::bring::run(tx))
+        .unwrap()
+        .unwrap();
+    store
         .write(|tx| {
             tx.execute("insert into snapshots (product, minutes_id, body) values ('p', 'old-1', '# Snapshot\nfrozen')", [])?;
             tx.execute("insert into archive_records (product, kind, ref) values ('old', 'product', '')", [])?;
@@ -83,7 +88,10 @@ fn world(reply: &str) -> World {
     std::fs::write(&file, reply).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     World {
-        program: file.to_string_lossy().into_owned(),
+        providers: Providers {
+            claude: Claude::at(file),
+            ..Providers::default()
+        },
         dir,
         store,
         registry,
@@ -114,7 +122,7 @@ fn run(w: &World, o: &MeetingOptions, cancel: &Cancel) -> Result<MeetingOutcome>
             registry: &w.registry,
             sink: &w.recorder,
             cancel,
-            claude: &w.program,
+            providers: &w.providers,
         },
         o,
     )
@@ -227,8 +235,8 @@ fn an_archived_product_and_an_unknown_role_stop_before_any_call() {
     let mut o = options("p");
     o.roles = vec!["dev.api".into()];
     let e = run(&w, &o, &Cancel::default()).err().unwrap();
-    assert_eq!(e.to_string(), "Specialist \"dev.api\" has no overlay in p");
-    assert!(!std::path::Path::new(&format!("{}.log", w.program)).exists());
+    assert_eq!(e.to_string(), "There is no agent \"dev.api\" in p.");
+    assert!(!std::path::Path::new(&format!("{}/fake-claude.log", w.dir.path().display())).exists());
     let events = w.recorder.events.lock().unwrap();
     assert_eq!(events.last().unwrap().stage, "done");
     assert!(events.last().unwrap().error.is_some());
@@ -321,7 +329,7 @@ esac
         registry: &w.registry,
         sink: &sink,
         cancel: &cancel,
-        claude: &w.program,
+        providers: &w.providers,
     };
     let e = run_meeting(&env, &options("p"))
         .err()

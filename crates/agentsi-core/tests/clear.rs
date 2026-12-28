@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const TABLES: [&str; 21] = [
+const TABLES: [&str; 23] = [
     "priorities",
     "usage",
     "documents",
@@ -20,6 +20,8 @@ const TABLES: [&str; 21] = [
     "stories",
     "story_logs",
     "memory",
+    "agents",
+    "agent_versions",
     "agent_overlays",
     "briefs",
     "meeting_log",
@@ -67,6 +69,10 @@ fn seed(c: &Connection, p: &str) {
          insert into story_logs values ('{p}', 'S001', 'l'), ('{p}', 'S003', 'l');
          insert into memory values ('{p}', 'dev', 'i1', 0, 't', 'fact', 0, 0, 's', 'x', null, null);
          insert into agent_overlays values ('{p}', 'dev', 'o');
+         insert into agents (product, id, version, created_at) values ('{p}', 'dev', 1, 'x');
+         insert into agent_versions (product, agent, version, at, author, name, purpose, provider,
+           access, triggers, prompt)
+           values ('{p}', 'dev', 1, 'x', 'owner', 'n', '', 'claude', 'read', '[]', 'o');
          insert into briefs values ('{p}', '{{}}');
          insert into meeting_log values ('{p}', '{m1}', 0, '{{}}'), ('{p}', '{m2}', 1, '{{}}');
          insert into snapshots values ('{p}', '{m1}', 's'), ('{p}', '{m2}', 's');
@@ -168,7 +174,12 @@ fn total(home: &Path) -> i64 {
     TABLES
         .iter()
         .map(|t| {
-            c.query_row(&format!("select count(*) from {t}"), [], |r| {
+            // The agents for all products stay, as the settings do.
+            let kept = match *t {
+                "agents" | "agent_versions" => " where product <> ''",
+                _ => "",
+            };
+            c.query_row(&format!("select count(*) from {t}{kept}"), [], |r| {
                 r.get::<_, i64>(0)
             })
             .unwrap()

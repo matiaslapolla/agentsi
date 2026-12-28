@@ -39,6 +39,7 @@ Base de datos (brief y overlays):
 Aplicado.
 
 --- stderr
+agentsi roles is now agentsi agents.
 Agent "dev.api": dropped tools not allowed in meetings: Bash
 
 ## roles
@@ -51,7 +52,7 @@ Roster de alpha:
   dev.api  dev  overlay  sonnet
 
 --- stderr
-Agent "dev.api": dropped tools not allowed in meetings: Bash
+agentsi roles is now agentsi agents.
 
 ## roles dev.api
 exit: 0
@@ -65,7 +66,7 @@ You are the developer of a made-up product.
 Prefer small endpoints.
 
 --- stderr
-Agent "dev.api": dropped tools not allowed in meetings: Bash
+agentsi roles is now agentsi agents.
 
 ## roles validate --json
 exit: 0
@@ -77,7 +78,7 @@ exit: 0
 }
 
 --- stderr
-Agent "dev.api": dropped tools not allowed in meetings: Bash
+agentsi roles is now agentsi agents.
 
 ## @registry
 exit: 0

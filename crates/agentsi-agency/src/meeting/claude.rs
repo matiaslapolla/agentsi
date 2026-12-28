@@ -1,7 +1,8 @@
-//! One headless Claude Code call. The rules copy `packages/core/src/claude.ts`.
+//! One headless Claude Code call, for `provider::claude`. The rules copy `packages/core/src/claude.ts`.
 //! The run uses `--output-format stream-json`, so a screen can follow each role.
 //! The last line of that stream is the envelope of `--output-format json`.
 
+use crate::provider::Answer;
 use crate::sandbox::{die_with_parent, kill_group};
 use crate::story::claude::{Call, call_args, call_output};
 use agentsi_proto::meeting_api::MeetingUsage;
@@ -18,13 +19,6 @@ use std::time::{Duration, Instant};
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(50);
 const SHOWN_CHARS: usize = 300;
-
-pub struct ClaudeResult {
-    /// The structured output, or the plain text when the call has no schema.
-    pub output: Value,
-    /// The role is empty until the caller fills it.
-    pub usage: MeetingUsage,
-}
 
 /// Stops the Claude runs of one meeting.
 #[derive(Clone, Default)]
@@ -79,7 +73,7 @@ enum Stop {
 /// Runs `program` with the prompt on stdin, and gives each line of its stdout to
 /// `on_line`. Returns the last `result` line. The error is the text of the failure.
 fn run_stream(
-    program: &str,
+    program: &Path,
     call: &Call,
     on_line: &(dyn Fn(&str) + Sync),
     cancel: &Cancel,
@@ -193,14 +187,14 @@ fn run_stream(
 
 /// One headless call of `program` (`claude`, or a fake one in a test).
 pub fn claude(
-    program: &str,
+    program: &Path,
     call: &Call,
     on_line: &(dyn Fn(&str) + Sync),
     cancel: &Cancel,
-) -> Result<ClaudeResult, String> {
+) -> Result<Answer, String> {
     let raw = run_stream(program, call, on_line, cancel)?;
     let (output, usage) = call_output(&raw, call, "")?;
-    Ok(ClaudeResult { output, usage })
+    Ok(Answer { output, usage })
 }
 
 #[cfg(test)]
@@ -223,15 +217,15 @@ mod tests {
             schema,
             effort: Some("low".into()),
             timeout: Duration::from_secs(20),
-            mcp: None,
+            ..Call::default()
         }
     }
 
-    fn script(dir: &Path, body: &str) -> String {
+    fn script(dir: &Path, body: &str) -> std::path::PathBuf {
         let file = dir.join("fake-claude");
         std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-        file.to_string_lossy().into_owned()
+        file
     }
 
     #[test]
@@ -366,7 +360,7 @@ printf '{"type":"result","result":"%s"}\n' "$DISABLE_PROMPT_CACHING""#,
     fn a_program_that_does_not_start_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let e = claude(
-            "/no/such/claude",
+            Path::new("/no/such/claude"),
             &call(dir.path(), None, &[]),
             &|_| {},
             &Cancel::default(),

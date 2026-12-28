@@ -4,15 +4,16 @@
 use super::{
     Cmd, Delivery, Limits, RUNNING, check_auth, mark_sent, set_auth, set_state, store_item,
 };
+use crate::providers;
 use crate::state::{Core, lock};
-use agentsi_agency::desk::args::{DeskCall, desk_args, user_line};
 use agentsi_agency::desk::auth::Auth;
-use agentsi_agency::desk::process::{DeskProcess, ProcEvent, Waker, first_line};
-use agentsi_agency::desk::session_lost;
-use agentsi_agency::desk::stream::{Out, Reader};
+use agentsi_agency::provider::{
+    Event, Fault, FaultKind, Outcome, ProviderId, Providers, Session, Spec, StepStatus, TurnEnd,
+    Waker,
+};
 use agentsi_proto::desk_session_api::{AuthState, DeskDelta, DeskDeltaParams, DeskItem, DeskState};
-use agentsi_proto::doctor::{claude_version, run_tool};
-use std::path::PathBuf;
+use agentsi_store::desk;
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
@@ -21,9 +22,10 @@ use std::time::Instant;
 pub(crate) struct Start {
     pub product: String,
     pub generation: u64,
-    /// The version of `claude` is not known yet: the actor reads it.
-    pub call: DeskCall,
-    pub cwd: PathBuf,
+    pub provider: ProviderId,
+    /// The desk session that the stored conversation of the provider belongs to.
+    pub session: String,
+    pub spec: Spec,
     /// The first owner message, with its desk notes.
     pub first: Delivery,
     pub inbox: Receiver<Cmd>,
@@ -52,15 +54,6 @@ pub(crate) fn spawn(core: Arc<Core>, start: Start) {
     if let Err(e) = spawned {
         eprintln!("core: the desk thread did not start: {e}");
     }
-}
-
-/// The configuration folder of Claude Code, as the desk process finds it.
-fn claude_config() -> PathBuf {
-    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
-    var("CLAUDE_CONFIG_DIR").map_or_else(
-        || PathBuf::from(var("HOME").unwrap_or_default()).join(".claude"),
-        PathBuf::from,
-    )
 }
 
 struct Actor {
@@ -108,38 +101,34 @@ impl Actor {
         });
     }
 
-    fn run(mut self) {
-        let started = super::claude().and_then(|program| {
-            let call = &mut self.s.call;
-            call.claude = run_tool(&program, &["--version"]).and_then(|v| claude_version(&v));
-            let reader = Reader::for_session(call.claude, &claude_config(), &call.session);
-            let process = DeskProcess::start(&program, &desk_args(call), &self.s.cwd, &[]);
-            process.map(|p| (p, reader)).map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    Auth::of(AuthState::Missing)
-                } else {
-                    Auth {
-                        state: AuthState::Unknown,
-                        message: Some(format!("AgentSI cannot start claude: {e}")),
-                    }
-                }
-            })
-        });
-        let end = match started {
-            Ok((process, reader)) => self.serve(process, reader),
-            Err(auth) => {
-                let message = auth.message.clone().unwrap_or_default();
-                if auth.state == AuthState::Missing {
-                    set_auth(&self.core, auth);
-                }
-                self.error(&message);
-                End {
-                    state: DeskState::Failed,
-                    message: Some(message),
-                }
-            }
+    fn run(self) {
+        let opened = Providers::default().get(self.s.provider).open(&self.s.spec);
+        let end = match opened {
+            Ok(session) => self.serve(session),
+            Err(fault) => self.not_opened(fault),
         };
         self.finish(end);
+    }
+
+    fn not_opened(&self, fault: Fault) -> End {
+        providers::failed(&self.core, self.s.provider, &fault);
+        if fault.kind == FaultKind::SessionLost {
+            return self.closed(&fault);
+        }
+        let message = match (self.s.provider, fault.kind) {
+            (ProviderId::Claude, FaultKind::Missing) => {
+                let auth = Auth::of(AuthState::Missing);
+                let message = auth.message.clone().unwrap_or_default();
+                set_auth(&self.core, auth);
+                message
+            }
+            _ => fault.message,
+        };
+        self.error(&message);
+        End {
+            state: DeskState::Failed,
+            message: Some(message),
+        }
     }
 
     /// Frees the slot, then reports an owner message that came too late for this process.
@@ -166,44 +155,64 @@ impl Actor {
         self.state(end.state, end.message);
     }
 
-    /// Writes one owner line to the process, then marks its notes sent.
-    fn deliver(&self, p: &mut DeskProcess, d: &Delivery) -> std::io::Result<()> {
-        p.send(&user_line(&d.text))?;
+    /// Gives one owner message to the process, then marks its notes sent.
+    fn deliver(&self, p: &mut dyn Session, d: &Delivery) -> Result<(), End> {
+        if let Err(fault) = p.send(&d.text) {
+            let message = format!("The message did not arrive. {fault}");
+            self.error(&message);
+            return Err(End {
+                state: DeskState::Failed,
+                message: Some(message),
+            });
+        }
         mark_sent(&self.core, &self.s.product, &d.notes);
         Ok(())
     }
 
-    fn serve(&self, mut p: DeskProcess, mut reader: Reader) -> End {
-        if let Err(e) = self.deliver(&mut p, &self.s.first) {
-            let message = format!("AgentSI cannot write to claude: {e}");
-            self.error(&message);
-            return End {
-                state: DeskState::Failed,
-                message: Some(message),
-            };
+    /// Keeps the id with which the provider continues this conversation later.
+    fn keep_thread(&self, thread: &str) {
+        if !self.current() {
+            return;
+        }
+        let (product, session) = (self.s.product.clone(), self.s.session.clone());
+        let (provider, thread) = (self.s.provider.key(), thread.to_string());
+        let kept = super::open_store(&self.core).and_then(|store| {
+            store
+                .write(move |tx| desk::set_thread(tx, &product, &session, provider, Some(&thread)))
+                .map_err(super::rpc_store)
+        });
+        if let Err(e) = kept {
+            eprintln!(
+                "core: the desk of {} cannot resume later: {}",
+                self.s.product, e.message
+            );
+        }
+    }
+
+    fn serve(&self, mut session: Box<dyn Session>) -> End {
+        let p = session.as_mut();
+        if let Err(end) = self.deliver(p, &self.s.first) {
+            return end;
         }
         let mut reply_started = Some(Instant::now());
         let mut last_owner = Instant::now();
         let mut started = false;
-        let mut auth_error = false;
+        // Claude takes the id that AgentSI chose. Codex gives its own.
+        let mut thread = self.s.spec.resume.clone();
+        let mut steps = HashSet::new();
         let _ = self.s.waker.set(p.waker());
-        let end = loop {
+        loop {
             match self.s.inbox.try_recv() {
                 Ok(Cmd::Send(delivery)) => {
-                    if let Err(e) = self.deliver(&mut p, &delivery) {
-                        let message = format!("AgentSI cannot write to claude: {e}");
-                        self.error(&message);
-                        break End {
-                            state: DeskState::Failed,
-                            message: Some(message),
-                        };
+                    if let Err(end) = self.deliver(p, &delivery) {
+                        return end;
                     }
                     reply_started = Some(Instant::now());
                     last_owner = Instant::now();
                     self.state(DeskState::Working, None);
                 }
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => {
-                    break End {
+                    return End {
                         state: DeskState::Stopped,
                         message: None,
                     };
@@ -215,13 +224,13 @@ impl Actor {
                     "The reply ran for more than {} min. The core stopped the desk session.",
                     self.s.limits.reply.as_secs().div_ceil(60)
                 ));
-                break End {
+                return End {
                     state: DeskState::Stopped,
                     message: None,
                 };
             }
             if reply_started.is_none() && last_owner.elapsed() >= self.s.limits.idle {
-                break End {
+                return End {
                     state: DeskState::Stopped,
                     message: None,
                 };
@@ -231,74 +240,108 @@ impl Actor {
                 Some(t) => t + self.s.limits.reply,
                 None => last_owner + self.s.limits.idle,
             };
-            match p.next(due.saturating_duration_since(Instant::now())) {
-                Some(ProcEvent::Line(line)) => {
-                    if !started {
-                        started = true;
-                        self.state(DeskState::Working, None);
-                    }
-                    for out in reader.read(&line) {
-                        match out {
-                            Out::Delta(text) => {
-                                if self.current() {
-                                    self.core.publish::<DeskDelta>(&DeskDeltaParams {
-                                        product: self.s.product.clone(),
-                                        text,
-                                    });
-                                }
-                            }
-                            Out::AuthError => auth_error = true,
-                            Out::Item(item) => {
-                                let done = matches!(item, DeskItem::End { .. });
-                                self.item(item);
-                                if done {
-                                    reply_started = None;
-                                    if !auth_error {
-                                        self.state(DeskState::Idle, None);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if auth_error && reply_started.is_none() {
-                        break self.auth_failed();
-                    }
-                }
-                Some(ProcEvent::Closed { stderr }) => {
-                    let code = p.exit_code();
-                    break self.closed(&stderr, code);
-                }
-                None => {}
+            let Some(event) = p.next(due.saturating_duration_since(Instant::now())) else {
+                continue;
+            };
+            if !started && !matches!(event, Event::Closed(_)) {
+                started = true;
+                self.state(DeskState::Working, None);
             }
+            match event {
+                Event::Started { session, .. } => {
+                    if !self.s.provider.is_claude() {
+                        thread = Some(session);
+                    }
+                }
+                Event::Delta(text) => {
+                    if self.current() {
+                        self.core.publish::<DeskDelta>(&DeskDeltaParams {
+                            product: self.s.product.clone(),
+                            text,
+                        });
+                    }
+                }
+                Event::Text(text) => self.item(DeskItem::Reply { text }),
+                Event::Step(step) => {
+                    // The same step comes again with each new state.
+                    if step.status == StepStatus::Running && steps.insert(step.id) {
+                        self.item(DeskItem::Tool { line: step.title });
+                    }
+                }
+                Event::TurnEnd(end) => {
+                    steps.clear();
+                    // The process is gone, and `Closed` says why.
+                    if let Outcome::Failed(f) = &end.outcome
+                        && matches!(f.kind, FaultKind::Crashed | FaultKind::SessionLost)
+                    {
+                        continue;
+                    }
+                    let id = thread.get_or_insert_with(|| self.s.session.clone());
+                    self.keep_thread(id);
+                    reply_started = None;
+                    if self.ended(end) {
+                        return self.auth_failed();
+                    }
+                    self.state(DeskState::Idle, None);
+                }
+                Event::Closed(fault) => return self.closed(&fault),
+                // The desk only reads, so nothing asks.
+                Event::Approval(_) | Event::ApprovalGone { .. } | Event::Notice(_) => {}
+            }
+        }
+    }
+
+    /// Stores the end of a reply. True: the provider did not take the login.
+    fn ended(&self, end: TurnEnd) -> bool {
+        let fault = match end.outcome {
+            Outcome::Failed(fault) => Some(fault),
+            Outcome::Done | Outcome::Interrupted => None,
         };
-        p.kill();
-        end
+        match &fault {
+            Some(fault) => providers::failed(&self.core, self.s.provider, fault),
+            None => providers::worked(&self.core, self.s.provider),
+        }
+        let u = end.usage;
+        self.item(DeskItem::End {
+            cost_usd: u.cost_usd.unwrap_or(0.0),
+            tokens: (!self.s.provider.is_claude())
+                .then_some(u.input + u.cache_read + u.cache_write + u.output),
+            duration_ms: u.ms,
+            error: fault.as_ref().map(|f| f.message.clone()),
+        });
+        fault.is_some_and(|f| f.kind == FaultKind::SignedOut)
     }
 
     /// A reply failed with an auth error. A login that still reads as `ready` is one that
     /// `claude -p` did not use.
     fn auth_failed(&self) -> End {
-        let mut result = check_auth(&self.core);
-        if result.state == AuthState::Ready {
-            result = Auth::of(AuthState::NotRead);
-            set_auth(&self.core, result.clone());
-        }
+        let message = if self.s.provider.is_claude() {
+            let mut result = check_auth(&self.core);
+            if result.state == AuthState::Ready {
+                result = Auth::of(AuthState::NotRead);
+                set_auth(&self.core, result.clone());
+            }
+            result.message
+        } else {
+            self.core.providers.state(self.s.provider).message
+        };
         End {
             state: DeskState::Auth,
-            message: result.message,
+            message,
         }
     }
 
-    fn closed(&self, stderr: &str, code: Option<i32>) -> End {
-        let message = if session_lost(stderr) {
-            "Claude Code lost the stored desk session. Select New conversation to start a new one."
-                .to_string()
+    fn closed(&self, fault: &Fault) -> End {
+        let message = if fault.kind == FaultKind::SessionLost {
+            format!(
+                "{} lost the stored desk session. Select New conversation to start a new one.",
+                match self.s.provider {
+                    ProviderId::Claude => "Claude Code",
+                    other => other.label(),
+                }
+            )
         } else {
-            let why = first_line(stderr).unwrap_or_else(|| match code {
-                Some(c) => format!("exit code {c}"),
-                None => "no exit code".into(),
-            });
-            format!("The desk session stopped: {why}")
+            format!("The desk session stopped: {}", fault.message)
         };
         self.error(&message);
         End {

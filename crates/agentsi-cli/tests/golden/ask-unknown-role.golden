@@ -2,5 +2,5 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi ask: Unknown role "nope" (no role file nope.md)
+agentsi ask: There is no agent "nope" in alpha.
 

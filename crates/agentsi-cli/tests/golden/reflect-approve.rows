@@ -121,17 +121,20 @@
   "overlays": [
     {
       "agent": "dev",
-      "body": "---\nextends: dev\n---\nAntes de citar un archivo, abrilo y confirmá que existe.\n",
+      "author": "reflection",
+      "body": "You are the developer of a made-up product.\n\n## This product\n\nAntes de citar un archivo, abrilo y confirmá que existe.",
       "product": "alpha"
     },
     {
       "agent": "qa",
-      "body": "---\nmodel: haiku\n---\nYou are the QA of Alpha.",
+      "author": "migration",
+      "body": "You are the QA of Alpha.",
       "product": "alpha"
     },
     {
       "agent": "ghost",
-      "body": "---\nextends: nobody\n---\nA lost overlay.",
+      "author": "migration",
+      "body": "A lost overlay.",
       "product": "beta"
     }
   ],

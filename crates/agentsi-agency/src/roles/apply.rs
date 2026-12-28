@@ -1,13 +1,13 @@
 //! `roles apply`: `roster-apply.ts`. A stage is a folder with `brief.json`,
 //! `roster.json`, `agents/<id>.md` and, optionally, `stories.json`. The plan
 //! compares it with the database. `write_plan` stores it: the brief, the
-//! overlays, the roster and the stories block, in one transaction. An inline stage holds the same files as text: `InlineStage`
+//! agents of the project, the roster and the stories block, in one transaction. An inline stage holds the same files as text: `InlineStage`
 //! writes them into a private temporary folder, so the folder rules apply.
 
-use super::files::RoleFiles;
-use super::load::describe_roster;
+use crate::agents::{self, Agent, New, text};
 use crate::registry::{self, Product, Registry};
-use crate::roster::{Brief, check_roster, js_text, read_overlays};
+use crate::roster::{Brief, check_roster, js_text};
+use agentsi_proto::agents_api::Author;
 use agentsi_proto::roles_api::{ApplyPlan, ChangeStatus, FileChange};
 use agentsi_store::read;
 use rusqlite::{Connection, Transaction, params};
@@ -33,6 +33,8 @@ pub struct Stage {
     files: BTreeMap<String, String>,
     brief: Value,
     overlays: BTreeMap<String, String>,
+    /// The agents that the overlays make.
+    agents: Vec<Agent>,
     stories: StageStories,
 }
 
@@ -125,6 +127,7 @@ fn read_stage(dir: &Path) -> (Option<Stage>, Vec<String>) {
                 files,
                 brief,
                 overlays,
+                agents: Vec::new(),
                 stories,
             }),
             failures,
@@ -297,14 +300,15 @@ fn unified_diff(before: &str, after: &str) -> String {
 }
 
 /// What the database holds, as the stage files it would come from. A brief
-/// equal to the stage's keeps the stage's text.
+/// equal to the stage's keeps the stage's text. An agent that was off before is not a part of
+/// the setup, so a stage without it leaves it alone.
 fn current_files(
     c: &Connection,
-    product: &str,
+    product: &Product,
     stage: &Stage,
 ) -> super::Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
-    if let Some(brief) = read::brief(c, product)? {
+    if let Some(brief) = read::brief(c, &product.id)? {
         let text = if brief == stage.brief {
             stage.files["brief.json"].clone()
         } else {
@@ -312,10 +316,52 @@ fn current_files(
         };
         files.insert("brief.json".to_string(), text);
     }
-    for (id, text) in read_overlays(c, product)? {
-        files.insert(format!("agents/{id}.md"), text);
+    for agent in agents::of(c, &product.id)? {
+        let named = product.roles.contains(&agent.id) || stage.roster.contains(&agent.id);
+        if agent.archived_at.is_none() && (named || stage.overlays.contains_key(&agent.id)) {
+            files.insert(
+                format!("agents/{}.md", agent.id),
+                agents::text_of(c, &agent)?,
+            );
+        }
     }
     Ok(files)
+}
+
+/// The agents that the overlays of a stage make, and their texts in place of the ones of the
+/// stage, so two texts compare by what the agent does. The roster check found each `extends`.
+fn stage_agents(
+    c: &Connection,
+    product: &str,
+    stage: &mut Stage,
+    warnings: &mut Vec<String>,
+) -> super::Result<()> {
+    for (id, body) in &stage.overlays {
+        let parts = text::parse(id, body, warnings);
+        let template = parts.extends.clone();
+        let parent = match &template {
+            Some(t) => agents::shared(c, t)?.map(|a| a.content),
+            None => None,
+        };
+        let before = agents::find(c, product, id)?;
+        let before = before.as_ref().filter(|a| a.archived_at.is_none());
+        let agent = Agent {
+            product: product.into(),
+            id: id.clone(),
+            template,
+            version: 0,
+            at: String::new(),
+            author: Author::Owner,
+            archived_at: None,
+            content: parts.agent(id, parent.as_ref(), before.map(|a| &a.content)),
+        };
+        stage.files.insert(
+            format!("agents/{id}.md"),
+            text::render(&agent, parent.as_ref()),
+        );
+        stage.agents.push(agent);
+    }
+    Ok(())
 }
 
 /// The value as JavaScript holds it: a number such as `5.0` is `5`.
@@ -347,7 +393,7 @@ pub fn plan_apply(
     register: bool,
 ) -> super::Result<Planning> {
     let (stage, failures) = read_stage(stage_dir);
-    let Some(stage) = stage else {
+    let Some(mut stage) = stage else {
         return Ok((Err(failures), Vec::new()));
     };
     if register && Registry::load(c)?.product(&product.id).is_ok() {
@@ -366,16 +412,9 @@ pub fn plan_apply(
     };
 
     let brief: Brief = serde_json::from_value(stage.brief.clone()).unwrap_or_default();
-    let files = RoleFiles::load(c)?;
     let mut warnings = Vec::new();
-    describe_roster(
-        &next.roles,
-        &next.id,
-        &files,
-        &stage.overlays,
-        &mut warnings,
-    );
-    let mut problems = check_roster(&files, &next, &stage.overlays, Some(&brief));
+    stage_agents(c, &next.id, &mut stage, &mut warnings)?;
+    let mut problems = check_roster(c, &next, Some(&stage.overlays), Some(&brief))?;
     if let StageStories::Block(b) = &stage.stories {
         problems.extend(stories_problems(&next, b));
     }
@@ -383,7 +422,7 @@ pub fn plan_apply(
         return Ok((Err(problems), warnings));
     }
 
-    let before = current_files(c, &product.id, &stage)?;
+    let before = current_files(c, product, &stage)?;
     let paths: BTreeSet<&String> = before.keys().chain(stage.files.keys()).collect();
     let mut changes = Vec::new();
     for path in paths {
@@ -424,6 +463,28 @@ pub fn plan_apply(
     Ok((Ok(planned), warnings))
 }
 
+/// Saves an agent of a stage: a new one, or the next version of the one that it replaces.
+fn write_agent(tx: &Transaction, next: &Agent) -> super::Result<()> {
+    let Some(before) = agents::find(tx, &next.product, &next.id)? else {
+        let new = New {
+            product: &next.product,
+            id: &next.id,
+            template: next.template.as_deref(),
+            author: Author::Owner,
+            note: Some("Setup"),
+        };
+        agents::add(tx, &new, &next.content)?;
+        return Ok(());
+    };
+    agents::set_live(tx, &before)?;
+    tx.execute(
+        "update agents set template = ?3 where product = ?1 and id = ?2",
+        params![next.product, next.id, next.template],
+    )?;
+    agents::save(tx, &before, &next.content, Author::Owner, Some("Setup"))?;
+    Ok(())
+}
+
 /// Writes a plan in the transaction `tx`.
 pub fn write_plan(tx: &Transaction, planned: &Planned) -> super::Result<()> {
     let id = &planned.plan.product;
@@ -443,16 +504,12 @@ pub fn write_plan(tx: &Transaction, planned: &Planned) -> super::Result<()> {
         }
         let agent = &change.path["agents/".len()..change.path.len() - ".md".len()];
         if change.status == ChangeStatus::Removed {
-            tx.execute(
-                "delete from agent_overlays where product = ?1 and agent = ?2",
-                params![id, agent],
-            )?;
-        } else {
-            tx.execute(
-                "insert into agent_overlays (product, agent, body) values (?1, ?2, ?3) \
-                 on conflict (product, agent) do update set body = excluded.body",
-                params![id, agent, planned.stage.overlays[agent]],
-            )?;
+            let own = agents::get(tx, id, agent)?;
+            let left = !planned.plan.roster_after.iter().any(|a| a == agent);
+            let was_on: &[String] = if left { std::slice::from_ref(id) } else { &[] };
+            agents::set_archived(tx, &own, was_on)?;
+        } else if let Some(next) = planned.stage.agents.iter().find(|a| a.id == agent) {
+            write_agent(tx, next)?;
         }
     }
     if planned.plan.register {
@@ -491,6 +548,7 @@ mod tests {
         .unwrap();
         let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
         registry::add(&conn, &product()).unwrap();
+        agents::bring::run(&conn).unwrap();
         Env {
             stage,
             conn,
@@ -509,7 +567,9 @@ mod tests {
     }
 
     fn plan(e: &Env) -> Outcome {
-        plan_apply(&e.conn, &e.stage, &product(), false).unwrap().0
+        let registry = Registry::load(&e.conn).unwrap();
+        let product = registry.product("p").unwrap();
+        plan_apply(&e.conn, &e.stage, product, false).unwrap().0
     }
 
     #[test]
@@ -556,7 +616,7 @@ mod tests {
         assert!(
             failures
                 .iter()
-                .any(|f| f.starts_with("Agent \"nobody\": Unknown role"))
+                .any(|f| f.starts_with("Agent \"nobody\": There is no agent"))
         );
     }
 
@@ -567,9 +627,15 @@ mod tests {
         let tx = e.conn.transaction().unwrap();
         write_plan(&tx, &p).unwrap();
         tx.commit().unwrap();
+        let api = agents::get(&e.conn, "p", "dev.api").unwrap();
         assert_eq!(
-            read::overlay(&e.conn, "p", "dev.api").unwrap().unwrap(),
+            agents::text_of(&e.conn, &api).unwrap(),
             "---\nextends: dev\n---\nAPI."
+        );
+        let dev = agents::templates::get("dev").unwrap();
+        assert_eq!(
+            api.content.prompt,
+            format!("{}\n\n## This product\n\nAPI.", dev.prompt)
         );
         assert_eq!(
             read::brief(&e.conn, "p").unwrap().unwrap()["product"]["stage"],

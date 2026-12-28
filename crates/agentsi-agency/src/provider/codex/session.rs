@@ -113,6 +113,10 @@ impl CodexSession {
         }
     }
 
+    pub fn pid(&self) -> u32 {
+        self.rpc.pid()
+    }
+
     fn take(&mut self, incoming: Incoming) {
         match incoming {
             Incoming::Malformed => self.unreadable(),
@@ -496,7 +500,7 @@ impl CodexSession {
             None => {
                 let _ = self.rpc.refuse(id);
             }
-            Some((_, asks)) if self.access == Access::Read => {
+            Some((_, asks)) if matches!(self.access, Access::Read | Access::Work) => {
                 let _ = self.rpc.reply(id, verdict(&asks, Decision::Deny));
             }
             Some((approval, kind)) => {

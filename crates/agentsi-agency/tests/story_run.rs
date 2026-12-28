@@ -53,6 +53,10 @@ fn fixture(id: &str) -> Option<Fixture> {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "init"]);
     let store = Arc::new(Store::open(&root.join("agentsi.db")).unwrap());
+    store
+        .try_write(|tx| agentsi_agency::agents::bring::run(tx))
+        .unwrap()
+        .unwrap();
     let product = Product {
         id: id.into(),
         name: "P".into(),

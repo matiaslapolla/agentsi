@@ -787,7 +787,7 @@ pub fn reflect_sqlite_rows(work: &Path) -> serde_json::Value {
             "select id, product, minutes_id, text, why, status, decided_at, kind, reflection_id, action from decisions order by id",
             &[], &[]),
         "overlays": query_rows(&c,
-            "select product, agent, body from agent_overlays order by product, agent",
+            "select a.product, a.id as agent, v.prompt as body, v.author from agents a join agent_versions v on v.product = a.product and v.agent = a.id and v.version = a.version where a.product <> '' order by a.product, a.id",
             &[], &[]),
     })
 }

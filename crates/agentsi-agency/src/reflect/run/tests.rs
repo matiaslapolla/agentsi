@@ -5,6 +5,7 @@
 use super::*;
 use crate::marks::decide::decide;
 use crate::meeting::log::sha256;
+use crate::provider::claude::Claude;
 use crate::reflect::proposal::{ProposeInput, propose_for_ready};
 use agentsi_proto::marks_api::{Outcome, Verdict};
 use rusqlite::types::ValueRef;
@@ -45,7 +46,7 @@ struct World {
     dir: tempfile::TempDir,
     store: Store,
     registry: Registry,
-    program: String,
+    providers: Providers,
 }
 
 impl World {
@@ -72,7 +73,7 @@ impl World {
             root: &root,
             registry: &self.registry,
             cancel,
-            claude: &self.program,
+            providers: &self.providers,
         };
         reflect(&env, "p", o)
     }
@@ -84,6 +85,23 @@ impl World {
 
     fn items(&self, agent: &str) -> Vec<MemoryItem> {
         read_items(&self.store, "p", agent).unwrap()
+    }
+
+    /// The text of the agent that the project has of its own.
+    fn own_text(&self, id: &str) -> Option<String> {
+        self.store
+            .read(|c| {
+                let agent = agents::find(c, "p", id)?;
+                Ok(agent.map(|a| agents::text_of(c, &a)).transpose()?)
+            })
+            .unwrap()
+    }
+
+    fn save(&self, id: &'static str, text: &'static str) {
+        self.store
+            .try_write(move |tx| agents::save_text(tx, "p", id, text, "The owner"))
+            .unwrap()
+            .unwrap();
     }
 
     fn sql(&self, sql: &'static str) {
@@ -158,6 +176,7 @@ fn world() -> World {
                     [role, &format!("---\nmodel: haiku\n---\nYou are {role}.\n")],
                 )?;
             }
+            crate::agents::bring::run(tx).unwrap();
             Ok(())
         })
         .unwrap();
@@ -165,7 +184,10 @@ fn world() -> World {
     std::fs::write(&file, FAKE).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     let w = World {
-        program: file.to_string_lossy().into_owned(),
+        providers: Providers {
+            claude: Claude::at(file),
+            ..Providers::default()
+        },
         dir,
         store,
         registry,
@@ -486,9 +508,8 @@ fn seed_cases(w: &World, prompt_hash: &str) {
 }
 
 fn dev_hash(w: &World) -> String {
-    let files = w.store.read(crate::roles::files::RoleFiles::load).unwrap();
-    let text = files.read("dev").unwrap();
-    sha256(&crate::roster::parse_agent_file(&text).1)
+    let dev = w.store.read(|c| Ok(agents::load(c, "p", "dev").unwrap()));
+    sha256(&dev.unwrap().body)
 }
 
 #[test]
@@ -535,8 +556,8 @@ fn a_passing_proposal_is_a_pending_reflection_decision() {
     let stored = read_entries(&w);
     assert_eq!(stored[0]["proposal"]["decision_id"], json!(id));
     assert_eq!(
-        w.dump()["agent_overlays"].len(),
-        0,
+        w.own_text("dev"),
+        None,
         "no prompt changes before the owner approves"
     );
 }
@@ -654,8 +675,13 @@ fn a_replay_writes_no_row() {
     let product = w.registry.product("p").unwrap().clone();
     let rows = w.dump();
     let cancel = Cancel::default();
-    let program = w.program.clone();
-    let call = |c: &crate::story::claude::Call| claude(&program, c, &|_| {}, &cancel);
+    let call = |c: &crate::story::claude::Call| {
+        let watch = Watch {
+            on_line: Some(&|_| {}),
+            cancel: &cancel,
+        };
+        w.providers.call(c, &watch).map_err(|f| f.message)
+    };
     let items = |_: &str| -> std::result::Result<Vec<MemoryItem>, String> { Ok(Vec::new()) };
     let mut e = None;
     w.store
@@ -733,7 +759,7 @@ fn an_edit_during_the_proposal_call_makes_the_proposal_stale() {
         while !w.bin().join("held").exists() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        w.sql("insert into agent_overlays (product, agent, body) values ('p', 'dev', 'mine')");
+        w.save("dev", "mine");
         std::fs::remove_file(w.bin().join("hold-proposal")).unwrap();
         run.join().unwrap().entry.unwrap()
     });
@@ -746,7 +772,7 @@ fn an_edit_during_the_proposal_call_makes_the_proposal_stale() {
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Stale);
-    assert!(w.dump()["agent_overlays"][0].ends_with("mine"));
+    assert!(w.own_text("dev").unwrap().ends_with("mine"));
 }
 
 #[test]
@@ -779,7 +805,7 @@ fn a_failed_role_file_rolls_each_row_back() {
     let w = world();
     // The write of the role fails after the other rows.
     w.sql(
-        "create trigger no_role before insert on role_files when new.name = 'new'
+        "create trigger no_role before insert on agent_versions when new.agent = 'new'
          begin select raise(abort, 'no'); end",
     );
     w.store
@@ -820,7 +846,13 @@ fn approving_stores_the_overlay_and_records_the_decision() {
     assert_eq!(done.action, None);
     assert_eq!(done.minutes_id, None);
     let rows = w.dump();
-    assert!(rows["agent_overlays"][0].contains("Cite only files you read."));
+    let agent = w.store.read(|c| Ok(agents::get(c, "p", "dev").unwrap()));
+    let agent = agent.unwrap();
+    assert_eq!(
+        agent.content.prompt,
+        "You are dev.\n\n## This product\n\nCite only files you read."
+    );
+    assert_eq!(agent.author, agentsi_proto::agents_api::Author::Reflection);
     assert!(rows["decisions"][0].contains("approved"));
     assert_eq!(read_entries(&w)[0]["proposal"]["status"], "approved");
 }
@@ -831,7 +863,7 @@ fn a_target_that_changed_records_a_stale_decision() {
     seed_cases(&w, &dev_hash(&w));
     let e = w.reflect().entry.unwrap();
     let id = e.proposal.unwrap().decision_id.unwrap();
-    w.sql("insert into agent_overlays (product, agent, body) values ('p', 'dev', 'mine')");
+    w.save("dev", "mine");
     let done = w
         .store
         .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
@@ -840,7 +872,7 @@ fn a_target_that_changed_records_a_stale_decision() {
     assert_eq!(done.status, Outcome::Stale);
     let rows = w.dump();
     assert!(rows["decisions"][0].contains("stale"));
-    assert!(rows["agent_overlays"][0].ends_with("mine"));
+    assert!(w.own_text("dev").unwrap().ends_with("mine"));
 }
 
 #[test]

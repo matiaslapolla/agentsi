@@ -2,7 +2,8 @@
 //! logic is in `agentsi-agency::setup`.
 
 use super::{Ctx, Router};
-use agentsi_agency::story::claude::run_call;
+use agentsi_agency::meeting::Cancel;
+use agentsi_agency::provider::{Providers, Watch};
 use agentsi_agency::{clock, setup};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
@@ -74,7 +75,15 @@ async fn draft(_: Ctx, p: SetupDraftParams) -> Result<SetupDraftResult, RpcError
         let context = setup::context(&dir);
         let prompt = setup::draft_prompt(&dir, &context, p.previous.as_ref(), &p.failures);
         let call = setup::draft_call(&dir, prompt);
-        let ran = run_call(&call, "setup");
+        // A project in setup has no agent yet, so its draft is always a call of Claude.
+        let watch = Watch {
+            on_line: None,
+            cancel: &Cancel::default(),
+        };
+        let ran = Providers::default()
+            .call(&call, &watch)
+            .map(|a| (a.output, a.usage))
+            .map_err(|f| f.message);
         let seconds = started.elapsed().as_secs_f64();
         let (mut output, usage) = match ran {
             Ok(done) => done,

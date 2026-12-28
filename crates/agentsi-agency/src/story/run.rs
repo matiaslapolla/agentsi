@@ -5,7 +5,7 @@
 //! test, a gate) and the session ends at its next step.
 
 use super::claude::{
-    McpAccess, SessionCall, SessionResult, bash_allowlist, bash_denylist, run_session, test_command,
+    McpAccess, SessionCall, SessionResult, bash_allowlist, bash_denylist, test_command,
 };
 use super::git::{branch_exists, commit_files, git, git_out, main_branch};
 use super::inputs;
@@ -13,6 +13,7 @@ use super::record::{action_error, file_base, fixed};
 use super::store::{self, log_ref, read_with, transaction};
 use super::{Error, Result, code_graph};
 use crate::clock;
+use crate::provider::{ProviderId, Providers};
 use crate::registry::Product;
 use crate::sandbox::{self, Mask, kill_group, node_modules_dirs, run_command, sandboxed};
 use agentsi_proto::story_api::{Story, StoryConfig, StorySession, StoryStop};
@@ -106,7 +107,7 @@ pub fn idle() -> bool {
     running().is_empty()
 }
 
-/// The session caller. The core uses `run_session`; a test passes a fake.
+/// The session caller. The core uses the provider of the agent; a test passes a fake.
 pub type Caller = dyn Fn(&SessionCall, &dyn Fn(Option<u32>)) -> std::result::Result<SessionResult, String>
     + Send
     + Sync;
@@ -135,7 +136,10 @@ impl RunCtx {
             config,
             notify: Arc::new(|| {}),
             caller: Arc::new(|c: &SessionCall, on: &dyn Fn(Option<u32>)| {
-                run_session(c, SESSION_TIMEOUT, on)
+                Providers::default()
+                    .get(c.provider)
+                    .work(c, SESSION_TIMEOUT, on)
+                    .map_err(|f| f.message)
             }),
             code_graph: true,
         }
@@ -624,8 +628,20 @@ impl Run<'_> {
                 inputs::memory_for_prompt(c, product, agent)?,
             ))
         })?;
-        let model = model.unwrap_or(&def.model).to_string();
-        self.log(&format!("Session {agent} ({model}) starts."));
+        if !def.access.is_work() {
+            return Err(Error::invalid(format!(
+                "The agent {agent} only reads. Let it work on stories, or give the story to another agent."
+            )));
+        }
+        // A fixed model is one of Claude.
+        let own_model = model.filter(|_| def.provider.is_claude());
+        let model = own_model.unwrap_or(&def.model).to_string();
+        let runs = match (def.provider, model.as_str()) {
+            (ProviderId::Claude, model) => model.to_string(),
+            (other, "") => other.label().to_string(),
+            (other, model) => format!("{}, {model}", other.label()),
+        };
+        self.log(&format!("Session {agent} ({runs}) starts."));
         let wt = self.wt();
         let paths = test_paths(&self.story);
         let mut deny_write = vec![
@@ -636,12 +652,16 @@ impl Run<'_> {
             wt.join(".git").to_string_lossy().into_owned(),
         ];
         deny_write.extend(node_modules_dirs(&wt));
+        let graph = self.graph.as_ref().filter(|_| def.provider.is_claude());
         let call = SessionCall {
+            provider: def.provider,
+            // The limit of the agent is for one answer. A story needs more.
+            turn_tokens: None,
             agent: agent.into(),
             model: model.clone(),
             effort: def.effort.clone(),
             system: system_prompt(&def.body, &memory, &self.story),
-            prompt: match &self.graph {
+            prompt: match graph {
                 Some((_, rule)) => format!("{prompt}\n{rule}"),
                 None => prompt.into(),
             },
@@ -651,14 +671,18 @@ impl Run<'_> {
             deny_write,
             mask: self.mask.clone(),
             budget_usd: ctx.config.budget_usd,
-            mcp: self.graph.as_ref().map(|g| g.0.clone()),
+            mcp: graph.map(|g| g.0.clone()),
         };
         let r = (ctx.caller)(&call, &self.on_start()).map_err(Error::invalid)?;
         self.live()?;
         self.log(&format!(
-            "Session {agent} ends after {}s, ${}:\n{}",
+            "Session {agent} ends after {}s, {}:\n{}",
             (r.duration_ms as f64 / 1000.0).round(),
-            fixed(r.cost_usd, 2),
+            if def.provider.is_claude() {
+                format!("${}", fixed(r.cost_usd, 2))
+            } else {
+                "no cost given".into()
+            },
             tail(&r.text)
         ));
         let stop = r.budget_stop.then(|| StoryStop {

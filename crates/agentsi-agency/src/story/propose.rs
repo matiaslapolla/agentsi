@@ -3,12 +3,14 @@
 //! story with a change note (`story changes`). One model call, repaired once
 //! with its failures. A second failure writes nothing.
 
-use super::claude::{Call, run_call};
+use super::claude::Call;
 use super::lifecycle::request_changes;
 use super::record::{self, validate};
 use super::store::{self, read_with, transaction};
 use super::{Error, Result, inputs};
 use crate::clock;
+use crate::meeting::Cancel;
+use crate::provider::{Answer, Providers, Watch};
 use crate::registry::{Product, normalize};
 use agentsi_proto::agency_api::Owner;
 use agentsi_proto::story_api::{
@@ -27,7 +29,7 @@ const PM_TIMEOUT: Duration = Duration::from_secs(8 * 60);
 const MAX_SUGGESTIONS: usize = 3;
 const SNAPSHOT_MAX_CHARS: usize = 14_000;
 
-/// The PM call. The core uses `run_call`; a test passes a fake.
+/// The PM call. The core uses the provider of the pm; a test passes a fake.
 pub type PmCaller =
     dyn Fn(&Call, &str) -> std::result::Result<(Value, StoryUsage), String> + Send + Sync;
 
@@ -56,7 +58,16 @@ impl ProposeCtx {
             product,
             config,
             owner,
-            caller: Arc::new(run_call),
+            caller: Arc::new(|call: &Call, role: &str| {
+                let watch = Watch {
+                    on_line: None,
+                    cancel: &Cancel::default(),
+                };
+                let answer = Providers::default().call(call, &watch);
+                let Answer { output, mut usage } = answer.map_err(|f| f.message)?;
+                usage.role = role.into();
+                Ok((output, usage))
+            }),
             snapshot: None,
         }
     }
@@ -492,7 +503,7 @@ fn propose(
     build: &dyn Fn(&Content) -> Story,
 ) -> Result<(Vec<Content>, Vec<StoryUsage>)> {
     let product = &ctx.product;
-    let (pm, brief, snapshot, stories, memory) = read_with(&ctx.store, |c| {
+    let (pm, brief, snapshot, stories, memory, roster) = read_with(&ctx.store, |c| {
         let snapshot = match &ctx.snapshot {
             Some(s) => s.clone(),
             None => crate::snapshot::snapshot(c, product, None)?,
@@ -503,10 +514,11 @@ fn propose(
             inputs::compact_snapshot(&snapshot, SNAPSHOT_MAX_CHARS),
             store::list(c, &product.id, false)?,
             inputs::memory_for_prompt(c, &product.id, "pm")?,
+            inputs::workers(c, product),
         ))
     })?;
     let objectives = brief.as_ref().map(inputs::objective_ids);
-    let schema = content_schema(&product.roles, objectives.as_deref());
+    let schema = content_schema(&roster, objectives.as_deref());
     let known: Vec<String> = stories.iter().map(|s| s.id.clone()).collect();
     let where_ = roots(product, &ctx.config.repo);
     let mut usage = Vec::new();
@@ -514,7 +526,7 @@ fn propose(
         let text = prompt(&Prompt {
             request,
             config: &ctx.config,
-            roster: &product.roles,
+            roster: &roster,
             snapshot: &snapshot,
             memory: &memory,
             brief: brief.as_ref(),
@@ -523,7 +535,8 @@ fn propose(
             repair,
         });
         let call = Call {
-            budget_usd: None,
+            provider: pm.provider,
+            turn_tokens: pm.turn_tokens,
             prompt: text,
             model: pm.model.clone(),
             effort: pm.effort.clone(),
@@ -535,7 +548,7 @@ fn propose(
             tools: PM_TOOLS.iter().map(|t| t.to_string()).collect(),
             schema: Some(schema.clone()),
             timeout: PM_TIMEOUT,
-            mcp: None,
+            ..Call::default()
         };
         let role = if repair.is_some() { "pm-repair" } else { "pm" };
         let (output, u) = (ctx.caller)(&call, role).map_err(Error::invalid)?;
@@ -544,14 +557,7 @@ fn propose(
     };
     let check = |output: &Value| {
         let (items, mut failures) = parse_output(output, request.mode);
-        failures.extend(check_all(
-            &items,
-            build,
-            request,
-            &product.roles,
-            &known,
-            &where_,
-        ));
+        failures.extend(check_all(&items, build, request, &roster, &known, &where_));
         (items, failures)
     };
     let first = ask(None)?;

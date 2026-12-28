@@ -1,11 +1,12 @@
 //! The desk process with a fake `claude`: the auth check, two owner messages to one process,
 //! the stream lines, and a crash. No test runs the real `claude`.
 
-use agentsi_agency::desk::args::{DeskCall, desk_args, user_line};
+use agentsi_agency::desk::args::{mcp_server, user_line};
 use agentsi_agency::desk::auth::{AUTH_TIMEOUT, check};
 use agentsi_agency::desk::process::{DeskProcess, ProcEvent};
-use agentsi_agency::desk::stream::{Out, Reader};
-use agentsi_proto::desk_session_api::{AuthState, DeskItem};
+use agentsi_agency::provider::claude::Claude;
+use agentsi_agency::provider::{Access, Event, Outcome, Provider, Session, Spec, Step, StepStatus};
+use agentsi_proto::desk_session_api::AuthState;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 const FAKE: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 if [ "$1" = auth ]; then cat "$dir/auth"; exit 0; fi
+if [ "$1" = --version ]; then echo '2.1.358 (Claude Code)'; exit 0; fi
 echo "$$" >> "$dir/pids"
 printf '%s\n' "$@" > "$dir/args"
 echo '{"type":"system","subtype":"init"}'
@@ -34,27 +36,24 @@ fn fake(dir: &Path, auth: &str) -> PathBuf {
     file
 }
 
-/// The outputs of one reply, up to its `end` item.
-fn reply(p: &mut DeskProcess, reader: &mut Reader) -> Vec<Out> {
+/// The events of one reply, up to its end.
+fn reply(s: &mut dyn Session) -> Vec<Event> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut out = Vec::new();
     while Instant::now() < deadline {
-        match p.next(Duration::from_millis(50)) {
-            Some(ProcEvent::Line(l)) => {
-                let items = reader.read(&l);
-                let end = items
-                    .iter()
-                    .any(|o| matches!(o, Out::Item(DeskItem::End { .. })));
-                out.extend(items);
+        match s.next(Duration::from_millis(50)) {
+            Some(Event::Closed(fault)) => panic!("closed: {fault}"),
+            Some(event) => {
+                let end = matches!(event, Event::TurnEnd(_));
+                out.push(event);
                 if end {
                     return out;
                 }
             }
-            Some(ProcEvent::Closed { stderr }) => panic!("closed: {stderr}"),
             None => {}
         }
     }
-    panic!("no end item: {out:?}");
+    panic!("no end: {out:?}");
 }
 
 #[test]
@@ -88,43 +87,41 @@ fn a_slow_auth_check_stops_at_its_limit() {
 fn two_owner_messages_go_to_the_same_process() {
     let dir = tempfile::tempdir().unwrap();
     let program = fake(dir.path(), "{}");
-    let call = DeskCall {
-        model: "sonnet".into(),
-        system: "sys".into(),
-        agentsi: "agentsi".into(),
-        socket: "/s".into(),
-        session: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
-        ..DeskCall::default()
-    };
-    let mut p = DeskProcess::start(
-        program.to_str().unwrap(),
-        &desk_args(&call),
-        dir.path(),
-        &[],
-    )
-    .unwrap();
-    let mut reader = Reader::default();
-    p.send(&user_line("one")).unwrap();
-    let first = reply(&mut p, &mut reader);
-    assert_eq!(first[0], Out::Delta("Hi".into()));
-    assert_eq!(
-        first[1..],
-        [
-            Out::Item(DeskItem::Reply { text: "Hi".into() }),
-            Out::Item(DeskItem::Tool {
-                line: "Read: a.md".into()
-            }),
-            Out::Item(DeskItem::End {
-                cost_usd: 0.01,
-                duration_ms: 5,
-                error: None
-            }),
-        ]
+    let id = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+    let mut s = Claude::at(program)
+        .open(&Spec {
+            cwd: dir.path().into(),
+            model: Some("sonnet".into()),
+            effort: None,
+            instructions: "sys".into(),
+            resume: None,
+            new_id: Some(id.into()),
+            keep: true,
+            access: Access::Read,
+            protected: Vec::new(),
+            mcp: Some(mcp_server("agentsi", "/s", id)),
+            schema: None,
+            limit: None,
+        })
+        .unwrap();
+    s.send("one").unwrap();
+    let first = reply(s.as_mut());
+    assert!(matches!(first[0], Event::Started { .. }));
+    assert_eq!(first[1], Event::Delta("Hi".into()));
+    assert_eq!(first[2], Event::Text("Hi".into()));
+    assert!(
+        matches!(&first[3], Event::Step(Step { title, status: StepStatus::Running, .. })
+        if title == "Read: a.md")
     );
-    p.send(&user_line("two")).unwrap();
-    reply(&mut p, &mut reader);
+    let Some(Event::TurnEnd(end)) = first.last() else {
+        panic!("{first:?}")
+    };
+    assert_eq!(end.outcome, Outcome::Done);
+    assert_eq!((end.usage.cost_usd, end.usage.ms), (Some(0.01), 5));
+    s.send("two").unwrap();
+    reply(s.as_mut());
     let pids = std::fs::read_to_string(dir.path().join("pids")).unwrap();
-    assert_eq!(pids.lines().collect::<Vec<_>>(), [p.pid().to_string()]);
+    assert_eq!(pids.lines().count(), 1);
     let stdin = std::fs::read_to_string(dir.path().join("stdin")).unwrap();
     assert_eq!(stdin.lines().count(), 2);
     assert!(stdin.contains("\"content\":\"two\""));
