@@ -143,8 +143,14 @@ _Avoid_: OKR, KPI, target
 One round in which the PM asks every agent of the roster one question, each agent answers once, and the PM writes the minutes.
 _Avoid_: Call, standup, sync
 
+A meeting in a conversation starts with `@all`. Then each answer comes into the conversation, and the card ends it.
+
+**Card**:
+The result of a meeting in its conversation: a summary, up to 3 decisions, who disagrees with whom, and who is missing. It shows the present state of each decision.
+_Avoid_: Minutes (the stored record), report
+
 **Minutes**:
-The written result of a meeting: ranked priorities with their sources, disagreements between roles, and decisions to confirm.
+The written result of a meeting: a summary, ranked priorities with their sources, disagreements between roles, and decisions to confirm.
 _Avoid_: Report, summary, acta
 
 **Priority**:
@@ -153,14 +159,11 @@ _Avoid_: Task, recommendation
 
 **Decision**:
 A point of the minutes that waits for the owner's approval before anything changes. It can carry an **action**: one sentence that says what an agent does after the approval.
+A decision names the agent that proposed it. The owner approves or rejects it, with an optional reason, and can take the verdict back.
 _Avoid_: Action item, approval
 
-**Mark**:
-The owner's verdict on one priority: accepted, accepted with changes, or rejected, plus "new" when the owner did not have it in mind.
-_Avoid_: Rating, score, feedback
-
 **Pending item**:
-A priority with no mark, or a decision with status `pending`, in a product. `agentsi mark` lists them and walks through them.
+A decision with status `pending`, in a product. `agentsi decision pending` lists them.
 _Avoid_: Todo, open item
 
 **Form**:
@@ -188,7 +191,7 @@ The stored product state of an earlier meeting. A meeting that reads it runs no 
 _Avoid_: Cache, fixture
 
 **Call script**:
-The meeting told as a conversation, one segment per role, from which the audio is rendered. It uses Simplified Technical English (STE) style in the owner's language.
+Only old minutes have one. The meeting told as a conversation, one segment per role, from which the audio is rendered. It uses Simplified Technical English (STE) style in the owner's language.
 _Avoid_: Transcript, podcast script
 
 **Call**:
@@ -247,7 +250,7 @@ _Avoid_: Run, job, worker
 
 **Result**:
 The owner's verdict on the diff of a story: merged unchanged, merged with the owner's changes, or discarded.
-_Avoid_: Outcome, mark (a mark is for a priority)
+_Avoid_: Outcome, mark
 
 ### Knowledge
 
@@ -298,15 +301,15 @@ The record of how each meeting went: which checks failed before repair, which so
 _Avoid_: Run log, telemetry
 
 **Lesson**:
-A memory item an agent learned from a failure or from the owner's marks, not from reading the product.
+A memory item an agent learned from a failure or from the owner's verdicts, not from reading the product.
 _Avoid_: Insight, tip
 
 **Reflection**:
-One pass that reads the meeting log and the marks since the last pass, curates memory, and may propose a change to an agent's prompt for the owner to approve.
+One pass that reads the meeting log and the verdicts since the last pass, curates memory, and may propose a change to an agent's prompt for the owner to approve.
 _Avoid_: Retro, self-improvement run, training
 
 **Signal**:
-One grounded fact that a reflection learns from: a check failure, an unresolved source, an error, or a mark of the owner, with the minutes it came from. Not the signal of an objective.
+One grounded fact that a reflection learns from: a check failure, an unresolved source, an error, or a verdict of the owner, with the minutes it came from. Not the signal of an objective.
 _Avoid_: Feedback, event, metric
 
 **Delta**:

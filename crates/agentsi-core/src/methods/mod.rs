@@ -19,7 +19,8 @@ mod general_roles;
 mod git;
 pub mod git_watch;
 mod knowledge;
-mod marks;
+mod learning;
+pub mod marks;
 mod meeting;
 pub mod models;
 mod ops;
@@ -63,6 +64,7 @@ pub fn router() -> Router {
         .group(sessions::register)
         .group(agency::register)
         .group(marks::register)
+        .group(learning::register)
         .group(knowledge::register)
         .group(models::register)
         .group(roles::register)

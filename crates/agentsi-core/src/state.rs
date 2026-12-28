@@ -251,7 +251,10 @@ impl Core {
             eprintln!("core: {note}");
         }
         *lock(&self.notes) = notes;
-        if let Err(e) = opened.write(|tx| agentsi_store::threads::close_steps(tx)) {
+        if let Err(e) = opened.write(|tx| {
+            agentsi_store::threads::close_steps(tx)?;
+            crate::threads::close_open(tx)
+        }) {
             eprintln!("core: the steps of the last run were not closed: {e}");
         }
         let opened = Arc::new(opened);

@@ -71,6 +71,7 @@ fn word(kind: ActivityType) -> &'static str {
         ActivityType::Ticket => "Ticket",
         ActivityType::Story => "Story",
         ActivityType::Meeting => "Meeting",
+        ActivityType::Decision => "Decision",
         ActivityType::Ci => "Checks",
         ActivityType::Pr => "Pull request",
     }
@@ -84,6 +85,7 @@ fn filter_word(kind: ActivityType) -> &'static str {
         ActivityType::Ticket => "Tickets",
         ActivityType::Story => "Stories",
         ActivityType::Meeting => "Meetings",
+        ActivityType::Decision => "Decisions",
         ActivityType::Ci => "Checks",
         ActivityType::Pr => "Pull requests",
     }
@@ -92,7 +94,9 @@ fn filter_word(kind: ActivityType) -> &'static str {
 /// The mark of a state that has one, else the icon of the type.
 fn mark(e: &ActivityEntry) -> Result<Work, Icon> {
     Err(match (e.kind, e.state.as_deref()) {
-        (ActivityType::Agent, Some("blocked")) => return Ok(Work::NeedsYou),
+        (ActivityType::Agent, Some("blocked")) | (ActivityType::Decision, Some("pending")) => {
+            return Ok(Work::NeedsYou);
+        }
         (ActivityType::Agent | ActivityType::Story, Some("error" | "failed")) => {
             return Ok(Work::Failed);
         }
@@ -106,15 +110,17 @@ fn mark(e: &ActivityEntry) -> Result<Work, Icon> {
         (ActivityType::Ticket, _) => Icon::Ticket,
         (ActivityType::Story, _) => Icon::Book,
         (ActivityType::Meeting, _) => Icon::Message,
+        (ActivityType::Decision, _) => Icon::Check,
         (ActivityType::Ci, _) => Icon::Info,
         (ActivityType::Pr, _) => Icon::Merge,
     })
 }
 
 /// A state of the core in the words of the screen.
-fn state_word(state: &str) -> String {
+fn state_word(kind: ActivityType, state: &str) -> String {
     match state {
         "blocked" => "needs you".into(),
+        "pending" if kind == ActivityType::Decision => "needs you".into(),
         "error" => "failed".into(),
         "pending" => "running".into(),
         "valid" => "sources checked".into(),
@@ -126,7 +132,7 @@ fn state_word(state: &str) -> String {
 /// The second line of an entry: its type, its state and who did it.
 fn about(e: &ActivityEntry) -> String {
     let mut parts = vec![word(e.kind).to_string()];
-    parts.extend(e.state.as_deref().map(state_word));
+    parts.extend(e.state.as_deref().map(|s| state_word(e.kind, s)));
     parts.extend(e.actor.as_ref().map(|a| a.name.clone()));
     parts.join(" · ")
 }
@@ -446,7 +452,16 @@ impl ActivityScreen {
             ActivityRef::Chat { thread: None } => Nav::open(cx, ScreenRequest::desk(p)),
             ActivityRef::Ticket { id } => Nav::open(cx, ScreenRequest::ticket(p, id)),
             ActivityRef::Story { id } => Nav::open(cx, ScreenRequest::story(p, id)),
-            ActivityRef::Meeting { minutes } => Nav::open(cx, ScreenRequest::minute(p, minutes)),
+            ActivityRef::Meeting { minutes, .. } => {
+                Nav::open(cx, ScreenRequest::minute(p, minutes))
+            }
+            // The minutes show the decision with its reason and its sources.
+            ActivityRef::Decision {
+                minutes: Some(minutes),
+                ..
+            } => Nav::open(cx, ScreenRequest::minute(p, minutes)),
+            // The desk shows the decisions of no meeting.
+            ActivityRef::Decision { minutes: None, .. } => Nav::open(cx, ScreenRequest::desk(p)),
             ActivityRef::Run { id } => {
                 self.open_run(*id, cx);
                 return;

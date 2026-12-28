@@ -201,7 +201,12 @@ impl ActivityScreen {
         let mut parts: Vec<String> = Vec::new();
         // An open pull request is open, but a draft says so.
         let says = e.kind == ActivityType::Ci || e.state.as_deref() == Some("draft");
-        parts.extend(e.state.as_deref().filter(|_| says).map(state_word));
+        parts.extend(
+            e.state
+                .as_deref()
+                .filter(|_| says)
+                .map(|s| state_word(e.kind, s)),
+        );
         parts.extend(e.actor.as_ref().map(|a| a.name.clone()));
         let row = Row::new(("github", e.id as u64), e.text.clone()).note(format::when(&e.at));
         let row = if parts.is_empty() {

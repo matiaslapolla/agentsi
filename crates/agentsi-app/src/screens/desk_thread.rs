@@ -100,6 +100,14 @@ pub fn item(i: ThreadItem) -> DeskItem {
         ThreadItem::Link { name, title, .. } => DeskItem::Note {
             text: format!("Another chat, with {name}: {title}"),
         },
+        ThreadItem::Meeting { run } => DeskItem::Note {
+            text: match run.message {
+                Some(why) => format!("Meeting: {}. {why}", run.question),
+                None => format!("Meeting: {}", run.question),
+            },
+        },
+        ThreadItem::Answer { text, .. } | ThreadItem::Card { text, .. } => DeskItem::Reply { text },
+        ThreadItem::Brief { ask } => DeskItem::Note { text: ask.text },
         ThreadItem::Permission { permission: p } => DeskItem::Note {
             text: match p.state {
                 PermissionState::Waiting => format!("Waits for you: {}", p.title),

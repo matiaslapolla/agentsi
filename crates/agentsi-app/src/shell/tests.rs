@@ -1067,8 +1067,10 @@ fn a_command_runs_from_the_search(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn one_press_on_a_repo_makes_the_first_project_and_opens_a_chat(cx: &mut TestAppContext) {
-    let mut d = Data::default();
-    d.repos = vec![json!({"path": "/home/ana/code/lumen", "name": "lumen"})];
+    let d = Data {
+        repos: vec![json!({"path": "/home/ana/code/lumen", "name": "lumen"})],
+        ..Data::default()
+    };
     let mut r = rig(cx, d);
     r.act(|s, window, cx| s.add_project(window, cx));
     // The page has the focus: the button, the path, its button, the list.

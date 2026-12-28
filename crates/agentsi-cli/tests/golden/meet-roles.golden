@@ -3,6 +3,7 @@ exit: 0
 --- stdout
 Minutes: <STAMP>-two-attend
 Status: valid
+Summary: El equipo sigue con el orden de hoy.
 Top priorities:
   1. Ordenar el importador (pm)
   2. Cortar el build (dev)
@@ -77,7 +78,7 @@ exit: 0
       "title": "Memory: qa"
     },
     {
-      "body": "# Minutes <STAMP>-two-attend\n\n- Product: alpha\n- Date: <NOW>\n- Question: two-attend\n- Status: valid\n\n## Priorities\n\n- #0 [ ] **Ordenar el importador** (pm) [o1]\n   - Why: El objetivo o1 lo pide.\n   - Source: path `docs/vision.md`\n   - Source: url `https://example.com/made-up`\n- #1 [ ] **Cortar el build** (dev) [o2]\n   - Why: Tarda 9 minutos.\n   - Source: path `docs/vision.md:1`\n   - Source: story `S001`\n\n## Disagreements\n\n- **Orden**\n  - pm: Planificar.\n  - dev: Cortar el build.\n\n## Decisions to confirm\n\n- [pending] Aprobar el orden — Hace falta foco. → Mover el importador arriba. (priorities: 0)\n- [pending] Revisar la fecha — Sigue abierta.\n\n## Roles\n\n### qa (claude-haiku-fake)\n\nSin riesgos nuevos 😀: el importador pasa.\n\n### dev (claude-sonnet-fake)\n\n[no data] sobre el build. Sin datos de CI.\n\n- Concern: sin datos de costos\n- Concern: Riesgo: el importador falla.\n",
+      "body": "# Minutes <STAMP>-two-attend\n\n- Product: alpha\n- Date: <NOW>\n- Question: two-attend\n- Status: valid\n\n## Summary\n\nEl equipo sigue con el orden de hoy.\n\n## Priorities\n\n- #0 **Ordenar el importador** (pm) [o1]\n   - Why: El objetivo o1 lo pide.\n   - Source: path `docs/vision.md`\n   - Source: url `https://example.com/made-up`\n- #1 **Cortar el build** (dev) [o2]\n   - Why: Tarda 9 minutos.\n   - Source: path `docs/vision.md:1`\n   - Source: story `S001`\n\n## Disagreements\n\n- **Orden**\n  - pm: Planificar.\n  - dev: Cortar el build.\n\n## Decisions to confirm\n\n- [pending] Aprobar el orden — Hace falta foco. → Mover el importador arriba. (priorities: 0) (proposed by dev)\n   - Source: path `docs/vision.md`\n- [pending] Revisar la fecha — Sigue abierta. (proposed by dev)\n   - Source: path `docs/vision.md`\n\n## Roles\n\n### qa (claude-haiku-fake)\n\nSin riesgos nuevos 😀: el importador pasa.\n\n### dev (claude-sonnet-fake)\n\n[no data] sobre el build. Sin datos de CI.\n\n- Concern: sin datos de costos\n- Concern: Riesgo: el importador falla.\n",
       "kind": "minutes",
       "ref": "<STAMP>-two-attend",
       "title": "two-attend"
@@ -196,14 +197,30 @@ exit: 0
         "decisions": [
           {
             "action": "Mover el importador arriba.",
+            "agent": "dev",
             "priorities": [
               0
+            ],
+            "sources": [
+              {
+                "ref": "docs/vision.md",
+                "type": "path",
+                "valid": true
+              }
             ],
             "text": "Aprobar el orden",
             "why": "Hace falta foco."
           },
           {
+            "agent": "dev",
             "priorities": [],
+            "sources": [
+              {
+                "ref": "docs/vision.md",
+                "type": "path",
+                "valid": true
+              }
+            ],
             "text": "Revisar la fecha",
             "why": "Sigue abierta."
           }
@@ -224,10 +241,9 @@ exit: 0
           }
         ],
         "id": "<STAMP>-two-attend",
+        "missing": [],
         "priorities": [
           {
-            "is_new": false,
-            "mark": null,
             "objective": "o1",
             "owner_role": "pm",
             "sources": [
@@ -244,8 +260,6 @@ exit: 0
             "why": "El objetivo o1 lo pide."
           },
           {
-            "is_new": false,
-            "mark": null,
             "objective": "o2",
             "owner_role": "dev",
             "sources": [
@@ -342,21 +356,8 @@ exit: 0
           }
         },
         "scope": null,
-        "script": [
-          {
-            "role": "pm",
-            "text": "La pregunta es qué sigue."
-          },
-          {
-            "role": "dev",
-            "text": "Yo corto el build primero."
-          },
-          {
-            "role": "pm",
-            "text": "Ada decide el orden."
-          }
-        ],
-        "status": "valid"
+        "status": "valid",
+        "summary": "El equipo sigue con el orden de hoy."
       },
       "id": "<STAMP>-two-attend",
       "product": "alpha",
@@ -441,7 +442,7 @@ exit: 0
   ],
   "snapshots": [
     {
-      "body": "# Snapshot: Alpha\n\n- Product: alpha (active)\n- Active roles: pm, dev, qa\n- Paths: <WORK>/repos/alpha\n\n## North star and guidelines\n\n### docs/vision.md (declared in the brief)\n\n# Vision\n\nAlpha helps people sort their mail.\n\n## Stories\n\n- S001 Sort mail — not_implemented, approval approved, session work\n- S004 Tag mail — not_implemented, approval pending, session none\n\nImplemented: 1. Discarded: 1.\n\n## Open issues\n\n_None indexed._\n\n## Last minutes, priorities and marks\n\n### alpha-004 — An archived meeting\n\n- #0 [x] Old priority\n\n### alpha-003 — Should Alpha split the module?\n\n\n### alpha-002 — What blocks the beta?\n\n- #0 [ ] Fix the flaky test\n- #1 [ ] Plan the beta\n\n## Pending decisions\n\n- [2] Drop the legacy export → Remove the export flag\n- [3] Move the demo date\n- [4] Pick a license → Write LICENSE\n- [5] Rename the module\n- [6] An archived idea\n- [7] Retire the old prompt of dev → Approve the change\n\n## Commits, last 14 days\n\n## Journal tail\n\n_No journal._\n\n## Docs index\n",
+      "body": "# Snapshot: Alpha\n\n- Product: alpha (active)\n- Active roles: pm, dev, qa\n- Paths: <WORK>/repos/alpha\n\n## North star and guidelines\n\n### docs/vision.md (declared in the brief)\n\n# Vision\n\nAlpha helps people sort their mail.\n\n## Stories\n\n- S001 Sort mail — not_implemented, approval approved, session work\n- S004 Tag mail — not_implemented, approval pending, session none\n\nImplemented: 1. Discarded: 1.\n\n## Open issues\n\n_None indexed._\n\n## Last minutes and priorities\n\n### alpha-004 — An archived meeting\n\n- #0 Old priority\n\n### alpha-003 — Should Alpha split the module?\n\n\n### alpha-002 — What blocks the beta?\n\n- #0 Fix the flaky test\n- #1 Plan the beta\n\n## Pending decisions\n\n- [2] Drop the legacy export → Remove the export flag\n- [3] Move the demo date\n- [4] Pick a license → Write LICENSE\n- [5] Rename the module\n- [6] An archived idea\n- [7] Retire the old prompt of dev → Approve the change\n\n## Commits, last 14 days\n\n## Journal tail\n\n_No journal._\n\n## Docs index\n",
       "minutes_id": "<STAMP>-two-attend",
       "product": "alpha"
     }
@@ -558,19 +559,19 @@ Implemented: 1. Discarded: 1.
 
 _None indexed._
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### alpha-004 — An archived meeting
 
-- #0 [x] Old priority
+- #0 Old priority
 
 ### alpha-003 — Should Alpha split the module?
 
 
 ### alpha-002 — What blocks the beta?
 
-- #0 [ ] Fix the flaky test
-- #1 [ ] Plan the beta
+- #0 Fix the flaky test
+- #1 Plan the beta
 
 ## Pending decisions
 
@@ -605,7 +606,7 @@ two-attend
 - The code graph tools (mcp__codegraph__*, projects: alpha-graph) find symbols, callers and call paths fast. Read the file to confirm before you cite it.
 - Give at most 3 priorities. Each cites at least one source of type commit (hash from the snapshot), issue (number), path (a file that exists), url (full http(s) URL) or story (an id from the Stories section of the snapshot). Cite file paths relative to the working directory.
 - Cite the north stars declared in the <brief> (<north_stars>) where they support a priority. Keep everything under <out_of_scope> out of your priorities.
-- "answer" is your view in at most 150 words. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
+- "answer" is your view in at most 150 words, in short sentences with one topic each: Ada can listen to it. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
 === qa
 DISABLE_PROMPT_CACHING=
 cwd=<WORK>/repos/alpha
@@ -676,19 +677,19 @@ Implemented: 1. Discarded: 1.
 
 _None indexed._
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### alpha-004 — An archived meeting
 
-- #0 [x] Old priority
+- #0 Old priority
 
 ### alpha-003 — Should Alpha split the module?
 
 
 ### alpha-002 — What blocks the beta?
 
-- #0 [ ] Fix the flaky test
-- #1 [ ] Plan the beta
+- #0 Fix the flaky test
+- #1 Plan the beta
 
 ## Pending decisions
 
@@ -722,7 +723,7 @@ two-attend
 - The code graph tools (mcp__codegraph__*, projects: alpha-graph) find symbols, callers and call paths fast. Read the file to confirm before you cite it.
 - Give at most 3 priorities. Each cites at least one source of type commit (hash from the snapshot), issue (number), path (a file that exists), url (full http(s) URL) or story (an id from the Stories section of the snapshot). Cite file paths relative to the working directory.
 - Cite the north stars declared in the <brief> (<north_stars>) where they support a priority. Keep everything under <out_of_scope> out of your priorities.
-- "answer" is your view in at most 150 words. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
+- "answer" is your view in at most 150 words, in short sentences with one topic each: Ada can listen to it. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
 === synthesis
 DISABLE_PROMPT_CACHING=1
 cwd=<WORK>/repos/alpha
@@ -748,7 +749,7 @@ arg: --tools=
 arg: --effort
 arg: high
 arg: --json-schema
-arg: {"type":"object","properties":{"priorities":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"owner_role":{"type":"string"},"objective":{"type":"string","enum":["o1","o2"]}},"required":["title","why","sources","owner_role","objective"]}},"disagreements":{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"positions":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"view":{"type":"string"}},"required":["role","view"]}}},"required":["topic","positions"]}},"decisions":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"action":{"type":"string"},"priorities":{"type":"array","items":{"type":"integer"}}},"required":["text","why"]}},"script":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"text":{"type":"string"}},"required":["role","text"]}}},"required":["priorities","disagreements","decisions","script"]}
+arg: {"type":"object","properties":{"summary":{"type":"string"},"priorities":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"owner_role":{"type":"string"},"objective":{"type":"string","enum":["o1","o2"]}},"required":["title","why","sources","owner_role","objective"]}},"disagreements":{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"positions":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"view":{"type":"string"}},"required":["role","view"]}}},"required":["topic","positions"]}},"decisions":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"action":{"type":"string"},"agent":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"priorities":{"type":"array","items":{"type":"integer"}}},"required":["text","why","agent","sources"]}}},"required":["summary","priorities","disagreements","decisions"]}
 stdin:
 # Question
 two-attend
@@ -805,19 +806,19 @@ Alpha helps people sort their mail.
 Implemented: 1. Discarded: 1.
 
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### alpha-004 — An archived meeting
 
-- #0 [x] Old priority
+- #0 Old priority
 
 ### alpha-003 — Should Alpha split the module?
 
 
 ### alpha-002 — What blocks the beta?
 
-- #0 [ ] Fix the flaky test
-- #1 [ ] Plan the beta
+- #0 Fix the flaky test
+- #1 Plan the beta
 
 
 ## Pending decisions
@@ -837,14 +838,14 @@ Implemented: 1. Discarded: 1.
 
 
 # Instructions
+- "summary": what the meeting says, in 2 to 4 short sentences with one topic each. Ada can listen to it: no lists, no paths, no hashes. Name a story by its title.
 - Rank at most 5 priorities. Each cites at least one source, copied verbatim (type and ref) from the agent answers or the snapshot. Never invent a source.
 - "objective" is the id of the brief objective the priority serves: one of o1, o2.
 - At least one priority cites a declared north star as a path source (docs/vision.md). Cite only those as north stars.
 - Keep everything under <out_of_scope> out of the priorities.
 - "owner_role" is the id of the agent that proposed the priority most strongly, exactly as it heads its answer.
 - "disagreements": only real conflicts between agents; an empty array when there are none. Each position's "role" is an agent id.
-- "decisions": things that need the approval of Ada before anything changes. Each with its reason and an "action": what an agent would do after the approval, in one sentence. Each also lists in "priorities" the indexes (starting at 0, in the order of your "priorities") of the priorities it covers; an empty array when it covers none. Approving the decision marks those priorities accepted.
-- "script": a team call in Spanish, written to be spoken, in ASD-STE100 Simplified Technical English style applied to Spanish: one topic in each sentence, at most 20 words in a sentence, the active voice with a named agent, simple verb forms, the condition first, one name for each thing. No slogans, metaphors, filler or fragments for effect. The pm opens by stating the question. Each agent that answered speaks its own view in 2 to 4 sentences, in first person. Refer to commits and files by what they are, never read hashes or paths aloud. Name a story by its title, never by its id. Add a short back-and-forth where agents disagree. The pm closes with the ranked priorities and the decisions Ada must take. Total about 2 to 4 minutes of speech. No markdown, no emojis. The "role" of each segment is the id of one of the agents that answered, or pm.
+- "decisions": things that need the approval of Ada before anything changes, the most important first. Give at most 3. Give more only when each one is needed now and none of them can be a part of another one. Each with its reason and an "action": what an agent would do after the approval, in one sentence. "agent" is the id of the agent that proposed it, exactly as it heads its answer. "sources" has at least one source, copied verbatim under the same rule as the priorities. "priorities" lists the indexes (starting at 0, in the order of your "priorities") of the priorities it covers; an empty array when it covers none.
 - Everything in Spanish except identifiers, paths and code.
 
 --- stderr

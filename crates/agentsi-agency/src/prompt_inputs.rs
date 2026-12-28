@@ -4,16 +4,21 @@
 
 use crate::knowledge::memory_text::{MEMORY_MAX_CHARS, render_for_prompt};
 use crate::roster::js_text;
-use agentsi_store::read;
+use agentsi_store::{learning, read};
 use rusqlite::Connection;
 use serde_json::Value;
 
-/// The active memory items of an agent, as a prompt reads them.
+/// The active memory items of an agent, as a prompt reads them. Each prompt and each tool of an
+/// agent gets the memory here and nowhere else: it is empty when the owner turned the learning
+/// of the agent off.
 pub fn memory_for_prompt(
     c: &Connection,
     product: &str,
     agent: &str,
 ) -> agentsi_store::Result<String> {
+    if learning::is_off(c, product, agent)? {
+        return Ok(String::new());
+    }
     let items = read::memory(c, product, agent)?;
     Ok(render_for_prompt(&items, Some(MEMORY_MAX_CHARS)))
 }

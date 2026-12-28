@@ -10,7 +10,7 @@ A meeting can end as a call: each role speaks its part with its own voice. Today
 
 - The core renders the call of stored minutes with Kokoro, one voice for each role, and writes the audio and the times of each segment.
 - The Call screen plays old and new calls, shows the speaking role and keeps the listened mark.
-- `agentsi render <minutes-id>` and `agentsi meet --audio` call the core.
+- `agentsi render <minutes-id>` calls the core. `redesign-m1-meetings.md` removed `agentsi meet --audio`: new minutes have no script.
 
 ## Non-goals
 
@@ -85,7 +85,6 @@ It ports `recordListen` and `removeListenRecord`:
 ### CLI
 
 - `agentsi render <minutes-id>` finds the product of the minutes, renders, prints the folder and writes the progress on stderr. `Ctrl+C` cancels the render. The messages of the errors are those of the TypeScript CLI.
-- `agentsi meet --audio` renders after the minutes are stored. A failed render prints the `WARNING: audio failed, minutes were kept:` line and keeps the minutes.
 
 ### Call screen
 
@@ -102,5 +101,4 @@ It ports `recordListen` and `removeListenRecord`:
 - [ ] `cargo test -p agentsi-core --test call` passes: the old call plays through the core, a render with Kokoro writes `call.opus` and `timings.json`, and a cancel writes nothing.
 - [ ] `cargo test -p agentsi-cli --test golden` passes, with the five `render-*` cases that the TypeScript CLI wrote.
 - [ ] The Call screen plays an old `call.webm` and a new call. The tests of the screen use an output that makes no sound.
-- [ ] `agentsi meet --audio` calls `call.render` and keeps the minutes when the render fails.
 - [ ] `rg -n 'rgb\(|hsla\(|px\(' crates/agentsi-app/src` finds nothing.

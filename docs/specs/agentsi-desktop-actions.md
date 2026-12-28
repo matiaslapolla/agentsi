@@ -4,6 +4,8 @@
 
 **Status:** draft · **Source:** `docs/ideas/desktop-actions.md`, `docs/ideas/desktop-actions-eval.md`, owner decisions of 2026-11-09
 
+**Changed by** `redesign-m1-meetings.md`: the marks of priorities (`mark.pending`, `mark.set`, Accept, Change, Reject and New) are gone. The desk lists `decision.pending`.
+
 ## Problem
 
 17 actions of the CLI and the plugin have no place in the app, and 7 actions have only some of their options (the gap table of the eval file). For these actions, the owner must open a terminal or a Claude session. The story screen reads its note from the clipboard, because the screens have no text field.

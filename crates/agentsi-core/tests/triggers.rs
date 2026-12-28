@@ -448,6 +448,32 @@ fn a_core_that_was_off_runs_a_missed_schedule_once_and_keeps_its_triggers() {
 }
 
 #[test]
+fn an_agent_with_no_learning_gets_no_memory_in_a_run() {
+    let w = World::new();
+    let (_core, mut client) = w.start();
+    watcher(&mut client, json!([{"kind": "commit"}]));
+    on(&mut client, true);
+    let db = rusqlite::Connection::open(w.root.join("agentsi.db")).unwrap();
+    db.execute_batch(
+        "insert into memory (product, agent, id, position, text, kind, helpful, harmful, source, created_at)
+         values ('p', 'watcher', 'm-1', 0, 'Zebra rule', 'fact', 0, 0, 'old', '2026-10-01T00:00:00.000Z');",
+    )
+    .unwrap();
+    drop(db);
+    for (learns, message) in [(true, "one"), (false, "two"), (true, "three")] {
+        client.ok(
+            "learning.set",
+            json!({"product": "p", "agent": "watcher", "on": learns}),
+        );
+        w.commit(message);
+        let run = ended(&mut client);
+        assert_eq!(run["state"], "done", "{run}");
+        assert_eq!(run["reasons"][0]["text"], message);
+        assert_eq!(w.prompt().contains("Zebra rule"), learns, "{}", w.prompt());
+    }
+}
+
+#[test]
 fn a_delete_of_a_project_ends_its_run_and_nothing_of_it_comes_back() {
     let w = World::new();
     let (_core, mut client) = w.start();

@@ -45,7 +45,7 @@
             "type": "string"
           },
           "state": {
-            "description": "`agent`: `blocked`, `done` or `error`. `ci`: `pending`, `passed` or `failed`. `pr`:\n`open`, `draft`, `merged` or `closed`. `branch`: `created`, `deleted` or `switched`.\n`ticket`: the state of the ticket. `story`: `proposed`, `changes_requested`,\n`approved`, `running`, `ready`, `failed`, `implemented` or `discarded`. `meeting`:\n`valid` or `invalid`.",
+            "description": "`agent`: `blocked`, `done` or `error`. `ci`: `pending`, `passed` or `failed`. `pr`:\n`open`, `draft`, `merged` or `closed`. `branch`: `created`, `deleted` or `switched`.\n`ticket`: the state of the ticket. `story`: `proposed`, `changes_requested`,\n`approved`, `running`, `ready`, `failed`, `implemented` or `discarded`. `meeting`:\n`valid` or `invalid`. `decision`: `pending`, `approved`, `rejected` or `stale`.",
             "type": [
               "string",
               "null"
@@ -306,11 +306,48 @@
               },
               "minutes": {
                 "type": "string"
+              },
+              "thread": {
+                "description": "The conversation of the meeting.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "kind",
               "minutes"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "const": "decision",
+                "type": "string"
+              },
+              "minutes": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "thread": {
+                "description": "The conversation of its meeting.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id"
             ],
             "type": "object"
           },
@@ -374,6 +411,11 @@
               "story",
               "meeting"
             ],
+            "type": "string"
+          },
+          {
+            "const": "decision",
+            "description": "A decision that an agent proposed, or a verdict of the owner.",
             "type": "string"
           },
           {
@@ -1540,42 +1582,18 @@
         ],
         "type": "object"
       },
-      "AuditMarks": {
-        "properties": {
-          "accepted": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "changed": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "rejected": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "unmarked": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "accepted",
-          "changed",
-          "rejected",
-          "unmarked"
-        ],
-        "type": "object"
-      },
       "AuditReport": {
         "description": "The health report of a product. It is the `--json` output of `agentsi audit`.",
         "properties": {
           "config": {
             "$ref": "#/components/schemas/AuditConfig"
+          },
+          "decisions": {
+            "description": "The share of the decisions of each agent that the owner approved.",
+            "items": {
+              "$ref": "#/components/schemas/DecisionShare"
+            },
+            "type": "array"
           },
           "generated_at": {
             "type": "string"
@@ -1589,10 +1607,6 @@
               "array",
               "null"
             ]
-          },
-          "marks": {
-            "$ref": "#/components/schemas/Ordered_AuditMarks",
-            "description": "The marks of each owner role, in the order of first appearance."
           },
           "meetings": {
             "$ref": "#/components/schemas/MeetingStats"
@@ -1625,7 +1639,7 @@
           "config",
           "meetings",
           "repairs",
-          "marks",
+          "decisions",
           "memory",
           "reflections",
           "ready_to_reflect"
@@ -1719,6 +1733,50 @@
         ],
         "type": "string"
       },
+      "BriefAnswers": {
+        "description": "What the owner says about the project. AgentSI makes the brief from these words and asks no\nmodel.",
+        "properties": {
+          "audience": {
+            "type": "string"
+          },
+          "goal": {
+            "description": "What must be true in the next three months. It becomes the first objective.",
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "audience",
+          "goal"
+        ],
+        "type": "object"
+      },
+      "BriefAsk": {
+        "properties": {
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/BriefQuestion"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/BriefState"
+          },
+          "text": {
+            "description": "Why the core asks.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "text",
+          "questions"
+        ],
+        "type": "object"
+      },
       "BriefChange": {
         "description": "The brief as the owner edits it.",
         "properties": {
@@ -1772,6 +1830,39 @@
           "objectives"
         ],
         "type": "object"
+      },
+      "BriefQuestion": {
+        "description": "One question about the project, in plain words.",
+        "properties": {
+          "field": {
+            "description": "The name of the field in `BriefAnswers`: `what`, `audience` or `goal`.",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "text"
+        ],
+        "type": "object"
+      },
+      "BriefState": {
+        "oneOf": [
+          {
+            "enum": [
+              "answered",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "open",
+            "description": "The meeting waits for `meeting.brief`. Nothing runs, and the conversation takes other\nmessages.",
+            "type": "string"
+          }
+        ]
       },
       "BriefView": {
         "description": "The brief of a product, as `/agentsi setup` stores it. A field that the stored brief lacks reads as empty.",
@@ -2014,6 +2105,164 @@
         ],
         "type": "object"
       },
+      "CardAgent": {
+        "description": "An agent as a card names it.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CardDecision": {
+        "description": "A decision of a card. The status is the one of now, also in an old conversation.",
+        "properties": {
+          "action": {
+            "description": "What an agent does after the approval.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who proposed it. Null when nothing says it."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "For `decision.decide` and `decision.undo`. Null: the decision was deleted.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why the owner decided so.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimSource"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "`pending`, `approved` or `rejected`.",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "unsourced": {
+            "description": "True: it has no valid source, so the screen marks it.",
+            "type": "boolean"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitingVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A verdict that waits for the end of its delay."
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "why",
+          "sources",
+          "unsourced",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CardDisagreement": {
+        "properties": {
+          "positions": {
+            "description": "Who says what.",
+            "items": {
+              "$ref": "#/components/schemas/CardPosition"
+            },
+            "type": "array"
+          },
+          "topic": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "positions"
+        ],
+        "type": "object"
+      },
+      "CardMissing": {
+        "description": "An agent that did not answer.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "CardPosition": {
+        "description": "An agent as a card names it.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "view": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "view"
+        ],
+        "type": "object"
+      },
       "CaseMetrics": {
         "description": "The figures of one replay case.",
         "properties": {
@@ -2127,6 +2376,58 @@
           "failed"
         ],
         "type": "string"
+      },
+      "Claim": {
+        "description": "Something that an agent says must happen, with its sources.",
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimSource"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unsourced": {
+            "description": "True: it has no valid source, so the screen marks it.",
+            "type": "boolean"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "why",
+          "sources",
+          "unsourced"
+        ],
+        "type": "object"
+      },
+      "ClaimSource": {
+        "description": "A source that an agent gives for a claim.",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "type": {
+            "description": "`commit`, `issue`, `path`, `url`, `story` or `ticket`.",
+            "type": "string"
+          },
+          "valid": {
+            "description": "False: AgentSI did not find it. Null: a version before 0.3.0 did not keep the result. A\n`url` is checked for its form only.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "ref"
+        ],
+        "type": "object"
       },
       "ClearFailure": {
         "properties": {
@@ -2675,6 +2976,13 @@
               "null"
             ]
           },
+          "applies_at": {
+            "description": "Set: the verdict waits until this time. Nothing changed yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "minutes_id": {
             "type": [
               "string",
@@ -2728,6 +3036,32 @@
         ],
         "type": "object"
       },
+      "DecisionCounts": {
+        "description": "How many decisions of one minutes have each status.",
+        "properties": {
+          "approved": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rejected": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pending",
+          "approved",
+          "rejected"
+        ],
+        "type": "object"
+      },
       "DecisionGetResult": {
         "properties": {
           "decisions": {
@@ -2753,9 +3087,24 @@
               "null"
             ]
           },
+          "agent": {
+            "default": null,
+            "description": "The id of the agent that proposed it. Null when nothing says it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "archived": {
             "description": "True when the archive record holds the decision.",
             "type": "boolean"
+          },
+          "decided_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "format": "int64",
@@ -2771,6 +3120,14 @@
               "null"
             ]
           },
+          "reason": {
+            "default": null,
+            "description": "Why the owner approved or rejected it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "description": "`pending`, `approved`, `rejected` or `stale`.",
             "type": [
@@ -2780,6 +3137,18 @@
           },
           "text": {
             "type": "string"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitingVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A verdict that waits for the end of its delay."
           },
           "why": {
             "type": [
@@ -2793,6 +3162,88 @@
           "kind",
           "text",
           "archived"
+        ],
+        "type": "object"
+      },
+      "DecisionPendingResult": {
+        "properties": {
+          "decisions": {
+            "description": "The decisions of the oldest minutes first. The decisions of no minutes come last.",
+            "items": {
+              "$ref": "#/components/schemas/PendingDecisionItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "decisions"
+        ],
+        "type": "object"
+      },
+      "DecisionShare": {
+        "description": "How many of the decisions of an agent the owner approved.",
+        "properties": {
+          "agent": {
+            "description": "The id of the agent that proposed them.",
+            "type": "string"
+          },
+          "approved": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending": {
+            "description": "They wait for the owner, and the share does not count them.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rejected": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "share": {
+            "description": "`approved` of `approved` and `rejected`, from 0 to 1. Null before the first verdict.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent",
+          "approved",
+          "rejected",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "DecisionSharesResult": {
+        "properties": {
+          "agents": {
+            "description": "Each agent that proposed a decision, by its id.",
+            "items": {
+              "$ref": "#/components/schemas/DecisionShare"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "type": "object"
+      },
+      "DecisionUndoResult": {
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/DecisionInfo",
+            "description": "The decision, which waits again."
+          }
+        },
+        "required": [
+          "decision"
         ],
         "type": "object"
       },
@@ -4590,6 +5041,25 @@
         ],
         "type": "object"
       },
+      "KbDecisionCount": {
+        "description": "How many decisions of one minutes have a status.",
+        "properties": {
+          "count": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "description": "`approved`, `pending`, `rejected` or `stale`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "count"
+        ],
+        "type": "object"
+      },
       "KbDoc": {
         "properties": {
           "body": {
@@ -4673,24 +5143,6 @@
         ],
         "type": "object"
       },
-      "KbMarkCount": {
-        "description": "How many priorities of one minutes have a mark. A priority with no mark has the mark `unmarked`.",
-        "properties": {
-          "count": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "mark": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "mark",
-          "count"
-        ],
-        "type": "object"
-      },
       "KbPendingResult": {
         "properties": {
           "decisions": {
@@ -4759,15 +5211,15 @@
               "null"
             ]
           },
-          "id": {
-            "type": "string"
-          },
-          "marks": {
-            "description": "In the order of `agentsi status`: shorter mark names first, then by bytes.",
+          "decisions": {
+            "description": "By the name of the status.",
             "items": {
-              "$ref": "#/components/schemas/KbMarkCount"
+              "$ref": "#/components/schemas/KbDecisionCount"
             },
             "type": "array"
+          },
+          "id": {
+            "type": "string"
           },
           "question": {
             "type": [
@@ -4784,7 +5236,7 @@
         },
         "required": [
           "id",
-          "marks",
+          "decisions",
           "archived"
         ],
         "type": "object"
@@ -5025,6 +5477,191 @@
         ],
         "type": "object"
       },
+      "LearnedChange": {
+        "description": "An edit or a delete.",
+        "properties": {
+          "after": {
+            "description": "Null for a delete.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "author": {
+            "description": "`owner`.",
+            "type": "string"
+          },
+          "before": {
+            "description": "The text before the change.",
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "before",
+          "author",
+          "at"
+        ],
+        "type": "object"
+      },
+      "LearnedFrom": {
+        "properties": {
+          "decision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LearnedKind"
+          },
+          "minutes": {
+            "description": "The minutes of the meeting, also for a decision of a meeting. Null when they are gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "The question of the meeting, the text of the decision, or the id of the reflection.",
+            "type": "string"
+          },
+          "thread": {
+            "description": "The conversation of the meeting. Null for a meeting outside a conversation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "description": "What happened there, for example a source that does not exist. Null: the agent noted it\nin its answer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "type": "object"
+      },
+      "LearnedItem": {
+        "description": "One thing that an agent learned and still uses.",
+        "properties": {
+          "at": {
+            "description": "When the agent learned it. ISO 8601 UTC.",
+            "type": "string"
+          },
+          "edited": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LearnedChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last edit of the owner. Null when there is none."
+          },
+          "from": {
+            "description": "Never empty.",
+            "items": {
+              "$ref": "#/components/schemas/LearnedFrom"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "at",
+          "from"
+        ],
+        "type": "object"
+      },
+      "LearnedKind": {
+        "description": "What an item comes from.",
+        "oneOf": [
+          {
+            "const": "meeting",
+            "description": "A meeting: `minutes` opens it.",
+            "type": "string"
+          },
+          {
+            "const": "decision",
+            "description": "A decision of the owner: `decision` has its id.",
+            "type": "string"
+          },
+          {
+            "const": "reflection",
+            "description": "A reflection that the owner took back, or one that says no more.",
+            "type": "string"
+          }
+        ]
+      },
+      "LearningResult": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "changes": {
+            "description": "Each edit and each delete of the owner, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LearnedChange"
+            },
+            "type": "array"
+          },
+          "decisions": {
+            "$ref": "#/components/schemas/DecisionShare",
+            "description": "How many of its decisions the owner approved."
+          },
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LearnedItem"
+            },
+            "type": "array"
+          },
+          "off_since": {
+            "description": "Since when it is off.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "description": "False: the agent writes no new memory in this project, and no prompt has the items here.",
+            "type": "boolean"
+          },
+          "product": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "agent",
+          "on",
+          "items",
+          "changes",
+          "decisions"
+        ],
+        "type": "object"
+      },
       "Level": {
         "description": "`required` checks decide the exit code. The others only name what they block.",
         "enum": [
@@ -5194,15 +5831,6 @@
         "type": "object"
       },
       "Mark": {
-        "description": "The verdict of the owner on one priority.",
-        "enum": [
-          "accepted",
-          "changed",
-          "rejected"
-        ],
-        "type": "string"
-      },
-      "Mark2": {
         "description": "What the owner did with a result.",
         "enum": [
           "seen",
@@ -5210,102 +5838,6 @@
           "rejected"
         ],
         "type": "string"
-      },
-      "MarkCounts": {
-        "description": "How many priorities of one minutes have each mark.",
-        "properties": {
-          "accepted": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "changed": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "rejected": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "unmarked": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "accepted",
-          "changed",
-          "rejected",
-          "unmarked"
-        ],
-        "type": "object"
-      },
-      "MarkEntry": {
-        "description": "One mark to set.",
-        "properties": {
-          "idx": {
-            "description": "The position of the priority in its minutes, from 0.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "is_new": {
-            "default": false,
-            "description": "true: the owner did not have this priority in mind.",
-            "type": "boolean"
-          },
-          "mark": {
-            "$ref": "#/components/schemas/Mark"
-          },
-          "minutes_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "minutes_id",
-          "idx",
-          "mark"
-        ],
-        "type": "object"
-      },
-      "MarkPendingResult": {
-        "properties": {
-          "decisions_error": {
-            "description": "Set when the decisions could not be read. `items` then holds what was read before.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "items": {
-            "description": "The unmarked priorities of the valid minutes, oldest minutes first, each followed by the\npending decisions of that minutes. The decisions of no minutes come last.",
-            "items": {
-              "$ref": "#/components/schemas/PendingItem"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "MarkSetResult": {
-        "properties": {
-          "marked": {
-            "description": "The number of entries that were set.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "marked"
-        ],
-        "type": "object"
       },
       "MeetingAskResult": {
         "properties": {
@@ -5342,6 +5874,200 @@
         ],
         "type": "object"
       },
+      "MeetingCard": {
+        "description": "The result of a meeting.",
+        "properties": {
+          "cost_usd": {
+            "description": "The cost of the answers and of this card.",
+            "format": "double",
+            "type": "number"
+          },
+          "decisions": {
+            "description": "The most important first. In a conversation at most 3, and `meeting.card` gives all.",
+            "items": {
+              "$ref": "#/components/schemas/CardDecision"
+            },
+            "type": "array"
+          },
+          "decisions_total": {
+            "description": "All the decisions of the meeting. More than `decisions` has: the screen says so.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disagreements": {
+            "items": {
+              "$ref": "#/components/schemas/CardDisagreement"
+            },
+            "type": "array"
+          },
+          "failures": {
+            "description": "What the check of the sources found. Empty when it passed. Show it as a banner.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minutes": {
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/CardMissing"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          },
+          "summary": {
+            "description": "Empty for minutes of a version before 0.3.0.",
+            "type": "string"
+          },
+          "tokens": {
+            "description": "The tokens of the providers that give no cost.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "minutes",
+          "question",
+          "summary",
+          "decisions",
+          "decisions_total",
+          "disagreements",
+          "missing",
+          "failures",
+          "cost_usd"
+        ],
+        "type": "object"
+      },
+      "MeetingCardResult": {
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/MeetingCard",
+            "description": "The card with all its decisions."
+          },
+          "thread": {
+            "description": "The conversation of the meeting. Null for a meeting outside a conversation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turn": {
+            "description": "The `seq` of its owner message there.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "card"
+        ],
+        "type": "object"
+      },
+      "MeetingMember": {
+        "description": "One agent of a meeting.",
+        "properties": {
+          "agent": {
+            "description": "The id of the agent.",
+            "type": "string"
+          },
+          "answer": {
+            "description": "The `seq` of its `answer`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Show its `name` as it is: it carries \"Experimental\". Null when the agent does not load."
+          },
+          "reason": {
+            "description": "Why it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemberState"
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "MeetingRun": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/MeetingMember"
+            },
+            "type": "array"
+          },
+          "meeting": {
+            "description": "The name of the meeting in `meeting.progress`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Why there is no card, or what went wrong.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "minutes": {
+            "description": "The minutes, from the end of the meeting on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MeetingState"
+          }
+        },
+        "required": [
+          "meeting",
+          "question",
+          "state",
+          "agents"
+        ],
+        "type": "object"
+      },
       "MeetingStartResult": {
         "properties": {
           "meeting": {
@@ -5369,6 +6095,41 @@
           "total_cost_usd"
         ],
         "type": "object"
+      },
+      "MeetingState": {
+        "description": "Where a meeting stands.",
+        "oneOf": [
+          {
+            "const": "answering",
+            "description": "The agents answer, at the same time.",
+            "type": "string"
+          },
+          {
+            "const": "summing",
+            "description": "The answers are there, and the card is written and checked.",
+            "type": "string"
+          },
+          {
+            "const": "done",
+            "description": "The card is there.",
+            "type": "string"
+          },
+          {
+            "const": "stopped",
+            "description": "The owner stopped it. The answers that came stay, and there is no card.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "There is no card. `message` says why.",
+            "type": "string"
+          },
+          {
+            "const": "interrupted",
+            "description": "The core stopped during the meeting. The answers that came stay, and there is no card.",
+            "type": "string"
+          }
+        ]
       },
       "MeetingStats": {
         "properties": {
@@ -5416,6 +6177,23 @@
           "agents"
         ],
         "type": "object"
+      },
+      "MemberState": {
+        "oneOf": [
+          {
+            "enum": [
+              "working",
+              "answered",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stopped",
+            "description": "The meeting ended before this agent did.",
+            "type": "string"
+          }
+        ]
       },
       "MemoryChange": {
         "description": "What one reflection did to the memory of one agent.",
@@ -5644,11 +6422,27 @@
               "null"
             ]
           },
+          "agent": {
+            "default": null,
+            "description": "The id of the agent that proposed it. Null when nothing says it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "The id of the decision row. Null when the store has no row with this text.",
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "default": null,
+            "description": "Why the owner approved or rejected it.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -5742,6 +6536,23 @@
               "null"
             ]
           },
+          "thread": {
+            "default": null,
+            "description": "The conversation of the meeting. Null for a meeting outside a conversation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turn": {
+            "default": null,
+            "description": "The `seq` of its owner message there.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "usage": {
             "items": {
               "$ref": "#/components/schemas/UsageInfo"
@@ -5792,15 +6603,15 @@
               "null"
             ]
           },
+          "decisions": {
+            "$ref": "#/components/schemas/DecisionCounts"
+          },
           "heard": {
             "description": "The owner listened to the call of this minutes.",
             "type": "boolean"
           },
           "id": {
             "type": "string"
-          },
-          "marks": {
-            "$ref": "#/components/schemas/MarkCounts"
           },
           "question": {
             "type": "string"
@@ -5817,12 +6628,20 @@
               "string",
               "null"
             ]
+          },
+          "thread": {
+            "default": null,
+            "description": "The conversation of the meeting. Null for a meeting outside a conversation.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "question",
-          "marks",
+          "decisions",
           "heard"
         ],
         "type": "object"
@@ -6220,12 +7039,6 @@
         ],
         "type": "object"
       },
-      "Ordered_AuditMarks": {
-        "additionalProperties": {
-          "$ref": "#/components/schemas/AuditMarks"
-        },
-        "type": "object"
-      },
       "Outcome": {
         "description": "The state of a decision after `decision.decide`.",
         "oneOf": [
@@ -6326,6 +7139,14 @@
               "null"
             ]
           },
+          "agent": {
+            "default": null,
+            "description": "The id of the agent that proposed it. Null when nothing says it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "format": "int64",
             "type": "integer"
@@ -6342,7 +7163,7 @@
           },
           "priorities": {
             "default": [],
-            "description": "The unmarked priorities of its minutes that it links, as `agentsi desk` prints them.",
+            "description": "The priorities of its minutes that it links, as `agentsi desk` prints them.",
             "items": {
               "format": "uint32",
               "minimum": 0,
@@ -6382,6 +7203,13 @@
               "null"
             ]
           },
+          "agent": {
+            "description": "The id of the agent that proposed it. Null when nothing says it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "format": "int64",
             "type": "integer"
@@ -6391,15 +7219,6 @@
               "string",
               "null"
             ]
-          },
-          "priorities": {
-            "description": "The unmarked priorities that the decision links in its minutes.",
-            "items": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "array"
           },
           "text": {
             "type": "string"
@@ -6413,80 +7232,7 @@
         },
         "required": [
           "id",
-          "text",
-          "priorities"
-        ],
-        "type": "object"
-      },
-      "PendingItem": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/PendingPriority",
-            "properties": {
-              "kind": {
-                "const": "priority",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "$ref": "#/components/schemas/PendingDecisionItem",
-            "properties": {
-              "kind": {
-                "const": "decision",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "PendingPriority": {
-        "description": "A priority that has no mark yet.",
-        "properties": {
-          "idx": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "minutes_id": {
-            "type": "string"
-          },
-          "objective": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "owner_role": {
-            "type": "string"
-          },
-          "sources": {
-            "description": "The sources of the priority, as the minutes JSON holds them.",
-            "items": true,
-            "type": "array"
-          },
-          "title": {
-            "type": "string"
-          },
-          "why": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "minutes_id",
-          "idx",
-          "title",
-          "why",
-          "owner_role",
-          "sources"
+          "text"
         ],
         "type": "object"
       },
@@ -6736,16 +7482,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "is_new": {
-            "type": "boolean"
-          },
-          "mark": {
-            "description": "`accepted`, `changed` or `rejected`. Null while unmarked.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "objective": {
             "description": "The id of the objective of the brief that this priority serves.",
             "type": [
@@ -6776,7 +7512,6 @@
           "idx",
           "title",
           "why",
-          "is_new",
           "sources"
         ],
         "type": "object"
@@ -7278,7 +8013,7 @@
             ]
           },
           "reason": {
-            "description": "`failure_class` or `rejected_priorities`.",
+            "description": "`failure_class` or `rejected_decisions`.",
             "type": "string"
           }
         },
@@ -8686,7 +9421,7 @@
         "type": "object"
       },
       "Signal": {
-        "description": "One grounded signal: a failure or a mark that a reflection can learn from.",
+        "description": "One grounded signal: a failure or a verdict that a reflection can learn from.",
         "properties": {
           "agent": {
             "default": "",
@@ -8698,7 +9433,7 @@
           },
           "kind": {
             "default": "",
-            "description": "`first_check_failure`, `unresolved_source`, `invented_source`, `error`,\n`sin_datos`, `mark_<mark>`, `decision_rejected` or `reverted_reflection`.",
+            "description": "`first_check_failure`, `unresolved_source`, `invented_source`, `error`,\n`sin_datos`, `decision_approved`, `decision_rejected` or `reverted_reflection`. An\nentry from before 0.3.0 can have `mark_<mark>`.",
             "type": "string"
           },
           "ref": {
@@ -10033,6 +10768,119 @@
             "type": "object"
           },
           {
+            "description": "A meeting that `@all` started. The same item comes again when an agent answers and at the\nend. Each answer comes as `answer`, and the result as `card`.",
+            "properties": {
+              "kind": {
+                "const": "meeting",
+                "type": "string"
+              },
+              "run": {
+                "$ref": "#/components/schemas/MeetingRun"
+              }
+            },
+            "required": [
+              "kind",
+              "run"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The answer of one agent in a meeting. The entry says who, on which provider and model.",
+            "properties": {
+              "claims": {
+                "default": [],
+                "description": "At most 3.",
+                "items": {
+                  "$ref": "#/components/schemas/Claim"
+                },
+                "type": "array"
+              },
+              "concerns": {
+                "default": [],
+                "description": "The risks that it sees.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cost_usd": {
+                "description": "Null for a provider that gives no cost: see `tokens`.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "duration_ms": {
+                "default": 0,
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "answer",
+                "type": "string"
+              },
+              "text": {
+                "description": "The view of the agent, in Markdown.",
+                "type": "string"
+              },
+              "tokens": {
+                "description": "The tokens, only for a provider that gives no cost.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The result of a meeting.",
+            "properties": {
+              "card": {
+                "$ref": "#/components/schemas/MeetingCard"
+              },
+              "kind": {
+                "const": "card",
+                "type": "string"
+              },
+              "text": {
+                "description": "The card as plain sentences, for `voice.play` and for a client that does not know\nthe card.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "card"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Before the first meeting of a project with no brief: the core asks what the project is.\n`meeting.brief` answers or skips, and the meeting starts.",
+            "properties": {
+              "ask": {
+                "$ref": "#/components/schemas/BriefAsk"
+              },
+              "kind": {
+                "const": "brief",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "ask"
+            ],
+            "type": "object"
+          },
+          {
             "description": "A question of the agent to the owner. The same item comes again with the answer.",
             "properties": {
               "kind": {
@@ -11088,7 +11936,7 @@
           "mark": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Mark2"
+                "$ref": "#/components/schemas/Mark"
               },
               {
                 "type": "null"
@@ -11374,7 +12222,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Shows the priorities of one minutes with their marks, and Accept, Accept with changes\nand Reject buttons for each unmarked priority. Call it when the owner asks about the\npriorities of a meeting. The minutes id comes from list_minutes.",
+            "description": "Shows the priorities of one minutes with their reasons and sources. Call it when the\nowner asks about the priorities of a meeting. The minutes id comes from list_minutes.",
             "properties": {
               "kind": {
                 "const": "priorities",
@@ -11742,6 +12590,28 @@
           "lang",
           "default",
           "roles"
+        ],
+        "type": "object"
+      },
+      "WaitingVerdict": {
+        "properties": {
+          "at": {
+            "description": "When it applies. ISO 8601 UTC.",
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/Verdict"
+          }
+        },
+        "required": [
+          "status",
+          "at"
         ],
         "type": "object"
       },
@@ -13764,7 +14634,7 @@
       }
     },
     {
-      "description": "Gives one minutes with its priorities, sources, disagreements, decisions, check result and usage. The marks and the decision status come from the store tables, as the web app shows them.",
+      "description": "Gives one minutes with its priorities, sources, disagreements, decisions, check result and usage. The status of a decision comes from the store tables.",
       "errors": [
         {
           "code": -32602,
@@ -15196,7 +16066,7 @@
       }
     },
     {
-      "description": "Sends a message, and empties the draft. During a run, the message goes to the queue. With `@name` of another agent, by its id or its name, it opens a conversation with that agent. `invalid` for a file outside the project, a secret file, or an attachment that does not exist. `unavailable` when the provider cannot run: then nothing is stored.",
+      "description": "Sends a message, and empties the draft. During a run, the message goes to the queue. With `@name` of another agent, by its id or its name, it opens a conversation with that agent. With `@all`, each agent of the project answers in this conversation, and a `card` follows: see the item `meeting`. `invalid` for a file outside the project, a secret file, or an attachment that does not exist. `unavailable` when the provider cannot run: then nothing is stored.",
       "errors": [
         {
           "code": -32602,
@@ -15278,7 +16148,7 @@
       }
     },
     {
-      "description": "Stops the run and keeps the conversation. The text up to now stays, as a `reply` with `partial`. The queue stays too, and it waits for the next message or for threads.queue_run. A program that does not stop within 5 s is killed.",
+      "description": "Stops the run and keeps the conversation. The text up to now stays, as a `reply` with `partial`. A meeting keeps the answers that came, and it gets no card. The queue stays too, and it waits for the next message or for threads.queue_run. A program that does not stop within 5 s is killed.",
       "errors": [
         {
           "code": -32602,
@@ -16896,7 +17766,7 @@
       }
     },
     {
-      "description": "Reports the health of a product: its config, its meetings, its marks, its memory and its reflections. It is deterministic: it calls no model and writes nothing.",
+      "description": "Reports the health of a product: its config, its meetings, its decisions, its memory and its reflections. It is deterministic: it calls no model and writes nothing.",
       "errors": [
         {
           "code": -32602,
@@ -16946,7 +17816,7 @@
       }
     },
     {
-      "description": "Lists what waits for the owner in a product: the unmarked priorities and the pending decisions that are not archived. It is what `agentsi mark --pending --json` prints. It never writes.",
+      "description": "Lists the decisions of a project that wait for the owner and that are not archived. One whose verdict waits for its delay is not here. It only reads.",
       "errors": [
         {
           "code": -32602,
@@ -16977,7 +17847,7 @@
           "message": "unavailable"
         }
       ],
-      "name": "mark.pending",
+      "name": "decision.pending",
       "paramStructure": "by-name",
       "params": [
         {
@@ -16991,82 +17861,12 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/MarkPendingResult"
+          "$ref": "#/components/schemas/DecisionPendingResult"
         }
       }
     },
     {
-      "description": "Sets the marks of some priorities in one transaction. The `priorities` rows and the minutes JSON change together, or none changes. A repeated priority, a missing minutes or a missing priority is an error. Sends `data.changed` for each product.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "conflict"
-          },
-          "message": "conflict"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "mark.set",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "entries",
-          "required": true,
-          "schema": {
-            "items": {
-              "$ref": "#/components/schemas/MarkEntry"
-            },
-            "type": "array"
-          }
-        },
-        {
-          "description": "true: refuse a priority that already has another mark. The same mark again passes.",
-          "name": "unmarked_only",
-          "required": false,
-          "schema": {
-            "default": false,
-            "description": "true: refuse a priority that already has another mark. The same mark again passes.",
-            "type": "boolean"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/MarkSetResult"
-        }
-      }
-    },
-    {
-      "description": "Approves or rejects a decision. The `decisions` row and the decision inside the minutes JSON change in one transaction. An archived decision is refused. A reflection decision settles its reflection. Sends `data.changed`.",
+      "description": "Approves or rejects a decision. The `decisions` row and the decision inside the minutes JSON change in one transaction. An archived decision is refused. A reflection decision settles its reflection. Another verdict on a decided one replaces it. Sends `data.changed`, and again when a delay ends.",
       "errors": [
         {
           "code": -32602,
@@ -17116,6 +17916,32 @@
           }
         },
         {
+          "description": "Milliseconds before the verdict applies, at most 60,000. `decision.undo` takes it back\nin that time as if nothing was. The core keeps the time, so the verdict also applies\nwhen the client closes or the core restarts.",
+          "name": "delay_ms",
+          "required": false,
+          "schema": {
+            "description": "Milliseconds before the verdict applies, at most 60,000. `decision.undo` takes it back\nin that time as if nothing was. The core keeps the time, so the verdict also applies\nwhen the client closes or the core restarts.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Why, in the words of the owner.",
+          "name": "reason",
+          "required": false,
+          "schema": {
+            "description": "Why, in the words of the owner.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "status",
           "required": true,
           "schema": {
@@ -17127,6 +17953,114 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/DecideResult"
+        }
+      }
+    },
+    {
+      "description": "Takes a verdict back, in its delay or later, so the decision waits again. For a prompt change that a reflection proposed, the agent gets its text of before as a new version. `conflict` when nothing was decided, or when the agent changed since. Sends `data.changed`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "decision.undo",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "decision",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionUndoResult"
+        }
+      }
+    },
+    {
+      "description": "The share of the decisions of each agent that the owner approved in a project, with the counts. A decision with no agent counts for nobody.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "decision.shares",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionSharesResult"
         }
       }
     },
@@ -17171,6 +18105,18 @@
           "required": false,
           "schema": {
             "description": "What to run once the decision is approved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The id of the agent that proposes it. Without it, nobody gets the count.",
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "description": "The id of the agent that proposes it. Without it, nobody gets the count.",
             "type": [
               "string",
               "null"
@@ -17470,6 +18416,280 @@
       }
     },
     {
+      "description": "Gives what an agent learned in a project: each item with its text, its date and the meeting or the decision that it comes from, the changes of the owner, the switch, and the share of its decisions that the owner approved.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "learning.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The id of the agent.",
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "description": "The id of the agent.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LearningResult"
+        }
+      }
+    },
+    {
+      "description": "Changes the text of one item, and keeps the old text with the author. The old text does not come back from a later reflection. `conflict` when another item has this text.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "learning.edit",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "item",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "One line of at most 500 characters.",
+          "name": "text",
+          "required": true,
+          "schema": {
+            "description": "One line of at most 500 characters.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LearningResult"
+        }
+      }
+    },
+    {
+      "description": "Takes one item away from the agent. The change is kept with the author, and the item does not come back from a later reflection.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "learning.delete",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "item",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LearningResult"
+        }
+      }
+    },
+    {
+      "description": "Turns the learning of an agent on or off in one project. Off: it writes no new memory, and no prompt, no search and no tool of an agent has its stored memory. On again: the stored memory is used again.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "learning.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "on",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
       "description": "Updates the knowledge base of a product: the docs, the journal, the commits and the open issues of its repos, then its minutes and its memory. It is what `agentsi index` does.",
       "errors": [
         {
@@ -17681,7 +18901,7 @@
       }
     },
     {
-      "description": "Lists the newest minutes of a product with their marks. Archived minutes are left out unless include_archived is true.",
+      "description": "Lists the newest minutes of a product with the counts of their decisions. Archived minutes are left out unless include_archived is true.",
       "errors": [
         {
           "code": -32602,
@@ -19982,6 +21202,148 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/MinutesCheckResult"
+        }
+      }
+    },
+    {
+      "description": "Gives the card of any minutes with all the decisions, also of a meeting of the CLI or of an old version. It only reads.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "meeting.card",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The id of the minutes.",
+          "name": "minutes",
+          "required": true,
+          "schema": {
+            "description": "The id of the minutes.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/MeetingCardResult"
+        }
+      }
+    },
+    {
+      "description": "Answers the questions of a `brief` item, or skips them, and starts the meeting that waits for it. The core asks one time for each project. `invalid` when an answer is empty. `conflict` when the item is answered or skipped already. `busy` while the conversation runs.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "meeting.brief",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Null: the owner skips the brief.",
+          "name": "answers",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BriefAnswers"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: the owner skips the brief."
+          }
+        },
+        {
+          "description": "The `seq` of the `brief` item.",
+          "name": "seq",
+          "required": true,
+          "schema": {
+            "description": "The `seq` of the `brief` item.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
         }
       }
     },
@@ -25507,7 +26869,7 @@
           "name": "mark",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/Mark2"
+            "$ref": "#/components/schemas/Mark"
           }
         }
       ],

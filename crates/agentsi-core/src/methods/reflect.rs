@@ -74,6 +74,7 @@ fn rpc(e: ReflectError) -> RpcError {
             m,
             "Read the state again with memory.list, then decide what to do.",
         ),
+        ReflectError::Invalid(m) => RpcError::invalid_params(m),
         ReflectError::Failed(m) => RpcError::internal(m),
     }
 }

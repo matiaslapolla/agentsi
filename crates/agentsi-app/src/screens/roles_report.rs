@@ -49,8 +49,8 @@ pub fn audit_figures(r: &AuditReport) -> Vec<(String, String)> {
 }
 
 fn reason(class: Option<&str>, why: &str) -> String {
-    if why == "rejected_priorities" {
-        return "rejected priorities".into();
+    if why == "rejected_decisions" {
+        return "rejected decisions".into();
     }
     match class.unwrap_or_default() {
         "unresolved_source" => "unresolved sources".into(),
@@ -97,17 +97,17 @@ pub fn meeting_rows(r: &AuditReport) -> Vec<[String; 7]> {
         .collect()
 }
 
-pub fn mark_rows(r: &AuditReport) -> Vec<[String; 5]> {
-    r.marks
-        .0
+/// The decisions that each agent proposed, with the share that the owner approved.
+pub fn decision_rows(r: &AuditReport) -> Vec<[String; 5]> {
+    r.decisions
         .iter()
-        .map(|(agent, c)| {
+        .map(|d| {
             [
-                agent.clone(),
-                c.accepted.to_string(),
-                c.changed.to_string(),
-                c.rejected.to_string(),
-                c.unmarked.to_string(),
+                d.agent.clone(),
+                d.approved.to_string(),
+                d.rejected.to_string(),
+                d.pending.to_string(),
+                percent(d.share),
             ]
         })
         .collect()
@@ -318,7 +318,7 @@ pub fn audit_section(audit: &Load<AuditReport>) -> Div {
     };
     let ready = ready_lines(r);
     let meetings = meeting_rows(r);
-    let marks = mark_rows(r);
+    let decisions = decision_rows(r);
     div()
         .flex()
         .flex_col()
@@ -365,13 +365,13 @@ pub fn audit_section(audit: &Load<AuditReport>) -> Div {
                     ))
                     .child(body("Unresolved and no data are averages for each meeting."))
                 })
-                .child(label("Marks of each agent"))
-                .child(if marks.is_empty() {
-                    body("No priorities.")
+                .child(label("Decisions of each agent"))
+                .child(if decisions.is_empty() {
+                    body("No decisions.")
                 } else {
                     table(
-                        ["Agent", "Accepted", "Changed", "Rejected", "Unmarked"],
-                        marks,
+                        ["Agent", "Approved", "Rejected", "Waiting", "Share approved"],
+                        decisions,
                     )
                 })
                 .child(label("Memory"))
@@ -388,7 +388,7 @@ pub fn audit_section(audit: &Load<AuditReport>) -> Div {
 pub(crate) mod tests {
     // No `use super::*`: it brings in the `test` module of `gpui_kit`, which hides `#[test]`.
     use super::{
-        audit_figures, mark_rows, meeting_rows, memory_rows, objective_lines, ready_lines,
+        audit_figures, decision_rows, meeting_rows, memory_rows, objective_lines, ready_lines,
         reflection_line, why_of,
     };
     use agentsi_proto::agency_api::AuditReport;
@@ -408,12 +408,14 @@ pub(crate) mod tests {
       "repairs": {"baseline": {"minutes": ["a", "b"], "repaired": 1, "per_meeting": 0.5},
                   "since": {"minutes": ["c"], "repaired": 0, "per_meeting": null}},
       "last_repairs": null,
-      "marks": {"pm": {"accepted": 3, "changed": 1, "rejected": 2, "unmarked": 0}},
+      "decisions": [
+        {"agent": "pm", "approved": 3, "rejected": 1, "pending": 2, "share": 0.75},
+        {"agent": "qa", "approved": 0, "rejected": 0, "pending": 1, "share": null}],
       "memory": [{"agent": "pm", "active": 2, "retired": 1, "lessons": 1, "never_helpful": 0, "chars": 120, "max_chars": 4000}],
       "reflections": {"last": {"id": "r-1", "created_at": "2026-11-01T00:00:00.000Z"}, "pending_proposals": 1, "reverted": 0},
       "ready_to_reflect": [
         {"agent": "dev", "reason": "failure_class", "failure_class": "invented_source", "count": 3},
-        {"agent": "qa", "reason": "rejected_priorities", "failure_class": null, "count": 4}]
+        {"agent": "qa", "reason": "rejected_decisions", "failure_class": null, "count": 4}]
     }"#;
 
     fn audit() -> AuditReport {
@@ -440,7 +442,7 @@ pub(crate) mod tests {
     fn the_ready_lines_name_the_agent_the_count_and_the_reason() {
         assert_eq!(
             ready_lines(&audit()),
-            ["dev: 3 invented sources", "qa: 4 rejected priorities"]
+            ["dev: 3 invented sources", "qa: 4 rejected decisions"]
         );
     }
 
@@ -451,7 +453,10 @@ pub(crate) mod tests {
             meeting_rows(&r),
             [["pm", "3/4", "1", "0", "0.5", "0.25", "$0.12"]]
         );
-        assert_eq!(mark_rows(&r), [["pm", "3", "1", "2", "0"]]);
+        assert_eq!(
+            decision_rows(&r),
+            [["pm", "3", "1", "2", "75%"], ["qa", "0", "0", "1", "—"]]
+        );
         assert_eq!(memory_rows(&r), [["pm", "2", "1", "1", "0", "120/4000"]]);
         assert_eq!(
             reflection_line(&r),

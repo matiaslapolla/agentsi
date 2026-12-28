@@ -73,6 +73,10 @@ pub fn item_of(item: &ThreadItem) -> Option<DeskItem> {
             error,
         },
         ThreadItem::Error { message } => DeskItem::Error { message },
+        // This screen has no meetings. It shows what they say as text.
+        ThreadItem::Answer { text, .. } | ThreadItem::Card { text, .. } => DeskItem::Reply { text },
+        ThreadItem::Brief { ask } => DeskItem::Note { text: ask.text },
+        ThreadItem::Meeting { .. } => return None,
     })
 }
 

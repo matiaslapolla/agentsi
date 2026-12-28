@@ -114,6 +114,7 @@ pub fn catalog() -> Catalog {
     crate::sessions_api::register(&mut c);
     crate::agency_api::register(&mut c);
     crate::marks_api::register(&mut c);
+    crate::learning_api::register(&mut c);
     crate::knowledge_api::register(&mut c);
     crate::roles_api::register(&mut c);
     crate::agents_api::register(&mut c);

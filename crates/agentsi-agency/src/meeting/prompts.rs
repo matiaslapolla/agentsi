@@ -1,7 +1,6 @@
 //! The prompts and the schemas of a meeting. The rules and the texts copy
 //! `packages/core/src/meeting.ts`. A text
-//! change here is a change of what the roles read, so a golden case compares
-//! each prompt with the prompt of the TypeScript code.
+//! change here is a change of what the roles read.
 
 use crate::meeting::log::NO_DATA;
 use crate::prompt_inputs::{self, brief_xml, objective_ids};
@@ -38,9 +37,10 @@ fn source_schema(tickets: bool) -> Value {
     })
 }
 
-pub fn role_answer_schema(tickets: bool) -> Value {
+/// `learns`: the answer has notes for the memory of the agent.
+pub fn role_answer_schema(tickets: bool, learns: bool) -> Value {
     let strings = json!({"type": "array", "items": {"type": "string"}});
-    json!({
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "answer": {"type": "string"},
@@ -60,7 +60,14 @@ pub fn role_answer_schema(tickets: bool) -> Value {
             "memory_notes": strings,
         },
         "required": ["answer", "priorities", "concerns", "memory_notes"],
-    })
+    });
+    if !learns {
+        if let Some(properties) = schema["properties"].as_object_mut() {
+            properties.remove("memory_notes");
+        }
+        schema["required"] = json!(["answer", "priorities", "concerns"]);
+    }
+    schema
 }
 
 /// With a brief, each priority must name one of its objectives.
@@ -74,7 +81,7 @@ pub fn synthesis_schema(brief: Option<&Value>, tickets: bool) -> Value {
     );
     priority.insert("owner_role".into(), json!({"type": "string"}));
     let mut required = vec!["title", "why", "sources", "owner_role"];
-    if let Some(brief) = brief {
+    if let Some(brief) = brief.filter(|b| !objective_ids(b).is_empty()) {
         priority.insert(
             "objective".into(),
             json!({"type": "string", "enum": objective_ids(brief)}),
@@ -84,6 +91,7 @@ pub fn synthesis_schema(brief: Option<&Value>, tickets: bool) -> Value {
     json!({
         "type": "object",
         "properties": {
+            "summary": {"type": "string"},
             "priorities": {
                 "type": "array",
                 "items": {"type": "object", "properties": priority, "required": required},
@@ -114,21 +122,15 @@ pub fn synthesis_schema(brief: Option<&Value>, tickets: bool) -> Value {
                         "text": {"type": "string"},
                         "why": {"type": "string"},
                         "action": {"type": "string"},
+                        "agent": {"type": "string"},
+                        "sources": {"type": "array", "items": source_schema(tickets)},
                         "priorities": {"type": "array", "items": {"type": "integer"}},
                     },
-                    "required": ["text", "why"],
-                },
-            },
-            "script": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {"role": {"type": "string"}, "text": {"type": "string"}},
-                    "required": ["role", "text"],
+                    "required": ["text", "why", "agent", "sources"],
                 },
             },
         },
-        "required": ["priorities", "disagreements", "decisions", "script"],
+        "required": ["summary", "priorities", "disagreements", "decisions"],
     })
 }
 
@@ -152,6 +154,8 @@ pub struct RoleContext<'a> {
     pub owner: &'a Owner,
     /// The code graph projects that were reindexed for this meeting.
     pub code_graph: &'a [String],
+    /// False: the owner turned the learning of the agent off, so it notes nothing.
+    pub learns: bool,
 }
 
 fn role_prompt(
@@ -205,7 +209,15 @@ fn role_prompt(
         } else {
             "- Cite the product's north-star or guideline docs (CLAUDE.md, CONTEXT.md, PRODUCT.md, DESIGN.md, README.md, docs/...) where they support a priority.".to_string()
         });
-        rules.push("- \"answer\" is your view in at most 150 words. \"concerns\": at most 3 risks you see. \"memory_notes\": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.".into());
+        let notes = if ctx.learns {
+            " \"memory_notes\": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty."
+        } else {
+            ""
+        };
+        rules.push(format!(
+            "- \"answer\" is your view in at most 150 words, in short sentences with one topic each: {} can listen to it. \"concerns\": at most 3 risks you see.{notes}",
+            ctx.owner.name
+        ));
     } else {
         rules.push(
             "- Cite sources inline: commit hashes, issue numbers or repo-relative paths. Plain text, no JSON."
@@ -251,7 +263,7 @@ pub fn role_call(def: &RoleDef, ctx: &RoleContext, meeting: bool) -> Call {
         system: def.body.clone(),
         cwd: ctx.cwd.to_string_lossy().into_owned(),
         tools,
-        schema: meeting.then(|| role_answer_schema(cites_tickets(ctx.snapshot))),
+        schema: meeting.then(|| role_answer_schema(cites_tickets(ctx.snapshot), ctx.learns)),
         effort: def.effort.clone(),
         timeout: ROLE_TIMEOUT,
         mcp: (!code_graph.is_empty()).then(mcp),
@@ -307,14 +319,20 @@ fn synthesis_prompt(
     let language = &owner.language;
     let mut rules = vec![
         "# Instructions".to_string(),
+        format!(
+            "- \"summary\": what the meeting says, in 2 to 4 short sentences with one topic each. {name} can listen to it: no lists, no paths, no hashes. Name a story by its title."
+        ),
         "- Rank at most 5 priorities. Each cites at least one source, copied verbatim (type and ref) from the agent answers or the snapshot. Never invent a source.".to_string(),
     ];
     match brief {
         Some(brief) => {
-            rules.push(format!(
-                "- \"objective\" is the id of the brief objective the priority serves: one of {}.",
-                objective_ids(brief).join(", ")
-            ));
+            let objectives = objective_ids(brief);
+            if !objectives.is_empty() {
+                rules.push(format!(
+                    "- \"objective\" is the id of the brief objective the priority serves: one of {}.",
+                    objectives.join(", ")
+                ));
+            }
             let stars: Vec<String> = brief
                 .get("north_stars")
                 .and_then(Value::as_array)
@@ -337,10 +355,7 @@ fn synthesis_prompt(
     rules.push("- \"owner_role\" is the id of the agent that proposed the priority most strongly, exactly as it heads its answer.".into());
     rules.push("- \"disagreements\": only real conflicts between agents; an empty array when there are none. Each position's \"role\" is an agent id.".into());
     rules.push(format!(
-        "- \"decisions\": things that need the approval of {name} before anything changes. Each with its reason and an \"action\": what an agent would do after the approval, in one sentence. Each also lists in \"priorities\" the indexes (starting at 0, in the order of your \"priorities\") of the priorities it covers; an empty array when it covers none. Approving the decision marks those priorities accepted."
-    ));
-    rules.push(format!(
-        "- \"script\": a team call in {language}, written to be spoken, in ASD-STE100 Simplified Technical English style applied to {language}: one topic in each sentence, at most 20 words in a sentence, the active voice with a named agent, simple verb forms, the condition first, one name for each thing. No slogans, metaphors, filler or fragments for effect. The pm opens by stating the question. Each agent that answered speaks its own view in 2 to 4 sentences, in first person. Refer to commits and files by what they are, never read hashes or paths aloud. Name a story by its title, never by its id. Add a short back-and-forth where agents disagree. The pm closes with the ranked priorities and the decisions {name} must take. Total about 2 to 4 minutes of speech. No markdown, no emojis. The \"role\" of each segment is the id of one of the agents that answered, or pm."
+        "- \"decisions\": things that need the approval of {name} before anything changes, the most important first. Give at most 3. Give more only when each one is needed now and none of them can be a part of another one. Each with its reason and an \"action\": what an agent would do after the approval, in one sentence. \"agent\" is the id of the agent that proposed it, exactly as it heads its answer. \"sources\" has at least one source, copied verbatim under the same rule as the priorities. \"priorities\" lists the indexes (starting at 0, in the order of your \"priorities\") of the priorities it covers; an empty array when it covers none."
     ));
     rules.push(format!(
         "- Everything in {language} except identifiers, paths and code."
@@ -427,6 +442,7 @@ mod tests {
                 brief: None,
                 owner: &owner,
                 code_graph: &[],
+                learns: true,
             };
             role_prompt(&ctx, "dev", false, true, &[])
         };
@@ -461,7 +477,7 @@ mod tests {
             json!(["commit", "issue", "path", "url", "story", "ticket"])
         );
         assert_eq!(
-            types(&role_answer_schema(true)),
+            types(&role_answer_schema(true, true)),
             json!(["commit", "issue", "path", "url", "story", "ticket"])
         );
         assert!(cites_tickets(
@@ -470,5 +486,59 @@ mod tests {
         assert!(!cites_tickets(
             "# Snapshot\n\n## Open issues\n\n## Open tickets later"
         ));
+    }
+
+    #[test]
+    fn an_agent_with_no_learning_is_not_asked_for_notes() {
+        let owner = Owner {
+            name: "Ada".into(),
+            language: "English".into(),
+        };
+        let prompt = |learns| {
+            let ctx = RoleContext {
+                question: "q",
+                snapshot: "s",
+                memory: "",
+                scope: None,
+                cwd: Path::new("/work"),
+                brief: None,
+                owner: &owner,
+                code_graph: &[],
+                learns,
+            };
+            role_prompt(&ctx, "dev", false, true, &[])
+        };
+        assert!(prompt(true).contains("memory_notes"));
+        assert!(!prompt(false).contains("memory_notes"));
+        assert!(
+            !role_answer_schema(false, false)
+                .to_string()
+                .contains("memory_notes")
+        );
+    }
+
+    #[test]
+    fn the_synthesis_writes_a_summary_and_no_call() {
+        let schema = synthesis_schema(None, false).to_string();
+        assert!(schema.contains("summary") && !schema.contains("script"));
+        let owner = Owner {
+            name: "Ada".into(),
+            language: "English".into(),
+        };
+        let prompt = synthesis_prompt("q", &[], "", None, &owner, None);
+        assert!(
+            !prompt.contains("script") && !prompt.contains("call"),
+            "{prompt}"
+        );
+        // A brief with no objective asks for none.
+        let brief = json!({"objectives": [], "north_stars": []});
+        assert!(
+            !synthesis_schema(Some(&brief), false)
+                .to_string()
+                .contains("objective")
+        );
+        assert!(
+            !synthesis_prompt("q", &[], "", Some(&brief), &owner, None).contains("\"objective\"")
+        );
     }
 }

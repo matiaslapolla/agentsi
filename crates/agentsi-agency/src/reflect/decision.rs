@@ -11,6 +11,7 @@ use agentsi_store::reflection::write_reflections;
 use regex::Regex;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 static OVERLAY: LazyLock<Regex> =
@@ -83,6 +84,83 @@ fn set_status(
 ) -> agentsi_store::Result<()> {
     entries[index]["proposal"]["status"] = json!(status);
     write_reflections(tx, product, &entries)
+}
+
+/// What an undo of a settled proposal did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reopened {
+    Pending,
+    /// The agent changed since, or the approval made the agent.
+    Refused(String),
+}
+
+/// Takes the verdict on a proposal back. After an approval, the agent gets the text that it had
+/// before as a new version, so the proposal can be approved again.
+pub fn reopen(
+    tx: &Transaction,
+    product: &str,
+    reflection_id: &str,
+) -> agentsi_store::Result<Reopened> {
+    let entries = read::reflections(tx, product)?;
+    let Some(index) = entries
+        .iter()
+        .position(|e| text(e, "id") == reflection_id && e["proposal"].is_object())
+    else {
+        return Ok(Reopened::Refused(format!(
+            "Reflection \"{reflection_id}\" has no proposal in {product}."
+        )));
+    };
+    let proposal = entries[index]["proposal"].clone();
+    match text(&proposal, "status") {
+        "rejected" => {}
+        "approved" => {
+            let Some((owner, id)) = agent_of(text(&proposal, "target")) else {
+                return Ok(Reopened::Refused("The proposal names no agent.".into()));
+            };
+            let changed = || {
+                Reopened::Refused(format!(
+                    "The agent \"{id}\" changed after this decision. Go back to a version of it \
+                     in place of the undo."
+                ))
+            };
+            let note = format!("Reflection {reflection_id}");
+            let agent = agents::find(tx, &owner, &id)?.filter(|a| a.archived_at.is_none());
+            let made = tx
+                .prepare(
+                    "select version from agent_versions where product = ?1 and agent = ?2
+                       and author = 'reflection' and note = ?3 order by version desc limit 1",
+                )?
+                .query_map(params![owner, id, note], |r| r.get::<_, u32>(0))?
+                .next()
+                .transpose()?;
+            let (Some(agent), Some(made)) = (agent, made) else {
+                return Ok(changed());
+            };
+            if agent.version != made {
+                return Ok(changed());
+            }
+            let undone = if proposal["target_hash"].is_null() {
+                // The approval made this agent. The one for all answers again.
+                agents::set_archived(tx, &agent, &BTreeMap::new())
+            } else {
+                agents::revert(tx, &agent, made - 1).map(drop)
+            };
+            match undone {
+                Ok(()) => {}
+                Err(agents::Error::Agency(e)) => {
+                    return Err(agentsi_store::Error::Other(e.to_string()));
+                }
+                Err(e) => return Ok(Reopened::Refused(e.to_string())),
+            }
+        }
+        status => {
+            return Ok(Reopened::Refused(format!(
+                "The proposal of \"{reflection_id}\" is {status}, so there is nothing to undo."
+            )));
+        }
+    }
+    set_status(tx, product, entries, index, "pending")?;
+    Ok(Reopened::Pending)
 }
 
 /// Settles the pending proposal of one reflection, in the transaction of the caller.

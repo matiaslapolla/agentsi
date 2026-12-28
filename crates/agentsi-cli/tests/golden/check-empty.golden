@@ -4,8 +4,7 @@ exit: 1
   "passed": false,
   "failures": [
     "No priorities.",
-    "No priority cites a north star declared in the brief (docs/vision.md).",
-    "Call script is empty."
+    "No priority cites a north star declared in the brief (docs/vision.md)."
   ]
 }
 

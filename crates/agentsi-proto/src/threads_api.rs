@@ -8,6 +8,7 @@
 use crate::agents_api::ProviderName;
 use crate::core_api::Empty;
 use crate::desk_session_api::View;
+use crate::meeting_api::{BriefAsk, MeetingAnswer, MeetingCard, MeetingRun};
 use crate::method::{Catalog, Event, Method};
 use crate::permission_api::{ModeView, Permission, WorkCopy, WorkLeft};
 use crate::rpc::ErrorKind;
@@ -272,6 +273,26 @@ pub enum ThreadItem {
         /// The title of the other conversation when the link was made.
         title: String,
     },
+    /// A meeting that `@all` started. The same item comes again when an agent answers and at the
+    /// end. Each answer comes as `answer`, and the result as `card`.
+    Meeting { run: MeetingRun },
+    /// The answer of one agent in a meeting. The entry says who, on which provider and model.
+    Answer {
+        /// The view of the agent, in Markdown.
+        text: String,
+        #[serde(flatten)]
+        answer: MeetingAnswer,
+    },
+    /// The result of a meeting.
+    Card {
+        /// The card as plain sentences, for `voice.play` and for a client that does not know
+        /// the card.
+        text: String,
+        card: MeetingCard,
+    },
+    /// Before the first meeting of a project with no brief: the core asks what the project is.
+    /// `meeting.brief` answers or skips, and the meeting starts.
+    Brief { ask: BriefAsk },
     /// A question of the agent to the owner. The same item comes again with the answer.
     Permission { permission: Permission },
     /// The end of a run.
@@ -307,6 +328,10 @@ impl ThreadItem {
             ThreadItem::Note { .. } => "note",
             ThreadItem::Info { .. } => "info",
             ThreadItem::Link { .. } => "link",
+            ThreadItem::Meeting { .. } => "meeting",
+            ThreadItem::Answer { .. } => "answer",
+            ThreadItem::Card { .. } => "card",
+            ThreadItem::Brief { .. } => "brief",
             ThreadItem::Permission { .. } => "permission",
             ThreadItem::End { .. } => "end",
             ThreadItem::Error { .. } => "error",
@@ -737,7 +762,8 @@ impl Method for ThreadsSend {
     const NAME: &'static str = "threads.send";
     const DESCRIPTION: &'static str = "Sends a message, and empties the draft. During a run, \
         the message goes to the queue. With `@name` of another agent, by its id or its name, it \
-        opens a conversation with that agent. `invalid` for a file outside the project, a \
+        opens a conversation with that agent. With `@all`, each agent of the project answers in \
+        this conversation, and a `card` follows: see the item `meeting`. `invalid` for a file outside the project, a \
         secret file, or an attachment that does not exist. `unavailable` when the provider \
         cannot run: then nothing is stored.";
     const ERRORS: &'static [ErrorKind] = RUN_ERRORS;
@@ -756,7 +782,8 @@ pub struct ThreadsStopResult {
 impl Method for ThreadsStop {
     const NAME: &'static str = "threads.stop";
     const DESCRIPTION: &'static str = "Stops the run and keeps the conversation. The text up \
-        to now stays, as a `reply` with `partial`. The queue stays too, and it waits for the \
+        to now stays, as a `reply` with `partial`. A meeting keeps the answers that came, and it \
+        gets no card. The queue stays too, and it waits for the \
         next message or for threads.queue_run. A program that does not stop within 5 s is \
         killed.";
     const ERRORS: &'static [ErrorKind] = THREAD_ERRORS;

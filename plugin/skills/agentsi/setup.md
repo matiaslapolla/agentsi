@@ -171,7 +171,7 @@ Tell the owner in at most 6 lines:
 A brief exists.
 
 1. Read the brief and the roster (`agentsi agents`). Analyze the repo as in section 2, but only look for changes: new docs, a new area of code, a stage change, objectives past their date (`agentsi audit` lists them), north-star files that moved.
-2. Run `agentsi audit` and read the config and marks sections. An agent that is often rejected may need a different focus.
+2. Run `agentsi audit` and read the config and decisions sections. An agent that is often rejected may need a different focus.
 3. Run `agentsi story list`. "Stories mode is off" means that the product has no stories block: ask round 5 once. Else ask the owner if the test command and the gate commands are still right, and check that the scripts exist. When the stage changes the block, the dry run of section 7 prints the current one and the new one.
 4. Show a short list of what changed against the brief, the roster and the stories block. Ask only about the changes, in numbered questions with a recommended answer.
 5. Stage a **complete** new set (the brief and roster as they will be, not a patch), plus the overlays that remain. The apply diff shows what is new, changed and removed. To drop an agent, leave it out of `roster.json` and out of `agents/`.

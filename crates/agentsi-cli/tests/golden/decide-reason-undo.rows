@@ -31,7 +31,7 @@
     },
     {
       "action": "Remove the export flag",
-      "decided_at": null,
+      "decided_at": "<NOW>",
       "id": 2,
       "kind": "minutes",
       "minutes_id": "alpha-002",
