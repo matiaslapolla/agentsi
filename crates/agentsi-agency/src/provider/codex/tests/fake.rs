@@ -221,6 +221,9 @@ impl Fake {
             effort: None,
             instructions: "You are Release Watcher.".into(),
             resume: None,
+            new_id: None,
+            keep: true,
+            protected: Vec::new(),
             access: Access::Read,
             mcp: Some(McpServer {
                 name: "agentsi".into(),

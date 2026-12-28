@@ -17,6 +17,10 @@ fn fake(dir: &Path, body: &str) -> String {
     format!("{}:/usr/bin:/bin", bin.display())
 }
 
+fn program(dir: &Path) -> std::path::PathBuf {
+    dir.join("bin/claude")
+}
+
 #[test]
 fn the_prompt_goes_through_stdin_and_the_envelope_is_parsed() {
     let dir = tempfile::tempdir().unwrap();
@@ -27,6 +31,7 @@ echo '{"is_error":false,"result":"done","total_cost_usd":0.12,"duration_ms":3400
     );
     let args = vec!["-p".to_string(), "--model".into(), "sonnet".into()];
     let raw = run_claude(
+        &program(dir.path()),
         &args,
         dir.path(),
         "write the tests",
@@ -60,6 +65,7 @@ fn a_budget_stop_is_a_result_and_text_that_is_not_json_is_an_error() {
         r#"cat >/dev/null; echo '{"is_error":true,"subtype":"error_max_budget_usd","total_cost_usd":0.51}'; exit 1"#,
     );
     let raw = run_claude(
+        &program(dir.path()),
         &[],
         dir.path(),
         "",
@@ -73,6 +79,7 @@ fn a_budget_stop_is_a_result_and_text_that_is_not_json_is_an_error() {
     let other = tempfile::tempdir().unwrap();
     let path = fake(other.path(), "cat >/dev/null; echo 'not json' >&2; exit 3");
     let err = run_claude(
+        &program(other.path()),
         &[],
         other.path(),
         "",
@@ -94,6 +101,7 @@ fn a_timeout_kills_the_process_group() {
     );
     let start = Instant::now();
     let err = run_claude(
+        &program(dir.path()),
         &[],
         dir.path(),
         "",

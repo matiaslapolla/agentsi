@@ -34,12 +34,49 @@ pub fn product_of(c: &Connection, session: &str) -> Result<Option<String>> {
     .optional()?)
 }
 
-/// Gives the product the session `session`, in place of the one it had.
+/// Gives the product the session `session`, in place of the one it had. No provider knows it
+/// yet.
 pub fn set_session(c: &Connection, product: &str, session: &str, at: &str) -> Result<()> {
     c.execute(
         "insert into desk_sessions (product, session, created_at) values (?1, ?2, ?3)
-         on conflict (product) do update set session = excluded.session, created_at = excluded.created_at",
+         on conflict (product) do update set session = excluded.session,
+           created_at = excluded.created_at, provider = excluded.provider, thread = null",
         params![product, session, at],
+    )?;
+    Ok(())
+}
+
+/// The provider that answered last, and its id of the conversation. `None` as the id: it has
+/// stored no answer.
+pub fn thread(c: &Connection, product: &str) -> Result<Option<(String, Option<String>)>> {
+    Ok(c.query_row(
+        "select provider, thread from desk_sessions where product = ?1",
+        [product],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()?)
+}
+
+/// True when a reply of the present conversation of the desk ended.
+pub fn answered(c: &Connection, product: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "select exists (select 1 from desk_items where product = ?1 and kind = 'end')",
+        [product],
+        |r| r.get(0),
+    )?)
+}
+
+/// Keeps what the provider needs to continue the session `session`.
+pub fn set_thread(
+    c: &Connection,
+    product: &str,
+    session: &str,
+    provider: &str,
+    thread: Option<&str>,
+) -> Result<()> {
+    c.execute(
+        "update desk_sessions set provider = ?3, thread = ?4 where product = ?1 and session = ?2",
+        params![product, session, provider, thread],
     )?;
     Ok(())
 }

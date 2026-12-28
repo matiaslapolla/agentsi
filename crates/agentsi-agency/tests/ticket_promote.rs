@@ -47,6 +47,10 @@ fn fixture(output: Option<Value>) -> Fixture {
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::write(repo.join("src/app.ts"), "export {}\n").unwrap();
     let store = Arc::new(Store::open(&root.join("agentsi.db")).unwrap());
+    store
+        .try_write(|tx| agentsi_agency::agents::bring::run(tx))
+        .unwrap()
+        .unwrap();
     let product = Product {
         id: "p".into(),
         name: "P".into(),
@@ -64,7 +68,7 @@ fn fixture(output: Option<Value>) -> Fixture {
         name: "Ada".into(),
         language: "English".into(),
     };
-    let mut ctx = ProposeCtx::new(store, root, product, config, block);
+    let mut ctx = ProposeCtx::new(store, root, product, config, block, Default::default());
     ctx.snapshot = Some("# Snapshot of p\n\nNothing yet.".into());
     let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = prompts.clone();
@@ -82,6 +86,7 @@ fn fixture(output: Option<Value>) -> Fixture {
                     cache_write: 0,
                     cost_usd: 0.25,
                     duration_ms: 10,
+                    provider: Default::default(),
                 },
             )),
             None => Err("claude exited with 1".into()),

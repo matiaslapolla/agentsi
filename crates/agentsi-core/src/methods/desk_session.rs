@@ -61,11 +61,7 @@ async fn history(ctx: Ctx, p: DeskHistoryParams) -> Result<DeskHistoryResult, Rp
         let (mut state, mut message) = ctx.core.desks.status(&p.product);
         // The first desk request checks the login. A check at the start of the core would
         // run `claude` for each core, also for one that never opens the front desk.
-        let auth = ctx
-            .core
-            .desks
-            .auth()
-            .unwrap_or_else(|| desk::check_auth(&ctx.core));
+        let auth = desk::auth(&ctx.core, Some(&p.product), false)?;
         if state == DeskState::Stopped && auth.state != AuthState::Ready {
             (state, message) = (DeskState::Auth, auth.message);
         }
@@ -149,17 +145,17 @@ async fn configure(ctx: Ctx, p: DeskConfigureParams) -> Result<DeskChoice, RpcEr
 
 async fn auth(ctx: Ctx, p: DeskAuthParams) -> Result<DeskAuthResult, RpcError> {
     crate::blocking::spawn(move || {
-        let result = match ctx.core.desks.auth() {
-            Some(a) if !p.recheck => a,
-            _ => desk::check_auth(&ctx.core),
-        };
-        DeskAuthResult {
+        if let Some(product) = &p.product {
+            known(&ctx.core, product)?;
+        }
+        let result = desk::auth(&ctx.core, p.product.as_deref(), p.recheck)?;
+        Ok(DeskAuthResult {
             state: result.state,
             message: result.message,
-        }
+        })
     })
     .await
-    .map_err(join)
+    .map_err(join)?
 }
 
 async fn show(ctx: Ctx, p: DeskShowParams) -> Result<DeskShowResult, RpcError> {

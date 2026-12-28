@@ -77,8 +77,13 @@ fn a_general_role_is_stored_and_two_rosters_add_it_and_it_cannot_be_deleted_whil
         c.next_event("data.changed"),
         json!({"product": "", "kind": "roles"})
     );
-    let body = || cell(&root, "select body from role_files where name = 'designer'");
-    assert!(body().ends_with("You are the designer.\n"));
+    let body = || {
+        cell(
+            &root,
+            "select v.prompt from agents a join agent_versions v on v.agent = a.id and v.version = a.version where a.product = '' and a.id = 'designer' and a.archived_at is null",
+        )
+    };
+    assert_eq!(body(), "You are the designer.");
     assert_eq!(git(&root, &["status", "--porcelain", "plugin"]), "");
 
     let r = c.call(
@@ -173,7 +178,10 @@ fn make_general_moves_a_custom_role_and_the_roster_keeps_it() {
         json!({"product": "alpha", "kind": "roles"})
     );
     assert_ne!(
-        cell(&root, "select body from role_files where name = 'seo'"),
+        cell(
+            &root,
+            "select prompt from agent_versions where product = '' and agent = 'seo'"
+        ),
         ""
     );
 

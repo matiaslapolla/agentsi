@@ -2,5 +2,6 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi roles: Specialist "dev.api" has no overlay in alpha
+agentsi roles is now agentsi agents.
+agentsi roles: There is no agent "dev.api" in alpha.
 

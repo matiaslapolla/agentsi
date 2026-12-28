@@ -2,5 +2,6 @@ exit: 1
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 agentsi roles: Invalid agent id "Bad"
 

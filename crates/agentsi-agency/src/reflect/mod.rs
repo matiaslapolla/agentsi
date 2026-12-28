@@ -15,7 +15,7 @@ mod replay;
 mod run;
 mod signals;
 
-pub use decision::{Settled, settle};
+pub use decision::{Settled, settle, target_hash};
 use diff::unified_diff;
 pub use run::{Env, Options, ReflectOutcome, reflect, revert};
 

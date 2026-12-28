@@ -61,6 +61,7 @@ enum Row {
     Note(String),
     End {
         cost_usd: f64,
+        tokens: Option<u64>,
         duration_ms: u64,
         error: Option<String>,
     },
@@ -581,10 +582,12 @@ impl DeskConversation {
             DeskItem::Note { text } => Row::Note(text),
             DeskItem::End {
                 cost_usd,
+                tokens,
                 duration_ms,
                 error,
             } => Row::End {
                 cost_usd,
+                tokens,
                 duration_ms,
                 error,
             },
@@ -653,11 +656,10 @@ impl DeskConversation {
         }
         self.busy = true;
         self.flash = None;
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<DeskAuth>(&DeskAuthParams { recheck: true });
+        let call = self.core.read(cx).link.call::<DeskAuth>(&DeskAuthParams {
+            recheck: true,
+            product: Some(self.product.clone()),
+        });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| this.recheck_done(result, cx));
@@ -879,13 +881,14 @@ impl DeskConversation {
                 .into_any_element(),
             Row::End {
                 cost_usd,
+                tokens,
                 duration_ms,
                 error,
             } => match error {
                 Some(e) => failed_text(format!("The reply failed: {e}")).into_any_element(),
                 None => mono(format!(
                     "{} · {:.1} s",
-                    format::usd(*cost_usd),
+                    tokens.map_or_else(|| format::usd(*cost_usd), |n| format!("{n} tokens")),
                     *duration_ms as f64 / 1000.0
                 ))
                 .into_any_element(),
@@ -1498,6 +1501,7 @@ mod tests {
                     4,
                     DeskItem::End {
                         cost_usd: 0.0,
+                        tokens: None,
                         duration_ms: 5,
                         error: None,
                     },
@@ -1510,6 +1514,7 @@ mod tests {
                     4,
                     DeskItem::End {
                         cost_usd: 0.0,
+                        tokens: None,
                         duration_ms: 5,
                         error: None,
                     },
@@ -1648,7 +1653,7 @@ mod tests {
             let sent = methods_sent(&mut other);
             assert_eq!(sent.len(), 1, "{state:?}: {sent:?}");
             assert_eq!(sent[0].0, "desk.auth");
-            assert_eq!(sent[0].1, json!({"recheck": true}));
+            assert_eq!(sent[0].1, json!({"recheck": true, "product": "demo"}));
             // The check still fails: the message stays and no desk process starts.
             conv.update(cx, |c, cx| {
                 c.recheck_done(

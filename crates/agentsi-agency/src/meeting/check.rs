@@ -4,7 +4,7 @@
 use crate::knowledge::exec;
 use crate::knowledge::repos::repo_targets;
 use crate::registry::{Product, normalize};
-use crate::roster::{js_text, parse_agent_file, read_overlays, resolve_under_roots};
+use crate::roster::{js_text, resolve_under_roots};
 use agentsi_proto::meeting_api::MinutesCheckResult;
 use agentsi_store::read;
 use regex::Regex;
@@ -181,15 +181,6 @@ pub fn resolve_source(source: &Value, ctx: &SourceContext) -> bool {
     resolve_detailed(source, ctx).0
 }
 
-/// The role of an agent: the `extends` of its overlay, else the part before the dot.
-fn agent_role(id: &str, overlays: &std::collections::BTreeMap<String, String>) -> String {
-    overlays
-        .get(id)
-        .map(|text| parse_agent_file(text).0)
-        .and_then(|fm| fm.get("extends").filter(|p| !p.is_empty()).cloned())
-        .unwrap_or_else(|| id.split('.').next().unwrap_or(id).to_string())
-}
-
 fn array<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key)
         .and_then(Value::as_array)
@@ -296,11 +287,9 @@ pub fn check(
         _ => {}
     }
 
-    // A database that cannot answer leaves no overlay, so the role is the part of the id before the dot.
-    let overlays = read_overlays(c, &product.id).unwrap_or_default();
     let mut by_role: Vec<(String, Vec<&String>)> = Vec::new();
     for id in roles.unwrap_or(&product.roles) {
-        let role = agent_role(id, &overlays);
+        let role = crate::agents::role_of(c, &product.id, id);
         match by_role.iter_mut().find(|(r, _)| *r == role) {
             Some((_, agents)) => agents.push(id),
             None => by_role.push((role, vec![id])),

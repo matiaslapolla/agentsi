@@ -121,7 +121,8 @@ fn assert_sound(db: &Path) {
     assert_eq!(check, "ok");
 }
 
-/// Each row of each table that schema 4 has. The products have their own columns there.
+/// Each row of each table that schema 4 has. The products and the desk sessions have their own
+/// columns there.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let conn = Connection::open(db).unwrap();
     // From schema 6 on, the paths have their own table.
@@ -130,19 +131,30 @@ fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     } else {
         "paths"
     };
-    let products = conn
-        .prepare(&format!("select id, name, {paths}, status from products"))
-        .unwrap()
-        .query_map([], |r| (0..4).map(|k| r.get(k)).collect())
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
+    let own = |n: usize, sql: &str| -> Vec<Vec<Value>> {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |r| (0..n).map(|k| r.get(k)).collect())
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let products = own(
+        4,
+        &format!("select id, name, {paths}, status from products"),
+    );
+    let desks = own(
+        5,
+        "select product, session, created_at, desk_model, desk_effort from desk_sessions",
+    );
     let mut all: Vec<_> = TABLES
         .iter()
-        .filter(|t| t.name != "products" && conn.table_exists(None, t.name).unwrap())
+        .filter(|t| !["products", "desk_sessions"].contains(&t.name))
+        .filter(|t| conn.table_exists(None, t.name).unwrap())
         .map(|t| (t.name, select_all(&conn, t)))
         .collect();
     all.push(("products", products));
+    all.push(("desk_sessions", desks));
     all
 }
 

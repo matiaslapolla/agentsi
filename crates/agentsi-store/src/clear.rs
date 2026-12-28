@@ -16,9 +16,9 @@ use std::time::SystemTime;
 /// The only places of the data root where a delete removes files.
 pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backups"];
 
-/// Each table with the work of the owner, children first. The settings, the role files and the
-/// voice mode of the sessions stay.
-pub const TABLES: [&str; 22] = [
+/// Each table with the work of the owner, children first. The settings, the agents for all
+/// projects and their old role files stay.
+pub const TABLES: [&str; 24] = [
     "priorities",
     "usage",
     "documents",
@@ -28,6 +28,8 @@ pub const TABLES: [&str; 22] = [
     "stories",
     "story_logs",
     "memory",
+    "agents",
+    "agent_versions",
     "agent_overlays",
     "briefs",
     "meeting_log",
@@ -347,6 +349,11 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 ("stories", "delete from stories where product = ?1"),
                 ("story_logs", "delete from story_logs where product = ?1"),
                 ("memory", "delete from memory where product = ?1"),
+                ("agents", "delete from agents where product = ?1"),
+                (
+                    "agent_versions",
+                    "delete from agent_versions where product = ?1",
+                ),
                 (
                     "agent_overlays",
                     "delete from agent_overlays where product = ?1",
@@ -546,7 +553,13 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
         Kind::Backups => files.extend(old_backups(root)?),
         Kind::Everything => {
             for table in TABLES {
-                del(tx, &mut tables, table, &format!("delete from {table}"), [])?;
+                let kept = match table {
+                    // An agent for all projects has no project.
+                    "agents" | "agent_versions" => " where product <> ''",
+                    _ => "",
+                };
+                let sql = format!("delete from {table}{kept}");
+                del(tx, &mut tables, table, &sql, [])?;
             }
             // The values of the whole machine are settings: they stay.
             tx.execute("delete from activity", [])?;
@@ -736,6 +749,10 @@ mod tests {
              insert into story_logs values ('{p}', 'S001', 'l'), ('{p}', 'S003', 'l');
              insert into memory values ('{p}', 'dev', 'i1', 0, 't', 'fact', 0, 0, 's', 'x', null, null);
              insert into agent_overlays values ('{p}', 'dev', 'o');
+             insert into agents (product, id, version, created_at) values ('{p}', 'dev', 1, 'x');
+             insert into agent_versions (product, agent, version, at, author, name, purpose, provider,
+               access, triggers, prompt)
+               values ('{p}', 'dev', 1, 'x', 'owner', 'n', '', 'claude', 'read', '[]', 'o');
              insert into briefs values ('{p}', '{{}}');
              insert into meeting_log values ('{p}', '{m1}', 0, '{{}}'), ('{p}', '{m2}', 1, '{{}}');
              insert into snapshots values ('{p}', '{m1}', 's'), ('{p}', '{m2}', 's');
@@ -968,6 +985,7 @@ mod tests {
         for t in ["memory", "agent_overlays", "briefs", "reflections"] {
             assert_eq!(a[t], 0, "{t}");
         }
+        assert_eq!((a["agents"], a["agent_versions"]), (1, 1));
         assert_eq!((a["minutes"], a["documents"]), (2, 3));
         assert_eq!(counts(&w.conn, "b"), b_before);
     }

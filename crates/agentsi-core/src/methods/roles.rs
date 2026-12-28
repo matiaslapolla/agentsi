@@ -6,8 +6,8 @@
 
 use super::{Ctx, Router};
 use agentsi_agency::registry::{Product, Registry};
-use agentsi_agency::roles::{self, Error as RolesError, apply, files::RoleFiles, load, reset};
-use agentsi_agency::{Error as AgencyError, roster};
+use agentsi_agency::roles::{self, Error as RolesError, apply, reset};
+use agentsi_agency::{Error as AgencyError, agents, roster};
 use agentsi_proto::RpcError;
 use agentsi_proto::desk_api::Objective;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
@@ -117,35 +117,20 @@ async fn roles_list(ctx: Ctx, p: RolesListParams) -> Result<RolesListResult, Rpc
     blocking(&ctx, move |w| {
         let product = w.registry.product(&p.product)?.clone();
         read(&w.store, |c| {
-            let files = RoleFiles::load(c)?;
-            let overlays = roster::read_overlays(c, &product.id)?;
-            let mut warnings = Vec::new();
             let mut out = RolesListResult {
                 product: product.id.clone(),
                 roster: None,
                 agent: None,
-                overlays: overlays.keys().cloned().collect(),
-                globals: files.names().unwrap_or_default(),
+                overlays: roles::overlays(c, &product.id)?,
+                globals: roles::globals(c)?,
                 warnings: Vec::new(),
             };
             match &p.agent {
-                Some(id) => {
-                    out.agent = Some(
-                        load::load_role(id, &product.id, &files, &overlays, &mut warnings)
-                            .map_err(RolesError::Invalid)?,
-                    );
-                }
+                Some(id) => out.agent = Some(agents::load(c, &product.id, id)?),
                 None => {
-                    out.roster = Some(load::describe_roster(
-                        &product.roles,
-                        &product.id,
-                        &files,
-                        &overlays,
-                        &mut warnings,
-                    ));
+                    out.roster = Some(roles::describe_roster(c, &product.id, &product.roles));
                 }
             }
-            out.warnings = warnings;
             Ok(out)
         })
     })
@@ -233,17 +218,8 @@ async fn roles_validate(ctx: Ctx, p: RolesValidateParams) -> Result<RolesValidat
         let product = w.registry.product(&p.product)?.clone();
         read(&w.store, |c| {
             let failures = roster::validate_roster(c, &product)?;
-            let overlays = roster::read_overlays(c, &product.id)?;
-            let mut warnings = Vec::new();
-            load::describe_roster(
-                &product.roles,
-                &product.id,
-                &RoleFiles::load(c)?,
-                &overlays,
-                &mut warnings,
-            );
             Ok(RolesValidateResult {
-                warnings,
+                warnings: Vec::new(),
                 product: product.id.clone(),
                 valid: failures.is_empty(),
                 failures,
@@ -388,12 +364,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("agentsi.db")).unwrap();
         let failed = write(&store, |tx| {
-            tx.execute("insert into agent_overlays values ('p', 'a', 'x')", [])?;
+            tx.execute("insert into briefs values ('p', '{}')", [])?;
             Err::<(), _>(RolesError::Invalid("registry edit failed".into()))
         });
         assert!(failed.is_err());
         let rows: i64 = store
-            .read(|c| Ok(c.query_row("select count(*) from agent_overlays", [], |r| r.get(0))?))
+            .read(|c| Ok(c.query_row("select count(*) from briefs", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!(rows, 0);
     }

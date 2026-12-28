@@ -4,6 +4,7 @@
 //! from and the registry, so a test can run it on a fixed database.
 
 pub mod activity;
+pub mod agents;
 pub mod archive;
 pub mod audit;
 pub mod call;

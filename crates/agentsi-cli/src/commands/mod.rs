@@ -2,6 +2,7 @@
 //! of the same name on the core and prints what the TypeScript command prints.
 
 mod activity;
+mod agents;
 mod archive;
 mod ask;
 mod audit;
@@ -164,7 +165,7 @@ pub const COMMANDS: &[Command] = &[
         audit::run,
     ),
     command("meet", "Run a meeting", meet::USAGE, meet::run),
-    command("ask", "Ask one role one question", ask::USAGE, ask::run),
+    command("ask", "Ask one agent one question", ask::USAGE, ask::run),
     command(
         "decide",
         "Approve or reject a pending decision",
@@ -202,14 +203,20 @@ pub const COMMANDS: &[Command] = &[
         archive::restore,
     ),
     command(
+        "agents",
+        "List, make, change, draft and try the agents of the product",
+        agents::USAGE,
+        agents::run,
+    ),
+    command(
         "roles",
-        "Roster of the product (validate: check it; apply: install a staged brief and roster)",
+        "The old name of agents, with the output of before",
         roles::USAGE,
-        roles::run,
+        roles::alias,
     ),
     command(
         "reset",
-        "Return an agent (or the whole product) to the global roles; --all drops brief, overlays, specialists and custom roles",
+        "Return an agent (or the whole product) to the agents for all products; --all archives the ones of the product and deletes the brief",
         reset::USAGE,
         reset::run,
     ),

@@ -171,6 +171,7 @@ mod tests {
             cache_read: 0,
             cache_write: 0,
             cost_usd,
+            provider: Default::default(),
             duration_ms: 0,
         }
     }

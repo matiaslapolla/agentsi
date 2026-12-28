@@ -7,13 +7,107 @@ pub mod codex;
 mod steps;
 
 pub use crate::desk::process::Waker;
+pub use agentsi_proto::agents_api::ProviderId;
 
+use crate::meeting::Cancel;
+use crate::story::claude::{Call, SessionCall, SessionResult};
+use agentsi_proto::meeting_api::MeetingUsage;
+use agentsi_proto::roles_api::RoleDef;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long an interrupted turn may take to end before the session stops its process.
 pub const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+
+/// The limit of one answer of Codex, when the agent sets none. The count has the cached input of
+/// each model call again, so an answer that reads ten files uses about half of it.
+pub const CODEX_TURN_TOKENS: u64 = 400_000;
+/// The limit of one session that writes the code of a story.
+pub const CODEX_WORK_TOKENS: u64 = 4_000_000;
+/// What the owner can choose as the limit.
+pub const CODEX_TURN_TOKENS_MIN: u64 = 20_000;
+pub const CODEX_TURN_TOKENS_MAX: u64 = 10_000_000;
+
+/// The programs that this machine has, one for each [`ProviderId`]. An agent names its provider,
+/// and nothing here ever takes the other one.
+#[derive(Default)]
+pub struct Providers {
+    pub claude: claude::Claude,
+    pub codex: codex::Codex,
+    /// Learns how each run ended: `None` as the fault means that it went well.
+    pub seen: Option<Arc<Seen>>,
+}
+
+pub type Seen = dyn Fn(ProviderId, Option<&Fault>) + Send + Sync;
+
+impl Providers {
+    pub fn get(&self, id: ProviderId) -> &dyn Provider {
+        match id {
+            ProviderId::Claude => &self.claude,
+            ProviderId::Codex => &self.codex,
+        }
+    }
+
+    /// One question to the provider that the call names.
+    pub fn call(&self, call: &Call, watch: &Watch) -> Result<Answer, Fault> {
+        self.told(call.provider, self.get(call.provider).call(call, watch))
+    }
+
+    /// One session that writes the code of a story: see [`Provider::work`].
+    pub fn work(
+        &self,
+        job: &SessionCall,
+        timeout: Duration,
+        on_start: &dyn Fn(Option<u32>),
+    ) -> Result<SessionResult, Fault> {
+        let done = self.get(job.provider).work(job, timeout, on_start);
+        self.told(job.provider, done)
+    }
+
+    fn told<T>(&self, id: ProviderId, done: Result<T, Fault>) -> Result<T, Fault> {
+        if let Some(seen) = &self.seen {
+            seen(id, done.as_ref().err());
+        }
+        done
+    }
+
+    /// Fails when the program of an agent is not on this machine, so a run with more than one
+    /// call pays for none of them. An agent never runs on another provider than its own.
+    pub fn check<'a>(&self, defs: impl IntoIterator<Item = &'a RoleDef>) -> Result<(), String> {
+        for def in defs {
+            if let Err(fault) = self.get(def.provider).installed() {
+                if let Some(seen) = &self.seen {
+                    seen(def.provider, Some(&fault));
+                }
+                return Err(if def.provider.is_claude() {
+                    fault.message
+                } else {
+                    format!("The agent {} cannot run. {fault}", def.id)
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the caller of [`Provider::call`] sees and stops.
+pub struct Watch<'a> {
+    /// Gets each stream-json line of Claude Code. Another provider gives its text and its steps
+    /// in the same form.
+    pub on_line: Option<&'a (dyn Fn(&str) + Sync)>,
+    pub cancel: &'a Cancel,
+}
+
+/// The answer to one question.
+#[derive(Debug)]
+pub struct Answer {
+    /// The value that follows the schema of the call, or the plain text when it has none.
+    pub output: Value,
+    /// The role is empty until the caller fills it.
+    pub usage: MeetingUsage,
+}
 
 /// A program that runs agents.
 pub trait Provider: Send + Sync {
@@ -26,6 +120,18 @@ pub trait Provider: Send + Sync {
     /// Starts or resumes a session. The process gets SIGKILL when the thread that calls `open`
     /// ends, so that thread must live as long as the session.
     fn open(&self, spec: &Spec) -> Result<Box<dyn Session>, Fault>;
+    /// Fails when the program is not on this machine. It starts nothing.
+    fn installed(&self) -> Result<(), Fault>;
+    /// Asks one question, read only, and keeps no conversation. It blocks until the answer.
+    fn call(&self, call: &Call, watch: &Watch) -> Result<Answer, Fault>;
+    /// Runs one session that writes the code of a story in its worktree, with no network and no
+    /// question to the owner. `on_start` gets the pid of its process group.
+    fn work(
+        &self,
+        job: &SessionCall,
+        timeout: Duration,
+        on_start: &dyn Fn(Option<u32>),
+    ) -> Result<SessionResult, Fault>;
 }
 
 /// One conversation with an agent. To drop it stops its process; the stored session stays, and
@@ -54,6 +160,9 @@ pub enum Access {
     Ask,
     /// It changes files of the project folder, and asks for the rest.
     Edit,
+    /// It changes files of the project folder and never asks: what the sandbox stops fails.
+    /// For a story, whose folder is a worktree of its own.
+    Work,
 }
 
 /// One start of a session.
@@ -68,7 +177,13 @@ pub struct Spec {
     pub instructions: String,
     /// The id of an earlier `Event::Started`.
     pub resume: Option<String>,
+    /// The id of a new session, for a provider that lets the caller choose it. Claude does.
+    pub new_id: Option<String>,
+    /// False: the provider keeps no history of the session, and nothing can resume it.
+    pub keep: bool,
     pub access: Access,
+    /// Paths in the project folder that a session that writes may only read.
+    pub protected: Vec<PathBuf>,
     /// The only MCP server of the session.
     pub mcp: Option<McpServer>,
     /// The JSON schema of the answer of each turn.

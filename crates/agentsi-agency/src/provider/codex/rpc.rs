@@ -44,6 +44,10 @@ impl Rpc {
         self.process.waker()
     }
 
+    pub fn pid(&self) -> u32 {
+        self.process.pid()
+    }
+
     pub fn kill(&mut self) {
         self.process.kill();
     }

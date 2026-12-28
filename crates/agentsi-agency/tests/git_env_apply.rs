@@ -184,7 +184,9 @@ fn a_story_session_and_a_meeting_process_run_with_the_config_of_their_product() 
         (&w.alpha, "shared@example.invalid"),
         (&w.beta, "beta@example.invalid"),
     ] {
+        let program = w.path.split(':').next().unwrap().to_string() + "/claude";
         let raw = run_claude(
+            Path::new(&program),
             &["-p".to_string()],
             repo,
             "prompt",
@@ -209,7 +211,7 @@ fn a_story_session_and_a_meeting_process_run_with_the_config_of_their_product() 
             timeout: Duration::from_secs(20),
             ..Call::default()
         };
-        let r = meeting_claude(&program, &call, &|_| {}, &Cancel::default()).unwrap();
+        let r = meeting_claude(Path::new(&program), &call, &|_| {}, &Cancel::default()).unwrap();
         assert_eq!(
             r.output,
             serde_json::json!(want),

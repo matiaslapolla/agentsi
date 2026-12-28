@@ -3,10 +3,12 @@
 //! `cargo test -p agentsi-agency --lib provider::codex -- --ignored`.
 
 use super::super::Codex;
+use crate::meeting::Cancel;
 use crate::provider::{
-    Access, Decision, Event, FaultKind, Health, Limit, McpServer, Outcome, Provider, Session, Spec,
-    StepKind, StepStatus, TurnEnd,
+    Access, Decision, Event, FaultKind, Health, Limit, McpServer, Outcome, Provider, ProviderId,
+    Session, Spec, StepKind, StepStatus, TurnEnd, Watch,
 };
+use crate::story::claude::{Call, SessionCall};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -202,6 +204,9 @@ impl World {
             effort: Some("low".into()),
             instructions: "You are Release Watcher.".into(),
             resume: None,
+            new_id: None,
+            keep: true,
+            protected: Vec::new(),
             access,
             mcp: Some(McpServer {
                 name: "agentsi".into(),
@@ -560,4 +565,114 @@ fn both_limits_stop_a_run() {
     let mut s = world.open(Access::Read);
     let events = turn(&mut s, "Hi", no_ask);
     assert_eq!(kind(&events), FaultKind::UsageLimit, "{events:?}");
+}
+
+#[test]
+#[ignore = "it needs the codex program"]
+fn a_question_reads_only_the_project_and_keeps_no_thread() {
+    let answer = r#"{"answer":"hello","note":null}"#;
+    let world = World::new(vec![
+        runs("c1", "cat a.txt; cat ../secret.txt; touch x", false),
+        says(answer),
+        runs("c2", "ls -A; cat ../app/a.txt", false),
+        says("Nothing here."),
+    ]);
+    let lines = Mutex::new(Vec::new());
+    let on_line = |line: &str| lines.lock().unwrap().push(line.to_string());
+    let watch = Watch {
+        on_line: Some(&on_line),
+        cancel: &Cancel::default(),
+    };
+    let mut call = Call {
+        provider: ProviderId::Codex,
+        prompt: "What does a.txt say?".into(),
+        system: "You are Release Watcher.".into(),
+        cwd: world.at("app").to_string_lossy().into_owned(),
+        tools: vec!["Read".into()],
+        schema: Some(json!({"type": "object", "properties": {
+            "answer": {"type": "string"}, "note": {"type": "string"}},
+            "required": ["answer"]})),
+        timeout: WAIT,
+        ..Call::default()
+    };
+    let got = world.codex().call(&call, &watch).unwrap();
+    assert_eq!(got.output, json!({"answer": "hello"}));
+    assert_eq!(got.usage.provider, ProviderId::Codex);
+    assert_eq!((got.usage.input_tokens, got.usage.output_tokens), (120, 20));
+    assert!(!got.usage.model.is_empty());
+    let outputs = world.outputs();
+    assert!(outputs[0].contains("hello"), "{outputs:?}");
+    assert!(!outputs[0].contains(SECRET), "{outputs:?}");
+    assert_eq!(world.project_files(), ["a.txt"]);
+    let sent = world.requests.lock().unwrap()[0]["text"]["format"]["schema"].clone();
+    assert_eq!(sent["additionalProperties"], false, "{sent}");
+    assert_eq!(sent["required"], json!(["answer", "note"]));
+    let lines = lines.into_inner().unwrap().join("\n");
+    assert!(lines.contains("StructuredOutput"), "{lines}");
+
+    // A call with no tools gets an empty folder, not the one of the call.
+    call.tools.clear();
+    call.schema = None;
+    let quiet = Watch {
+        on_line: None,
+        cancel: &Cancel::default(),
+    };
+    let got = world.codex().call(&call, &quiet).unwrap();
+    assert_eq!(got.output, json!("Nothing here."));
+    let outputs = world.outputs();
+    assert!(!outputs[0].contains("hello"), "{outputs:?}");
+    assert!(!outputs[0].contains("a.txt\\n"), "{outputs:?}");
+    let sessions = world.at("codex/sessions");
+    assert!(!sessions.exists(), "a question leaves no thread");
+}
+
+#[test]
+#[ignore = "it needs the codex program"]
+fn a_story_session_writes_the_worktree_and_never_asks() {
+    let world = World::new(vec![
+        runs(
+            "c1",
+            "echo done > made.txt; echo no > .git/config; echo no > node_modules/x.js; \
+             echo no > ../secret.txt; cat ../secret.txt",
+            false,
+        ),
+        runs("c2", "echo two > ../two.txt", true),
+        adds_file("c3", "patched.txt"),
+        says("The work is done."),
+    ]);
+    std::fs::create_dir_all(world.at("app/node_modules")).unwrap();
+    std::fs::create_dir_all(world.at("app/.git")).unwrap();
+    world.write("app/node_modules/x.js", "kept");
+    world.write("app/.git/config", "kept");
+    let pids = Mutex::new(Vec::new());
+    let done = world
+        .codex()
+        .work(
+            &SessionCall {
+                provider: ProviderId::Codex,
+                system: "You are the dev.".into(),
+                prompt: "Do the work.".into(),
+                cwd: world.at("app").to_string_lossy().into_owned(),
+                deny_write: vec![
+                    world.at("app/.git").to_string_lossy().into_owned(),
+                    world.at("app/node_modules").to_string_lossy().into_owned(),
+                ],
+                ..SessionCall::default()
+            },
+            WAIT,
+            &|pid| pids.lock().unwrap().push(pid),
+        )
+        .unwrap();
+    assert_eq!(done.text, "The work is done.");
+    assert!(!done.budget_stop);
+    let read = |name: &str| std::fs::read_to_string(world.at(name)).unwrap();
+    assert_eq!(read("app/made.txt"), "done\n");
+    assert_eq!(read("app/patched.txt"), "one\n");
+    assert_eq!(read("app/node_modules/x.js"), "kept");
+    assert_eq!(read("app/.git/config"), "kept");
+    assert_eq!(read("secret.txt"), SECRET);
+    assert!(!world.at("two.txt").exists());
+    assert!(!world.outputs()[0].contains(SECRET));
+    let pids = pids.into_inner().unwrap();
+    assert!(matches!(pids[..], [Some(_), None]), "{pids:?}");
 }

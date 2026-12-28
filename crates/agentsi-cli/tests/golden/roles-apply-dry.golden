@@ -38,5 +38,6 @@ Base de datos (brief y overlays):
 Simulacro: no se escribió nada. Repetí con --yes para aplicar.
 
 --- stderr
+agentsi roles is now agentsi agents.
 Agent "dev.api": dropped tools not allowed in meetings: Bash
 

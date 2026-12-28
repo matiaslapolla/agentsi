@@ -6,6 +6,7 @@ use super::memory::{active, make_lesson, retire};
 use super::{Result, text};
 use crate::story::claude::Call;
 use agentsi_proto::reflect_api::Signal;
+use agentsi_proto::roles_api::RoleDef;
 use agentsi_store::meeting::normalize_text;
 use agentsi_store::read::MemoryItem;
 use serde_json::{Value, json};
@@ -110,6 +111,20 @@ pub fn curation_prompt(
     lines.join("\n")
 }
 
+/// A call that works on an agent goes to the provider of that agent, so its memory and its
+/// prompt never reach another one. Codex takes the model of the agent.
+pub fn of_agent(def: &RoleDef, call: Call) -> Call {
+    if def.provider.is_claude() {
+        return call;
+    }
+    Call {
+        provider: def.provider,
+        turn_tokens: def.turn_tokens,
+        model: def.model.clone(),
+        ..call
+    }
+}
+
 pub fn curation_call(
     agent: &str,
     items: &[MemoryItem],
@@ -118,7 +133,6 @@ pub fn curation_call(
     root: &Path,
 ) -> Call {
     Call {
-        budget_usd: None,
         prompt: curation_prompt(agent, items, signals, brief_xml),
         model: CURATION_MODEL.into(),
         system: curation_system(),
@@ -127,7 +141,7 @@ pub fn curation_call(
         schema: Some(delta_schema()),
         effort: Some("low".into()),
         timeout: CALL_TIMEOUT,
-        mcp: None,
+        ..Call::default()
     }
 }
 

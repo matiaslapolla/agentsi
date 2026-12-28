@@ -3,4 +3,5 @@ exit: 0
 alpha: el roster es válido (3 agentes).
 
 --- stderr
+agentsi roles is now agentsi agents.
 

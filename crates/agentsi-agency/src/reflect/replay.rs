@@ -8,13 +8,13 @@
 
 use super::{SYNTHESIS_AGENT, list, text};
 use crate::meeting::check::{SourceContext, check, resolve_source};
-use crate::meeting::claude::ClaudeResult;
 use crate::meeting::log::{invented_sources, sha256, sin_datos};
 use crate::meeting::minutes::{MinutesMeta, build_minutes, empty_answer, to_role_answer};
 use crate::meeting::product_cwd;
 use crate::meeting::prompts::{
     RoleContext, SynthesisContext, compact_snapshot, role_call, synthesis_call,
 };
+use crate::provider::Answer;
 use crate::registry::Product;
 use crate::story::claude::{Call, default_budget_usd, js_number};
 use agentsi_proto::agency_api::Owner;
@@ -248,7 +248,7 @@ impl Budget {
         self.state().spent
     }
 
-    pub fn run(&self, call: &Caller, c: &Call) -> std::result::Result<ClaudeResult, CallFailure> {
+    pub fn run(&self, call: &Caller, c: &Call) -> std::result::Result<Answer, CallFailure> {
         let cap = default_budget_usd(&c.model);
         {
             let mut s = self.state();
@@ -266,7 +266,12 @@ impl Budget {
         s.reserved -= cap;
         match result {
             Ok(r) => {
-                s.spent += r.usage.cost_usd;
+                // A call with no cost is charged its whole cap too.
+                s.spent += if r.usage.provider.is_claude() {
+                    r.usage.cost_usd
+                } else {
+                    cap
+                };
                 Ok(r)
             }
             Err(e) => {
@@ -277,8 +282,8 @@ impl Budget {
     }
 }
 
-/// One paid call of `claude`. The error is the text of the failure.
-pub type Caller<'a> = dyn Fn(&Call) -> std::result::Result<ClaudeResult, String> + Sync + 'a;
+/// One paid call of a provider. The error is the text of the failure.
+pub type Caller<'a> = dyn Fn(&Call) -> std::result::Result<Answer, String> + Sync + 'a;
 
 pub struct ReplayInput<'a> {
     pub store: &'a Store,
@@ -511,8 +516,8 @@ mod tests {
         }
     }
 
-    fn result(cost: f64) -> ClaudeResult {
-        ClaudeResult {
+    fn result(cost: f64) -> Answer {
+        Answer {
             output: json!({}),
             usage: MeetingUsage {
                 role: String::new(),
@@ -523,22 +528,16 @@ mod tests {
                 cache_write: 0,
                 cost_usd: cost,
                 duration_ms: 0,
+                provider: Default::default(),
             },
         }
     }
 
     fn call(model: &str) -> Call {
         Call {
-            budget_usd: None,
-            prompt: String::new(),
             model: model.into(),
-            system: String::new(),
-            cwd: String::new(),
-            tools: Vec::new(),
-            schema: None,
-            effort: None,
             timeout: std::time::Duration::from_secs(1),
-            mcp: None,
+            ..Call::default()
         }
     }
 

@@ -3,6 +3,7 @@
 //! sandbox settings of ADR 0002. The argument lists are the TypeScript ones.
 
 use crate::sandbox::{Mask, die_with_parent, finish};
+use agentsi_proto::agents_api::ProviderId;
 use agentsi_proto::story_api::{StoryConfig, StoryUsage};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -149,9 +150,14 @@ pub fn sandbox_settings(deny_write: &[String], mask: &Mask) -> Value {
     })
 }
 
-/// One `claude -p` session of a story run, with its cwd in the story worktree.
+/// One session of a story run, with its cwd in the story worktree. `bash`, `deny_bash`, `mask`,
+/// `budget_usd` and `mcp` are for Claude. Codex has a sandbox that reads only the worktree and
+/// the programs of the system, and a limit in tokens.
 #[derive(Debug, Clone, Default)]
 pub struct SessionCall {
+    pub provider: ProviderId,
+    /// The token limit of a session of Codex. `None` takes the default.
+    pub turn_tokens: Option<u64>,
     pub agent: String,
     pub model: String,
     pub effort: Option<String>,
@@ -235,10 +241,14 @@ pub fn session_args(c: &SessionCall) -> Vec<String> {
     args
 }
 
-/// One headless call that answers with structured output (the PM).
+/// One question to an agent, or to a model that does work of AgentSI itself.
 #[derive(Debug, Clone, Default)]
 pub struct Call {
+    pub provider: ProviderId,
+    /// The token limit of a call of Codex. `None` takes the default.
+    pub turn_tokens: Option<u64>,
     pub prompt: String,
+    /// Empty: the default of the provider. Codex only.
     pub model: String,
     pub system: String,
     pub cwd: String,
@@ -328,12 +338,14 @@ pub fn map_usage(raw: &Value, role: &str, requested: &str) -> StoryUsage {
         cache_write: n(&u["cache_creation_input_tokens"]),
         cost_usd: raw["total_cost_usd"].as_f64().unwrap_or(0.0),
         duration_ms: raw["duration_ms"].as_f64().unwrap_or(0.0).round().max(0.0) as u64,
+        provider: ProviderId::Claude,
     }
 }
 
-/// Runs `claude` once and parses its JSON envelope. The prompt goes through
+/// Runs `program` (`claude`) once and parses its JSON envelope. The prompt goes through
 /// stdin. `on_start` gets the pid of its process group.
 pub fn run_claude(
+    program: &Path,
     args: &[String],
     cwd: &Path,
     prompt: &str,
@@ -342,12 +354,7 @@ pub fn run_claude(
     on_start: &dyn Fn(Option<u32>),
 ) -> Result<Value, String> {
     use std::os::unix::process::CommandExt;
-    let path = env
-        .iter()
-        .find(|(k, _)| *k == "PATH")
-        .map(|(_, v)| v.into())
-        .or_else(agentsi_proto::path::current);
-    let mut command = Command::new(agentsi_proto::path::claude_in(path)?);
+    let mut command = Command::new(program);
     command
         .args(args)
         .current_dir(cwd)
@@ -431,11 +438,13 @@ pub fn session_result(raw: &Value, model: &str) -> Result<SessionResult, String>
 
 /// The real session caller.
 pub fn run_session(
+    program: &Path,
     c: &SessionCall,
     timeout: Duration,
     on_start: &dyn Fn(Option<u32>),
 ) -> Result<SessionResult, String> {
     let raw = run_claude(
+        program,
         &session_args(c),
         Path::new(&c.cwd),
         &c.prompt,
@@ -447,7 +456,7 @@ pub fn run_session(
 }
 
 /// One PM call: the structured output and its usage.
-pub fn run_call(c: &Call, role: &str) -> Result<(Value, StoryUsage), String> {
+pub fn run_call(program: &Path, c: &Call, role: &str) -> Result<(Value, StoryUsage), String> {
     // A call without tools is a single turn: a cache write would cost 25% more and never be read.
     let env: &[(&str, &str)] = if c.tools.is_empty() {
         &[("DISABLE_PROMPT_CACHING", "1")]
@@ -455,6 +464,7 @@ pub fn run_call(c: &Call, role: &str) -> Result<(Value, StoryUsage), String> {
         &[]
     };
     let raw = run_claude(
+        program,
         &call_args(c),
         Path::new(&c.cwd),
         &c.prompt,

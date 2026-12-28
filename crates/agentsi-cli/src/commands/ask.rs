@@ -12,7 +12,7 @@ pub const USAGE: &str = "agentsi ask [--product <id>] --role <role> --question \
 fn usage_line(u: &MeetingUsage) -> String {
     let total = u.input_tokens + u.cache_read + u.cache_write;
     format!(
-        "\n[{} · {} · {}s · in {total} (fresh {}, cache read {}, cache write {}) · out {} · ${}]",
+        "\n[{} · {} · {}s · in {total} (fresh {}, cache read {}, cache write {}) · out {} · {}]",
         u.role,
         u.model,
         fixed(u.duration_ms as f64 / 1000.0, 1),
@@ -20,7 +20,11 @@ fn usage_line(u: &MeetingUsage) -> String {
         u.cache_read,
         u.cache_write,
         u.output_tokens,
-        fixed(u.cost_usd, 4)
+        if u.provider.is_claude() {
+            format!("${}", fixed(u.cost_usd, 4))
+        } else {
+            u.provider.label().into()
+        }
     )
 }
 
@@ -78,6 +82,7 @@ mod tests {
             cache_write: 4,
             cost_usd: 0.03125,
             duration_ms: 1250,
+            provider: Default::default(),
         };
         assert_eq!(
             usage_line(&u),

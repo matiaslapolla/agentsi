@@ -1,26 +1,33 @@
-//! Claude Code behind the provider interface: one long-lived `claude -p` with stream-json on
-//! both sides. The desk, the meetings and the stories still start `claude` themselves.
+//! Claude Code behind the provider interface. A conversation is one long-lived `claude -p` with
+//! stream-json on both sides. One question and a story session are a `claude -p` that ends.
 
 use super::steps::Steps;
 use super::{
-    Access, Decision, Event, Fault, FaultKind, Health, INTERRUPT_GRACE, Limit, Model, Outcome,
-    Provider, Session, Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker, dotted, version,
+    Access, Answer, Decision, Event, Fault, FaultKind, Health, INTERRUPT_GRACE, Limit, Model,
+    Outcome, Provider, Session, Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker, Watch,
+    dotted, version,
 };
 use crate::desk::args::{READ_TOOLS, user_line};
 use crate::desk::auth::{AUTH_TIMEOUT, check};
 use crate::desk::process::{DeskProcess, ProcEvent, first_line};
-use crate::desk::stream::{is_auth_error, is_show_tool, tool_line};
+use crate::desk::stream::{is_auth_error, is_show_tool, saved_total, tool_line};
 use crate::desk::{new_session_id, session_lost};
-use crate::story::claude::error_text;
+use crate::meeting::claude::claude;
+use crate::story::claude::{Call, SessionCall, SessionResult, error_text, run_call, run_session};
 use agentsi_proto::desk_session_api::{AuthState, DESK_EFFORTS, DESK_MODELS};
+use agentsi_proto::doctor::{CLAUDE_FRESH_PROMPT, claude_version, run_tool};
 use agentsi_proto::path;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The first version with `--system-prompt-snapshot`.
+/// The first version with `--system-prompt-snapshot`. An older one still runs, but a resumed
+/// conversation keeps its first prompt.
 const OLDEST: (u32, u32, u32) = (2, 1, 257);
+
+/// The first version whose resumed `claude -p` counts on from the saved total.
+const RESTORES_TOTAL: [u32; 3] = [2, 1, 277];
 
 /// The tool that gives the answer of a schema. It is not work of the agent.
 const ANSWER_TOOL: &str = "StructuredOutput";
@@ -41,6 +48,14 @@ impl Claude {
     pub fn at(program: PathBuf) -> Claude {
         Claude {
             program: Some(program),
+        }
+    }
+
+    /// The program for a run that ends. The error says where AgentSI looked.
+    fn path(&self) -> Result<PathBuf, Fault> {
+        match &self.program {
+            Some(p) => Ok(p.clone()),
+            None => path::claude().map_err(|e| Fault::new(FaultKind::Missing, e)),
         }
     }
 
@@ -107,25 +122,85 @@ impl Provider for Claude {
                 "Claude has no limit in tokens. Set a limit in dollars.",
             ));
         }
-        let session = match &spec.resume {
-            Some(id) => id.clone(),
-            None => new_session_id().map_err(|e| Fault::new(FaultKind::Failed, e.to_string()))?,
+        let session = match (&spec.resume, &spec.new_id) {
+            (Some(id), _) | (None, Some(id)) => id.clone(),
+            (None, None) => {
+                new_session_id().map_err(|e| Fault::new(FaultKind::Failed, e.to_string()))?
+            }
         };
-        let process = DeskProcess::start(&self.program()?, &args(spec, &session), &spec.cwd, &[])
-            .map_err(|e| {
-            Fault::new(FaultKind::Failed, format!("Claude does not start: {e}"))
+        let program = self.program()?;
+        let version = run_tool(&program, &["--version"]).and_then(|v| claude_version(&v));
+        // Before the start, because the process can write its own total.
+        let total_usd = if spec.resume.is_some() && version >= Some(RESTORES_TOTAL) {
+            saved_total(&config_folder(), &session)
+        } else {
+            0.0
+        };
+        let args = args(spec, &session, version);
+        let process = DeskProcess::start(&program, &args, &spec.cwd, &[]).map_err(|e| {
+            let kind = match e.kind() {
+                std::io::ErrorKind::NotFound => FaultKind::Missing,
+                _ => FaultKind::Failed,
+            };
+            Fault::new(kind, format!("Claude does not start: {e}"))
         })?;
         Ok(Box::new(ClaudeSession {
             process,
             reader: Reader {
                 limit: spec.limit,
-                resumed: spec.resume.is_some(),
+                total_usd,
                 ..Reader::default()
             },
             stop: None,
             closed: false,
         }))
     }
+
+    fn installed(&self) -> Result<(), Fault> {
+        match &self.program {
+            Some(_) => Ok(()),
+            None => path::claude()
+                .map(drop)
+                .map_err(|e| Fault::new(FaultKind::Missing, e)),
+        }
+    }
+
+    fn call(&self, call: &Call, watch: &Watch) -> Result<Answer, Fault> {
+        let program = self.path()?;
+        let answer = match watch.on_line {
+            Some(on_line) => claude(&program, call, on_line, watch.cancel),
+            None => run_call(&program, call, "").map(|(output, usage)| Answer { output, usage }),
+        };
+        answer.map_err(fault_of)
+    }
+
+    fn work(
+        &self,
+        job: &SessionCall,
+        timeout: Duration,
+        on_start: &dyn Fn(Option<u32>),
+    ) -> Result<SessionResult, Fault> {
+        run_session(&self.path()?, job, timeout, on_start).map_err(fault_of)
+    }
+}
+
+/// The failure of a run that ended, with its text as it is.
+fn fault_of(text: String) -> Fault {
+    let kind = if is_auth_error(&text) {
+        FaultKind::SignedOut
+    } else {
+        FaultKind::Failed
+    };
+    Fault::new(kind, text)
+}
+
+/// The configuration folder of Claude Code, as its process finds it.
+fn config_folder() -> PathBuf {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    var("CLAUDE_CONFIG_DIR").map_or_else(
+        || PathBuf::from(var("HOME").unwrap_or_default()).join(".claude"),
+        PathBuf::from,
+    )
 }
 
 fn installed_version(program: &str) -> Health {
@@ -159,7 +234,8 @@ fn signed_out() -> Fault {
 }
 
 /// The arguments of one session. `--restricted` keeps the file tools inside the project folder.
-fn args(spec: &Spec, session: &str) -> Vec<String> {
+/// It never takes `--bare`, because bare mode does not read the login of the owner.
+pub(crate) fn args(spec: &Spec, session: &str, version: Option<[u32; 3]>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--input-format",
@@ -175,9 +251,6 @@ fn args(spec: &Spec, session: &str) -> Vec<String> {
         "dontAsk",
         "--permission-prompts",
         "none",
-        // A resumed session takes the present prompt, not the recorded one.
-        "--system-prompt-snapshot",
-        "off",
         "--system-prompt",
         &spec.instructions,
     ]
@@ -198,6 +271,14 @@ fn args(spec: &Spec, session: &str) -> Vec<String> {
         allowed.extend(mcp.tools.iter().map(|t| format!("mcp__{}__{t}", mcp.name)));
     }
     args.extend(["--allowedTools".into(), allowed.join(",")]);
+    if !spec.keep {
+        args.push("--no-session-persistence".into());
+    }
+    // A resumed session takes the present prompt, not the recorded one. An older Claude Code
+    // refuses the flag.
+    if version >= Some(CLAUDE_FRESH_PROMPT) {
+        args.extend(["--system-prompt-snapshot".into(), "off".into()]);
+    }
     if let Some(model) = &spec.model {
         args.extend(["--model".into(), model.clone()]);
     }
@@ -323,11 +404,9 @@ struct Reader {
     /// When the turn that runs started.
     turn: Option<Instant>,
     limit: Option<Limit>,
-    /// The session goes on from an earlier process.
-    resumed: bool,
     started: bool,
     /// The last running total of the session.
-    total_usd: Option<f64>,
+    total_usd: f64,
     /// When the usage window that stopped the turn starts again.
     resets_at: Option<i64>,
     unreadable: bool,
@@ -490,9 +569,7 @@ impl Reader {
     /// on with, and `usage` is empty after an interrupt. New versions also say what they used
     /// since the last result.
     fn usage(&mut self, v: &Value) -> Usage {
-        let total = v["total_cost_usd"].as_f64();
-        let before = self.total_usd.or_else(|| (!self.resumed).then_some(0.0));
-        self.total_usd = total.or(self.total_usd);
+        let cost = v["total_cost_usd"].as_f64().map(|t| self.turn_cost(t));
         let ms = v["duration_ms"].as_f64().unwrap_or_default().max(0.0) as u64;
         if let Some(models) = v["model_usage_since_last_result"].as_object() {
             let sum = |key: &str| models.values().filter_map(|m| m[key].as_f64()).sum::<f64>();
@@ -511,9 +588,19 @@ impl Reader {
             cache_read: count("cache_read_input_tokens"),
             cache_write: count("cache_creation_input_tokens"),
             output: count("output_tokens"),
-            cost_usd: total.zip(before).map(|(t, b)| (t - b).max(0.0)),
+            cost_usd: cost,
             ms,
         }
+    }
+
+    /// The cost since the last total. A failed turn can give a zero total, which says nothing.
+    /// Any other total below the last one means that the count started again at zero.
+    fn turn_cost(&mut self, total: f64) -> f64 {
+        if total <= 0.0 {
+            return 0.0;
+        }
+        let last = std::mem::replace(&mut self.total_usd, total);
+        if total < last { total } else { total - last }
     }
 
     fn end(&mut self, outcome: Outcome, mut usage: Usage, output: Option<Value>) {
@@ -592,7 +679,10 @@ mod tests {
             effort: None,
             instructions: "You are Release Watcher.".into(),
             resume: None,
+            new_id: None,
+            keep: true,
             access: Access::Read,
+            protected: Vec::new(),
             mcp: Some(McpServer {
                 name: "agentsi".into(),
                 command: "/opt/agentsi".into(),
@@ -641,10 +731,7 @@ mod tests {
         assert_eq!(end(&third).outcome, Outcome::Done);
         assert!(!third.iter().any(|e| matches!(e, Event::Started { .. })));
 
-        let mut resumed = Reader {
-            resumed: true,
-            ..Reader::default()
-        };
+        let mut resumed = Reader::default();
         let fourth = read(&mut resumed, &turns[3]);
         let costs: f64 = [&first, &second, &third, &fourth]
             .iter()
@@ -669,12 +756,14 @@ mod tests {
         };
         assert_eq!(cost(&mut reader, 0.25), (Some(0.25), 7));
         assert_eq!(cost(&mut reader, 0.75), (Some(0.5), 7));
-        // The first total of a resumed session holds turns that this process did not run.
+        // A failed turn gives no total, and a count that starts again gives its own cost.
+        assert_eq!(cost(&mut reader, 0.0).0, Some(0.0));
+        assert_eq!(cost(&mut reader, 0.5).0, Some(0.5));
+        // A resumed session goes on from the total that its earlier process saved.
         reader = Reader {
-            resumed: true,
+            total_usd: 0.75,
             ..Reader::default()
         };
-        assert_eq!(cost(&mut reader, 0.75).0, None);
         assert_eq!(cost(&mut reader, 1.0).0, Some(0.25));
     }
 
@@ -722,7 +811,7 @@ mod tests {
 
     #[test]
     fn the_arguments_only_permit_reads() {
-        let args = args(&spec(), "s1");
+        let args = args(&spec(), "s1", Some([2, 1, 257]));
         let at = |name: &str| {
             let i = args.iter().position(|a| a == name).expect(name);
             args[i + 1].as_str()

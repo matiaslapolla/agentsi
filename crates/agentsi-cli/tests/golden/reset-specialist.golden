@@ -39,6 +39,7 @@ Base de datos (brief y overlays):
 Aplicado.
 
 --- stderr
+agentsi roles is now agentsi agents.
 Agent "dev.api": dropped tools not allowed in meetings: Bash
 
 ## reset dev.api --yes
@@ -61,6 +62,7 @@ Roster de alpha:
   qa   qa   custom  sonnet
 
 --- stderr
+agentsi roles is now agentsi agents.
 
 ## @registry
 exit: 0

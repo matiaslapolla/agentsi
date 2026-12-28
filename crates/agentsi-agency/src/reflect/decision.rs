@@ -1,12 +1,13 @@
 //! The reflection decision: `settleReflection`, `applyProposal` and `targetHash` of
 //! `reflection-decision.ts`. A target keeps the form of a file path of the versions before
-//! 0.3.0, but the overlays and the global roles are rows.
+//! 0.3.0: `workspace/<product>/agents/<id>.md` is the agent of a project, and
+//! `plugin/agents/<id>.md` is the agent for all projects.
 
 use super::text;
+use crate::agents;
 use crate::meeting::log::sha256;
-use crate::roles::files::RoleFiles;
 use agentsi_store::read;
-use agentsi_store::reflection::{write_overlay, write_reflections};
+use agentsi_store::reflection::write_reflections;
 use regex::Regex;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
@@ -17,22 +18,26 @@ static OVERLAY: LazyLock<Regex> =
 static GLOBAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^plugin/agents/([a-z][a-z-]*)\.md$").unwrap());
 
-/// The overlay that a target names. Overlays are rows, not files.
-fn overlay_of(target: &str) -> Option<(String, String)> {
-    let m = OVERLAY.captures(target)?;
-    Some((m[1].to_string(), m[2].to_string()))
+/// The project and the id of the agent that a target names. The project is empty for the agent
+/// for all.
+fn agent_of(target: &str) -> Option<(String, String)> {
+    if let Some(m) = OVERLAY.captures(target) {
+        return Some((m[1].to_string(), m[2].to_string()));
+    }
+    let m = GLOBAL.captures(target)?;
+    Some((agents::ALL.into(), m[1].to_string()))
 }
 
 /// sha256 of the text of the target, or `None` when it does not exist.
 pub fn target_hash(c: &Connection, target: &str) -> agentsi_store::Result<Option<String>> {
-    if let Some((product, agent)) = overlay_of(target) {
-        return Ok(read::overlay(c, &product, &agent)?.map(|t| sha256(&t)));
-    }
-    let role = GLOBAL.captures(target).map(|m| m[1].to_string());
-    Ok(match RoleFiles::load(c)? {
-        RoleFiles::Stored(files) => role.and_then(|r| files.get(&r).map(|t| sha256(t))),
-        _ => None,
-    })
+    let Some((product, id)) = agent_of(target) else {
+        return Ok(None);
+    };
+    let agent = agents::find(c, &product, &id)?.filter(|a| a.archived_at.is_none());
+    Ok(agent
+        .map(|a| agents::text_of(c, &a))
+        .transpose()?
+        .map(|t| sha256(&t)))
 }
 
 /// A proposal may only write the overlay of its agent in its product, or a global role file.
@@ -134,16 +139,17 @@ pub fn settle(
         return Ok(Settled::Stale);
     }
 
-    let content = text(&proposal, "content");
-    if let Some((owner, agent)) = overlay_of(target) {
-        write_overlay(tx, &owner, &agent, content)?;
-    } else if let Some(role) = GLOBAL.captures(target) {
-        tx.execute(
-            "insert into role_files (name, body, updated_at)
-             values (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-             on conflict (name) do update set body = excluded.body, updated_at = excluded.updated_at",
-            [&role[1], content],
-        )?;
+    if let Some((owner, id)) = agent_of(target) {
+        let content = text(&proposal, "content");
+        let note = format!("Reflection {reflection_id}");
+        if let Err(e) = agents::save_text(tx, &owner, &id, content, &note) {
+            return match e {
+                agents::Error::Agency(e) => Err(agentsi_store::Error::Other(e.to_string())),
+                e => Ok(Settled::Refused(format!(
+                    "The proposal of \"{reflection_id}\" cannot be saved. {e}"
+                ))),
+            };
+        }
     }
     set_status(tx, product, entries, index, "approved")?;
     Ok(Settled::Approved)
@@ -152,6 +158,7 @@ pub fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentsi_proto::agents_api::Author;
     use agentsi_store::db::open_writer;
 
     fn entry(status: &str, target: &str, hash: Value) -> Value {
@@ -169,6 +176,7 @@ mod tests {
     fn db() -> Db {
         let dir = tempfile::tempdir().unwrap();
         let conn = open_writer(&dir.path().join("agentsi.db")).unwrap();
+        agents::bring::run(&conn).unwrap();
         Db { _dir: dir, conn }
     }
 
@@ -181,8 +189,9 @@ mod tests {
         write_reflections(&tx, "p", &[entry("pending", OVERLAY_TARGET, Value::Null)]).unwrap();
         let got = settle(&tx, "p", "r-1", true).unwrap();
         assert_eq!(got, Settled::Approved);
-        let body = read::overlay(&tx, "p", "dev").unwrap().unwrap();
-        assert!(body.contains("New."));
+        let agent = agents::get(&tx, "p", "dev").unwrap();
+        assert!(agent.content.prompt.ends_with("## This product\n\nNew."));
+        assert_eq!((agent.version, agent.author), (1, Author::Reflection));
         let stored = read::reflections(&tx, "p").unwrap();
         assert_eq!(stored[0]["proposal"]["status"], "approved");
     }
@@ -191,11 +200,12 @@ mod tests {
     fn a_target_that_changed_makes_the_proposal_stale_and_applies_nothing() {
         let mut d = db();
         let tx = d.conn.transaction().unwrap();
-        write_overlay(&tx, "p", "dev", "someone wrote this").unwrap();
+        agents::save_text(&tx, "p", "dev", "someone wrote this", "x").unwrap();
         write_reflections(&tx, "p", &[entry("pending", OVERLAY_TARGET, Value::Null)]).unwrap();
         assert_eq!(settle(&tx, "p", "r-1", true).unwrap(), Settled::Stale);
-        let body = read::overlay(&tx, "p", "dev").unwrap().unwrap();
-        assert_eq!(body, "someone wrote this");
+        let agent = agents::get(&tx, "p", "dev").unwrap();
+        assert_eq!(agent.content.prompt, "someone wrote this");
+        assert_eq!(agent.version, 1);
         assert_eq!(
             read::reflections(&tx, "p").unwrap()[0]["proposal"]["status"],
             "stale"
@@ -209,7 +219,7 @@ mod tests {
         let tx = d.conn.transaction().unwrap();
         write_reflections(&tx, "p", &[entry("pending", OVERLAY_TARGET, Value::Null)]).unwrap();
         assert_eq!(settle(&tx, "p", "r-1", false).unwrap(), Settled::Rejected);
-        assert!(read::overlay(&tx, "p", "dev").unwrap().is_none());
+        assert!(agents::find(&tx, "p", "dev").unwrap().is_none());
         assert_eq!(settle(&tx, "p", "r-1", false).unwrap(), Settled::Rejected);
         let other = settle(&tx, "p", "r-1", true).unwrap();
         assert_eq!(
@@ -254,22 +264,18 @@ mod tests {
     }
 
     #[test]
-    fn approval_of_a_global_role_changes_its_row() {
+    fn approval_of_an_agent_for_all_makes_its_next_version() {
         let mut d = db();
         let tx = d.conn.transaction().unwrap();
         let target = "plugin/agents/dev.md";
-        assert_eq!(target_hash(&tx, target).unwrap(), None, "a builtin role");
-        tx.execute(
-            "insert into role_files (name, body, updated_at) values ('dev', 'old', 'x')",
-            [],
-        )
-        .unwrap();
         let hash = target_hash(&tx, target).unwrap();
-        assert_eq!(hash, Some(sha256("old")));
+        assert!(hash.is_some());
         write_reflections(&tx, "p", &[entry("pending", target, json!(hash))]).unwrap();
         assert_eq!(settle(&tx, "p", "r-1", true).unwrap(), Settled::Approved);
-        let files = RoleFiles::load(&tx).unwrap();
-        assert!(files.read("dev").unwrap().contains("New."));
+        let agent = agents::get(&tx, agents::ALL, "dev").unwrap();
+        assert_eq!(agent.version, 2);
+        assert!(agent.content.prompt.contains("New."));
+        assert!(target_hash(&tx, target).unwrap() != hash);
     }
 
     #[test]

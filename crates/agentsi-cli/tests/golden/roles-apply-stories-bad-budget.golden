@@ -2,6 +2,7 @@ exit: 1
 --- stdout
 
 --- stderr
+agentsi roles is now agentsi agents.
 La etapa no es válida:
   - The stories block of alpha needs a test command with {files}.
 

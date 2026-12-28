@@ -57,6 +57,9 @@ fn probe(provider: &dyn Provider, folder: &str, limit: Limit) -> Result<(), Faul
             possible."
             .into(),
         resume: None,
+        new_id: None,
+        keep: true,
+        protected: Vec::new(),
         access: Access::Read,
         mcp: None,
         schema: None,

@@ -25,10 +25,11 @@ exit: 0
       "source": null,
       "model": null,
       "effort": null,
-      "error": "Unknown role \"scout\" (no role file scout.md)"
+      "error": "There is no agent \"scout\" in beta."
     }
   ]
 }
 
 --- stderr
+agentsi roles is now agentsi agents.
 

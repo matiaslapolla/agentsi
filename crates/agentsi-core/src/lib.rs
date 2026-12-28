@@ -12,6 +12,7 @@ pub mod dictate;
 pub mod elevenlabs;
 pub mod hook;
 pub mod methods;
+pub mod providers;
 pub mod server;
 pub mod session;
 pub mod settings;
