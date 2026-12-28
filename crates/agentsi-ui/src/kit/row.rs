@@ -1,14 +1,16 @@
 use std::rc::Rc;
 
 use gpui_kit::base;
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::cursor::{Cursor, Move};
+use super::field::Line;
 use super::icon::Icon;
 use super::scale::{self, Gap, ink, measure, radius};
-use super::status::{Status, Work};
-use super::text::Text;
+use super::status::{Badge, Status, Work};
+use super::text::{Text, Tone};
 use super::touch::{Ring, Skin, Touch, bar, draw_ring, probe, stack};
 use super::{Handler, handler};
 
@@ -22,6 +24,11 @@ pub struct Row {
     icon: Option<Icon>,
     work: Option<Work>,
     note: Option<SharedString>,
+    badges: Vec<(SharedString, Tone)>,
+    title_tone: Tone,
+    depth: usize,
+    open: Option<bool>,
+    editing: Option<Line>,
     selected: bool,
     loading: bool,
     disabled: bool,
@@ -39,6 +46,11 @@ impl Row {
             icon: None,
             work: None,
             note: None,
+            badges: Vec::new(),
+            title_tone: Tone::Plain,
+            depth: 0,
+            open: None,
+            editing: None,
             selected: false,
             loading: false,
             disabled: false,
@@ -63,6 +75,37 @@ impl Row {
     /// A short fact at the end: a date, a count, the keys.
     pub fn note(mut self, note: impl Into<SharedString>) -> Row {
         self.note = Some(note.into());
+        self
+    }
+    /// A short word on a tint at the end of the row: a git letter, a kind.
+    pub fn badge(mut self, text: impl Into<SharedString>, tone: Tone) -> Row {
+        self.badges.push((text.into(), tone));
+        self
+    }
+    /// The color of the name: a changed or an ignored file.
+    pub fn tone(mut self, tone: Tone) -> Row {
+        self.title_tone = tone;
+        self
+    }
+    /// The row is in a list that the screen draws itself, for example a long virtual one. The
+    /// list takes the focus, and `shows` says that its cursor is here and visible.
+    pub fn cursor(mut self, shows: bool) -> Row {
+        self.in_list = Some(shows);
+        self
+    }
+    /// The row is in a tree, `depth` levels down.
+    pub fn depth(mut self, depth: usize) -> Row {
+        self.depth = depth;
+        self
+    }
+    /// The row is a folder of a tree: an arrow shows whether it is open.
+    pub fn open(mut self, open: bool) -> Row {
+        self.open = Some(open);
+        self
+    }
+    /// The owner writes the name in place of the title. The row takes no press.
+    pub fn editing(mut self, name: &Line) -> Row {
+        self.editing = Some(name.clone());
         self
     }
     pub fn selected(mut self, selected: bool) -> Row {
@@ -119,6 +162,31 @@ impl RenderOnce for Row {
         };
         let in_list = self.in_list;
         let icon_width = scale::icon(false);
+        if let Some(line) = self.editing {
+            // Not a button: a button takes Space and Enter from the text.
+            return bar(Gap::Small)
+                .id(self.id)
+                .w_full()
+                .min_w_0()
+                .min_h(measure::ROW)
+                .pl(Gap::Medium.px() + Gap::Large.px() * self.depth as f32)
+                .pr(Gap::Medium.px())
+                .children(lead.map(|lead| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(icon_width)
+                        .child(lead)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&line).aria_label(self.title)),
+                )
+                .into_any_element();
+        }
         let row = base::Button::new(self.id)
             .debug_selector(probe("control"))
             .accessibility_label(name)
@@ -133,7 +201,7 @@ impl RenderOnce for Row {
             } else {
                 measure::ROW
             })
-            .pl(Gap::Medium.px())
+            .pl(Gap::Medium.px() + Gap::Large.px() * self.depth as f32)
             .pr(Gap::Medium.px())
             .pt(Gap::Tight.px())
             .pb(Gap::Tight.px())
@@ -158,6 +226,10 @@ impl RenderOnce for Row {
                         .bg(c.accent),
                 )
             })
+            .children(self.open.map(|open| {
+                let icon = if open { Icon::OpenList } else { Icon::Next };
+                icon.draw(true, Some(c.text_3.into()))
+            }))
             .children(lead.map(|lead| {
                 // Marks and icons differ in size, and the names start at one edge.
                 div()
@@ -173,6 +245,7 @@ impl RenderOnce for Row {
                     .flex_1()
                     .child(
                         Text::ui(self.title)
+                            .tone(self.title_tone)
                             .one_line()
                             .map(|t| if self.selected { t.strong() } else { t }),
                     )
@@ -186,12 +259,18 @@ impl RenderOnce for Row {
                         .child(Text::meta(n).one_line()),
                 )
             })
+            .children(
+                self.badges
+                    .into_iter()
+                    .map(|(text, tone)| Badge::new(text).tone(tone)),
+            )
             .when_some(self.on_open.filter(|_| can_open), |el, f| {
                 el.on_click(move |_, window, cx| f(window, cx))
             });
         touch
             .dress(row)
             .when(in_list == Some(true), |el| el.child(draw_ring(ring)))
+            .into_any_element()
     }
 }
 

@@ -477,13 +477,12 @@ fn db_sections_inner(c: &Connection, product: &str, scope: Option<&str>) -> Resu
         }
         for d in read::decisions_of_minutes(c, id)? {
             let why = d.reason.map(|r| format!(" ({r})")).unwrap_or_default();
-            match d.status.as_deref() {
-                Some(status @ ("approved" | "rejected")) => out.push(format!(
+            if let Some(status @ ("approved" | "rejected")) = d.status.as_deref() {
+                out.push(format!(
                     "- Decision {} {status}{why}: {}",
                     d.id,
                     d.text.as_deref().unwrap_or("null")
-                )),
-                _ => {}
+                ));
             }
         }
     }

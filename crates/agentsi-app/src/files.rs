@@ -6,6 +6,9 @@
 //! tree read makes it read that folder again. The core watches the folders that a list read.
 //! The filter matches the names that the tree read, and opens the folders of each match.
 //! New file, New folder and Rename show an inline name field in the tree.
+//!
+//! The tree draws only the rows in view, and it is one stop of the Tab key: the arrows, Home, End,
+//! Page Up and Page Down move, Left and Right close and open, Enter opens.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -18,18 +21,14 @@ use agentsi_proto::files_api::{
     FileEntry, FileGit, FileKind, FilesCreate, FilesCreateParams, FilesList, FilesListResult,
     FilesPathParams, FilesRename, FilesRenameParams, FilesTrash, NewKind,
 };
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Color, control, size, space, status, text};
+use agentsi_ui::kit::{Button, Gap, Icon, Notice, Row, Text, Tone, layout};
 use futures::FutureExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::menus::{self, Cmd, Target};
-use crate::model::{CoreState, FilesNotice, ProductRef};
+use crate::model::{CoreState, FilesNotice, LinkState, ProductRef};
+use crate::nav::{Nav, ScreenRequest};
 
 /// The id of the row of the inline name field.
 const NAMING: &str = "\0naming";
@@ -82,12 +81,47 @@ impl EventEmitter<RunFile> for FileTree {}
 impl EventEmitter<FilesSettingChanged> for FileTree {}
 
 #[derive(Clone)]
-struct Row {
+struct Entry {
     name: SharedString,
     kind: FileKind,
     git: Option<FileGit>,
-    /// A disabled line: "Reading…", "Empty" or an error.
+    /// A line with no entry: "Reading…", "Empty" or an error.
     note: bool,
+}
+
+/// One entry of the tree as [`FileTree::items`] builds it.
+struct Node {
+    id: SharedString,
+    expanded: bool,
+    children: Vec<Node>,
+}
+
+/// One row on screen.
+#[derive(Clone)]
+struct Shown {
+    id: SharedString,
+    depth: usize,
+    expanded: bool,
+}
+
+/// The id of the row of a folder that did not load: Enter and a click read it again.
+const FAILED: &str = "\0error:";
+
+/// The levels that move a row to the right. A deeper row keeps the last one, so a name stays in
+/// view in a narrow panel.
+const INDENTS: usize = 8;
+
+fn flatten(nodes: Vec<Node>, depth: usize, out: &mut Vec<Shown>) {
+    for n in nodes {
+        out.push(Shown {
+            id: n.id,
+            depth,
+            expanded: n.expanded,
+        });
+        if n.expanded {
+            flatten(n.children, depth + 1, out);
+        }
+    }
 }
 
 pub struct FileTree {
@@ -116,9 +150,15 @@ pub struct FileTree {
     naming: Option<Naming>,
     /// One line about the last write that failed.
     note: Option<String>,
-    tree: Entity<TreeState>,
-    rows: Rc<HashMap<SharedString, Row>>,
+    items: Rc<Vec<Shown>>,
+    rows: Rc<HashMap<SharedString, Entry>>,
+    selected: Option<SharedString>,
+    /// Why the last read of the top folder failed, when the tree keeps the old list.
+    stale_why: Option<String>,
+    link_off: Option<String>,
+    scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    list_focus: FocusHandle,
     /// Where the tree was drawn last, for the menu key: the pane can be in either column.
     drawn: Rc<Cell<Bounds<Pixels>>>,
     _subs: Vec<Subscription>,
@@ -137,32 +177,30 @@ fn join(folder: &str, name: &str) -> String {
     }
 }
 
-/// The color of a git state: changed, new and ignored.
-pub fn git_color(git: Option<FileGit>) -> Color {
+/// What a git state looks like: the tone of the name, and the word beside it.
+pub fn git_tone(git: Option<FileGit>) -> (Tone, Option<&'static str>) {
     match git {
-        Some(FileGit::Changed) => status::warn(),
-        Some(FileGit::New) => status::ok(),
-        Some(FileGit::Ignored) => text::tertiary(),
-        None => text::primary(),
+        Some(FileGit::Changed) => (Tone::Warn, Some("changed")),
+        Some(FileGit::New) => (Tone::Ok, Some("new")),
+        Some(FileGit::Ignored) => (Tone::Faint, Some("ignored")),
+        None => (Tone::Plain, None),
     }
 }
 
 impl FileTree {
     pub fn new(core: Entity<CoreState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter names"));
         let subs = vec![
-            cx.subscribe(&tree, |this, _, e: &TreeEvent, cx| match e {
-                TreeEvent::Expanded(id) => this.set_folder_open(id.as_ref(), true, cx),
-                TreeEvent::Collapsed(id) => this.set_folder_open(id.as_ref(), false, cx),
-            }),
             cx.subscribe(&filter, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.rebuild(cx);
                 }
             }),
             cx.subscribe(&core, |this, _, e: &FilesNotice, cx| this.take(&e.0, cx)),
-            cx.observe(&core, |this, _, cx| this.follow(cx)),
+            cx.observe(&core, |this, _, cx| {
+                this.follow(cx);
+                this.follow_link(cx);
+            }),
         ];
         let focused = core.read(cx).active.clone();
         let mut t = FileTree {
@@ -181,9 +219,14 @@ impl FileTree {
             filter,
             naming: None,
             note: None,
-            tree,
+            items: Rc::default(),
             rows: Rc::default(),
+            selected: None,
+            stale_why: None,
+            link_off: None,
+            scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             drawn: Rc::default(),
             _subs: subs,
         };
@@ -206,13 +249,41 @@ impl FileTree {
     /// The point where the menu key opens the menu of the selected entry: inside the tree,
     /// under its filter row.
     pub fn menu_point(&self) -> Point<Pixels> {
-        let at = self.drawn.get().origin;
-        Point::new(at.x + space(8), at.y + control::TOOLBAR_HEIGHT)
+        let at = self.drawn.get();
+        Point::new(at.origin.x + at.size.width / 8., at.origin.y)
     }
 
     /// Puts the keyboard focus in the tree.
     pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tree.update(cx, |t, cx| t.focus(window, cx));
+        self.list_focus.focus(window, cx);
+    }
+
+    /// The link to the core went or came back. When it comes back, each folder reads again.
+    fn follow_link(&mut self, cx: &mut Context<Self>) {
+        let off = match &self.core.read(cx).link_state {
+            LinkState::Off(why) => Some(why.clone()),
+            _ => None,
+        };
+        if off == self.link_off {
+            return;
+        }
+        let back = off.is_none();
+        self.link_off = off;
+        if back {
+            self.reread(cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads each folder that the tree has, and the top folder.
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        let mut paths: Vec<String> = self.folders.keys().cloned().collect();
+        if paths.is_empty() {
+            paths.push(String::new());
+        }
+        for path in paths {
+            self.refresh(path, cx);
+        }
     }
 
     /// The mode shows or hides. The folder of the product is read when it first shows.
@@ -285,6 +356,8 @@ impl FileTree {
         self.open.clear();
         self.naming = None;
         self.note = None;
+        self.selected = None;
+        self.stale_why = None;
         if self.shown && self.local().is_some() {
             self.load(String::new(), cx);
         }
@@ -374,7 +447,14 @@ impl FileTree {
             return;
         }
         self.loading.remove(&path);
+        if path.is_empty() {
+            self.stale_why = None;
+        }
         match result {
+            // The old list stays, marked as old.
+            Err(e) if path.is_empty() && matches!(self.folders.get(""), Some(Ok(_))) => {
+                self.stale_why = Some(e);
+            }
             Err(_) if !path.is_empty() && self.folders.contains_key(&path) => {
                 // The folder went away: its parent reads again on its own event.
                 self.folders
@@ -425,18 +505,16 @@ impl FileTree {
         self.stale.retain(|k| !gone(k));
     }
 
-    /// The entry under the selection of the tree, or the folder of the product.
-    pub fn selected(&self, cx: &App) -> Option<FileRef> {
+    /// The selected entry, or the folder of the product.
+    pub fn selected(&self, _: &App) -> Option<FileRef> {
         let product = self.local()?.clone();
-        let entry = self.tree.read(cx).selected_entry();
-        let (path, folder) = match entry {
-            Some(e) if !e.item().id.starts_with('\0') => {
-                let row = self.rows.get(&e.item().id);
-                (
-                    e.item().id.to_string(),
-                    row.is_some_and(|r| r.kind == FileKind::Folder),
-                )
-            }
+        let (path, folder) = match &self.selected {
+            Some(id) if !id.starts_with('\0') => (
+                id.to_string(),
+                self.rows
+                    .get(id)
+                    .is_some_and(|r| r.kind == FileKind::Folder),
+            ),
             _ => (String::new(), true),
         };
         Some(FileRef {
@@ -444,6 +522,100 @@ impl FileTree {
             path,
             folder,
         })
+    }
+
+    /// The place of the selected row on screen.
+    fn selected_ix(&self) -> Option<usize> {
+        let id = self.selected.as_ref()?;
+        self.items.iter().position(|i| &i.id == id)
+    }
+
+    fn select_ix(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(item) = self.items.get(ix) {
+            self.selected = Some(item.id.clone());
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    /// Enter, or a click: a folder opens or closes, a failed folder reads again.
+    fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(item) = self.items.get(ix).cloned() else {
+            return;
+        };
+        if let Some(path) = item.id.strip_prefix(FAILED) {
+            self.folders.remove(path);
+            self.load(path.to_string(), cx);
+        } else if self.is_folder(&item.id) {
+            self.set_folder_open(&item.id, !item.expanded, cx);
+        } else {
+            self.open_file(&item.id, cx);
+        }
+    }
+
+    fn is_folder(&self, id: &SharedString) -> bool {
+        self.rows
+            .get(id)
+            .is_some_and(|r| !r.note && r.kind == FileKind::Folder)
+    }
+
+    /// Asks the shell to open the file, as a double click does.
+    fn open_file(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = SharedString::from(id.to_string());
+        if self.rows.get(&id).is_some_and(|r| !r.note)
+            && let Some(t) = self.target(&id)
+        {
+            cx.emit(RunFile(t, Cmd::Open));
+        }
+    }
+
+    /// The keys of the tree. A key that it takes goes no further.
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        // The name field has its own keys.
+        if key.modifiers.modified() || self.naming.is_some() || self.items.is_empty() {
+            return;
+        }
+        let last = self.items.len() - 1;
+        let at = self.selected_ix();
+        let page = 10;
+        let to = |ix: usize| ix.min(last);
+        match key.key.as_str() {
+            "up" => self.select_ix(at.map_or(last, |i| i.saturating_sub(1)), cx),
+            "down" => self.select_ix(at.map_or(0, |i| to(i + 1)), cx),
+            "pageup" => self.select_ix(at.unwrap_or(0).saturating_sub(page), cx),
+            "pagedown" => self.select_ix(to(at.unwrap_or(0) + page), cx),
+            "home" => self.select_ix(0, cx),
+            "end" => self.select_ix(last, cx),
+            "left" => {
+                let Some(ix) = at else { return };
+                let item = self.items[ix].clone();
+                if self.is_folder(&item.id) && item.expanded {
+                    self.set_folder_open(&item.id, false, cx);
+                } else if let Some(up) = self.items[..ix].iter().rposition(|i| i.depth < item.depth)
+                {
+                    self.select_ix(up, cx);
+                }
+            }
+            "right" => {
+                let Some(ix) = at else { return };
+                let item = self.items[ix].clone();
+                if !self.is_folder(&item.id) {
+                    return;
+                }
+                if item.expanded {
+                    self.select_ix(to(ix + 1), cx);
+                } else {
+                    self.set_folder_open(&item.id, true, cx);
+                }
+            }
+            "enter" | "space" => {
+                let Some(ix) = at else { return };
+                self.activate(ix, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// Shows the inline name field in `folder`, or on the entry to rename.
@@ -608,11 +780,11 @@ impl FileTree {
     }
 
     fn select(&mut self, path: &str, cx: &mut Context<Self>) {
-        let id = SharedString::from(path.to_string());
-        self.tree.update(cx, |t, cx| {
-            let ix = t.index_of(&id);
-            t.set_selected_index(ix, cx);
-        });
+        self.selected = Some(SharedString::from(path.to_string()));
+        if let Some(ix) = self.selected_ix() {
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        }
+        cx.notify();
     }
 
     /// `files.trash` of `path`. The folder reads again after it.
@@ -649,34 +821,36 @@ impl FileTree {
         (!f.is_empty()).then_some(f)
     }
 
-    /// Builds the items of the tree from the folders that it read.
+    /// Builds the rows of the tree from the folders that it read.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let filter = self.filter_text(cx);
         let mut rows = HashMap::new();
-        let items = self.items("", filter.as_deref(), &mut rows);
+        let nodes = self.items("", filter.as_deref(), &mut rows);
+        let mut items = Vec::new();
+        flatten(nodes, 0, &mut items);
         self.rows = Rc::new(rows);
-        self.tree.update(cx, |t, cx| {
-            let keep = t.selected_item().map(|i| i.id.clone());
-            t.set_items(items, cx);
-            if let Some(id) = keep {
-                let ix = t.index_of(&id);
-                t.set_selected_index(ix, cx);
-            }
-        });
+        self.items = Rc::new(items);
+        if self.selected_ix().is_none() {
+            self.selected = None;
+        }
         cx.notify();
     }
 
-    fn note_item(&self, id: String, text: &str, rows: &mut HashMap<SharedString, Row>) -> TreeItem {
+    fn note_item(&self, id: String, text: &str, rows: &mut HashMap<SharedString, Entry>) -> Node {
         rows.insert(
             id.clone().into(),
-            Row {
+            Entry {
                 name: text.to_string().into(),
                 kind: FileKind::File,
                 git: None,
                 note: true,
             },
         );
-        TreeItem::new(id, text.to_string()).disabled(true)
+        Node {
+            id: id.into(),
+            expanded: false,
+            children: Vec::new(),
+        }
     }
 
     /// The items of the folder `folder`. With a filter, only the matches and their folders.
@@ -684,8 +858,8 @@ impl FileTree {
         &self,
         folder: &str,
         filter: Option<&str>,
-        rows: &mut HashMap<SharedString, Row>,
-    ) -> Vec<TreeItem> {
+        rows: &mut HashMap<SharedString, Entry>,
+    ) -> Vec<Node> {
         let mut out = Vec::new();
         let naming_here = self
             .naming
@@ -697,7 +871,8 @@ impl FileTree {
         let list = match self.folders.get(folder) {
             Some(Ok(list)) => list,
             Some(Err(e)) => {
-                out.push(self.note_item(format!("\0error:{folder}"), e, rows));
+                let text = format!("Try again: {e}");
+                out.push(self.note_item(format!("{FAILED}{folder}"), &text, rows));
                 return out;
             }
             None => {
@@ -740,16 +915,22 @@ impl FileTree {
                     };
                     children.push(self.note_item(format!("\0note:{path}"), empty, rows));
                 }
-                TreeItem::new(path.clone(), e.name.clone())
-                    .children(children)
-                    .expanded(expand)
+                Node {
+                    id: path.clone().into(),
+                    expanded: expand,
+                    children,
+                }
             } else {
                 if !hit {
                     continue;
                 }
-                TreeItem::new(path.clone(), e.name.clone())
+                Node {
+                    id: path.clone().into(),
+                    expanded: false,
+                    children: Vec::new(),
+                }
             };
-            rows.insert(path.into(), Row::of(e));
+            rows.insert(path.into(), Entry::of(e));
             out.push(item);
         }
         if list.truncated && filter.is_none() {
@@ -762,7 +943,7 @@ impl FileTree {
         out
     }
 
-    fn naming_item(&self, n: &Naming, rows: &mut HashMap<SharedString, Row>) -> TreeItem {
+    fn naming_item(&self, n: &Naming, rows: &mut HashMap<SharedString, Entry>) -> Node {
         let kind = match &n.what {
             NameFor::New(NewKind::Folder) => FileKind::Folder,
             NameFor::Rename(path) => self
@@ -773,14 +954,18 @@ impl FileTree {
         };
         rows.insert(
             NAMING.into(),
-            Row {
+            Entry {
                 name: SharedString::default(),
                 kind,
                 git: None,
                 note: false,
             },
         );
-        TreeItem::new(NAMING, "")
+        Node {
+            id: NAMING.into(),
+            expanded: false,
+            children: Vec::new(),
+        }
     }
 
     fn target(&self, id: &str) -> Option<Target> {
@@ -798,24 +983,20 @@ impl FileTree {
         self.product.as_ref()
     }
 
-    /// The names on screen, top to bottom, with the open state of a folder. For the tests.
+    /// The names on screen, top to bottom, indented by depth. For the tests.
     #[cfg(test)]
-    pub fn shown_names(&self, cx: &App) -> Vec<String> {
-        let t = self.tree.read(cx);
-        (0..)
-            .map_while(|ix| t.entry(ix))
-            .map(|e| {
-                let name = self
-                    .rows
-                    .get(&e.item().id)
-                    .map_or(String::new(), |r| r.name.to_string());
-                let id = &e.item().id;
-                let name = if id.as_ref() == NAMING {
+    pub fn shown_names(&self, _: &App) -> Vec<String> {
+        self.items
+            .iter()
+            .map(|i| {
+                let name = if i.id.as_ref() == NAMING {
                     "[name]".to_string()
                 } else {
-                    name
+                    self.rows
+                        .get(&i.id)
+                        .map_or(String::new(), |r| r.name.to_string())
                 };
-                format!("{}{}", "  ".repeat(e.depth()), name)
+                format!("{}{}", "  ".repeat(i.depth), name)
             })
             .collect()
     }
@@ -824,16 +1005,11 @@ impl FileTree {
     pub fn filter_input(&self) -> Entity<InputState> {
         self.filter.clone()
     }
-
-    #[cfg(test)]
-    pub fn tree_state(&self) -> Entity<TreeState> {
-        self.tree.clone()
-    }
 }
 
-impl Row {
-    fn of(e: &FileEntry) -> Row {
-        Row {
+impl Entry {
+    fn of(e: &FileEntry) -> Entry {
+        Entry {
             name: e.name.clone().into(),
             kind: e.kind,
             git: e.git,
@@ -842,167 +1018,247 @@ impl Row {
     }
 }
 
-fn icon_of(kind: FileKind, open: bool) -> IconName {
+fn icon_of(kind: FileKind) -> Icon {
     match kind {
-        FileKind::Folder if open => IconName::FolderOpen,
-        FileKind::Folder => IconName::Folder,
-        FileKind::File => IconName::File,
-        FileKind::Link => IconName::ExternalLink,
+        FileKind::Folder => Icon::Folder,
+        FileKind::File => Icon::File,
+        FileKind::Link => Icon::Open,
+    }
+}
+
+impl FileTree {
+    /// The row at `ix`, with what the pointer does on it.
+    fn row(&self, ix: usize, shows_cursor: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let item = self.items.get(ix)?.clone();
+        let entry = self.rows.get(&item.id)?.clone();
+        let id = item.id.clone();
+        let depth = item.depth.min(INDENTS);
+        let selected = self.selected.as_ref() == Some(&item.id);
+        // With no selection, the cursor is at the first row.
+        let cursor = shows_cursor && (selected || self.selected.is_none() && ix == 0);
+        let name = SharedString::from(format!("file:{id}"));
+        let line = div()
+            .id(SharedString::from(format!("line:{id}")))
+            .debug_selector(|| format!("file-row:{id}"))
+            .w_full();
+        if item.id.as_ref() == NAMING {
+            let input = self.naming.as_ref()?.input.clone();
+            let line = line
+                .debug_selector(|| "file-naming".into())
+                .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" {
+                        this.cancel_naming(cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    Row::new(name, "Name")
+                        .icon(icon_of(entry.kind))
+                        .depth(depth)
+                        .editing(&input),
+                );
+            return Some(line.into_any_element());
+        }
+        let mut row = Row::new(name, entry.name.clone())
+            .depth(depth)
+            .selected(selected)
+            .cursor(cursor);
+        if entry.note {
+            row = if item.id.starts_with(FAILED) {
+                row.icon(Icon::TryAgain).tone(Tone::Danger)
+            } else {
+                row.tone(Tone::Faint)
+            };
+        } else {
+            let (tone, word) = git_tone(entry.git);
+            row = row.icon(icon_of(entry.kind)).tone(tone);
+            if entry.kind == FileKind::Folder {
+                row = row.open(item.expanded);
+            }
+            if let Some(word) = word {
+                row = row.badge(word, tone);
+            }
+        }
+        let note = entry.note;
+        let folder = entry.kind == FileKind::Folder;
+        let failed = item.id.starts_with(FAILED);
+        let menu_id = item.id.clone();
+        Some(
+            line.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if !note && let Some(t) = this.target(&menu_id) {
+                        menus::request(cx, t, e.position);
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                if note && !failed {
+                    return;
+                }
+                this.list_focus.focus(window, cx);
+                this.select_ix(ix, cx);
+                if failed || folder && e.click_count() == 1 {
+                    this.activate(ix, cx);
+                } else if !folder && e.click_count() >= 2 {
+                    this.open_file(&id, cx);
+                }
+            }))
+            .child(row)
+            .into_any_element(),
+        )
+    }
+
+    /// What shows in place of the rows: no product, no folder, loading, an error or nothing to list.
+    fn in_place(&self, cx: &mut Context<Self>) -> Option<Notice> {
+        let Some(product) = &self.product else {
+            let new =
+                Button::secondary("files-new-project", "New project").on_press(|window, cx| {
+                    window.dispatch_action(Box::new(crate::actions::NewProduct), cx)
+                });
+            return Some(Notice::empty(
+                "files-none",
+                "Pick a project to see its files.",
+                new,
+            ));
+        };
+        if self.root.is_none() {
+            let id = product.id.clone();
+            let edit = Button::secondary("files-edit-project", "Edit project")
+                .on_press(move |_, cx| Nav::open(cx, ScreenRequest::setup(&id)));
+            return Some(Notice::empty(
+                "files-no-folder",
+                "This project has no folder.",
+                edit,
+            ));
+        }
+        let this = cx.weak_entity();
+        match self.folders.get("") {
+            Some(Err(why)) => Some(Notice::error(
+                "files-failed",
+                "The files did not load",
+                why.clone(),
+                move |_, cx| {
+                    let _ = this.update(cx, |t, cx| {
+                        t.folders.remove("");
+                        t.load(String::new(), cx);
+                    });
+                },
+            )),
+            None if self.naming.is_none() => {
+                Some(Notice::loading("files-loading", "Loading the files"))
+            }
+            Some(Ok(_)) if self.items.is_empty() => Some(if self.filter_text(cx).is_some() {
+                let clear = Button::secondary("files-clear", "Clear the filter").on_press(
+                    move |window, cx| {
+                        let _ = this.update(cx, |t, cx| {
+                            t.filter.update(cx, |i, cx| i.set_value("", window, cx));
+                            t.rebuild(cx);
+                        });
+                    },
+                );
+                Notice::empty("files-no-match", "No file name matches.", clear)
+            } else {
+                let new = Button::secondary("files-new", "New file").on_press(move |window, cx| {
+                    let _ = this.update(cx, |t, cx| {
+                        t.start_naming(String::new(), NameFor::New(NewKind::File), window, cx)
+                    });
+                });
+                Notice::empty("files-empty", "This folder is empty.", new)
+            }),
+            _ => None,
+        }
+    }
+
+    /// The line above a list that may be old.
+    fn stale(&self, cx: &mut Context<Self>) -> Option<Notice> {
+        if !matches!(self.folders.get(""), Some(Ok(_))) {
+            return None;
+        }
+        let why = self.link_off.clone().or_else(|| self.stale_why.clone())?;
+        let this = cx.weak_entity();
+        Some(
+            Notice::error(
+                "files-stale",
+                "This may be out of date",
+                why,
+                move |_, cx| {
+                    let _ = this.update(cx, |t, cx| t.reread(cx));
+                },
+            )
+            .inline(),
+        )
     }
 }
 
 impl Render for FileTree {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let message = match (&self.product, &self.root) {
-            (None, _) => Some("Pick a product to see its files."),
-            (Some(_), None) => Some("This product has no folder."),
-            _ => None,
-        };
-        let rows = self.rows.clone();
-        let naming = self.naming.as_ref().map(|n| n.input.clone());
-        let this = cx.weak_entity();
-        let root_error = match self.folders.get("") {
-            Some(Err(e)) => Some(e.clone()),
-            _ => None,
-        };
-        let body = tree(&self.tree, move |ix, entry, _selected, _, _| {
-            let id = entry.item().id.clone();
-            let row = rows.get(&id).cloned();
-            let indent = space(3) * entry.depth() as f32;
-            let mut item = ListItem::new(ix).h(control::height_sm()).py_0();
-            let line = div()
-                .debug_selector(|| format!("file-row:{id}"))
-                .flex()
-                .items_center()
-                .gap(space(2))
-                .w_full()
-                .pl(indent)
-                .text_size(size::sm());
-            let Some(row) = row else {
-                return item.child(line);
-            };
-            if id.as_ref() == NAMING {
-                let line = line.child(
-                    Icon::new(icon_of(row.kind, false))
-                        .size(control::icon_sm())
-                        .text_color(text::secondary()),
-                );
-                return match &naming {
-                    Some(input) => item.child(
-                        line.debug_selector(|| "file-naming".into())
-                            .on_key_down({
-                                let this = this.clone();
-                                move |e: &KeyDownEvent, _, cx| {
-                                    if e.keystroke.key == "escape" {
-                                        let _ = this.update(cx, |t, cx| t.cancel_naming(cx));
-                                        cx.stop_propagation();
-                                    }
-                                }
-                            })
-                            .child(Input::new(input).small().flex_1()),
-                    ),
-                    None => item.child(line),
-                };
-            }
-            if row.note {
-                return item.child(line.text_color(text::tertiary()).child(row.name.clone()));
-            }
-            let target = {
-                let this = this.clone();
-                let id = id.clone();
-                move |cx: &App| this.upgrade().and_then(|t| t.read(cx).target(&id))
-            };
-            item = item.on_mouse_down(MouseButton::Right, {
-                let target = target.clone();
-                move |e, _, cx| {
-                    if let Some(t) = target(cx) {
-                        menus::request(cx, t, e.position);
-                    }
-                }
-            });
-            if row.kind != FileKind::Folder {
-                let this = this.clone();
-                item = item.on_click(move |e, _, cx| {
-                    if e.click_count() >= 2
-                        && let Some(t) = target(cx)
-                    {
-                        let _ = this.update(cx, |_, cx| cx.emit(RunFile(t, Cmd::Open)));
-                    }
-                });
-            }
-            item.child(
-                line.child(
-                    Icon::new(icon_of(row.kind, entry.is_expanded()))
-                        .size(control::icon_sm())
-                        .text_color(text::secondary()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(git_color(row.git))
-                        .child(row.name.clone()),
-                ),
-            )
-        });
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shows_cursor = self.list_focus.is_focused(window) && window.last_input_was_keyboard();
         let ignored = self.show_ignored;
+        let (icon, name) = if ignored {
+            (Icon::Eye, "Hide ignored files")
+        } else {
+            (Icon::EyeOff, "Show ignored files")
+        };
+        let toggle = cx.weak_entity();
         let drawn = self.drawn.clone();
-        div()
+        let in_place = self.in_place(cx);
+        let stale = self.stale(cx);
+        let list = uniform_list(
+            "files-rows",
+            self.items.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|ix| this.row(ix, shows_cursor, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .size_full();
+        layout::fill()
             .debug_selector(|| "files".into())
             .track_focus(&self.focus)
-            .relative()
             .child(
-                canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_h_0()
-            .gap(space(2))
-            .p(space(2))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(1))
-                    .child(div().flex_1().child(Input::new(&self.filter).small()))
+                layout::panel(Gap::Small)
                     .child(
-                        agentsi_ui::components::Button::new("files-ignored")
-                            .icon(if ignored {
-                                IconName::Eye
-                            } else {
-                                IconName::EyeOff
-                            })
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_show_ignored(!ignored, cx)
-                            })),
-                    ),
+                        layout::line(Gap::Tight)
+                            .flex_nowrap()
+                            .child(layout::rest().child(Input::new(&self.filter)))
+                            .child(Button::icon("files-ignored", icon, name).on_press(
+                                move |_, cx| {
+                                    let _ =
+                                        toggle.update(cx, |t, cx| t.set_show_ignored(!ignored, cx));
+                                },
+                            )),
+                    )
+                    .children(stale)
+                    .children(self.note.clone().map(|why| {
+                        layout::column(Gap::Tight)
+                            .child(Text::ui("The change did not happen").strong())
+                            .child(Text::meta(why).tone(Tone::Danger))
+                    })),
             )
-            .when_some(self.note.clone(), |el, note| {
-                el.child(
-                    div()
-                        .text_size(size::xs())
-                        .text_color(status::danger())
-                        .child(note),
-                )
-            })
-            .map(|el| match message.map(str::to_string).or(root_error) {
-                Some(m) => el.child(
-                    div()
-                        .pad_x(space(2))
-                        .text_size(size::sm())
-                        .text_color(text::secondary())
-                        .child(m),
-                ),
-                None => el.child(div().flex_1().min_h_0().child(body)),
-            })
+            .child(
+                layout::rest()
+                    .id("files-tree")
+                    .role(Role::ListBox)
+                    .aria_label("Files")
+                    .track_focus(&self.list_focus)
+                    .on_key_down(cx.listener(Self::key_down))
+                    .child(
+                        canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
+                            .w_full()
+                            .h_0(),
+                    )
+                    .child(match in_place {
+                        Some(notice) => notice.into_any_element(),
+                        None => list.into_any_element(),
+                    }),
+            )
     }
 }
 
+#[cfg(test)]
+mod shots;
 #[cfg(test)]
 mod tests;

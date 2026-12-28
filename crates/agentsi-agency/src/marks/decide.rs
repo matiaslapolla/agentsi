@@ -323,7 +323,7 @@ pub fn shares(c: &Connection, product: &str) -> rusqlite::Result<Vec<DecisionSha
             approved,
             rejected,
             pending: count(3)?,
-            share: (decided > 0).then(|| approved as f64 / decided as f64),
+            share: (decided > 0).then_some(approved as f64 / decided as f64),
         })
     })?
     .collect()

@@ -506,11 +506,7 @@ fn an_agent_with_no_learning_is_asked_with_no_memory_and_keeps_no_note() {
     set(true);
     run(&w, &options("p"), &Cancel::default()).unwrap();
     assert_eq!(noted(&w), 1);
-    let prompt = || {
-        w.store
-            .read(|c| Ok(memory_for_prompt(c, "p", "dev")?))
-            .unwrap()
-    };
+    let prompt = || w.store.read(|c| memory_for_prompt(c, "p", "dev")).unwrap();
     assert!(prompt().contains("ships in May"));
     set(false);
     assert_eq!(prompt(), "");

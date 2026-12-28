@@ -3,14 +3,11 @@
 //! list of `minutes_list.rs`. A row opens its Meeting, Minute or Call screen in the dock.
 
 use agentsi_proto::meeting_api::{MeetingStart, MeetingStartParams, MeetingStartResult};
-use agentsi_ui::components::{Button, ListRow, status_tag};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, control, size, space, surface, text, weight};
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{self, Button, Field, Gap, Header, Row, Text, Work, layout};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
+use super::detail;
 use crate::link::CallError;
 use crate::minutes_list::MinutesList;
 pub use crate::minutes_list::cursor_after;
@@ -23,7 +20,7 @@ pub struct MinutesScreen {
     core: Entity<CoreState>,
     list: Entity<MinutesList>,
     /// Made at the first draw: an input needs the window.
-    input: Option<Entity<InputState>>,
+    input: Option<kit::Line>,
     /// The name of the meeting that this page started and that has no reply yet.
     starting: Option<String>,
     /// A failed `meeting.start`.
@@ -53,6 +50,11 @@ impl MinutesScreen {
         }
     }
 
+    #[cfg(test)]
+    pub fn list(&self) -> Entity<MinutesList> {
+        self.list.clone()
+    }
+
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.list.read(cx).focus_handle()
     }
@@ -61,11 +63,11 @@ impl MinutesScreen {
         self.list.update(cx, |l, cx| l.reload(cx));
     }
 
-    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> kit::Line {
         if let Some(input) = &self.input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask the roles"));
+        let input = kit::line("Your question", window, cx);
         self._subscriptions
             .push(cx.subscribe(&input, |this, _, e: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = e {
@@ -136,51 +138,49 @@ impl MinutesScreen {
         cx.notify();
     }
 
-    fn live_row(&self, run: &LiveMeeting) -> impl IntoElement {
+    fn live_row(&self, run: &LiveMeeting) -> impl IntoElement + use<> {
         let title = if run.question.is_empty() {
             "Meeting".to_string()
         } else {
             run.question.clone()
         };
         let id = self.product.clone();
-        div().flex_none().py(space(1)).pad_x(space(3)).child(
-            ListRow::new("meetings-live", title)
-                .meta(run.stage.clone())
-                .trailing(status_tag("running", Status::Info))
-                .on_click(move |_, _, cx| Nav::open(cx, ScreenRequest::meeting(&id))),
-        )
+        div()
+            .debug_selector(|| "list-row:meetings-live".into())
+            .flex_none()
+            .child(
+                Row::new("meetings-live", title)
+                    .detail(run.stage.clone())
+                    .status(Work::Running)
+                    .on_open(move |_, cx| Nav::open(cx, ScreenRequest::meeting(&id))),
+            )
     }
 
-    fn start_row(&self, input: &Entity<InputState>, busy: bool, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
+    fn start_row(
+        &self,
+        input: &kit::Line,
+        count: Option<String>,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let me = cx.weak_entity();
+        layout::panel(Gap::Small)
             .flex_none()
-            .gap(space(1))
-            .p(space(4))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .child(div().flex_1().min_w_0().child(Input::new(input).small()))
-                    .child(
-                        Button::new("meetings-start")
-                            .primary()
-                            .small()
-                            .label("Start")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
-                    ),
+                Field::line("meetings-question", "Ask the agents", input)
+                    .error(self.message.clone()),
             )
-            .when_some(self.message.clone(), |el, m| {
-                el.child(
-                    div()
-                        .text_size(size::sm())
-                        .text_color(text::secondary())
-                        .child(m),
-                )
-            })
+            .child(
+                layout::line(Gap::Small).child(
+                    Button::primary("meetings-start", "Start")
+                        .loading(self.starting.is_some())
+                        .disabled(busy && self.starting.is_none())
+                        .on_press(move |_, cx| {
+                            let _ = me.update(cx, |this, cx| this.start(cx));
+                        }),
+                ),
+            )
+            .children(count.map(Text::meta))
     }
 }
 
@@ -190,36 +190,16 @@ impl Render for MinutesScreen {
         let count = self.list.read(cx).count();
         let live = self.live(cx);
         let busy = self.busy(cx);
-        div()
+        let count = match count {
+            0 => None,
+            1 => Some("1 meeting".to_string()),
+            n => Some(format!("{n} meetings")),
+        };
+        detail::frame()
             .debug_selector(|| "meetings-page".into())
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(surface::panel())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(3))
-                    .h(control::TOOLBAR_HEIGHT)
-                    .flex_none()
-                    .pad_x(space(4))
-                    .child(
-                        div()
-                            .text_size(size::md())
-                            .font_weight(weight::SEMIBOLD)
-                            .text_color(text::primary())
-                            .child("Meetings"),
-                    )
-                    .child(
-                        div()
-                            .text_size(size::sm())
-                            .text_color(text::tertiary())
-                            .child(format!("{count} meetings")),
-                    ),
-            )
-            .when_some(live, |el, run| el.child(self.live_row(&run)))
-            .child(self.start_row(&input, busy, cx))
+            .child(Header::new("Meetings"))
+            .children(live.map(|run| self.live_row(&run)))
+            .child(self.start_row(&input, count, busy, cx))
             .child(self.list.clone())
     }
 }
@@ -273,7 +253,7 @@ mod tests {
     }
 
     impl Ui<'_> {
-        fn list(&mut self) -> Entity<crate::minutes_list::MinutesList> {
+        fn list_of(&mut self) -> Entity<crate::minutes_list::MinutesList> {
             self.screen.read_with(self.cx, |s, _| s.list.clone())
         }
 
@@ -320,7 +300,7 @@ mod tests {
         let first = sent(&mut ui.other).expect("a minutes.list");
         assert_eq!(first["method"], "minutes.list");
         assert_eq!(first["params"]["product"], "alpha");
-        let list = ui.list();
+        let list = ui.list_of();
         fill(&list, rows(2), ui.cx);
         assert_eq!(list.read_with(ui.cx, |l, _| l.count()), 2);
     }
@@ -330,7 +310,7 @@ mod tests {
         let (nav, mut requests) = Nav::channel();
         cx.update(|cx| cx.set_global(nav));
         let mut ui = ui(cx);
-        let list = ui.list();
+        let list = ui.list_of();
         fill(&list, rows(2), ui.cx);
         let row = ui.cx.debug_bounds("list-row:minutes-row-1").expect("a row");
         ui.cx.simulate_click(
@@ -422,7 +402,7 @@ mod tests {
     fn a_clear_of_older_minutes_removes_their_rows_on_the_next_read(cx: &mut TestAppContext) {
         let mut ui = ui(cx);
         ui.methods();
-        let list = ui.list();
+        let list = ui.list_of();
         // The seeded minutes: m0 to m3. The clear before a date deletes m2 and m3.
         fill(&list, rows(4), ui.cx);
         ui.methods();

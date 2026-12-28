@@ -8,3 +8,4 @@ Added
 - Each decision names the agent that proposed it. `agentsi audit` shows the share of the decisions of each agent that you approved.
 - You can see what an agent learned in a project, with the date and the meeting or the decision that it comes from. You can edit or delete one item, and it does not come back. You can turn the learning of an agent off: then it writes no memory, and no prompt has its memory. The screens for this and for the meeting come in a later part of 0.3.0.
 - The activity record has the decisions.
+- Two meetings with the same question in the same minute keep their own minutes and decisions. Before, the second one replaced the first one.

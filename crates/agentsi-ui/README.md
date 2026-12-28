@@ -2,7 +2,7 @@
 
 The design system of the AgentSI app. It has two parts until the redesign ends:
 
-- `kit`: the 19 components of the 0.3 redesign. New screens use only this. See [KIT.md](KIT.md).
+- `kit`: the components of the 0.3 redesign. New screens use only this. See [KIT.md](KIT.md).
 - `tokens` and `components`: the look of the present screens. Each one stays until its screen moves to the kit, and unit Z1 deletes the rest.
 
 Both parts read their colors from `palette.json`. Specs: `docs/specs/redesign-k1-kit.md` and `docs/specs/agentsi-desktop-ui.md`.

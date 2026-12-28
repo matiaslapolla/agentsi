@@ -312,12 +312,14 @@ fn run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
         }
         let mut inner = lock(&core.threads.inner);
         let has_more = matches!(result, Ok(Ran::Nothing)) && has_queue(core, id);
-        if let Some(slot) = inner.slots.get_mut(id) {
-            if has_more && !slot.stop_asked && !slot.deleted {
-                // A message came after the look into the empty queue.
-                next = Next::Queue;
-                continue;
-            }
+        if let Some(slot) = inner.slots.get_mut(id)
+            && has_more
+            && !slot.stop_asked
+            && !slot.deleted
+        {
+            // A message came after the look into the empty queue.
+            next = Next::Queue;
+            continue;
         }
         release(core, inner, id);
         return result;

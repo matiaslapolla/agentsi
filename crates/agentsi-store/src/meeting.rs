@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn an_id_of_another_product_moves_to_the_next_number() {
+    fn a_taken_id_moves_to_the_next_number() {
         let (_d, mut c) = db();
         let tx = c.transaction().unwrap();
         assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m");
