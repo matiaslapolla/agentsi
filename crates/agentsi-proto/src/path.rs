@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// A `claude` program that wins over the one on the `PATH`.
 pub const CLAUDE_BIN_ENV: &str = "AGENTSI_CLAUDE_BIN";
 
+/// A `codex` program that wins over the one on the `PATH`.
+pub const CODEX_BIN_ENV: &str = "AGENTSI_CODEX_BIN";
+
 /// The `PATH` of this process.
 pub fn current() -> Option<OsString> {
     std::env::var_os("PATH")
@@ -49,28 +52,47 @@ pub fn claude_in(path: Option<OsString>) -> Result<PathBuf, String> {
 
 /// The program that `AGENTSI_CLAUDE_BIN` names, or `None` when it is not set.
 pub fn claude_bin() -> Option<Result<PathBuf, String>> {
-    bin_of(std::env::var_os(CLAUDE_BIN_ENV))
+    bin_of(CLAUDE_BIN_ENV, std::env::var_os(CLAUDE_BIN_ENV))
 }
 
-fn bin_of(bin: Option<OsString>) -> Option<Result<PathBuf, String>> {
+/// The `codex` program that AgentSI starts: `AGENTSI_CODEX_BIN`, else the one on the `PATH`.
+pub fn codex() -> Result<PathBuf, String> {
+    program_with(
+        "codex",
+        CODEX_BIN_ENV,
+        std::env::var_os(CODEX_BIN_ENV),
+        current(),
+    )
+}
+
+fn bin_of(env: &str, bin: Option<OsString>) -> Option<Result<PathBuf, String>> {
     let bin = PathBuf::from(bin.filter(|b| !b.is_empty())?);
     Some(if is_executable_file(&bin) {
         Ok(bin)
     } else {
         Err(format!(
-            "{CLAUDE_BIN_ENV} is {}, and it is not an executable file",
+            "{env} is {}, and it is not an executable file",
             bin.display()
         ))
     })
 }
 
 fn claude_with(bin: Option<OsString>, path: Option<OsString>) -> Result<PathBuf, String> {
-    if let Some(bin) = bin_of(bin) {
+    program_with("claude", CLAUDE_BIN_ENV, bin, path)
+}
+
+fn program_with(
+    name: &str,
+    env: &str,
+    bin: Option<OsString>,
+    path: Option<OsString>,
+) -> Result<PathBuf, String> {
+    if let Some(bin) = bin_of(env, bin) {
         return bin;
     }
-    which_in("claude", path.as_deref()).ok_or_else(|| {
+    which_in(name, path.as_deref()).ok_or_else(|| {
         format!(
-            "cannot find `claude` on the PATH of the core: {}",
+            "cannot find `{name}` on the PATH of the core: {}",
             path.as_deref()
                 .map_or_else(|| "(no PATH)".into(), |p| p.to_string_lossy().into_owned())
         )
