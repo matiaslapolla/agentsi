@@ -56,11 +56,15 @@ impl Header {
 impl RenderOnce for Header {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         bar(Gap::Medium)
+            .flex_wrap()
+            .flex_none()
             .w_full()
             .flex_none()
             .min_h(measure::HEADER)
             .pl(Gap::Large.px())
             .pr(Gap::Large.px())
+            .pt(Gap::Tight.px())
+            .pb(Gap::Tight.px())
             .border_b(measure::LINE)
             .border_color(ink().line)
             .when(!self.lead.is_empty(), |el| {
@@ -69,7 +73,10 @@ impl RenderOnce for Header {
             })
             .child(
                 bar(Gap::Small)
+                    .flex_wrap()
                     .flex_1()
+                    // In a narrow panel the actions go below the title.
+                    .min_w(measure::LABEL)
                     .child(
                         div()
                             .id("title")
@@ -84,6 +91,13 @@ impl RenderOnce for Header {
                     )
                     .when_some(self.meta, |el, m| el.child(Text::meta(m).one_line())),
             )
-            .child(bar(Gap::Small).flex_none().children(self.actions))
+            .when(!self.actions.is_empty(), |el| {
+                el.child(
+                    bar(Gap::Small)
+                        .flex_wrap()
+                        .max_w_full()
+                        .children(self.actions),
+                )
+            })
     }
 }

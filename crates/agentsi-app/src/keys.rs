@@ -902,7 +902,7 @@ mod tests {
         }
         let from_file = keys_of("[app]\ndetail = \"ctrl-d\"\n");
         assert_eq!(from_file.problems().len(), 1, "{:?}", from_file.problems());
-        assert!(from_file.problems()[1].starts_with("[app] detail:"));
+        assert!(from_file.problems()[0].starts_with("[app] detail:"));
         assert!(from_file.problems()[0].contains("terminal programs"));
         assert_eq!(from_file.keystroke("detail"), keys.keystroke("detail"));
     }

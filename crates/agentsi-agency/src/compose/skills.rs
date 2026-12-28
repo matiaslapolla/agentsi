@@ -1,6 +1,7 @@
 //! The skills for `/`: the folders with a `SKILL.md` of the project and of the owner. The agent
 //! gets the instructions as text, so a skill works the same way with each provider.
 
+use super::secret::is_secret;
 use crate::files::{self, Root};
 use crate::roster::parse_agent_file;
 use agentsi_proto::threads_api::SkillFrom;
@@ -86,7 +87,13 @@ fn text(root: &Root, folder: &Path, from: SkillFrom) -> files::Result<String> {
         SkillFrom::Owner => file,
         SkillFrom::Project => {
             let rel = root.relative(&file).unwrap_or_default();
-            root.file(&rel)?
+            let file = root.file(&rel)?;
+            if root.relative(&file).is_none_or(|real| is_secret(&real)) {
+                return Err(files::Error::Invalid(format!(
+                    "{rel} leads to a secret file."
+                )));
+            }
+            file
         }
     };
     let failed = |e: std::io::Error| files::Error::Io(format!("{}: {e}", file.display()));
@@ -133,6 +140,11 @@ mod tests {
         std::fs::create_dir_all(&leak).unwrap();
         put(base.path().join("private.txt"), "private");
         std::os::unix::fs::symlink(base.path().join("private.txt"), leak.join(FILE)).unwrap();
+
+        put(project.join(".env"), "KEY=1");
+        let secret = project.join(".claude/skills/secret");
+        std::fs::create_dir_all(&secret).unwrap();
+        std::os::unix::fs::symlink(project.join(".env"), secret.join(FILE)).unwrap();
 
         let root = Root::new(&project).unwrap();
         let all = list(&root, &[owner]);

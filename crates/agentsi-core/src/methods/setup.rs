@@ -3,7 +3,7 @@
 
 use super::{Ctx, Router};
 use agentsi_agency::meeting::Cancel;
-use agentsi_agency::provider::{Providers, Watch};
+use agentsi_agency::provider::Watch;
 use agentsi_agency::{clock, setup};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
@@ -67,7 +67,8 @@ fn log(root: &Path, line: Value) {
     }
 }
 
-async fn draft(_: Ctx, p: SetupDraftParams) -> Result<SetupDraftResult, RpcError> {
+async fn draft(ctx: Ctx, p: SetupDraftParams) -> Result<SetupDraftResult, RpcError> {
+    let core = ctx.core.clone();
     let dir = folder(&p.path)?;
     let root = data_root()?;
     crate::blocking::spawn(move || {
@@ -80,7 +81,7 @@ async fn draft(_: Ctx, p: SetupDraftParams) -> Result<SetupDraftResult, RpcError
             on_line: None,
             cancel: &Cancel::default(),
         };
-        let ran = Providers::default()
+        let ran = crate::providers::watched(&core)
             .call(&call, &watch)
             .map(|a| (a.output, a.usage))
             .map_err(|f| f.message);

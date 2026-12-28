@@ -27,7 +27,8 @@ pub struct Specimen {
 }
 
 /// The components of the kit, with the states that each one has.
-pub const STATES: [(&str, &[&str]); 21] = [
+pub const STATES: [(&str, &[&str]); 22] = [
+    ("code", &["normal"]),
     ("text", &["normal"]),
     (
         "button",
@@ -217,6 +218,21 @@ pub fn all() -> Vec<Specimen> {
 }
 
 fn basics(l: &mut List) {
+    let code = || {
+        let diff = "@@ -1,2 +1,2 @@\n-    queue.push(r);\n+    queue.push(r)?;";
+        let diff = if LONG.with(Cell::get) {
+            format!("+{}", t("a"))
+        } else {
+            diff.into()
+        };
+        Code::new("code", t("src/queue.rs"), diff).diff()
+    };
+    l.add("code", "normal", move |_, _| {
+        column(Gap::Medium)
+            .child(code())
+            .child(line(Gap::Small).child(Badge::new(t("M")).tone(Tone::Warn)))
+    });
+
     l.add("text", "normal", |_, _| {
         column(Gap::Small)
             .child(Text::title(t("Title: the reminder queue")))
@@ -321,10 +337,10 @@ fn basics(l: &mut List) {
                     .on_menu(|_, _, _| {})
                     .on_open(nothing),
             )
-            .row(row().level(2).on_menu(|_, _, _| {}).selected(true))
+            .row(row().depth(2).on_menu(|_, _, _| {}).selected(true))
             .row(
                 Row::new("t", t("claude"))
-                    .level(2)
+                    .depth(2)
                     .icon(Icon::Terminal)
                     .stale(true)
                     .on_open(nothing),

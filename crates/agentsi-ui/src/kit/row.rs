@@ -1,14 +1,16 @@
 use std::rc::Rc;
 
 use gpui_kit::base;
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::cursor::{Cursor, Move};
+use super::field::Line;
 use super::icon::Icon;
 use super::scale::{self, Gap, ink, measure, radius};
-use super::status::{Status, Work};
-use super::text::Text;
+use super::status::{Badge, Status, Work};
+use super::text::{Text, Tone};
 use super::touch::{Ring, Skin, Touch, bar, draw_ring, probe, stack};
 use super::{Handler, Spot, handler};
 
@@ -22,11 +24,15 @@ pub struct Row {
     icon: Option<Icon>,
     work: Option<Work>,
     note: Option<SharedString>,
+    badges: Vec<(SharedString, Tone)>,
+    title_tone: Tone,
+    depth: usize,
+    open: Option<bool>,
+    editing: Option<Line>,
     selected: bool,
     loading: bool,
     disabled: bool,
     on_open: Option<Handler>,
-    level: usize,
     branch: Option<bool>,
     on_branch: Option<Handler>,
     on_menu: Option<Spot>,
@@ -35,6 +41,8 @@ pub struct Row {
     stale: bool,
     /// In a list, whether the cursor of the list is here. The list has the focus.
     in_list: Option<bool>,
+    /// The row is in [`Rows`]: a deeper row starts under the icon of the row above it.
+    in_rows: bool,
 }
 
 impl Row {
@@ -46,11 +54,15 @@ impl Row {
             icon: None,
             work: None,
             note: None,
+            badges: Vec::new(),
+            title_tone: Tone::Plain,
+            depth: 0,
+            open: None,
+            editing: None,
             selected: false,
             loading: false,
             disabled: false,
             on_open: None,
-            level: 0,
             branch: None,
             on_branch: None,
             on_menu: None,
@@ -58,6 +70,7 @@ impl Row {
             heading: false,
             stale: false,
             in_list: None,
+            in_rows: false,
         }
     }
     /// The name of the rows below it, in a list with several parts. The cursor skips it.
@@ -65,11 +78,6 @@ impl Row {
         let mut row = Row::new(id, title);
         row.heading = true;
         row
-    }
-    /// How deep the row is in a tree. 0 is the top.
-    pub fn level(mut self, level: usize) -> Row {
-        self.level = level;
-        self
     }
     /// The row has rows under it, and `open` says if they show. The mark at its start, and the
     /// left and right arrows, call `toggle`.
@@ -117,6 +125,38 @@ impl Row {
     /// A short fact at the end: a date, a count, the keys.
     pub fn note(mut self, note: impl Into<SharedString>) -> Row {
         self.note = Some(note.into());
+        self
+    }
+    /// A short word on a tint at the end of the row: a git letter, a kind.
+    pub fn badge(mut self, text: impl Into<SharedString>, tone: Tone) -> Row {
+        self.badges.push((text.into(), tone));
+        self
+    }
+    /// The color of the name: a changed or an ignored file.
+    pub fn tone(mut self, tone: Tone) -> Row {
+        self.title_tone = tone;
+        self
+    }
+    /// The row is in a list that the screen draws itself, for example a long virtual one. The
+    /// list takes the focus, and `shows` says that its cursor is here and visible.
+    pub fn cursor(mut self, shows: bool) -> Row {
+        self.in_list = Some(shows);
+        self
+    }
+    /// The row is in a tree, `depth` levels down.
+    pub fn depth(mut self, depth: usize) -> Row {
+        self.depth = depth;
+        self
+    }
+    /// The row is a folder of a tree that the screen draws itself: an arrow shows whether it is
+    /// open. In [`Rows`], use [`Row::branch`].
+    pub fn open(mut self, open: bool) -> Row {
+        self.open = Some(open);
+        self
+    }
+    /// The owner writes the name in place of the title. The row takes no press.
+    pub fn editing(mut self, name: &Line) -> Row {
+        self.editing = Some(name.clone());
         self
     }
     pub fn selected(mut self, selected: bool) -> Row {
@@ -194,7 +234,11 @@ impl RenderOnce for Row {
         };
         let in_list = self.in_list;
         let icon_width = scale::icon(false);
-        let step = icon_width + Gap::Small.px();
+        let step = if self.in_rows {
+            icon_width + Gap::Small.px()
+        } else {
+            Gap::Large.px()
+        };
         let more = self.on_menu.clone().map(|menu| {
             tool("more", Icon::More, "More".into(), move |at, window, cx| {
                 menu(at, window, cx)
@@ -212,7 +256,32 @@ impl RenderOnce for Row {
         });
         let has_tools = extra.is_some() || more.is_some();
         let on_menu = self.on_menu;
-        let expanded = self.branch;
+        let expanded = self.branch.or(self.open);
+        if let Some(line) = self.editing {
+            // Not a button: a button takes Space and Enter from the text.
+            return bar(Gap::Small)
+                .id(self.id)
+                .w_full()
+                .min_w_0()
+                .min_h(measure::ROW)
+                .pl(Gap::Medium.px() + Gap::Large.px() * self.depth as f32)
+                .pr(Gap::Medium.px())
+                .children(lead.map(|lead| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(icon_width)
+                        .child(lead)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&line).aria_label(self.title)),
+                )
+                .into_any_element();
+        }
         let row = base::Button::new(self.id)
             .debug_selector(probe("control"))
             .accessibility_label(name)
@@ -227,7 +296,7 @@ impl RenderOnce for Row {
             } else {
                 measure::ROW
             })
-            .pl(Gap::Medium.px() + step * self.level as f32)
+            .pl(Gap::Medium.px() + step * self.depth as f32)
             .pr(Gap::Medium.px())
             .pt(Gap::Tight.px())
             .pb(Gap::Tight.px())
@@ -261,6 +330,10 @@ impl RenderOnce for Row {
                 )
             })
             .children(branch)
+            .children(self.open.map(|open| {
+                let icon = if open { Icon::OpenList } else { Icon::Next };
+                icon.draw(true, Some(c.text_3.into()))
+            }))
             .children(lead.map(|lead| {
                 // Marks and icons differ in size, and the names start at one edge.
                 div()
@@ -276,6 +349,7 @@ impl RenderOnce for Row {
                     .flex_1()
                     .child(
                         Text::ui(self.title)
+                            .tone(self.title_tone)
                             .one_line()
                             .map(|t| if self.selected { t.strong() } else { t }),
                     )
@@ -290,6 +364,11 @@ impl RenderOnce for Row {
                         .child(Text::meta(n).one_line()),
                 )
             })
+            .children(
+                self.badges
+                    .into_iter()
+                    .map(|(text, tone)| Badge::new(text).tone(tone)),
+            )
             .when_some(self.on_open.filter(|_| can_open), |el, f| {
                 el.on_click(move |_, window, cx| f(window, cx))
             });
@@ -451,6 +530,7 @@ impl RenderOnce for Rows {
             })
             .children(self.rows.into_iter().enumerate().map(|(i, mut row)| {
                 row.in_list = Some(shown && i == at);
+                row.in_rows = true;
                 row.on_open = row.on_open.map(|open| {
                     let cursor = pointed.clone();
                     handler(move |window, cx| {

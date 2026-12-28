@@ -5,7 +5,7 @@
 //! wait.
 
 use super::items::{self, Put};
-use super::run::{EARLIER, next_waiting, turn_over};
+use super::run::{EARLIER, claim_queue, go, next_waiting, turn_over};
 use super::{Limits, Running, auth, compose, open_store, rpc_store, sync};
 use crate::providers;
 use crate::state::{Core, lock};
@@ -131,15 +131,15 @@ enum End {
 
 /// Frees the slot, after the process is gone.
 fn ended(core: &Arc<Core>, id: &str, generation: u64, end: End, inbox: &Receiver<Cmd>) {
-    {
+    let goes_on = {
         let mut inner = lock(&core.threads.inner);
-        let mut deleted = false;
+        let mut wants = false;
         if let Some(slot) = inner.slots.get_mut(id) {
             slot.actors -= 1;
-            deleted = slot.deleted && slot.actors == 0;
             if slot.generation == generation {
                 slot.commands = None;
                 slot.live = None;
+                wants = std::mem::take(&mut slot.go_on);
                 match end {
                     End::Rest if items::runs(slot.state) => slot.set(ThreadState::Idle, None),
                     End::Rest => {}
@@ -157,11 +157,14 @@ fn ended(core: &Arc<Core>, id: &str, generation: u64, end: End, inbox: &Receiver
                 }
             }
         }
-        if deleted {
-            inner.slots.remove(id);
-        }
+        // The owner stopped the run for a message of the queue, and the program ended with it.
+        let goes_on = wants && claim_queue(core, &mut inner, id);
         sync(core, &mut inner, id);
         core.threads.freed.notify_all();
+        goes_on
+    };
+    if goes_on {
+        go(core, id);
     }
     next_waiting(core);
 }
@@ -251,6 +254,22 @@ impl Actor {
             };
             match served {
                 Served::End(end) => return end,
+                Served::Lost
+                    if self.core.threads.state(&self.s.thread).0 == ThreadState::Stopping =>
+                {
+                    // The owner stopped the message that a new session would get.
+                    self.item(
+                        &ThreadItem::End {
+                            cost_usd: 0.0,
+                            tokens: None,
+                            duration_ms: 0,
+                            stopped: true,
+                            error: None,
+                        },
+                        None,
+                    );
+                    return End::Rest;
+                }
                 Served::Lost => {
                     let Some(text) = self.start_over() else {
                         let text = format!(
@@ -326,8 +345,15 @@ impl Actor {
         Ok(())
     }
 
-    /// Keeps the id with which the provider continues this conversation later.
+    /// Keeps the id with which the provider continues this conversation later. Claude takes the
+    /// id that AgentSI chose, so an empty one means that. Codex gives its own.
     fn keep_session(&self, session: &str) {
+        let spec = &self.s.spec;
+        let session = match (session, spec.resume.as_ref().or(spec.new_id.as_ref())) {
+            ("", Some(own)) => own,
+            ("", None) => return,
+            (given, _) => given,
+        };
         let (thread, agent) = (self.s.thread.clone(), self.s.agent.clone());
         let (provider, session) = (self.s.provider.key(), session.to_string());
         let kept = open_store(&self.core).and_then(|store| {
@@ -355,6 +381,7 @@ impl Actor {
         let mut rest_since = Instant::now();
         let mut answered = false;
         let mut lost = false;
+        let mut kept = false;
         let mut ahead = VecDeque::new();
         loop {
             // The place of a rest ends under the lock, so no message gets lost.
@@ -399,13 +426,8 @@ impl Actor {
                     if !model.is_empty() {
                         self.model = Some(model);
                     }
-                    // Claude takes the id that AgentSI chose. Codex gives its own.
-                    let own = self.s.spec.resume.as_ref().or(self.s.spec.new_id.as_ref());
-                    if !session.is_empty() {
-                        self.keep_session(&session);
-                    } else if let Some(own) = own {
-                        self.keep_session(own);
-                    }
+                    self.keep_session(&session);
+                    kept = true;
                     self.working();
                 }
                 Event::Delta(text) => {
@@ -434,6 +456,10 @@ impl Actor {
                         // The process is gone, and `Closed` says why.
                         lost |= f.kind == FaultKind::SessionLost;
                         continue;
+                    }
+                    // A program that never said which session it has.
+                    if !std::mem::replace(&mut kept, true) {
+                        self.keep_session("");
                     }
                     run_since = None;
                     rest_since = Instant::now();
@@ -466,6 +492,7 @@ impl Actor {
                     if !answered && (lost || fault.kind == FaultKind::SessionLost) {
                         return Served::Lost;
                     }
+                    self.detach();
                     let message = format!("The conversation stopped: {}", fault.message);
                     self.error(&message);
                     return Served::End(End::Failed(message));

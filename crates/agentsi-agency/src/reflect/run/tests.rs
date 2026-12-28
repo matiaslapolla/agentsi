@@ -915,3 +915,13 @@ fn a_decision_on_a_settled_proposal_is_refused_and_changes_nothing() {
     assert!(matches!(got, Err(crate::marks::Error::Invalid(m)) if m.contains("already rejected")));
     assert_eq!(w.dump(), rows);
 }
+
+#[test]
+fn a_program_that_is_missing_stops_the_reflection_before_the_first_call() {
+    let mut w = world();
+    seed_memory(&w);
+    w.providers.claude = Claude::at(w.bin().join("nothing"));
+    let e = w.reflect_with(&Options::default(), &Cancel::default());
+    assert!(matches!(e, Err(Error::Failed(_))));
+    assert_eq!(w.calls(), 0);
+}

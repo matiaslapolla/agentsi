@@ -95,7 +95,10 @@ impl Parts {
         if !provider.is_claude() && self.provider.is_none() {
             (model, effort) = same.map_or((None, None), |b| (b.model.clone(), b.effort.clone()));
         }
-        let model = model.or_else(|| inherited.and_then(|p| p.model.clone()));
+        // A text cannot say "none", so a value that the owner cleared stays so.
+        let cleared = |none: fn(&AgentContent) -> bool| {
+            before.is_some_and(|b| b.provider == provider && none(b))
+        };
         let default = provider.is_claude().then(|| DEFAULT_MODEL.to_string());
         AgentContent {
             name: self.name.unwrap_or_else(|| name_of(id)),
@@ -104,8 +107,16 @@ impl Parts {
                 .or_else(|| parent.map(|p| p.purpose.clone()))
                 .unwrap_or_default(),
             provider,
-            model: model.or(default),
-            effort: effort.or_else(|| inherited.and_then(|p| p.effort.clone())),
+            model: model.or(if cleared(|b| b.model.is_none()) {
+                None
+            } else {
+                inherited.and_then(|p| p.model.clone()).or(default)
+            }),
+            effort: effort.or(if cleared(|b| b.effort.is_none()) {
+                None
+            } else {
+                inherited.and_then(|p| p.effort.clone())
+            }),
             access: self
                 .access
                 .or(base.map(|b| b.access))

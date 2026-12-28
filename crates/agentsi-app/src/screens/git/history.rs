@@ -1,14 +1,11 @@
 //! The History tab: the commit list, and for the selected commit its files at the left and
 //! the diff of one file at the right, in the diff view of Changes.
 
-use super::{DiffView, GitScreen, cut_line, day, diff_body, patch_view, state_tag};
+use super::{DiffPane, DiffView, GitScreen, day, letter_tone, patch_view, press, short};
 use crate::columns::{self, ScreenColumn};
-use crate::screens::parts::{Load, mono, notice};
+use crate::screens::detail::{self, Fetch};
 use agentsi_proto::git_api::{GitShow, GitShowFile, GitShowParams, GitShowResult};
-use agentsi_ui::components::ListRow;
-use agentsi_ui::components::ScrollYExt as _;
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, space, surface};
+use agentsi_ui::kit::{self, Gap, Text, layout};
 use gpui_kit::component::diff::DiffState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,11 +14,12 @@ use gpui_kit::*;
 pub(super) struct History {
     /// The id of the selected commit.
     commit: Option<String>,
-    show: Option<Load<GitShowResult>>,
+    show: Option<Fetch<GitShowResult>>,
     /// The selected file of the commit.
     pub(super) file: usize,
     pub(super) view: Option<DiffView>,
     diff: Option<Entity<DiffState>>,
+    patch: SharedString,
 }
 
 /// The part of a commit patch that belongs to one file: from its `diff --git` line to the
@@ -51,7 +49,7 @@ impl GitScreen {
             return;
         }
         self.history.commit = Some(id.clone());
-        self.history.show = Some(Load::Loading);
+        self.history.show = Some(Fetch::default());
         self.history.view = None;
         self.history.file = 0;
         let call = self.core.read(cx).link.call::<GitShow>(&GitShowParams {
@@ -77,7 +75,7 @@ impl GitScreen {
         if self.history.commit.as_deref() != Some(id) {
             return;
         }
-        let mut show = Load::Loading;
+        let mut show = Fetch::default();
         show.settle(result);
         self.history.show = Some(show);
         self.select_commit_file(0, cx);
@@ -85,147 +83,157 @@ impl GitScreen {
 
     pub fn select_commit_file(&mut self, i: usize, cx: &mut Context<Self>) {
         self.history.file = i;
-        let Some(Load::Ready(show)) = &self.history.show else {
+        let Some(show) = self.history.show.as_ref().and_then(Fetch::value) else {
             self.history.view = None;
             cx.notify();
             return;
         };
-        self.history.view = show.files.get(i).map(|f| match file_patch(&show.patch, f) {
-            Some(patch) => patch_view(&patch, show.truncated, &mut self.history.diff, cx),
-            None if show.truncated => DiffView::Text(vec![
-                "The patch of this file is past the 512 KiB cut.".into(),
-            ]),
-            None => DiffView::Text(vec!["This file has no text change to show.".into()]),
+        let patch = show
+            .files
+            .get(i)
+            .map(|f| (file_patch(&show.patch, f), show.truncated));
+        self.history.patch = SharedString::default();
+        self.history.view = patch.map(|(patch, truncated)| match patch {
+            Some(patch) => {
+                self.history.patch = patch.clone().into();
+                patch_view(&patch, truncated, &mut self.history.diff, cx)
+            }
+            None if truncated => {
+                DiffView::Message("The patch of this file is past the 512 KiB cut.".into())
+            }
+            None => DiffView::Message("This file has no text change to show.".into()),
         });
         cx.notify();
     }
 
-    fn commit_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        match &self.log {
-            Load::Loading => notice("Reading the history…", None).into_any_element(),
-            Load::Failed(e) => {
-                notice(format!("The history did not load: {e}"), None).into_any_element()
-            }
-            Load::Ready(commits) if commits.is_empty() => {
-                notice("No commit yet.", None).into_any_element()
-            }
-            Load::Ready(commits) => div()
-                .id("git-history")
-                .debug_selector(|| "git-history".into())
-                .size_full()
-                .scroll_y()
-                .p(space(1))
-                .children(commits.iter().enumerate().map(|(i, c)| {
-                    let id = c.id.clone();
-                    div().pad_x(space(1)).child(
-                        ListRow::new(("git-commit-row", i), c.subject.clone())
-                            .meta(format!(
-                                "{} · {} · {}",
-                                c.id.chars().take(8).collect::<String>(),
-                                c.author,
-                                day(c.time)
-                            ))
-                            .selected(self.history.commit.as_deref() == Some(c.id.as_str()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_commit(id.clone(), cx)
-                            })),
-                    )
+    fn commit_list(&self, cx: &mut Context<Self>) -> Div {
+        let again = press(cx, |this: &mut Self, _, cx| this.reload(cx));
+        let Some(commits) = self.log.value() else {
+            return layout::rest().child(detail::not_loaded(&self.log, "the history", again));
+        };
+        if commits.is_empty() {
+            let refresh = kit::Button::secondary("git-history-refresh", "Refresh").on_press(again);
+            return layout::rest().child(detail::empty("No commit yet.", refresh));
+        }
+        let rows = commits.iter().enumerate().map(|(i, c)| {
+            let id = c.id.clone();
+            kit::Row::new(("git-commit-row", i), c.subject.clone())
+                .detail(format!("{} · {} · {}", short(&c.id), c.author, day(c.time)))
+                .selected(self.history.commit.as_deref() == Some(c.id.as_str()))
+                .on_open(press(cx, move |this, _, cx| {
+                    this.select_commit(id.clone(), cx)
                 }))
-                .into_any_element(),
+        });
+        layout::rest()
+            .debug_selector(|| "git-history".into())
+            .child(
+                kit::Rows::new("git-history", "Commits")
+                    .scrolls()
+                    .rows(rows),
+            )
+    }
+
+    /// Reads the selected commit again, after a failed read.
+    fn retry_commit(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.history.commit.take() {
+            self.select_commit(id, cx);
         }
     }
 
-    fn commit_files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        Some(match self.history.show.as_ref()? {
-            Load::Loading => notice("Reading the commit…", None).into_any_element(),
-            Load::Failed(e) => {
-                notice(format!("The commit did not load: {e}"), None).into_any_element()
+    fn commit_files(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let fetch = self.history.show.as_ref()?;
+        let again = press(cx, |this: &mut Self, _, cx| this.retry_commit(cx));
+        let Some(show) = fetch.value() else {
+            return Some(layout::rest().child(detail::not_loaded(fetch, "the commit", again)));
+        };
+        if show.files.is_empty() {
+            return Some(layout::rest().child(
+                layout::panel(Gap::Small).child(Text::ui("This commit changes no file.").quiet()),
+            ));
+        }
+        let rows = show.files.iter().enumerate().map(|(i, f)| {
+            let row = kit::Row::new(("git-commit-file", i), f.path.clone())
+                .selected(self.history.file == i)
+                .badge(f.letter.clone(), letter_tone(&f.letter))
+                .on_open(press(cx, move |this: &mut Self, _, cx| {
+                    this.select_commit_file(i, cx)
+                }));
+            match &f.orig_path {
+                Some(o) => row.detail(format!("from {o}")),
+                None => row,
             }
-            Load::Ready(show) if show.files.is_empty() => {
-                notice("This commit changes no file.", None).into_any_element()
-            }
-            Load::Ready(show) => div()
-                .id("git-commit-files")
+        });
+        Some(
+            layout::rest()
                 .debug_selector(|| "git-commit-files".into())
-                .size_full()
-                .scroll_y()
-                .p(space(1))
-                .children(show.files.iter().enumerate().map(|(i, f)| {
-                    let row = ListRow::new(("git-commit-file", i), f.path.clone())
-                        .selected(self.history.file == i)
-                        .trailing(state_tag(&f.letter))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.select_commit_file(i, cx)),
-                        );
-                    let row = match &f.orig_path {
-                        Some(o) => row.meta(format!("from {o}")),
-                        None => row,
-                    };
-                    div().pad_x(space(1)).child(row)
-                }))
-                .into_any_element(),
-        })
+                .child(
+                    layout::edge().h_full().child(
+                        kit::Rows::new("git-commit-files", "Files of the commit")
+                            .scrolls()
+                            .rows(rows),
+                    ),
+                ),
+        )
     }
 
-    fn commit_diff(&self) -> Div {
-        let pane = div().flex_1().min_w_0().flex().flex_col();
-        let (Some(Load::Ready(show)), Some(view)) = (&self.history.show, &self.history.view) else {
+    fn commit_diff(&self, cx: &mut Context<Self>) -> Div {
+        let show = self.history.show.as_ref().and_then(Fetch::value);
+        let (Some(show), Some(view)) = (show, &self.history.view) else {
             let text = match self.history.commit {
                 None => "Select a commit to see its files and its diff.",
                 Some(_) => "No file to show.",
             };
-            return pane.child(notice(text, None));
+            return layout::rest().child(layout::panel(Gap::Small).child(Text::ui(text).quiet()));
         };
         let path = show
             .files
             .get(self.history.file)
             .map(|f| f.path.clone())
             .unwrap_or_default();
-        pane.child(
-            div()
-                .flex()
-                .items_center()
-                .h(control::row())
-                .flex_none()
-                .pad_x(space(3))
-                .child(mono(format!(
-                    "{} · {}",
-                    show.commit.id.chars().take(8).collect::<String>(),
-                    path
-                ))),
-        )
-        .when(show.truncated, |el| el.child(cut_line("git-commit-cut")))
-        .child(
-            div()
-                .debug_selector(|| "git-commit-diff".into())
-                .flex_1()
-                .min_h_0()
-                .child(diff_body(
-                    "git-commit-text",
-                    view,
-                    self.history.diff.as_ref(),
-                )),
-        )
+        let pane = DiffPane {
+            id: "git-commit-text",
+            title: format!("{} · {path}", short(&show.commit.id)),
+            view,
+            patch: &self.history.patch,
+            state: self.history.diff.as_ref(),
+            truncated: show.truncated,
+            cut: "git-commit-cut",
+            wrap: !self.room.side_by_side(),
+        };
+        let again = press(cx, |this: &mut Self, _, cx| {
+            this.select_commit_file(this.history.file, cx)
+        });
+        pane.render(None, again)
+            .debug_selector(|| "git-commit-diff".into())
     }
 
-    pub(super) fn history_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn history_view(&self, cx: &mut Context<Self>) -> Div {
+        let wide = self.room.side_by_side();
+        // With no commit, a narrow panel has nothing to put below the list.
+        if !wide && self.log.value().is_none_or(Vec::is_empty) {
+            return self.commit_list(cx);
+        }
         let files = self.commit_files(cx);
-        let column = div()
+        let column = layout::rest()
             .size_full()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .bg(surface::base())
-            .child(div().flex_1().min_h_0().child(self.commit_list(cx)))
+            .child(self.commit_list(cx))
             .when_some(files, |el, files| {
-                el.child(div().flex_1().min_h_0().child(files))
+                el.child(layout::separator()).child(files)
             });
-        columns::on_column_drag(div(), ScreenColumn::GitHistory, cx)
-            .size_full()
-            .flex()
-            .child(columns::screen_column(ScreenColumn::GitHistory, column, cx))
-            .child(self.commit_diff())
-            .into_any_element()
+        let diff = self.commit_diff(cx);
+        if !wide {
+            return layout::rest()
+                .child(column)
+                .child(layout::separator())
+                .child(diff);
+        }
+        layout::rest().child(
+            columns::on_column_drag(div(), ScreenColumn::GitHistory, cx)
+                .size_full()
+                .flex()
+                .child(columns::screen_column(ScreenColumn::GitHistory, column, cx))
+                .child(diff),
+        )
     }
 }
 

@@ -28,4 +28,5 @@ agentsi-core = { path = "../agentsi-core" }
 gpui_renderer_wgpu = { workspace = true }
 tokio = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }
+# The images of the screens, with no display.
 gpui_platform = { workspace = true, features = ["test-support"] }

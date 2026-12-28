@@ -29,7 +29,6 @@ impl Type {
     pub(super) const TITLE: Type = Type::of(20., 28., FontWeight::SEMIBOLD);
     pub(super) const UI_SIZE: Pixels = px(14.);
     pub(super) const STRONG: FontWeight = FontWeight::MEDIUM;
-
     const fn of(size: f32, line: f32, weight: FontWeight) -> Type {
         Type { size, line, weight }
     }
@@ -115,6 +114,10 @@ pub(super) mod measure {
     pub const WORDS: Pixels = px(200.);
     pub const CONVERSATION: Pixels = px(680.);
     pub const PAGE: Pixels = px(880.);
+    /// From this width, a panel shows a list beside its detail.
+    pub const SIDE_BY_SIDE: Pixels = px(640.);
+    /// The height of two lists, one under the other, with what they need around them.
+    pub const LISTS: Pixels = px(600.);
     /// The column of a form.
     pub const FORM: Pixels = px(560.);
     /// The least width for a list of places beside the open place.

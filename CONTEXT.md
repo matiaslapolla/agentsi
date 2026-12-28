@@ -26,24 +26,24 @@ _Avoid_: Agency session, run
 The conversation that `/agentsi` opens, held by the PM, from which the owner asks, convenes a meeting or consults one role.
 _Avoid_: Lobby, chat, home
 
-**Desk session**:
-The one `claude -p` process of the core for the front desk of one product, with its saved session id. It plays the PM and reads only. It has no tool that writes product data.
-_Avoid_: Chat session, bot
+**Conversation**:
+A thread of messages between the owner and one agent in charge, in one product. A product has many. The code calls it `thread`. It has a title, a state, a draft and a queue, and it can go to the archive. The front desk screen shows the newest one.
+_Avoid_: Desk conversation, desk session (in new text)
 
-**Desk conversation**:
-The stored items of one desk session, and the right column of the front desk screen that draws them.
-_Avoid_: Chat, thread, front desk (when you mean the column)
+**Queue**:
+The owner messages of a conversation that wait for the end of a run.
+_Avoid_: Backlog, pending messages
 
 **Owner message**:
-One text that the owner sends to a desk session. It is not a turn of Talk.
+One text that the owner sends in a conversation, with its attachments. It is not a turn of Talk.
 _Avoid_: Prompt, turn
 
 **Reply**:
-What Claude writes for one owner message, up to its `result` line. It streams as Markdown.
+What the agent writes for one owner message, up to the end of its run. It streams as Markdown.
 _Avoid_: Answer, response
 
 **View**:
-One native component in the desk conversation. The closed `enum View` in `agentsi-proto` is the catalog. Claude shows a view with a `show_<kind>` tool of the MCP server.
+One native component in a conversation. The closed `enum View` in `agentsi-proto` is the catalog. Claude shows a view with a `show_<kind>` tool of the MCP server.
 _Avoid_: Widget, card (when you mean the catalog entry), generated UI
 
 **Object view**:
@@ -55,47 +55,59 @@ One line about a write of product data, which the core adds to the next owner me
 _Avoid_: Sync message, system message
 
 **Desk model**:
-The model of the desk session of one product. The owner picks it in the desk conversation, and the core stores it. With none stored, the desk session uses the role default.
+The model that the owner picked for one conversation. With none stored, the conversation uses the role default.
 _Avoid_: Choice, pick, desk choice
 
 **Desk effort**:
-The effort of the desk session of one product. The owner picks it in the desk conversation, and the core stores it. With none stored, the desk session uses the role default.
+The effort that the owner picked for one conversation. With none stored, the conversation uses the role default.
 _Avoid_: Choice, pick, desk choice
 
 **Role default**:
-The model or the effort of the `pm` role of the product. With no desk model or desk effort, the desk session uses it.
+The model or the effort of the agent in charge. With no desk model or desk effort, the conversation uses it.
 
 **Auth state**:
 The result of the login check of `claude` (`claude auth status --json`): `ready`, `signed_out`, `missing`, `not_read` or `unknown`. The desk conversation shows the message of a state that is not `ready` in place of the input, with a "Check again" button.
 _Avoid_: Login status, session expired
 
-**Role**:
-A fixed perspective with its own persona: PM, social, dev, QA, scout, or a custom role of one product such as SEO. A role lasts; the session that plays it does not.
-_Avoid_: Bot, teammate, persona
-
 **Agent**:
-One seat of a role in a product's roster. It answers in meetings and has its own memory and its own credit for what it proposed.
-_Avoid_: Bot, worker, role (when you mean the seat)
+A worker that the owner makes and changes: a name, a purpose, a provider, a model, a prompt, a memory, permissions and a voice. It works for one product or for all of them. It answers in meetings, owns stories, and has its own credit for what it proposed.
+_Avoid_: Bot, worker, role (in new text)
+
+**Template**:
+The content that a new agent can start from: `pm`, `dev`, `qa`, `scout` and `social`. An agent does not follow its template after it is made.
+_Avoid_: Built-in role, base role
+
+**Agent version**:
+The content of an agent at one save, with its time and its author. No version is deleted, and an old one comes back as a new one.
+_Avoid_: Revision, backup
+
+**Provider**:
+The program that runs an agent: Claude, or OpenAI Codex (Experimental). Each agent names one, and AgentSI never changes it.
+_Avoid_: Backend, engine, vendor
+
+**Role**:
+The old word for an agent. It stays in the screens until unit U2, and in the names `roles.*` of the protocol. The role of an agent with an id such as `dev.backend` is `dev`.
+_Avoid_: Bot, teammate, persona
 
 **Specialist**:
 An agent with a focus inside its role, such as the backend dev and the mobile dev of the same product. Each specialist speaks with its own voice.
 _Avoid_: Sub-role, clone
 
 **Roster**:
-The agents that attend the meetings of one product.
+The agents that are on in one product, in order. They attend its meetings.
 _Avoid_: Team, active roles
 
 **Persona**:
-The style and criteria of a role, the same in every product.
+The style and criteria in the prompt of an agent.
 _Avoid_: Identity, character
 
 **Overlay**:
-What one product adds to or changes in a role for one of its agents: focus, sources, model. The role's persona stays underneath.
+The part `## This product` of the prompt of an agent of one product. Setup, reflection and the present screens still show and write this part alone. It is not stored alone since version 0.3.0.
 _Avoid_: Fork, custom prompt
 
 **General role**:
-A role file of the data root (`plugin/agents/<id>.md`) that is not one of the five builtin roles. It is made once, and the roster of each product can list it. "Make general" moves a custom role of one product to a general role.
-_Avoid_: Shared role, template role
+The word of the present screens for an agent for all products that is not one of the five templates. "Make general" moves an agent of one product to all products.
+_Avoid_: Shared role
 
 **Brief**:
 The product as the owner defined it in setup: what it is, for whom, its stage, its objectives, its north-star docs and what is out of scope.

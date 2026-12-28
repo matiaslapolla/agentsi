@@ -338,7 +338,7 @@ impl Sidebar {
             let project = p.id.clone();
             rows.push(
                 more_row(id("chats-more"), chats.len() - shown.min(chats.len()), all)
-                    .level(1)
+                    .depth(1)
                     .on_open(Self::does(cx, move |this, cx| {
                         if !this.all_chats.remove(&project) {
                             this.all_chats.insert(project.clone());
@@ -349,7 +349,7 @@ impl Sidebar {
         }
         if chats.is_empty() {
             let row = Row::new(id("new-chat"), "New chat")
-                .level(1)
+                .depth(1)
                 .icon(Icon::Add);
             rows.push(Self::picks(row, Pick::NewChat(product.clone()), cx));
         }
@@ -364,14 +364,14 @@ impl Sidebar {
             };
             rows.push(
                 Row::new(id("archive"), "Archived chats")
-                    .level(1)
+                    .depth(1)
                     .note(archive.len().to_string())
                     .branch(showing, Self::does(cx, toggle()))
                     .on_open(Self::does(cx, toggle())),
             );
             if showing {
                 for t in &archive {
-                    rows.push(self.chat_row(&product, t, up, cx).level(2));
+                    rows.push(self.chat_row(&product, t, up, cx).depth(2));
                 }
             }
         }
@@ -390,7 +390,7 @@ impl Sidebar {
             SharedString::from(format!("chat:{}", t.id)),
             chats::title(t),
         )
-        .level(1)
+        .depth(1)
         .note(format::when(&t.updated_at))
         .selected(self.here == Here::Chat(t.id.clone()))
         .stale(!up)
@@ -410,7 +410,7 @@ impl Sidebar {
             SharedString::from(format!("terminal:{id}")),
             pane::title(core, id),
         )
-        .level(level)
+        .depth(level)
         .selected(self.here == Here::Terminal(id.into()))
         .stale(!up)
         .on_menu(move |at, _, cx| menus::request(cx, target.clone(), at));
@@ -497,15 +497,17 @@ impl Render for Sidebar {
             .min_h_0()
             .debug_selector(|| "sidebar".into())
             .children(waits.map(|p| p.element(Marker::Product)))
-            .child(kit::layout::edge().child(Self::picks(search, Pick::Search, cx)))
+            .child(kit::layout::side_part().child(Self::picks(search, Pick::Search, cx)))
             .children(loading.then(|| {
-                kit::layout::edge().flex_1().child(kit::Notice::loading(
-                    "projects-load",
-                    "Loading the projects",
-                ))
+                kit::layout::side_part()
+                    .flex_1()
+                    .child(kit::Notice::loading(
+                        "projects-load",
+                        "Loading the projects",
+                    ))
             }))
             .children((!loading).then(|| {
-                kit::layout::edge().flex_1().min_h_0().child(
+                kit::layout::side_part().flex_1().min_h_0().child(
                     kit::Rows::new("sidebar-list", "Projects")
                         .scrolls()
                         .focus(&self.list)
@@ -514,9 +516,11 @@ impl Render for Sidebar {
                 )
             }))
             .children(
-                failed.map(|why| kit::layout::edge().child(kit::layout::said(Work::Failed, why))),
+                failed.map(|why| {
+                    kit::layout::side_part().child(kit::layout::said(Work::Failed, why))
+                }),
             )
-            .child(kit::layout::edge().child(Self::picks(settings, Pick::Settings, cx)))
+            .child(kit::layout::side_part().child(Self::picks(settings, Pick::Settings, cx)))
     }
 }
 

@@ -7,25 +7,25 @@ use crate::core::Core;
 use crate::json;
 use agentsi_proto::agents_api::{
     Access, AgentContent, AgentFull, AgentRef, AgentView, AgentsArchive, AgentsCreate,
-    AgentsCreateParams, AgentsDraft, AgentsDraftParams, AgentsDuplicate, AgentsDuplicateParams,
-    AgentsEnable, AgentsEnableParams, AgentsGet, AgentsList, AgentsListParams, AgentsProviders,
-    AgentsProvidersParams, AgentsRestore, AgentsRevert, AgentsRevertParams, AgentsTemplates,
-    AgentsTry, AgentsTryParams, AgentsUpdate, AgentsUpdateParams, AgentsVersions, ProviderId,
-    ProviderState, ProviderStateKind, RunCost,
+    AgentsCreateParams, AgentsDraft, AgentsDraftParams, AgentsDraftResult, AgentsDuplicate,
+    AgentsDuplicateParams, AgentsEnable, AgentsEnableParams, AgentsGet, AgentsList,
+    AgentsListParams, AgentsProviders, AgentsProvidersParams, AgentsRestore, AgentsRevert,
+    AgentsRevertParams, AgentsTemplates, AgentsTry, AgentsTryParams, AgentsUpdate,
+    AgentsUpdateParams, AgentsVersions, ProviderId, ProviderState, ProviderStateKind, RunCost,
 };
 use agentsi_proto::core_api::Empty;
 use std::io::Read;
 
 pub const USAGE: &str = "agentsi agents [--all] [--archived] [--json] [--product <id>]
        agentsi agents show <agent> [--json]
-       agentsi agents new --name <name> (--prompt <file> | --template <id>) [--id <id>] [--off] [<fields>]
+       agentsi agents new [--name <name>] (--prompt <file> | --template <id> | --draft <file>) [--id <id>] [--off] [<fields>]
        agentsi agents edit <agent> [--name <name>] [--prompt <file>] [<fields>]
        agentsi agents copy <agent> [--id <id>] [--to <product> | --to-all]
        agentsi agents on|off|archive|restore <agent>
        agentsi agents versions <agent> [--json]
        agentsi agents back <agent> <version>
        agentsi agents draft \"<sentence>\" [--provider <provider>] [--json]
-       agentsi agents try <agent> \"<question>\"
+       agentsi agents try (<agent> | --draft <file>) \"<question>\"
        agentsi agents templates | providers [--recheck] [--json]
        agentsi agents validate [--json]
        agentsi agents apply <staging-dir> [--yes] [--register --product <id> --name <n> --path <abs>]
@@ -294,20 +294,31 @@ fn new(argv: &[String]) -> Result<i32, Fail> {
     options.extend([
         ("id", Kind::Text),
         ("template", Kind::Text),
+        ("draft", Kind::Text),
         ("off", Kind::Flag),
     ]);
     let (a, _) = parse(argv, &options, 0)?;
     let mut core = Core::connect()?;
     let template = a.text("template").map(String::from);
-    let mut content = match &template {
-        Some(id) => {
+    let draft = a.text("draft").map(read_draft).transpose()?;
+    if template.is_some() && draft.is_some() {
+        return Err(Fail::Usage(USAGE.into()));
+    }
+    let drafted = draft.is_some();
+    let mut id = a.text("id").map(String::from);
+    let mut content = match (&template, draft) {
+        (_, Some(d)) => {
+            id = id.or(Some(d.id));
+            d.content
+        }
+        (Some(id), None) => {
             let all = core.call::<AgentsTemplates>(&Empty {})?.templates;
             let known = all.into_iter().find(|t| t.id == *id);
             known
                 .ok_or_else(|| Fail::Error(format!("There is no template \"{id}\".")))?
                 .content
         }
-        None => AgentContent::default(),
+        (None, None) => AgentContent::default(),
     };
     set(&a, &mut content)?;
     let product = if a.flag("for-all") {
@@ -318,10 +329,10 @@ fn new(argv: &[String]) -> Result<i32, Fail> {
     let on_in = product.iter().filter(|_| !a.flag("off")).cloned().collect();
     let made = core.call::<AgentsCreate>(&AgentsCreateParams {
         product,
-        id: a.text("id").map(String::from),
+        id,
         content,
         template,
-        drafted: false,
+        drafted,
         voice: None,
         on_in,
     })?;
@@ -476,25 +487,44 @@ fn draft(argv: &[String]) -> Result<i32, Fail> {
         println!("\nPossible trigger: {}", json::pretty(t));
     }
     eprintln!("\n{}. {}", r.provider.name, cost(&r.cost));
-    eprintln!("Nothing is saved. Save the prompt with agentsi agents new.");
+    eprintln!(
+        "Nothing is saved. With --json you get a file for agentsi agents try --draft and agentsi agents new --draft."
+    );
     Ok(0)
 }
 
+/// The answer of `draft --json`.
+fn read_draft(path: &str) -> Result<AgentsDraftResult, Fail> {
+    serde_json::from_str(&read_prompt(path)?)
+        .map_err(|e| Fail::Error(format!("{path} is not a draft: {e}")))
+}
+
 fn try_out(argv: &[String]) -> Result<i32, Fail> {
-    let (a, words) = parse(argv, &FIELDS, 2)?;
+    let mut options = FIELDS.to_vec();
+    options.push(("draft", Kind::Text));
+    let drafted = argv
+        .iter()
+        .any(|w| w == "--draft" || w.starts_with("--draft="));
+    let (a, mut words) = parse(argv, &options, if drafted { 1 } else { 2 })?;
+    let question = words.pop().unwrap_or_default();
     let mut core = Core::connect()?;
     let product = product(&mut core, &a)?;
-    let agent = find(&mut core, &a, &words[0])?;
-    let now = core.call::<AgentsGet>(&agent)?;
-    let mut content = content(now);
+    let (id, mut content) = match a.text("draft") {
+        Some(path) => (None, read_draft(path)?.content),
+        None => {
+            let agent = find(&mut core, &a, &words[0])?;
+            let now = core.call::<AgentsGet>(&agent)?;
+            (Some(agent.id), content(now))
+        }
+    };
     set(&a, &mut content)?;
     let name = interrupt::name();
     interrupt::cancel_on_signal(&name);
     let reply = core.call::<AgentsTry>(&AgentsTryParams {
         product,
         content,
-        id: Some(agent.id),
-        question: words[1].clone(),
+        id,
+        question,
         meeting: Some(name),
     });
     if interrupt::happened() {

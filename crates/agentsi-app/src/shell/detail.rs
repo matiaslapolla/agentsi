@@ -6,7 +6,7 @@ use gpui_kit::*;
 use super::Shell;
 use crate::layout::DetailSave;
 use crate::model::ProductRef;
-use crate::screens::{ScreenPanel, ScreenSpec};
+use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec};
 
 /// The screens that the way back remembers.
 const BACK_MAX: usize = 20;
@@ -43,6 +43,22 @@ impl Detail {
             screen: self.screen.as_ref().map(|p| p.read(cx).spec()),
         }
     }
+}
+
+/// The screen has its own title, so the line over it names only the project.
+fn has_title(kind: ScreenKind) -> bool {
+    matches!(
+        kind,
+        ScreenKind::Git
+            | ScreenKind::Tickets
+            | ScreenKind::Ticket
+            | ScreenKind::Stories
+            | ScreenKind::Story
+            | ScreenKind::Minutes
+            | ScreenKind::Minute
+            | ScreenKind::Meeting
+            | ScreenKind::Call
+    )
 }
 
 impl Shell {
@@ -168,7 +184,16 @@ impl Shell {
             (p.kind, p.arg.clone(), p.product.clone())
         };
         let name = self.core.read(cx).product(&product).map(|p| p.name.clone());
-        let mut header = kit::Header::new(kind.title(arg.as_deref()));
+        let mut header = match name {
+            Some(name) if has_title(kind) => kit::Header::new(name),
+            name => {
+                let header = kit::Header::new(kind.title(arg.as_deref()));
+                match name {
+                    Some(name) => header.meta(name),
+                    None => header,
+                }
+            }
+        };
         if !self.detail.back.is_empty() {
             header = header.lead(Self::button(
                 "detail-back",
@@ -177,9 +202,6 @@ impl Shell {
                 cx,
                 |this, window, cx| this.detail_back(window, cx),
             ));
-        }
-        if let Some(name) = name {
-            header = header.meta(name);
         }
         let (icon, word) = if self.detail.wide {
             (kit::Icon::Smaller, "Beside the centre")

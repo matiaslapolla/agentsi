@@ -351,7 +351,10 @@ impl Shell {
             Place::Centre => self.show(Centre::Screen(panel.clone()), window, cx),
             Place::Detail => self.show_detail(panel.clone(), cx),
         }
-        window.focus(&panel.focus_handle(cx), cx);
+        match panel.read(cx).files() {
+            Some(files) => files.update(cx, |f, cx| f.take_focus(window, cx)),
+            None => window.focus(&panel.focus_handle(cx), cx),
+        }
         if let Some(target) = Opened::screen(&spec) {
             self.opened(target, cx);
         }

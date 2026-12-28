@@ -1,42 +1,44 @@
-//! One minutes: the header with the check result, the figures, and tabs for the
-//! priorities, the disagreements, the decisions, the answer of each role and the
+//! One minutes: the header with the check result, the figures, and views for the
+//! priorities, the disagreements, the decisions, the answer of each agent and the
 //! usage. The marks and the decision status come from the store tables.
 //!
-//! The owner marks a priority with a button, or with `A`, `C` and `R` on the priority
-//! under the cursor (`N` flips its "new" flag). A button archives or restores the
-//! minutes. The palette has an entry for each action.
+//! Approve and Reject of a decision take one press, with 5 s to Undo (`crate::delayed`). An
+//! approved decision with an action has "Run in Claude". The marks of priorities are in
+//! `marks.rs`. A button archives or restores the minutes, and the palette has an entry for
+//! each action.
 //!
-//! The header has a "Listen" button when the minutes have a call, and a "Make the call" button
-//! when they have none. "Make the call" runs `call.render` and reads `call.get` each second to
-//! show the progress that `meeting.render` reports, as the Call screen does.
+//! "Listen" shows when the minutes have a call, and "Make the call" when they have none. "Make
+//! the call" runs `call.render` and reads `call.get` each second to show the progress that
+//! `meeting.render` reports, as the Call screen does.
 
-use agentsi_ui::components::ScrollYExt as _;
+use std::rc::Rc;
 use std::time::Duration;
 
 use agentsi_proto::call_api::{
     CallGet, CallGetParams, CallGetResult, CallRender, CallRenderParams,
 };
-use agentsi_proto::desk_api::{MinutesDetail, MinutesGet, MinutesGetParams, PriorityInfo};
+use agentsi_proto::desk_api::{MinutesDecision, MinutesDetail, MinutesGet, MinutesGetParams};
 use agentsi_proto::marks_api::{
-    ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore, Mark, MarkEntry, MarkSet,
-    MarkSetParams,
+    ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore, DecideParams, DecisionDecide,
+    Verdict as DecideVerdict,
 };
-use agentsi_ui::components::{Button, Card, Force, neutral_tag, status_tag};
-use agentsi_ui::tokens::{
-    Status, control, font, radius, size, space, status, surface, text, weight,
+use agentsi_ui::kit::{
+    Badge, Button, Choice, Decision, Gap, Header, Icon, Status, Text, Tone, Verdict, Work, layout,
 };
-use gpui_kit::component::IconName;
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::minutes::cursor_after;
+use super::detail::{self, Fetch};
+use super::marks;
+use super::memory::decision_flash;
 use super::parts::{
-    CallInfo, Flash, Live, Load, Writes, column, decision_tag, first_screen_ready, flash_line,
-    mark_tag, minutes_status, mono, notice, render_name, role_label, stat, stats, write_through,
+    CallInfo, Flash, Live, Writes, first_screen_ready, render_name, role_label, write_through,
 };
+use crate::delayed::{self, Dispatch, Settled};
 use crate::format;
 use crate::model::CoreState;
-use crate::nav::{Nav, ScreenRequest};
+use crate::nav::{Nav, Runs, ScreenRequest};
 
 /// How often the screen reads a call that renders.
 const POLL: Duration = Duration::from_secs(1);
@@ -56,7 +58,7 @@ impl Tab {
             Tab::Priorities => "Priorities",
             Tab::Disagreements => "Disagreements",
             Tab::Decisions => "Decisions",
-            Tab::Roles => "Roles",
+            Tab::Roles => "Agents",
             Tab::Usage => "Usage",
         }
     }
@@ -77,26 +79,33 @@ impl Tab {
     }
 }
 
+/// The key of a decision in `crate::delayed`.
+fn key_of(id: i64) -> String {
+    format!("decision:{id}")
+}
+
 pub struct MinuteScreen {
-    id: String,
-    core: Entity<CoreState>,
-    data: Load<Box<MinutesDetail>>,
-    tab: Tab,
-    scroll: ScrollHandle,
+    pub(super) id: String,
+    pub(super) core: Entity<CoreState>,
+    data: Fetch<Box<MinutesDetail>>,
+    pub(super) tab: Tab,
     /// The priority under the cursor, as a position in the list.
-    selected: usize,
+    pub(super) selected: usize,
+    /// The answer of each agent as Markdown, so code has a copy button.
+    answers: Vec<(String, Entity<TextViewState>)>,
     focus: FocusHandle,
     /// False while the dock hides this tab.
     shown: bool,
     /// The order of use among the minutes screens, for the palette actions.
     stamp: u64,
-    busy: bool,
+    pub(super) busy: bool,
     flash: Option<Flash>,
     /// What `call.get` said. `None` until it answers.
     call: Option<CallInfo>,
     /// The name of the render that this screen started and that has no reply yet.
     render: Option<String>,
     poll: Option<Task<()>>,
+    _delayed: [Subscription; 2],
 }
 
 impl Writes for MinuteScreen {
@@ -107,13 +116,21 @@ impl Writes for MinuteScreen {
 
 impl MinuteScreen {
     pub fn new(id: String, core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
+        let record = delayed::shared(cx);
+        let subs = [
+            cx.observe(&record, |_, _, cx| cx.notify()),
+            cx.subscribe(&record, |this, record, e: &Settled, cx| {
+                this.settled(&record, &e.key, cx)
+            }),
+        ];
         let mut screen = MinuteScreen {
             id,
             core,
-            data: Load::Loading,
+            data: Fetch::default(),
             tab: Tab::Priorities,
-            scroll: ScrollHandle::new(),
             selected: 0,
+            answers: Vec::new(),
+            _delayed: subs,
             focus: cx.focus_handle().tab_stop(true),
             stamp: 0,
             shown: true,
@@ -138,7 +155,7 @@ impl MinuteScreen {
         self.stamp
     }
 
-    fn touch(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn touch(&mut self, cx: &mut Context<Self>) {
         self.stamp = Live::tick(cx);
     }
 
@@ -153,74 +170,13 @@ impl MinuteScreen {
         }
     }
 
-    fn detail(&self) -> Option<&MinutesDetail> {
-        match &self.data {
-            Load::Ready(m) => Some(m),
-            _ => None,
-        }
+    pub(super) fn detail(&self) -> Option<&MinutesDetail> {
+        self.data.value().map(|m| &**m)
     }
 
-    fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+    pub(super) fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.flash = Some(Flash::Failed(message.into()));
         cx.notify();
-    }
-
-    /// The priority under the cursor, when the Priorities tab is open.
-    fn target(&mut self, cx: &mut Context<Self>) -> Option<PriorityInfo> {
-        if self.tab != Tab::Priorities {
-            self.fail("Open the Priorities tab to mark a priority.", cx);
-            return None;
-        }
-        let found = self.detail().and_then(|m| m.priorities.get(self.selected));
-        match found {
-            Some(p) => Some(p.clone()),
-            None => {
-                self.fail("This minutes has no priority to mark.", cx);
-                None
-            }
-        }
-    }
-
-    fn set_mark(&mut self, idx: u32, mark: Mark, is_new: bool, cx: &mut Context<Self>) {
-        // The call sends its request when it is made, so the check comes before it.
-        if self.busy {
-            return;
-        }
-        let call = self.core.read(cx).link.call::<MarkSet>(&MarkSetParams {
-            entries: vec![MarkEntry {
-                minutes_id: self.id.clone(),
-                idx,
-                mark,
-                is_new,
-            }],
-            // The owner may change a mark, as `agentsi mark <id> <idx> <mark>` does.
-            unmarked_only: false,
-        });
-        let done = format!(
-            "Priority {} marked {}{}.",
-            idx + 1,
-            mark.as_str(),
-            if is_new { " (new)" } else { "" }
-        );
-        write_through(self, call, done, cx);
-    }
-
-    /// Marks the priority under the cursor. It keeps the "new" flag that the priority has.
-    pub fn mark_selected(&mut self, mark: Mark, cx: &mut Context<Self>) {
-        self.touch(cx);
-        if let Some(p) = self.target(cx) {
-            self.set_mark(p.idx, mark, p.is_new, cx);
-        }
-    }
-
-    /// Flips the "new" flag of the priority under the cursor. The priority needs a mark.
-    pub fn toggle_new_selected(&mut self, cx: &mut Context<Self>) {
-        self.touch(cx);
-        let Some(p) = self.target(cx) else { return };
-        match p.mark.as_deref().and_then(mark_of) {
-            Some(mark) => self.set_mark(p.idx, mark, !p.is_new, cx),
-            None => self.fail("Mark the priority first. Then flag it as new.", cx),
-        }
     }
 
     /// Archives or restores these minutes. The record stays in the store.
@@ -252,28 +208,6 @@ impl MinuteScreen {
         }
     }
 
-    fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
-        let k = &e.keystroke;
-        if k.modifiers.modified() || self.tab != Tab::Priorities {
-            return;
-        }
-        let len = self.detail().map_or(0, |m| m.priorities.len());
-        self.touch(cx);
-        if let Some(to) = cursor_after(&k.key, self.selected, len) {
-            self.selected = to;
-        } else {
-            match k.key.as_str() {
-                "a" => self.mark_selected(Mark::Accepted, cx),
-                "c" => self.mark_selected(Mark::Changed, cx),
-                "r" => self.mark_selected(Mark::Rejected, cx),
-                "n" => self.toggle_new_selected(cx),
-                _ => return,
-            }
-        }
-        cx.stop_propagation();
-        cx.notify();
-    }
-
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let call = self
             .core
@@ -287,6 +221,7 @@ impl MinuteScreen {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.data.settle(result);
+                this.forget_closed(cx);
                 let len = this.detail().map_or(0, |m| m.priorities.len());
                 this.selected = this.selected.min(len.saturating_sub(1));
                 first_screen_ready();
@@ -295,6 +230,64 @@ impl MinuteScreen {
             });
         })
         .detach();
+    }
+
+    /// The record of a decision that the data shows as closed can go.
+    fn forget_closed(&self, cx: &mut Context<Self>) {
+        let closed: Vec<i64> = self
+            .detail()
+            .into_iter()
+            .flat_map(|m| &m.decisions)
+            .filter(|d| d.status != "pending")
+            .filter_map(|d| d.id)
+            .collect();
+        for id in closed {
+            delayed::forget(&key_of(id), cx);
+        }
+    }
+
+    /// A verdict reached the core, or it did not. The line says why it did not.
+    fn settled(&mut self, record: &Entity<delayed::Delayed>, key: &str, cx: &mut Context<Self>) {
+        let ours = self.detail().is_some_and(|m| {
+            m.decisions
+                .iter()
+                .any(|d| d.id.map(key_of).as_deref() == Some(key))
+        });
+        if !ours {
+            return;
+        }
+        if let Some(Decision::Failed(_, why)) = record.read(cx).decision(key) {
+            self.flash = Some(Flash::Failed(why.to_string()));
+        }
+        self.reload(cx);
+    }
+
+    /// Makes the Markdown of the answers again when they changed.
+    fn sync_answers(&mut self, cx: &mut Context<Self>) {
+        let texts: Vec<String> = self
+            .detail()
+            .into_iter()
+            .flat_map(|m| &m.roles)
+            .map(|r| {
+                if r.answer.is_empty() {
+                    "No answer.".to_string()
+                } else {
+                    r.answer.clone()
+                }
+            })
+            .collect();
+        if self.answers.len() == texts.len()
+            && self.answers.iter().zip(&texts).all(|((t, _), n)| t == n)
+        {
+            return;
+        }
+        self.answers = texts
+            .into_iter()
+            .map(|t| {
+                let page = cx.new(|cx| TextViewState::markdown(&t, cx));
+                (t, page)
+            })
+            .collect();
     }
 
     /// Reads whether the minutes have a call. The product comes from the minutes.
@@ -377,44 +370,18 @@ impl MinuteScreen {
     }
 }
 
-fn mark_of(text: &str) -> Option<Mark> {
-    match text {
-        "accepted" => Some(Mark::Accepted),
-        "changed" => Some(Mark::Changed),
-        "rejected" => Some(Mark::Rejected),
-        _ => None,
-    }
-}
-
-fn body(s: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(size::base())
-        .text_color(text::secondary())
-        .child(s.into())
-}
-
-fn small(s: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(size::sm())
-        .text_color(text::tertiary())
-        .child(s.into())
-}
-
-fn list(title: &str, items: &[String]) -> Option<Div> {
+fn bullets(title: &'static str, items: &[String]) -> Option<Div> {
     (!items.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(1))
-            .child(
-                div()
-                    .text_size(size::xs())
-                    .font_weight(weight::MEDIUM)
-                    .text_color(text::tertiary())
-                    .child(title.to_string()),
-            )
-            .children(items.iter().map(|i| body(format!("• {i}"))))
+        layout::column(Gap::Tight)
+            .child(Text::meta(title).strong())
+            .children(items.iter().map(|i| Text::ui(format!("• {i}")).quiet()))
     })
+}
+
+fn meetings_button(product: &str) -> Button {
+    let product = product.to_string();
+    Button::primary("minute-ask", "Ask the agents")
+        .on_press(move |_, cx| Nav::open(cx, ScreenRequest::meeting(&product)))
 }
 
 fn priorities(
@@ -422,309 +389,224 @@ fn priorities(
     selected: usize,
     busy: bool,
     cx: &mut Context<MinuteScreen>,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(3))
-        .when(m.priorities.is_empty(), |el| {
-            el.child(small("This minutes has no priorities."))
-        })
+) -> AnyElement {
+    if m.priorities.is_empty() {
+        return detail::empty(
+            "This minutes has no priorities.",
+            meetings_button(&m.product),
+        )
+        .into_any_element();
+    }
+    layout::column(Gap::Medium)
         .children(m.priorities.iter().enumerate().map(|(pos, p)| {
-            // A button moves the cursor to its priority, then acts on it.
-            let act = |button: Button, mark: Mark| {
-                let idx = p.idx;
-                let is_new = p.is_new;
-                button.on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = pos;
-                    this.touch(cx);
-                    this.set_mark(idx, mark, is_new, cx);
-                }))
-            };
-            let marked = p.mark.as_deref().and_then(mark_of);
-            // The current mark has the filled look. The others stay quiet.
-            let button = |id: &'static str, label: &'static str, mark: Mark| {
-                let b = Button::new((id, p.idx as usize))
-                    .small()
-                    .label(label)
-                    .disabled(busy);
-                act(
-                    if marked == Some(mark) {
-                        b.secondary()
-                    } else {
-                        b.ghost()
-                    },
-                    mark,
-                )
-            };
-            let flag = {
-                let (idx, is_new) = (p.idx, p.is_new);
-                let b = Button::new(("priority-new", p.idx as usize))
-                    .small()
-                    .label("New")
-                    .disabled(busy || marked.is_none());
-                (if is_new { b.secondary() } else { b.ghost() }).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.selected = pos;
-                        this.touch(cx);
-                        if let Some(mark) = marked {
-                            this.set_mark(idx, mark, !is_new, cx);
-                        }
-                    },
-                ))
-            };
-            Card::new(("priority", p.idx as usize))
-                .force(if pos == selected {
-                    Force::Hover
-                } else {
-                    Force::None
-                })
+            marks::frame(pos == selected)
+                .child(Text::meta(format!("Priority {}", p.idx + 1)))
+                .child(Text::heading(p.title.clone()))
                 .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(space(3))
-                        .child(
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap(space(3))
-                                .child(mono(format!("{}", p.idx + 1)))
-                                .child(
-                                    div()
-                                        .text_size(size::md())
-                                        .font_weight(weight::SEMIBOLD)
-                                        .text_color(text::primary())
-                                        .child(p.title.clone()),
-                                ),
+                    layout::line(Gap::Small)
+                        .child(marks::mark_tag(p.mark.as_deref()))
+                        .children(p.owner_role.as_deref().map(|r| Badge::new(role_label(r))))
+                        .children(
+                            p.objective
+                                .as_deref()
+                                .map(|o| Badge::new(format!("objective {o}"))),
                         )
-                        .child(mark_tag(p.mark.as_deref())),
+                        .when(p.is_new, |el| el.child(Badge::new("new").tone(Tone::Ok))),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(space(2))
-                        .when_some(p.owner_role.as_deref(), |el, r| {
-                            el.child(neutral_tag(role_label(r)))
-                        })
-                        .when_some(p.objective.as_deref(), |el, o| {
-                            el.child(status_tag(format!("objective {o}"), Status::Info))
-                        })
-                        .when(p.is_new, |el| el.child(status_tag("new", Status::Info))),
-                )
-                .child(body(p.why.clone()))
+                .child(Text::reading(p.why.clone()).quiet())
                 .when(!p.sources.is_empty(), |el| {
                     el.child(
-                        div().flex().flex_wrap().gap(space(2)).children(
+                        layout::column(Gap::Tight).children(
                             p.sources
                                 .iter()
-                                .map(|s| neutral_tag(format!("{} {}", s.kind, s.reference))),
+                                .map(|s| Text::mono(format!("{} {}", s.kind, s.reference)).quiet()),
                         ),
                     )
                 })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(2))
-                        .child(button("priority-accept", "Accept", Mark::Accepted))
-                        .child(button("priority-change", "Change", Mark::Changed))
-                        .child(button("priority-reject", "Reject", Mark::Rejected))
-                        .child(flag),
-                )
+                .child(marks::buttons(p, pos, busy, cx))
         }))
+        .into_any_element()
 }
 
-fn disagreements(m: &MinutesDetail) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(6))
+fn disagreements(m: &MinutesDetail) -> AnyElement {
+    layout::column(Gap::Wide)
         .children(m.disagreements.iter().map(|d| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(space(3))
-                .child(
-                    div()
-                        .text_size(size::md())
-                        .font_weight(weight::SEMIBOLD)
-                        .text_color(text::primary())
-                        .child(d.topic.clone()),
-                )
+            layout::column(Gap::Medium)
+                .child(Text::heading(d.topic.clone()))
                 .children(d.positions.iter().map(|p| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(space(1))
-                        .p(space(3))
-                        .rounded(radius::md())
-                        .bg(surface::raised())
-                        .child(neutral_tag(role_label(&p.role)))
-                        .child(body(p.view.clone()))
+                    layout::column(Gap::Tight)
+                        .child(layout::line(Gap::Small).child(Badge::new(role_label(&p.role))))
+                        .child(Text::reading(p.view.clone()).quiet())
                 }))
         }))
+        .into_any_element()
 }
 
-fn decisions(m: &MinutesDetail) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(3))
-        .when(m.decisions.is_empty(), |el| {
-            el.child(small("This minutes proposes no decisions."))
+/// Sends a verdict of decision `id`. A reply that did not do what the owner asked is an error.
+fn dispatch(core: &Entity<CoreState>, id: i64, cx: &App) -> Dispatch {
+    let link = core.read(cx).link.clone();
+    Rc::new(move |verdict, cx: &mut App| {
+        let call = link.call::<DecisionDecide>(&DecideParams {
+            decision: id,
+            status: match verdict {
+                Verdict::Approve => DecideVerdict::Approved,
+                Verdict::Reject => DecideVerdict::Rejected,
+            },
+        });
+        cx.background_spawn(async move {
+            let reply = call.await.map_err(|e| e.to_string())?;
+            match decision_flash(id, &reply) {
+                Flash::Done(_) => Ok(()),
+                Flash::Failed(why) => Err(why),
+            }
         })
-        .children(m.decisions.iter().enumerate().map(|(i, d)| {
-            Card::new(("decision", i))
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(space(3))
-                        .child(
-                            div()
-                                .text_size(size::md())
-                                .font_weight(weight::SEMIBOLD)
-                                .text_color(text::primary())
-                                .child(d.text.clone()),
-                        )
-                        .child(decision_tag(&d.status, d.id.is_some())),
-                )
-                .when_some(d.why.as_deref(), |el, w| el.child(body(w.to_string())))
-                .when_some(d.action.as_deref(), |el, a| {
-                    el.child(small(format!("Action: {a}")))
-                })
-                .when_some(d.id.filter(|_| d.status == "pending"), |el, id| {
-                    el.child(mono(format!("agentsi decide {id}")))
-                })
-        }))
+    })
 }
 
-fn roles(m: &MinutesDetail) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(3))
-        .children(m.roles.iter().enumerate().map(|(i, r)| {
-            Card::new(("role", i))
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(space(3))
-                        .child(
-                            div()
-                                .text_size(size::md())
-                                .font_weight(weight::SEMIBOLD)
-                                .text_color(text::primary())
-                                .child(role_label(&r.role)),
-                        )
-                        .when_some(r.model.as_deref(), |el, model| {
-                            el.child(mono(model.to_string()))
-                        }),
-                )
-                .child(body(if r.answer.is_empty() {
-                    "No answer.".to_string()
-                } else {
-                    r.answer.clone()
-                }))
-                .children(list("Concerns", &r.concerns))
-                .children(list("Notes for its memory", &r.memory_notes))
-        }))
-}
-
-fn cell(s: impl Into<SharedString>) -> Div {
-    div()
-        .w(control::NUM_COLUMN)
-        .flex_none()
-        .text_right()
-        .font_family(font::mono())
-        .text_size(size::sm())
-        .text_color(text::secondary())
-        .child(s.into())
-}
-
-fn usage(m: &MinutesDetail) -> Div {
-    let head = |s: &str| {
-        div()
-            .w(control::NUM_COLUMN)
-            .flex_none()
-            .text_right()
-            .text_size(size::xs())
-            .font_weight(weight::MEDIUM)
-            .text_color(text::tertiary())
-            .child(s.to_string())
+fn decision(
+    i: usize,
+    d: &MinutesDecision,
+    product: &str,
+    core: &Entity<CoreState>,
+    cx: &mut Context<MinuteScreen>,
+) -> Div {
+    let now = match d.status.as_str() {
+        "pending" => Some(Decision::Pending),
+        "approved" => Some(Decision::Approved),
+        "rejected" => Some(Decision::Rejected),
+        _ => None,
     };
-    let name = |role: SharedString, model: SharedString| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .gap(space(2))
-            .items_baseline()
+    let mut approved = d.status == "approved";
+    let block = match (d.id, now) {
+        (Some(id), Some(now)) => {
+            let key = key_of(id);
+            let record = delayed::shared(cx).read(cx).decision(&key);
+            approved |= record == Some(Decision::Approved);
+            let send = dispatch(core, id, cx);
+            let block = delayed::block(("decision", i), d.text.clone(), key, now, send, cx);
+            match &d.why {
+                Some(why) => block.reason(why.clone()),
+                None => block,
+            }
+            .into_any_element()
+        }
+        // A decision that the store does not have cannot be decided.
+        _ => layout::column(Gap::Tight)
             .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::primary())
-                    .child(role),
+                layout::line(Gap::Small).child(Badge::new(if d.id.is_none() {
+                    "not recorded".to_string()
+                } else {
+                    d.status.clone()
+                })),
             )
-            .child(mono(model))
+            .child(Text::reading(d.text.clone()).strong())
+            .children(d.why.clone().map(|w| Text::ui(w).quiet()))
+            .into_any_element(),
     };
-    let row = || div().flex().items_baseline().gap(space(3)).py(space(2));
-    if m.usage.is_empty() {
-        return div().child(small("No usage is stored for this minutes."));
-    }
-    let t = &m.usage_totals;
-    div()
-        .flex()
-        .flex_col()
-        .p(space(4))
-        .rounded(radius::lg())
-        .bg(surface::raised())
-        .child(
-            row()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(size::xs())
-                        .font_weight(weight::MEDIUM)
-                        .text_color(text::tertiary())
-                        .child("Role"),
-                )
-                .child(head("In"))
-                .child(head("Out"))
-                .child(head("Cache read"))
-                .child(head("Cache write"))
-                .child(head("Cost")),
-        )
-        .children(m.usage.iter().map(|u| {
-            row()
-                .child(name(role_label(&u.role).into(), u.model.clone().into()))
-                .child(cell(format::compact(u.input_tokens)))
-                .child(cell(format::compact(u.output_tokens)))
-                .child(cell(format::compact(u.cache_read)))
-                .child(cell(format::compact(u.cache_write)))
-                .child(cell(format::usd(u.cost_usd)))
+    let action = d.action.clone().filter(|a| !a.is_empty());
+    let run = action.clone().filter(|_| approved);
+    let product = product.to_string();
+    layout::column(Gap::Small)
+        .child(block)
+        .children(action.map(|a| Text::meta(format!("Action: {a}"))))
+        .children(run.map(|text| {
+            layout::line(Gap::Small).child(
+                div()
+                    .debug_selector(move || format!("button:decision-run-{i}"))
+                    .child(
+                        Button::secondary(("decision-run", i), "Run in Claude")
+                            .with_icon(Icon::Terminal)
+                            .on_press(move |_, cx| Runs::run(cx, &product, &text)),
+                    ),
+            )
         }))
-        .child(
-            row()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(size::sm())
-                        .font_weight(weight::SEMIBOLD)
-                        .text_color(text::primary())
-                        .child("Total"),
-                )
-                .child(cell(format::compact(t.input_tokens)))
-                .child(cell(format::compact(t.output_tokens)))
-                .child(cell(format::compact(t.cache_read)))
-                .child(cell(format::compact(t.cache_write)))
-                .child(cell(format::usd(t.cost_usd))),
+}
+
+fn decisions(
+    m: &MinutesDetail,
+    core: &Entity<CoreState>,
+    cx: &mut Context<MinuteScreen>,
+) -> AnyElement {
+    if m.decisions.is_empty() {
+        return detail::empty(
+            "This minutes proposes no decisions.",
+            meetings_button(&m.product),
         )
+        .into_any_element();
+    }
+    layout::column(Gap::Wide)
+        .children(
+            m.decisions
+                .iter()
+                .enumerate()
+                .map(|(i, d)| decision(i, d, &m.product, core, cx)),
+        )
+        .into_any_element()
+}
+
+fn agents(m: &MinutesDetail, answers: &[(String, Entity<TextViewState>)]) -> AnyElement {
+    layout::column(Gap::Wide)
+        .children(m.roles.iter().zip(answers).map(|(r, (_, page))| {
+            layout::column(Gap::Small)
+                .child(
+                    layout::line(Gap::Small)
+                        .child(Text::heading(role_label(&r.role)))
+                        .children(r.model.clone().map(|m| Text::mono(m).quiet())),
+                )
+                .child(detail::markdown(page))
+                .children(bullets("Concerns", &r.concerns))
+                .children(bullets("Notes for its memory", &r.memory_notes))
+        }))
+        .into_any_element()
+}
+
+/// One row for each agent, with its figures in one line that wraps.
+fn usage(m: &MinutesDetail) -> AnyElement {
+    if m.usage.is_empty() {
+        let product = m.product.clone();
+        return detail::empty(
+            "No usage is stored for this minutes.",
+            meetings_button(&product),
+        )
+        .into_any_element();
+    }
+    let figures = |input, output, read, write, cost| {
+        Text::meta(format!(
+            "In {} · Out {} · Cache read {} · Cache write {} · Cost {}",
+            format::compact(input),
+            format::compact(output),
+            format::compact(read),
+            format::compact(write),
+            format::usd(cost)
+        ))
+    };
+    let t = &m.usage_totals;
+    layout::column(Gap::Medium)
+        .children(m.usage.iter().map(|u| {
+            layout::column(Gap::Tight)
+                .child(
+                    layout::line(Gap::Small)
+                        .child(Text::ui(role_label(&u.role)).strong())
+                        .child(Text::mono(u.model.clone()).quiet()),
+                )
+                .child(figures(
+                    u.input_tokens,
+                    u.output_tokens,
+                    u.cache_read,
+                    u.cache_write,
+                    u.cost_usd,
+                ))
+        }))
+        .child(layout::separator())
+        .child(Text::ui("Total").strong())
+        .child(figures(
+            t.input_tokens,
+            t.output_tokens,
+            t.cache_read,
+            t.cache_write,
+            t.cost_usd,
+        ))
+        .into_any_element()
 }
 
 /// The words of the call state next to the call button.
@@ -746,66 +628,70 @@ fn call_controls(
     let Some(call) = call else {
         return Vec::new();
     };
+    let me = cx.weak_entity();
     let mut out = Vec::new();
     if call.audio {
+        let me = me.clone();
         out.push(
-            Button::new("minute-listen")
-                .secondary()
-                .small()
-                .icon(IconName::Play)
-                .label("Listen")
-                .on_click(cx.listener(|this, _, _, cx| this.listen(cx)))
+            div()
+                .debug_selector(|| "button:minute-listen".into())
+                .child(
+                    Button::secondary("minute-listen", "Listen")
+                        .with_icon(Icon::Play)
+                        .on_press(move |_, cx| {
+                            let _ = me.update(cx, |this, cx| this.listen(cx));
+                        }),
+                )
                 .into_any_element(),
         );
     }
     let progress = call_progress(call, own_render);
     if !call.audio && progress.is_none() {
         out.push(
-            Button::new("minute-make-call")
-                .secondary()
-                .small()
-                .label("Make the call")
-                .on_click(cx.listener(|this, _, _, cx| this.make_call(cx)))
+            div()
+                .debug_selector(|| "button:minute-make-call".into())
+                .child(
+                    Button::secondary("minute-make-call", "Make the call").on_press(
+                        move |_, cx| {
+                            let _ = me.update(cx, |this, cx| this.make_call(cx));
+                        },
+                    ),
+                )
                 .into_any_element(),
         );
     }
     if let Some(line) = progress {
-        out.push(small(line).into_any_element());
+        out.push(Status::word(Work::Running).text(line).into_any_element());
     }
     out
 }
 
 impl Render for MinuteScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div()
+        self.sync_answers(cx);
+        let root = detail::frame()
             .id("minute")
             .track_focus(&self.focus)
             .key_context("Minute")
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.mark_keys(e, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch(cx)),
-            )
-            .size_full()
-            .bg(surface::panel());
-        let m = match &self.data {
-            Load::Loading => {
-                return root
-                    .child(notice("Reading the minutes…", None))
-                    .into_any_element();
+            );
+        let retry = {
+            let me = cx.weak_entity();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.reload(cx));
             }
-            Load::Failed(e) => {
-                return root
-                    .child(notice(
-                        format!("These minutes did not load: {e}"),
-                        Some(super::parts::reload_hint(cx)),
-                    ))
-                    .into_any_element();
-            }
-            Load::Ready(m) => m,
         };
+        let Some(m) = self.data.value() else {
+            return root
+                .child(Header::new("Minutes").meta(self.id.clone()))
+                .child(detail::not_loaded(&self.data, "these minutes", retry))
+                .into_any_element();
+        };
+        let stale = detail::stale(&self.data, &self.core, cx, retry);
         let (selected, busy) = (self.selected, self.busy);
-        let flash = self.flash.as_ref().map(flash_line);
         let archived = m.archived;
         let tabs = Tab::of(m);
         let tab = if tabs.iter().any(|(t, _)| *t == self.tab) {
@@ -813,146 +699,127 @@ impl Render for MinuteScreen {
         } else {
             Tab::Priorities
         };
-        let marked = m.priorities.iter().filter(|p| p.mark.is_some()).count();
         let decided = m.decisions.iter().filter(|d| d.status != "pending").count();
 
-        let header = div()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .child(mono(m.id.clone()).truncate())
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(space(3))
-                    .child(minutes_status(m.status.as_deref()))
-                    .when_some(m.created_at.as_deref(), |el, at| {
-                        el.child(small(format::date_of(at)))
-                    })
-                    .when_some(m.scope.as_deref(), |el, s| {
-                        el.child(neutral_tag(s.to_string()))
-                    })
-                    .when(m.heard, |el| el.child(neutral_tag("heard")))
-                    .when(m.archived, |el| el.child(neutral_tag("archived")))
-                    .when_some(m.check.as_ref().filter(|c| c.passed), |el, c| {
-                        el.child(status_tag(
-                            if c.repaired {
-                                "check passed · repaired once"
-                            } else {
-                                "check passed"
-                            },
-                            Status::Ok,
-                        ))
-                    }),
+        let facts = layout::line(Gap::Small)
+            .children(m.status.as_deref().map(|s| {
+                Badge::new(s.to_string()).tone(match s {
+                    "valid" => Tone::Ok,
+                    "invalid" => Tone::Danger,
+                    _ => Tone::Quiet,
+                })
+            }))
+            .children(
+                m.created_at
+                    .as_deref()
+                    .map(|at| Text::meta(format::date_of(at))),
             )
-            .child(
-                div()
-                    .text_size(size::lg())
-                    .font_weight(weight::SEMIBOLD)
-                    .text_color(text::primary())
-                    .child(m.question.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(space(3))
-                    .children(call_controls(self.call.as_ref(), self.render.is_some(), cx))
-                    .child(
-                        Button::new("minute-archive")
-                            .ghost()
-                            .small()
-                            .label(if archived {
-                                "Restore these minutes"
-                            } else {
-                                "Archive these minutes"
-                            })
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.archive_minutes(!archived, cx);
-                            })),
-                    ),
+            .children(m.scope.clone().map(Badge::new))
+            .when(m.heard, |el| el.child(Badge::new("heard")))
+            .when(m.archived, |el| el.child(Badge::new("archived")))
+            .when(m.check.as_ref().is_some_and(|c| c.passed), |el| {
+                el.child(Badge::new("check passed").tone(Tone::Ok))
+            })
+            .when(
+                m.check.as_ref().is_some_and(|c| c.passed && c.repaired),
+                |el| el.child(Badge::new("repaired once")),
             );
 
-        let failed_check = m.check.as_ref().filter(|c| !c.passed).map(|c| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(space(1))
-                .p(space(4))
-                .rounded(radius::lg())
-                .bg(Status::Danger.tint())
-                .child(
-                    div()
-                        .text_size(size::base())
-                        .font_weight(weight::MEDIUM)
-                        .text_color(status::danger())
-                        .child(if c.repaired {
-                            "The check failed. The PM repaired it once."
-                        } else {
-                            "The check failed."
-                        }),
-                )
-                .children(c.failures.iter().map(|f| body(format!("• {f}"))))
+        let archive = {
+            let me = cx.weak_entity();
+            Button::quiet(
+                "minute-archive",
+                if archived { "Restore" } else { "Archive" },
+            )
+            .disabled(busy)
+            .on_press(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.archive_minutes(!archived, cx));
+            })
+        };
+
+        let flash = self.flash.as_ref().map(|f| match f {
+            Flash::Done(line) => Text::ui(line.clone()).tone(Tone::Ok),
+            Flash::Failed(line) => Text::ui(line.clone()).tone(Tone::Danger),
         });
 
-        let figures = stats(vec![
-            stat(
-                "Priorities marked",
-                format!("{marked}/{}", m.priorities.len()),
-            ),
-            stat(
+        let failed_check = m.check.as_ref().filter(|c| !c.passed).map(|c| {
+            layout::column(Gap::Tight)
+                .child(Status::word(Work::Failed).text(if c.repaired {
+                    "The check failed. The PM repaired it once."
+                } else {
+                    "The check failed."
+                }))
+                .children(
+                    c.failures
+                        .iter()
+                        .map(|f| Text::ui(format!("• {f}")).quiet()),
+                )
+        });
+
+        let (marked_name, marked) = marks::figure(m);
+        // A label and its value wrap, so that a large text breaks no word.
+        let figure = |name: &'static str, value: String| {
+            layout::line(Gap::Small)
+                .child(Text::ui(name).quiet())
+                .child(Text::ui(value).strong())
+        };
+        let cost = if m.usage.is_empty() {
+            "—".to_string()
+        } else {
+            format::usd(m.usage_totals.cost_usd)
+        };
+        let figures = layout::column(Gap::Tight)
+            .child(figure(marked_name, marked))
+            .child(figure(
                 "Decisions decided",
                 format!("{decided}/{}", m.decisions.len()),
-            ),
-            stat("Disagreements", m.disagreements.len().to_string()),
-            stat(
-                "Cost",
-                if m.usage.is_empty() {
-                    "—".to_string()
-                } else {
-                    format::usd(m.usage_totals.cost_usd)
-                },
-            ),
-        ]);
+            ))
+            .child(figure("Disagreements", m.disagreements.len().to_string()))
+            .child(figure("Cost", cost));
 
-        let bar = div()
-            .flex()
-            .flex_wrap()
-            .gap(space(2))
-            .children(tabs.iter().map(|(t, n)| {
-                let t = *t;
-                let b = Button::new(("minute-tab", t as usize))
-                    .small()
-                    .label(format!("{} {n}", t.label()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = t;
+        let chosen = tabs.iter().position(|(t, _)| *t == tab).unwrap_or(0);
+        let views = {
+            let me = cx.weak_entity();
+            let kinds: Vec<Tab> = tabs.iter().map(|(t, _)| *t).collect();
+            Choice::one_of(
+                "minute-tab",
+                "View",
+                tabs.iter().map(|(t, n)| format!("{} {n}", t.label())),
+                chosen,
+                move |i, _, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.tab = kinds[i];
                         cx.notify();
-                    }));
-                if t == tab { b.secondary() } else { b.ghost() }
-            }));
+                    });
+                },
+            )
+        };
 
         let content = match tab {
             Tab::Priorities => priorities(m, selected, busy, cx),
             Tab::Disagreements => disagreements(m),
-            Tab::Decisions => decisions(m),
-            Tab::Roles => roles(m),
+            Tab::Decisions => decisions(m, &self.core, cx),
+            Tab::Roles => agents(m, &self.answers),
             Tab::Usage => usage(m),
         };
 
-        root.scroll_y_with(&self.scroll)
+        let page = layout::column(Gap::Wide)
+            .child(Text::title(m.question.clone()))
+            .child(facts)
             .child(
-                column()
-                    .child(header)
-                    .children(flash)
-                    .children(failed_check)
-                    .child(figures)
-                    .child(bar)
-                    .child(content),
+                layout::line(Gap::Small)
+                    .children(call_controls(self.call.as_ref(), self.render.is_some(), cx))
+                    .child(archive),
             )
+            .children(flash)
+            .children(failed_check)
+            .child(figures)
+            .child(views)
+            .child(content);
+
+        root.child(Header::new("Minutes").meta(m.id.clone()))
+            .children(stale.map(|s| layout::panel(Gap::Small).flex_none().child(s)))
+            .child(detail::body("minute-body", "Minutes", page))
             .into_any_element()
     }
 }
@@ -960,7 +827,7 @@ impl Render for MinuteScreen {
 #[cfg(test)]
 mod tests {
     // Not `use super::*`: it would bring in the `test` macro of `gpui_kit`.
-    use super::{Load, MinutesDetail, Tab};
+    use super::{MinutesDetail, Tab};
     use serde_json::Value;
 
     const EMPTY: &str = r#"{
@@ -1023,7 +890,7 @@ mod tests {
                                  "cache_read": 3, "cache_write": 4, "cost_usd": 0.5}}"#,
         );
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(full));
+            s.data.settle(Ok(Box::new(full)));
             cx.notify();
         });
         for tab in [
@@ -1040,6 +907,125 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
     }
+
+    fn full_minutes() -> MinutesDetail {
+        let long = "Reminders without a date stay in the queue for ever and nobody sees them, \
+                    because the screen sorts them after the last page of the list. ";
+        let mut m = detail(
+            r#"{"question": "Why do reminders get lost when the date field stays empty?",
+                "created_at": "2026-12-01T10:00:00.000Z", "scope": "backend",
+                "check": {"passed": true, "repaired": true, "failures": []},
+                "priorities": [
+                  {"idx": 0, "title": "Keep reminders that have no date in view", "why": "w",
+                   "owner_role": "dev.backend", "objective": "o1", "mark": "accepted",
+                   "is_new": true, "sources": [{"type": "url",
+                   "ref": "https://example.invalid/a/very/long/path/to/the/report/of/the/queue"}]},
+                  {"idx": 1, "title": "Sort by the next date", "why": "w", "owner_role": "qa",
+                   "objective": null, "mark": null, "is_new": false, "sources": []}],
+                "disagreements": [{"topic": "Sort order", "positions": [
+                  {"role": "pm", "view": "By date."}, {"role": "qa", "view": "By age."}]}],
+                "decisions": [
+                  {"id": 1, "text": "Show reminders with no date at the top of the list",
+                   "why": "They wait for the longest time.", "action": "Change the sort of the list",
+                   "status": "pending"},
+                  {"id": 2, "text": "Add a date to each old reminder", "why": null,
+                   "action": "Write a migration", "status": "approved"},
+                  {"id": null, "text": "Delete the old queue", "why": null, "action": null,
+                   "status": "pending"}],
+                "roles": [{"role": "dev.backend", "model": "opus",
+                  "answer": "The queue drops them.\n\n```rust\nqueue.retain(|r| r.date.is_some());\n```",
+                  "concerns": ["No test covers it."], "memory_notes": ["The queue sorts by date."]}],
+                "usage": [{"role": "pm", "model": "claude-opus-5-6", "input_tokens": 120000,
+                  "output_tokens": 2000, "cache_read": 300000, "cache_write": 40000,
+                  "cost_usd": 1.52}],
+                "usage_totals": {"rows": 1, "input_tokens": 120000, "output_tokens": 2000,
+                  "cache_read": 300000, "cache_write": 40000, "cost_usd": 1.52}}"#,
+        );
+        m.priorities[0].why = long.repeat(3);
+        m
+    }
+
+    #[gpui::test]
+    fn one_press_approves_a_decision_after_the_delay_and_undo_takes_it_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::delayed::{DELAY, shared, undo};
+        use crate::model::test_core::{methods, test_core};
+        use agentsi_ui::kit::{Decision, Verdict};
+        cx.update(agentsi_ui::init);
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
+        assert_eq!(methods(&mut t.sent), ["minutes.get"]);
+        let core = t.core.clone();
+        screen.update(cx, |s, cx| {
+            s.data.settle(Ok(Box::new(full_minutes())));
+            s.tab = Tab::Decisions;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let send = cx.update(|_, cx| super::dispatch(&core, 1, cx));
+        let decide = |cx: &mut gpui::VisualTestContext| {
+            let send = send.clone();
+            cx.update(|_, cx| crate::delayed::decide("decision:1", Verdict::Approve, send, cx));
+        };
+        decide(cx);
+        cx.update(|_, cx| undo("decision:1", cx));
+        cx.executor().advance_clock(DELAY);
+        cx.run_until_parked();
+        assert!(methods(&mut t.sent).is_empty(), "Undo sends nothing");
+
+        decide(cx);
+        cx.update(|_, cx| {
+            assert_eq!(
+                shared(cx).read(cx).decision("decision:1"),
+                Some(Decision::Saving(Verdict::Approve))
+            );
+        });
+        cx.executor().advance_clock(DELAY);
+        cx.run_until_parked();
+        assert_eq!(methods(&mut t.sent), ["decision.decide"]);
+    }
+
+    #[test]
+    #[ignore = "writes images"]
+    fn shots_of_minutes_one() {
+        use crate::shots::{core, take};
+        let show = |state: &str, tab: Tab, setup: fn(&mut super::MinuteScreen)| {
+            take(state, move |_, cx| {
+                let (core, other) = core(cx);
+                let screen = cx.new(|cx| super::MinuteScreen::new("m1".into(), core, cx));
+                screen.update(cx, |s, _| {
+                    s.tab = tab;
+                    setup(s);
+                });
+                (screen.into(), other)
+            });
+        };
+        let full: fn(&mut super::MinuteScreen) = |s| {
+            s.data.settle(Ok(Box::new(full_minutes())));
+            s.call = Some(super::CallInfo::default());
+        };
+        show("minute-loading", Tab::Priorities, |_| {});
+        show("minute-error", Tab::Priorities, |s| {
+            s.data.settle(Err("The core did not answer.".into()));
+        });
+        show("minute-stale", Tab::Priorities, |s| {
+            s.data.settle(Ok(Box::new(full_minutes())));
+            s.data.settle(Err("The core did not answer.".into()));
+        });
+        show("minute-empty", Tab::Priorities, |s| {
+            s.data.settle(Ok(Box::new(detail("{}"))));
+        });
+        show("minute-priorities", Tab::Priorities, full);
+        show("minute-disagreements", Tab::Disagreements, full);
+        show("minute-decisions", Tab::Decisions, full);
+        show("minute-agents", Tab::Roles, full);
+        show("minute-usage", Tab::Usage, full);
+    }
+
+    use gpui_kit::AppContext as _;
 
     fn sent(other: &mut std::os::unix::net::UnixStream) -> Option<Value> {
         other.set_nonblocking(true).unwrap();
@@ -1069,7 +1055,7 @@ mod tests {
                  "mark": "accepted", "is_new": false, "sources": []}]}"#,
         );
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(two));
+            s.data.settle(Ok(Box::new(two)));
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1121,7 +1107,7 @@ mod tests {
                 "objective": null, "mark": null, "is_new": false, "sources": []}]}"#,
         );
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(one));
+            s.data.settle(Ok(Box::new(one)));
             s.tab = Tab::Decisions;
             cx.notify();
         });
@@ -1130,7 +1116,9 @@ mod tests {
         // The keys of the priorities do nothing on another tab.
         cx.simulate_keystrokes("a");
         assert!(sent(&mut other).is_none());
-        screen.update(cx, |s, cx| s.mark_selected(super::Mark::Accepted, cx));
+        screen.update(cx, |s, cx| {
+            s.mark_selected(agentsi_proto::marks_api::Mark::Accepted, cx)
+        });
         assert!(sent(&mut other).is_none());
         assert!(screen.read_with(cx, |s, _| matches!(
             &s.flash,
@@ -1163,8 +1151,8 @@ mod tests {
                 "objective": null, "mark": null, "is_new": false, "sources": []}]}"#,
         );
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(one));
-            s.mark_selected(super::Mark::Accepted, cx);
+            s.data.settle(Ok(Box::new(one)));
+            s.mark_selected(agentsi_proto::marks_api::Mark::Accepted, cx);
         });
         assert_eq!(methods(&mut t.sent), ["mark.set"]);
     }
@@ -1207,7 +1195,7 @@ mod tests {
             cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
         assert_eq!(sent(&mut other).unwrap()["method"], "minutes.get");
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(detail("{}")));
+            s.data.settle(Ok(Box::new(detail("{}"))));
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));

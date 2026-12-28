@@ -3,16 +3,14 @@
 //! go out. A pull that cannot fast-forward says to use a terminal. While a call runs, the
 //! last `git.progress` line of the product shows under the header.
 
-use super::GitScreen;
-use crate::screens::parts::{Load, mono, section};
+use super::{GitScreen, press, short};
+use crate::screens::detail::Fetch;
 use agentsi_proto::events::GitProgressParams;
 use agentsi_proto::git_api::{
     GitFetch, GitOutcome, GitOutgoing, GitOutgoingResult, GitPull, GitPush, GitPushParams,
     GitSyncResult,
 };
-use agentsi_ui::components::Button;
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text};
+use agentsi_ui::kit::{self, Gap, Notice, Text, Tone, layout};
 use gpui_kit::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +35,7 @@ pub(super) struct Sync {
     running: Option<Op>,
     pub(super) progress: Option<String>,
     /// The confirm of a push: what goes out.
-    confirm: Option<Load<GitOutgoingResult>>,
+    confirm: Option<Fetch<GitOutgoingResult>>,
     /// The line of the last fetch, pull, push or branch action: a result or an error.
     pub(super) note: Option<Result<String, String>>,
 }
@@ -57,7 +55,7 @@ impl GitScreen {
             return;
         }
         let call = self.core.read(cx).link.call::<GitOutgoing>(&self.repo());
-        self.sync.confirm = Some(Load::Loading);
+        self.sync.confirm = Some(Fetch::default());
         self.sync.note = None;
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.to_string());
@@ -75,7 +73,7 @@ impl GitScreen {
         if self.sync.confirm.is_none() {
             return;
         }
-        let mut load = Load::Loading;
+        let mut load = Fetch::default();
         load.settle(result);
         self.sync.confirm = Some(load);
         cx.notify();
@@ -87,7 +85,7 @@ impl GitScreen {
         if self.sync.running.is_some() || self.busy {
             return;
         }
-        let Some(Load::Ready(o)) = &self.sync.confirm else {
+        let Some(o) = self.sync.confirm.as_ref().and_then(Fetch::value) else {
             return;
         };
         if o.count == 0 {
@@ -176,104 +174,89 @@ impl GitScreen {
         }
     }
 
-    pub(super) fn sync_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
-        let (ahead, behind, upstream, branch) = match &self.status {
-            Load::Ready(s) => (
-                s.ahead.unwrap_or(0),
-                s.behind.unwrap_or(0),
-                s.upstream.is_some(),
-                s.branch.is_some(),
-            ),
-            _ => (0, 0, false, false),
-        };
+    pub(super) fn sync_buttons(&self, cx: &mut Context<Self>) -> Vec<kit::Button> {
+        let status = self.status.value();
+        let ahead = status.and_then(|s| s.ahead).unwrap_or(0);
+        let behind = status.and_then(|s| s.behind).unwrap_or(0);
+        let upstream = status.is_some_and(|s| s.upstream.is_some());
+        let branch = status.is_some_and(|s| s.branch.is_some());
         let busy = self.sync.running.is_some() || self.busy;
         let count = |label: &str, arrow: &str, n: u32| match n {
             0 => label.to_string(),
             n => format!("{label} {arrow}{n}"),
         };
         vec![
-            Button::new("git-fetch")
-                .secondary()
+            kit::Button::secondary("git-fetch", "Fetch")
                 .small()
-                .label("Fetch")
                 .disabled(busy)
-                .on_click(cx.listener(|this, _, _, cx| this.fetch(cx))),
-            Button::new("git-pull")
-                .secondary()
+                .on_press(press(cx, |this, _, cx| this.fetch(cx))),
+            kit::Button::secondary("git-pull", count("Pull", "↓", behind))
                 .small()
-                .label(count("Pull", "↓", behind))
                 .disabled(busy || !upstream)
-                .on_click(cx.listener(|this, _, _, cx| this.pull(cx))),
-            Button::new("git-push")
-                .secondary()
+                .on_press(press(cx, |this, _, cx| this.pull(cx))),
+            kit::Button::secondary("git-push", count("Push", "↑", ahead))
                 .small()
-                .label(count("Push", "↑", ahead))
                 .disabled(busy || !branch)
-                .on_click(cx.listener(|this, _, _, cx| this.ask_push(cx))),
+                .on_press(press(cx, |this, _, cx| this.ask_push(cx))),
         ]
     }
 
     fn push_card(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let card = div()
+        let fetch = self.sync.confirm.as_ref()?;
+        let card = layout::panel(Gap::Small)
             .debug_selector(|| "git-push-confirm".into())
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .m(space(3))
-            .p(space(3))
-            .rounded(radius::lg())
-            .shadow(shadow::sm())
-            .bg(surface::raised());
-        let muted = |t: String| {
-            div()
-                .text_size(size::sm())
-                .text_color(text::secondary())
-                .child(t)
-        };
-        let cancel = Button::new("git-push-cancel")
-            .secondary()
+            .flex_none();
+        let cancel = kit::Button::secondary("git-push-cancel", "Cancel")
             .small()
-            .label("Cancel")
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_push(cx)));
-        Some(match self.sync.confirm.as_ref()? {
-            Load::Loading => card.child(muted("Reading the commits that go out…".into())),
-            Load::Failed(e) => card
-                .child(muted(format!("The push cannot run: {e}")))
-                .child(div().flex().child(cancel)),
-            Load::Ready(o) => {
-                let target = format!("{}/{}", o.remote, o.remote_branch);
-                let head = if o.set_upstream {
-                    format!("Push {} to {target}, and set it as the upstream", o.branch)
-                } else {
-                    format!("Push {} to {target}", o.branch)
-                };
-                let more = o.count as usize - o.commits.len().min(o.count as usize);
-                card.child(section(&head, Some(o.count as usize)))
-                    .children(o.commits.iter().map(|c| {
-                        mono(format!(
-                            "{} {}",
-                            c.id.chars().take(8).collect::<String>(),
-                            c.subject
-                        ))
-                    }))
-                    .children((more > 0).then(|| muted(format!("and {more} more"))))
-                    .children((o.count == 0).then(|| muted("No commit goes out.".to_string())))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(space(2))
-                            .child(
-                                Button::new("git-push-confirm-button")
-                                    .primary()
-                                    .small()
-                                    .label("Push")
-                                    .disabled(o.count == 0 || self.sync.running.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| this.confirm_push(cx))),
-                            )
-                            .child(cancel),
-                    )
-            }
-        })
+            .on_press(press(cx, |this, _, cx| this.cancel_push(cx)));
+        let Some(o) = fetch.value() else {
+            return Some(match fetch.error() {
+                Some(e) => card
+                    .child(Text::ui(format!("The push cannot run: {e}")).tone(Tone::Danger))
+                    .child(layout::line(Gap::Small).child(cancel)),
+                None => card.child(Notice::loading(
+                    "git-outgoing-loading",
+                    "Reading the commits that go out",
+                )),
+            });
+        };
+        let target = format!("{}/{}", o.remote, o.remote_branch);
+        let head = if o.set_upstream {
+            format!("Push {} to {target}, and set it as the upstream", o.branch)
+        } else {
+            format!("Push {} to {target}", o.branch)
+        };
+        let more = o.count as usize - o.commits.len().min(o.count as usize);
+        let commits = o
+            .commits
+            .iter()
+            .map(|c| format!("{} {}", short(&c.id), c.subject))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let count = match o.count {
+            0 => "No commit goes out.".to_string(),
+            1 => "1 commit goes out.".to_string(),
+            n => format!("{n} commits go out."),
+        };
+        Some(
+            card.child(Text::ui(head).strong())
+                .child(Text::meta(count))
+                .children(
+                    (!commits.is_empty())
+                        .then(|| kit::Code::new("git-outgoing", "Commits", commits)),
+                )
+                .children((more > 0).then(|| Text::meta(format!("and {more} more"))))
+                .child(
+                    layout::line(Gap::Small)
+                        .child(
+                            kit::Button::primary("git-push-confirm-button", "Push")
+                                .small()
+                                .disabled(o.count == 0 || self.sync.running.is_some())
+                                .on_press(press(cx, |this, _, cx| this.confirm_push(cx))),
+                        )
+                        .child(cancel),
+                ),
+        )
     }
 
     /// The progress, the confirm of a push and the line of the last action, under the header.
@@ -286,27 +269,28 @@ impl GitScreen {
                 .clone()
                 .unwrap_or_else(|| format!("The {} runs…", op.word()));
             out.push(
-                div()
+                layout::panel(Gap::Tight)
                     .debug_selector(|| "git-progress".into())
-                    .pad_x(space(4))
-                    .py(space(1))
-                    .child(mono(line)),
+                    .flex_none()
+                    .child(Text::mono(line)),
             );
         }
         out.extend(self.push_card(cx));
         if let Some(note) = &self.sync.note {
-            let (color, t) = match note {
-                Ok(t) => (text::secondary(), t.clone()),
-                Err(e) => (Status::Danger.color(), e.clone()),
+            let (tone, t) = match note {
+                Ok(t) => (Tone::Quiet, t.clone()),
+                Err(e) => (Tone::Danger, e.clone()),
             };
+            let long = t.lines().count() > 6;
             out.push(
-                div()
+                layout::panel(Gap::Tight)
                     .debug_selector(|| "git-sync-note".into())
-                    .pad_x(space(4))
-                    .py(space(1))
-                    .text_size(size::sm())
-                    .text_color(color)
-                    .children(t.lines().take(20).map(|l| div().child(l.to_string()))),
+                    .flex_none()
+                    .child(if long {
+                        kit::Code::new("git-sync-output", "Output", t).into_any_element()
+                    } else {
+                        Text::ui(t).tone(tone).into_any_element()
+                    }),
             );
         }
         out

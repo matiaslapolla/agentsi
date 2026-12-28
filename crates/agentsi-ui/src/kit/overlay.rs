@@ -464,6 +464,10 @@ impl RenderOnce for Dialog {
         let c = ink();
         let on_close = self.on_close;
         let box_ = floating()
+            .id("dialog-box")
+            // With large text it can be higher than the window.
+            .max_h_full()
+            .overflow_y_scroll()
             .occlude()
             // `gpui-component` binds Enter to nothing in this context, so a button gets the key.
             .key_context("DialogContent")
@@ -490,7 +494,10 @@ impl RenderOnce for Dialog {
             .when_some(self.text, |el, t| el.accessibility_description(t))
             .p(Gap::Page.px())
             .backdrop(div().size_full().bg(c.canvas.alpha(scale::SCRIM)))
-            .popup(appear((self.id, "in"), div().max_w_full().child(box_)))
+            .popup(appear(
+                (self.id, "in"),
+                div().max_w_full().max_h_full().child(box_),
+            ))
             // Enter with no button in focus decides nothing.
             .on_ok(|_, _, _| false)
             .on_open_change(move |open, _, window, cx| {

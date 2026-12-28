@@ -136,7 +136,7 @@ pub fn write_reset(tx: &Transaction, planned: &Planned) -> Result<()> {
         } else if let Some(file) = rel.strip_prefix("agents/") {
             let agent = file.strip_suffix(".md").unwrap_or(file);
             let own = agents::get(tx, id, agent)?;
-            agents::set_archived(tx, &own, &[])?;
+            agents::set_archived(tx, &own, &Default::default())?;
         } else if let Some(file) = rel.strip_prefix("memory/") {
             let agent = file.strip_suffix(".json").unwrap_or(file);
             tx.execute(

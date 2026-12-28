@@ -17,6 +17,7 @@ mod chats;
 mod chime;
 mod columns;
 mod connect;
+mod delayed;
 mod dictation_bind;
 mod files;
 mod format;
@@ -37,6 +38,8 @@ mod prompt;
 mod screens;
 mod shelf;
 mod shell;
+#[cfg(test)]
+mod shots;
 mod sidebar;
 mod terminal_settings;
 

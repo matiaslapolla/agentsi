@@ -157,13 +157,6 @@ pub fn list(c: &Connection, f: &Filter) -> Result<Vec<Thread>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The conversations of a project, the archived ones too.
-pub fn ids(c: &Connection, product: &str) -> Result<Vec<String>> {
-    let mut stmt = c.prepare("select id from threads where product = ?1")?;
-    let rows = stmt.query_map([product], |r| r.get(0))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
 pub fn set_title(c: &Connection, id: &str, title: &str) -> Result<()> {
     c.execute("update threads set title = ?2 where id = ?1", [id, title])?;
     Ok(())
@@ -380,6 +373,16 @@ pub fn set_item(
         params![thread, seq, body, output],
     )?;
     Ok(n == 1)
+}
+
+/// Ends the steps that a core left open when it stopped in the middle of a run. Call it before
+/// anything runs.
+pub fn close_steps(c: &Connection) -> Result<usize> {
+    Ok(c.execute(
+        "update thread_items set body = json_set(body, '$.status', 'stopped')
+         where kind = 'step' and json_extract(body, '$.status') = 'running'",
+        [],
+    )?)
 }
 
 /// A page of items, oldest first: the last ones before `before`, or the first ones after
@@ -636,9 +639,6 @@ pub fn image(c: &Connection, thread: &str, id: &str) -> Result<Option<Image>> {
 
 // ---- Search ---------------------------------------------------------------------------------
 
-/// The messages that one search looks at, the newest first. A word that is in almost every
-/// message would else read all of them.
-const MATCHES_MAX: u32 = 2_000;
 /// The messages of one conversation that a result shows.
 const HITS_MAX: usize = 3;
 
@@ -700,9 +700,9 @@ pub fn search(
            join thread_items i on i.id = f.rowid
          where thread_messages_fts match ?1
            and (?2 is null or i.thread in (select id from threads where product = ?2))
-         order by f.rowid desc limit ?3",
+         order by f.rowid desc",
     )?;
-    let matches = stmt.query_map(params![words, product, MATCHES_MAX], |r| {
+    let matches = stmt.query_map(params![words, product], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
     })?;
     for m in matches {
@@ -711,6 +711,10 @@ pub fn search(
             Some(i) if found[i].2.len() < HITS_MAX => found[i].2.push(id),
             None if found.len() < limit => found.push((thread, false, vec![id])),
             _ => {}
+        }
+        // Until then an older conversation can still have the words.
+        if found.len() >= limit && found.iter().all(|f| f.2.len() >= HITS_MAX) {
+            break;
         }
     }
     let mut hit = c.prepare_cached(

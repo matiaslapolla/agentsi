@@ -440,16 +440,20 @@ fn a_first_install_has_no_files_and_no_notes() {
 
 #[test]
 fn an_unreadable_role_file_keeps_the_role_of_the_build() {
-    use agentsi_agency::roles::files::RoleFiles;
     let old = Old::new();
     std::fs::create_dir_all(old.at("data/plugin/agents")).unwrap();
     std::fs::write(old.at("data/plugin/agents/dev.md"), [0xff, 0xfe]).unwrap();
     let store = old.open();
     assert_eq!(old.import(&store).len(), 1);
-    let roles = store.read(RoleFiles::load).unwrap();
-    assert!(roles.read("dev").unwrap().contains("name: dev"));
+    let agent = |id: &str| {
+        store
+            .read(|c| Ok(agents::find(c, agents::ALL, id)?))
+            .unwrap()
+    };
+    let dev = agents::templates::get("dev").unwrap();
+    assert_eq!(agent("dev").unwrap().content, *dev);
     // The folder has no `qa.md`, and that was a choice.
-    assert!(!roles.has("qa"));
+    assert!(agent("qa").is_none());
 }
 
 #[test]

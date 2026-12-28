@@ -45,6 +45,8 @@ pub enum Msg {
         /// The name of the provider of its agent.
         who: &'static str,
         state: ThreadState,
+        /// A run ended with an answer. A stop and a time limit are no answer.
+        answered: bool,
         message: Option<String>,
     },
     /// Something that the line of a project shows changed.
@@ -188,9 +190,10 @@ fn run(core: Weak<Core>, inbox: Receiver<Msg>, started: i64) {
                 thread,
                 who,
                 state,
+                answered,
                 message,
             }) => {
-                chat(&core, &product, thread, who, state, message);
+                chat(&core, &product, thread, who, (state, answered), message);
                 lines.insert(product);
             }
             Some(Msg::Line(product)) => {
@@ -310,23 +313,19 @@ fn chat(
     product: &str,
     thread: String,
     who: &str,
-    state: ThreadState,
+    (state, answered): (ThreadState, bool),
     message: Option<String>,
 ) {
-    let worked = {
+    {
         let mut live = lock(&core.activity.live);
-        match state {
-            ThreadState::Working => {
-                live.threads.insert(thread, product.to_string());
-                return;
-            }
-            // It still works until the program stops.
-            ThreadState::Stopping => return,
-            _ => live.threads.remove(&thread).is_some(),
+        if state == ThreadState::Working {
+            live.threads.insert(thread, product.to_string());
+            return;
         }
-    };
+        live.threads.remove(&thread);
+    }
     let (word, text) = match state {
-        ThreadState::Idle if worked => ("done", format!("{who} answered in the chat")),
+        ThreadState::Idle if answered => ("done", format!("{who} answered in the chat")),
         ThreadState::Failed => (
             "error",
             format!("The chat failed: {}", message.unwrap_or_default()),

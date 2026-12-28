@@ -14,7 +14,7 @@ AgentSI starts only `claude`, with 3 launchers and 4 parsers, and clients get ra
 
 ## Non-goals
 
-- The present callers of `claude` do not move. Unit A1 moves them.
+- The present callers of `claude` do not move. Unit A1 moved them: `redesign-a1-agents.md`.
 - No screen, no protocol method, no stored data.
 - `Ask` and `Edit` for Claude need the permission tool of unit C2. Until then `open` refuses them.
 

@@ -18,6 +18,7 @@ use crate::error::Error as AgencyError;
 use agentsi_proto::agents_api::{Access, AgentContent, Author, ProviderId};
 use agentsi_proto::roles_api::{RoleDef, RoleSource};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// The `product` of an agent for all projects.
@@ -93,6 +94,15 @@ impl Agent {
         self.template
             .as_deref()
             .unwrap_or_else(|| self.id.split('.').next().unwrap_or(&self.id))
+    }
+
+    /// The agent for all that a text of this one extends: itself, when it is for all.
+    pub fn base(&self) -> &str {
+        if self.is_shared() {
+            &self.id
+        } else {
+            self.role()
+        }
     }
 
     /// What a run needs.
@@ -249,6 +259,14 @@ pub fn role_of(c: &Connection, product: &str, id: &str) -> String {
     )
 }
 
+/// [`Agent::base`] of the agent that answers to `id` in a project.
+pub fn base_of_id(c: &Connection, product: &str, id: &str) -> String {
+    resolve(c, product, id).map_or_else(
+        |_| id.split('.').next().unwrap_or(id).to_string(),
+        |a| a.base().to_string(),
+    )
+}
+
 /// The agent for all that `agent` extends.
 pub fn parent(c: &Connection, agent: &Agent) -> rusqlite::Result<Option<Agent>> {
     match &agent.template {
@@ -261,6 +279,19 @@ pub fn parent(c: &Connection, agent: &Agent) -> rusqlite::Result<Option<Agent>> 
 pub fn text_of(c: &Connection, agent: &Agent) -> rusqlite::Result<String> {
     let parent = parent(c, agent)?;
     Ok(text::render(agent, parent.as_ref().map(|p| &p.content)))
+}
+
+/// What a text that extends `parent` builds on. The part of all stays as the agent has it: it can
+/// be older than the present one, or the owner changed it.
+pub fn base_of(before: Option<&Agent>, parent: Agent) -> AgentContent {
+    let own = before.filter(|b| b.template.as_deref() == Some(parent.id.as_str()));
+    match own.map(|b| text::split(b, Some(&parent.content)).0) {
+        Some(shared) if !shared.is_empty() => AgentContent {
+            prompt: shared.to_string(),
+            ..parent.content
+        },
+        _ => parent.content,
+    }
 }
 
 /// The agent `id` with another text: what it would be after a save. It writes nothing.
@@ -278,16 +309,7 @@ pub fn with_text(c: &Connection, product: &str, id: &str, file: &str) -> Result<
         Some(b) => (b.template.clone(), b.version),
         None => (extends, 0),
     };
-    // The part of all stays as this agent has it: it can be older than the present one.
-    let base = parent.map(
-        |p| match before.as_ref().map(|b| text::split(b, Some(&p.content))) {
-            Some((shared, _)) if !shared.is_empty() => AgentContent {
-                prompt: shared.to_string(),
-                ..p.content
-            },
-            _ => p.content,
-        },
-    );
+    let base = parent.map(|p| base_of(before.as_ref(), p));
     let mut content = parts.agent(id, base.as_ref(), before.as_ref().map(|b| &b.content));
     if let Some(b) = &before {
         content.name.clone_from(&b.content.name);
@@ -464,7 +486,11 @@ pub fn ensure(c: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn set_archived(c: &Connection, agent: &Agent, was_on: &[String]) -> Result<()> {
+pub(crate) fn set_archived(
+    c: &Connection,
+    agent: &Agent,
+    was_on: &BTreeMap<String, String>,
+) -> Result<()> {
     c.execute(
         "update agents set archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), was_on = ?3
          where product = ?1 and id = ?2",
@@ -477,7 +503,8 @@ pub(crate) fn set_archived(c: &Connection, agent: &Agent, was_on: &[String]) -> 
     Ok(())
 }
 
-pub(crate) fn set_live(c: &Connection, agent: &Agent) -> Result<Vec<String>> {
+/// Gives the projects where the agent was on, each with its line in the brief.
+pub(crate) fn set_live(c: &Connection, agent: &Agent) -> Result<BTreeMap<String, String>> {
     let was_on: Option<String> = c
         .query_row(
             "select was_on from agents where product = ?1 and id = ?2",
@@ -486,7 +513,7 @@ pub(crate) fn set_live(c: &Connection, agent: &Agent) -> Result<Vec<String>> {
         )
         .optional()?;
     c.execute(
-        "update agents set archived_at = null, was_on = '[]' where product = ?1 and id = ?2",
+        "update agents set archived_at = null, was_on = '{}' where product = ?1 and id = ?2",
         [&agent.product, &agent.id],
     )?;
     Ok(was_on

@@ -388,10 +388,10 @@ fn all() -> Vec<Shot> {
 }
 
 #[test]
-fn write_the_images() {
-    let Some(dir) = std::env::var_os("AGENTSI_SHOTS").map(PathBuf::from) else {
-        return;
-    };
+#[ignore = "writes images"]
+fn shots_of_the_window() {
+    let dir =
+        PathBuf::from(std::env::var_os("AGENTSI_SHOTS").expect("AGENTSI_SHOTS names a folder"));
     let only = std::env::var("AGENTSI_SHOTS_ONLY").unwrap_or_default();
     let text: i8 = std::env::var("AGENTSI_SHOTS_TEXT")
         .ok()

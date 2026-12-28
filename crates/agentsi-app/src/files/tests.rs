@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 // No glob import: `super` brings `gpui::test` in as `test`, and `#[test]` then loops.
 use super::{
     FileEntry, FileGit, FileKind, FileTree, FilesListResult, FilesNotice, NameFor, NewKind,
-    ProductRef, git_color,
+    ProductRef, git_tone,
 };
 use crate::link::Link;
 use crate::link::tests::FakeCore;
 use crate::model::CoreState;
-use agentsi_ui::tokens::{status, text};
+use agentsi_ui::kit::Tone;
 use gpui_kit::{AppContext as _, Entity, Focusable as _, SharedString};
 use std::path::PathBuf;
 
@@ -323,16 +323,14 @@ fn the_filter_keeps_the_matches_of_the_read_names_and_their_folders(cx: &mut Tes
 }
 
 #[gpui::test]
-fn the_setting_hides_the_ignored_entries_and_a_row_has_the_color_of_its_state(
-    cx: &mut TestAppContext,
-) {
+fn the_setting_hides_the_ignored_entries_and_a_row_says_its_state(cx: &mut TestAppContext) {
     let mut ui = ui(cx);
     ui.root();
     let rows = ui.files.read_with(ui.cx, |f, _| f.rows.clone());
     let git = |name: &str| rows.get(&SharedString::from(name.to_string())).unwrap().git;
-    assert_eq!(git_color(git("target")), text::tertiary());
-    assert_eq!(git_color(git("docs")), status::warn());
-    assert_eq!(git_color(Some(FileGit::New)), status::ok());
+    assert_eq!(git_tone(git("target")), (Tone::Faint, Some("ignored")));
+    assert_eq!(git_tone(git("docs")), (Tone::Warn, Some("changed")));
+    assert_eq!(git_tone(Some(FileGit::New)), (Tone::Ok, Some("new")));
     ui.files.update(ui.cx, |f, cx| f.set_hide_ignored(true, cx));
     ui.draw();
     assert_eq!(ui.names(), ["docs", "README.md"]);
@@ -351,8 +349,7 @@ fn the_selection_is_the_target_of_the_palette_and_the_folder_of_the_product_with
     let selected = |ui: &mut Ui| ui.files.read_with(ui.cx, |f, cx| f.selected(cx).unwrap());
     let none = selected(&mut ui);
     assert_eq!((none.path.as_str(), none.folder), ("", true));
-    let tree = ui.files.read_with(ui.cx, |f, _| f.tree_state());
-    tree.update(ui.cx, |t, cx| t.set_selected_index(Some(2), cx));
+    ui.files.update(ui.cx, |f, cx| f.select_ix(2, cx));
     let file = selected(&mut ui);
     assert_eq!((file.path.as_str(), file.folder), ("README.md", false));
     assert_eq!(file.folder_path(), "");
@@ -417,4 +414,84 @@ fn a_new_file_is_selected_once_its_folder_has_read(cx: &mut TestAppContext) {
     );
     let selected = ui.files.read_with(ui.cx, |f, cx| f.selected(cx).unwrap());
     assert_eq!(selected.path, "new.txt");
+}
+
+/// The tree has the focus, and the keys go to it.
+fn focus_tree(ui: &mut Ui) {
+    let files = ui.files.clone();
+    ui.cx
+        .update(|window, cx| files.update(cx, |f, cx| f.take_focus(window, cx)));
+    ui.draw();
+}
+
+fn selected_path(ui: &mut Ui) -> String {
+    ui.files
+        .read_with(ui.cx, |f, cx| f.selected(cx).unwrap().path)
+}
+
+#[gpui::test]
+fn the_keys_move_open_and_close_the_folders(cx: &mut TestAppContext) {
+    let mut ui = ui(cx);
+    ui.root();
+    focus_tree(&mut ui);
+    ui.cx.simulate_keystrokes("down");
+    assert_eq!(selected_path(&mut ui), "docs");
+    ui.cx.simulate_keystrokes("right");
+    ui.draw();
+    assert_eq!(ui.list_request(), "docs");
+    ui.load("docs", vec![entry("a.md", FileKind::File, None)]);
+    ui.cx.simulate_keystrokes("right");
+    assert_eq!(selected_path(&mut ui), "docs/a.md");
+    ui.cx.simulate_keystrokes("left");
+    assert_eq!(selected_path(&mut ui), "docs");
+    ui.cx.simulate_keystrokes("left");
+    ui.draw();
+    assert_eq!(ui.names(), ["docs", "target", "README.md"]);
+    ui.cx.simulate_keystrokes("end");
+    assert_eq!(selected_path(&mut ui), "README.md");
+    ui.cx.simulate_keystrokes("home enter");
+    ui.draw();
+    assert_eq!(ui.names(), ["docs", "  a.md", "target", "README.md"]);
+}
+
+#[gpui::test]
+fn a_click_selects_and_a_double_click_opens_a_file(cx: &mut TestAppContext) {
+    let mut ui = ui(cx);
+    ui.root();
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = opened.clone();
+    let _sub = ui.cx.update(|_, cx| {
+        let hub = crate::menus::install(cx);
+        cx.subscribe(&hub, move |_, e: &crate::menus::RunRequest, _| {
+            log.borrow_mut().push(e.1)
+        })
+    });
+    let at = ui.cx.debug_bounds("file-row:README.md").unwrap().center();
+    ui.cx.simulate_click(at, gpui::Modifiers::none());
+    ui.draw();
+    assert_eq!(selected_path(&mut ui), "README.md");
+    assert!(opened.borrow().is_empty());
+    ui.cx.simulate_keystrokes("enter");
+    assert_eq!(*opened.borrow(), [crate::menus::Cmd::Open]);
+    let docs = ui.cx.debug_bounds("file-row:docs").unwrap().center();
+    ui.cx.simulate_click(docs, gpui::Modifiers::none());
+    ui.draw();
+    assert_eq!(ui.list_request(), "docs");
+}
+
+#[gpui::test]
+fn a_failed_reread_keeps_the_list_and_says_that_it_may_be_old(cx: &mut TestAppContext) {
+    let mut ui = ui(cx);
+    ui.root();
+    ui.files.update(ui.cx, |f, cx| {
+        f.loaded(&mine(), String::new(), Err("no core".into()), cx)
+    });
+    ui.draw();
+    assert_eq!(ui.names(), ["docs", "target", "README.md"]);
+    assert_eq!(
+        ui.files.read_with(ui.cx, |f, _| f.stale_why.clone()),
+        Some("no core".into())
+    );
+    ui.root();
+    assert_eq!(ui.files.read_with(ui.cx, |f, _| f.stale_why.clone()), None);
 }
