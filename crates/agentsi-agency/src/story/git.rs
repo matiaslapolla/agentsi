@@ -55,12 +55,21 @@ pub fn records<const N: usize>(out: &str) -> Vec<[&str; N]> {
 
 /// The git repos inside a worktree that git does not ignore. For one of them, a git call on the
 /// worktree can start another git in its folder, which reads the settings there, and a setting
-/// can name a program. So no call that looks at the files runs while there is one.
+/// can name a program. So no call that looks at the files runs while there is one. A folder that
+/// cannot be read counts too: git can still go into it.
 pub fn nested_repos(wt: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut folders = vec![wt.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                found.push(folder);
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
             if entry.file_name() == ".git" {
                 if folder != wt {
                     found.push(folder.clone());

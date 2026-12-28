@@ -165,6 +165,8 @@ pub fn story_mask(repo: &Path, home: &Path, root: &Path) -> Mask {
         .chain(&MORE_SECRETS)
         .map(|d| home.join(d))
         .chain(moved)
+        // In a folder that stays visible.
+        .chain([home.join(".config/git/credentials")])
         .map(|p| s(&p))
         .chain(std::iter::once(s(root)))
         .chain(old.iter().map(|o| s(o)))
@@ -177,15 +179,15 @@ pub fn story_mask(repo: &Path, home: &Path, root: &Path) -> Mask {
     }
 }
 
-/// More places of the home folder with keys and logins.
-const MORE_SECRETS: [&str; 14] = [
+/// More places of the home folder with keys and logins. `.npmrc` is only in the mask of a
+/// conversation: Yarn 1 runs nothing when it cannot read that file.
+const MORE_SECRETS: [&str; 13] = [
     ".claude.json",
     ".codex",
     ".docker",
     ".kube",
     ".azure",
     ".netrc",
-    ".npmrc",
     ".pypirc",
     ".git-credentials",
     ".password-store",
@@ -203,8 +205,10 @@ pub fn conversation_mask(repo: &Path, home: &Path, root: &Path, socket: &Path) -
     let copies = crate::worktrees::root().map(|p| s(&p));
     let more = socket
         .parent()
+        .map(Path::to_path_buf)
         .into_iter()
-        .map(s)
+        .chain([home.join(".npmrc")])
+        .map(|p| s(&p))
         .filter(|p| !holds(p, &repo) && !copies.as_ref().is_some_and(|c| holds(p, c)));
     mask.hide.extend(more);
     mask.hide.retain(|p| kind(p).is_some());
@@ -245,6 +249,9 @@ pub fn bwrap_args(worktree: &str, command: &str, read_only: &[String], mask: &Ma
             .cloned(),
     );
     let keep = real(mask.keep.iter().filter(|p| kind(p).is_some()).cloned());
+    let (late, files): (Vec<String>, Vec<String>) = files
+        .into_iter()
+        .partition(|f| keep.iter().any(|k| holds(k, f)));
     let mut a: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| a.extend(items.iter().map(|i| i.to_string()));
     push(&["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
@@ -257,6 +264,9 @@ pub fn bwrap_args(worktree: &str, command: &str, read_only: &[String], mask: &Ma
     }
     for d in &keep {
         push(&["--ro-bind", d, d]);
+    }
+    for f in &late {
+        push(&["--ro-bind", "/dev/null", f]);
     }
     // After the masks, so that a worktree inside a hidden folder stays visible.
     push(&["--bind", worktree, worktree]);
@@ -391,8 +401,17 @@ pub fn run_command(
     timeout: Duration,
     on_start: &dyn Fn(Option<u32>),
 ) -> Output {
+    run_prepared(Command::new(program), args, cwd, timeout, on_start)
+}
+
+fn run_prepared(
+    mut command: Command,
+    args: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    on_start: &dyn Fn(Option<u32>),
+) -> Output {
     use std::os::unix::process::CommandExt;
-    let mut command = Command::new(program);
     command
         .args(args)
         .current_dir(cwd)
@@ -449,12 +468,13 @@ pub fn sandboxed(
     if link.exists() {
         read_only.push(s(&link));
     }
-    let mut args: Vec<String> = secret_vars()
-        .into_iter()
-        .flat_map(|name| ["--unsetenv".to_string(), name])
-        .collect();
-    args.extend(bwrap_args(&s(worktree), command, &read_only, mask));
-    run_command(BWRAP, &args, worktree, timeout, on_start)
+    let args = bwrap_args(&s(worktree), command, &read_only, mask);
+    let mut bwrap = Command::new(BWRAP);
+    // bwrap itself is a process that the command sees, so it does not get them either.
+    for name in secret_vars() {
+        bwrap.env_remove(name);
+    }
+    run_prepared(bwrap, &args, worktree, timeout, on_start)
 }
 
 /// True when bwrap is on the PATH and can start a sandbox with no network.

@@ -212,7 +212,9 @@ const OWNER_COMMANDS: [(&str, Option<&[&str]>); 6] = [
     ("triggers", Some(&["on", "limits", "mark"])),
     (
         "story",
-        Some(&["approve", "run", "accept", "reject", "discard"]),
+        Some(&[
+            "approve", "run", "accept", "reject", "discard", "changes", "result", "_exec",
+        ]),
     ),
 ];
 
@@ -220,6 +222,11 @@ fn decides(name: &str, rest: &[String]) -> bool {
     if name != "agentsi" {
         return false;
     }
+    let end = rest
+        .iter()
+        .position(|w| w.chars().all(is_separator))
+        .unwrap_or(rest.len());
+    let rest = &rest[..end];
     let Some(at) = rest
         .iter()
         .position(|w| OWNER_COMMANDS.iter().any(|(command, _)| w == command))
@@ -280,6 +287,7 @@ mod tests {
     fn a_verdict_of_the_owner_asks_and_a_read_does_not() {
         for asks in [
             "agentsi decide 4 approve",
+            "agentsi story changes S001 'more'",
             "agentsi --product p decide 4 reject",
             "~/.local/bin/agentsi story accept S001",
             "agentsi triggers on qa --trigger 1",
@@ -295,6 +303,7 @@ mod tests {
             "agentsi desk",
             "agentsi story list",
             "agentsi story show S001",
+            "agentsi story list && npm run test",
             "agentsi triggers",
             "agentsi triggers off",
             "agentsi agents",

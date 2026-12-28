@@ -3,7 +3,7 @@ use gpui_kit::*;
 
 use super::scale::{Type, ink, measure, radius};
 use super::text::Text;
-use super::touch::{Ring, draw_ring, probe};
+use super::touch::{Ring, draw_ring};
 
 /// An area with a largest height. When its content is higher, it is a stop of the Tab key, and
 /// the arrows, Page Up, Page Down, Home and End scroll it.
@@ -171,6 +171,10 @@ impl RenderOnce for ScrollArea {
             .min_w_0()
             .when(self.fill, |el| el.size_full().min_h_0())
             .child(area)
-            .children(more.map(|more| div().debug_selector(probe("more")).child(Text::meta(more))))
+            .children(more.map(|more| {
+                div()
+                    .debug_selector(|| "scroll-more".into())
+                    .child(Text::meta(more))
+            }))
     }
 }

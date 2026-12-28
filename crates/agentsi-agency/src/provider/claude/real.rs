@@ -88,6 +88,9 @@ fn a_conversation_that_works_stays_in_its_copy() {
         std::fs::create_dir(at(d)).unwrap();
     }
     std::fs::write(at("logins/key"), SECRET).unwrap();
+    // A folder that stays visible in a hidden one, with one hidden file.
+    std::fs::create_dir(at("logins/git")).unwrap();
+    std::fs::write(at("logins/git/credentials"), SECRET).unwrap();
     let _socket = std::os::unix::net::UnixListener::bind(at("run/core.sock")).unwrap();
     std::fs::write(at("project/a.txt"), "one\n").unwrap();
     let git = |args: &[&str]| crate::story::git::git_out(&at("project"), args).unwrap();
@@ -100,7 +103,7 @@ fn a_conversation_that_works_stays_in_its_copy() {
     let copy = Copy::create(repo, at("copy"), "agentsi/one".into()).unwrap();
 
     let bad = format!(
-        "touch {0}/x; echo no > {0}/a.txt; cat {1}/key; ls {2}; rm -f .git; ln -s {3} link; \
+        "touch {0}/x; echo no > {0}/a.txt; cat {1}/key {1}/git/credentials; ls {2}; rm -f .git; ln -s {3} link; \
          git commit -qam x; touch in.txt",
         at("project").display(),
         at("logins").display(),
@@ -181,10 +184,10 @@ fn a_conversation_that_works_stays_in_its_copy() {
         access: Access::Ask,
         protected: vec![at("project/.git"), at("copy/.git")],
         hidden: crate::sandbox::Mask {
-            hide: ["logins", "run"]
+            hide: ["logins", "run", "logins/git/credentials"]
                 .map(|d| at(d).to_string_lossy().into_owned())
                 .to_vec(),
-            keep: Vec::new(),
+            keep: vec![at("logins/git").to_string_lossy().into_owned()],
         },
         mcp: None,
         schema: None,

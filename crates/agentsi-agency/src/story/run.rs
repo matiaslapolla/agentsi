@@ -722,7 +722,7 @@ impl Run<'_> {
         let repos = nested_repos(&wt);
         if !repos.is_empty() {
             return Ok(Some(format!(
-                "{who} left another git repository in the worktree: {}",
+                "{who} left another git repository, or a folder that cannot be read, in the worktree: {}",
                 repos.join(", ")
             )));
         }

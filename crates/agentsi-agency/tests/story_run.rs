@@ -416,7 +416,9 @@ fn a_repo_that_a_story_makes_in_its_worktree_fails_the_run_before_git_looks() {
     assert!(!ran.exists(), "nothing of the story ran on the host");
     assert_eq!(
         s.failure.as_deref(),
-        Some("The owner session left another git repository in the worktree: deep/sub")
+        Some(
+            "The owner session left another git repository, or a folder that cannot be read, in the worktree: deep/sub"
+        )
     );
     assert_eq!(*calls.lock().unwrap(), vec!["qa", "dev"]);
 }
@@ -443,6 +445,13 @@ fn accept_refuses_a_repo_in_the_worktree_and_an_ignored_one_is_fine() {
         .err()
         .unwrap();
     assert!(e.to_string().contains("in it: other."), "{e}");
+    // A folder that nobody can list, but that git can go into. Root can list each one.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    std::fs::set_permissions(f.worktree().join("other"), mode(0o311)).unwrap();
+    let e = lifecycle::accept(&f.store, &f.product, "S001", &f.config).err();
+    assert!(e.unwrap().to_string().contains("in it: other."));
+    std::fs::set_permissions(f.worktree().join("other"), mode(0o755)).unwrap();
     std::fs::remove_dir_all(f.worktree().join("other")).unwrap();
     lifecycle::accept(&f.store, &f.product, "S001", &f.config).unwrap();
 }

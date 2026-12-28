@@ -8,7 +8,9 @@ use gpui::HeadlessAppContext;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, Window};
 use serde_json::{Value, json};
 
-use super::tests::{AT, components, data, decision, long, meeting, owner, permission, step};
+use super::tests::{
+    AT, components, data, decision, long, long_permission, meeting, owner, permission, step,
+};
 use super::{ChatScreen, voice};
 use crate::model::{CoreState, LinkState};
 use crate::screens::changes::ChangesScreen;
@@ -153,6 +155,12 @@ fn edit() -> Data {
     d
 }
 
+fn long_command() -> Data {
+    let mut d = asks();
+    d.items[2] = long_permission();
+    d
+}
+
 fn shown() -> Data {
     let mut d = data(components());
     d.answers
@@ -212,6 +220,7 @@ fn shots_of_the_chat() {
         data(vec![owner(1, "Hi"), said(2, &long(12))]),
         None,
     );
+    chat("chat-long-command", long_command(), None);
     chat("chat-permission", asks(), None);
     chat("chat-edit", edit(), None);
     for (name, from, to) in [("a", 0, 4), ("b", 4, 8), ("c", 8, 12), ("d", 12, 16)] {

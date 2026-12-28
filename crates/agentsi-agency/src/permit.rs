@@ -265,7 +265,7 @@ fn only_reads(command: &str, copy: &Path, cwd: Option<&Path>) -> bool {
                 .filter(|a| a.starts_with('-'))
                 .all(|a| known.contains(&a.as_str()) || is_count(a))
         };
-        if !args.iter().all(|a| stays(copy, cwd, a)) {
+        if !stays(copy, cwd, ".") || !args.iter().all(|a| stays(copy, cwd, a)) {
             return false;
         }
         match program.as_str() {
@@ -295,17 +295,17 @@ fn stays(copy: &Path, cwd: Option<&Path>, word: &str) -> bool {
     let Ok(root) = std::fs::canonicalize(copy) else {
         return false;
     };
-    let path = cwd.unwrap_or(copy).join(word);
-    if path.components().any(|c| c == Component::ParentDir) {
+    let inside = |p: &Path| std::fs::canonicalize(p).is_ok_and(|p| p.starts_with(&root));
+    let cwd = cwd.unwrap_or(copy);
+    let path = cwd.join(word);
+    if !inside(cwd) || path.components().any(|c| c == Component::ParentDir) {
         return false;
     }
-    match std::fs::canonicalize(&path) {
-        Ok(real) => real.starts_with(&root),
-        // A link that leads nowhere now can lead somewhere when the command runs.
-        Err(_) => {
-            path.symlink_metadata().is_err() && (path.starts_with(copy) || path.starts_with(&root))
-        }
-    }
+    // The deepest part that exists says where the path goes. A link that leads nowhere now can
+    // lead somewhere when the command runs.
+    path.ancestors()
+        .find(|p| p.symlink_metadata().is_ok())
+        .is_some_and(inside)
 }
 
 /// `-20`.
@@ -703,6 +703,7 @@ mod tests {
     fn only_plain_reads_run_without_a_question() {
         let dir = copy();
         std::os::unix::fs::symlink("/etc/hostname", dir.path().join("out")).unwrap();
+        std::os::unix::fs::symlink("/proc", dir.path().join("proc")).unwrap();
         let v = |c: &str| judge(Mode::Ask, dir.path(), &run(c, true), &[]);
         for read in [
             "ls",
@@ -747,6 +748,7 @@ mod tests {
             "cat /proc/self/environ",
             "cat ../other/.env",
             "cat out",
+            "cat proc/99999999/environ",
             "grep -R x src",
         ] {
             assert!(matches!(v(other), Verdict::Ask(_)), "{other}");

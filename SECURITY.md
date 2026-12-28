@@ -21,7 +21,7 @@ A chat has the mode Read, Ask or Auto-edit. A new chat and a new agent only read
 
 What protects you:
 
-- **Read** changes nothing. The agent has no tool that writes or runs a command.
+- **Read** changes nothing. Claude has no tool that writes or runs a command. Codex can run commands, in a sandbox that cannot write and has no network.
 - **Ask** and **Auto-edit** write only in a work copy, on a branch of its own. Your folder changes only when you press Apply and say yes to the changes that you saw. If the files changed after that, Apply refuses.
 - Each command asks, except a short list of commands that only read files of the work copy. In Ask, each file asks too. In Auto-edit, a delete, a move and a change of a file that other programs obey ask, such as `.claude/`, `.vscode/` or `.envrc`.
 - The card shows the command or the diff that AgentSI received. Characters that a screen does not show appear as their code. A card with more lines than its area says so. The words of the agent are a quote.
@@ -70,12 +70,12 @@ What protects you:
 - The file tools refuse each path outside the worktree. Commands run in a sandbox with no network. A session does not start without the sandbox.
 - With Claude, a deny list blocks git, `gh`, network tools, deploy and publish commands, `WebFetch` and `WebSearch`.
 - The tests and the gates run in bubblewrap: a read-only root, a writable worktree only, a private `/tmp`, no network, and no variables whose name says that they hold a key.
-- The run fails when a session or a test changes the `.git` file, leaves files in `.claude/` or `.worktrees/`, or makes another git repository in the worktree.
+- The run fails when a session or a test changes the `.git` file, leaves files in `.claude/` or `.worktrees/`, or makes another git repository in the worktree that git does not ignore.
 - With Claude, each session has a limit of cost, USD 5 by default. With Codex it is a limit of tokens.
 
 What does not protect you:
 
-- The sandbox hides the usual places of logins, such as `~/.ssh`, `~/.config` and `~/.claude`. It can read other files, also your other projects. It cannot send them out, but a session can copy what it reads into the diff. Read every diff before you accept.
+- The sandbox hides the usual places of logins, such as `~/.ssh`, `~/.config` and `~/.claude`. It can read other files, such as `~/.npmrc` and your other projects. It cannot send them out, but a session can copy what it reads into the diff. Read every diff before you accept.
 - The install of the dependencies runs outside any sandbox, with network, before the first session. It runs the install scripts of the project from the base commit. This is the same trust as an install that you do by hand.
 - The test and gate commands run through `sh -c`. You write them.
 

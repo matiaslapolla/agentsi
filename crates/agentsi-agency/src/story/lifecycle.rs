@@ -144,7 +144,7 @@ pub fn accept(
         let repos = nested_repos(wt);
         if !repos.is_empty() {
             return Err(Error::invalid(format!(
-                "The worktree {} has another git repository in it: {}. Reject the story, or delete that folder first.",
+                "The worktree {} has another git repository, or a folder that cannot be read, in it: {}. Reject the story, or delete that folder first.",
                 s.worktree,
                 repos.join(", ")
             )));
