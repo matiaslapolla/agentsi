@@ -7437,6 +7437,14 @@
               "null"
             ]
           },
+          "commit": {
+            "default": null,
+            "description": "Always null: the rows have no commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "consumed": {
             "description": "The minutes ids and the memory item sources that this reflection processed.",
             "items": {
