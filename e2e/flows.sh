@@ -118,7 +118,7 @@ flow_decision() {
   step decision approve 'grep -qxF "Decision 1 approved." "$1" && grep -qxF "Action: Run the rename script" "$1"' \
     -- ag decide 1 approve || return
   step decision cleared 'grep -qxF -e "- Pending decisions: 0" "$1" && grep -qxF "Nothing pending." "$1" && grep -qxF "stored: approved" "$1"' \
-    -- eval 'ag status && ag mark --pending && sqlite3 -readonly "$W/root/agentsi.db" "select '\''stored: '\'' || status from decisions where id = 1"' || return
+    -- eval 'ag status && ag decision pending && sqlite3 -readonly "$W/root/agentsi.db" "select '\''stored: '\'' || status from decisions where id = 1"' || return
 }
 
 DESK_CHECK='head -n -1 "$1" | python3 -c "

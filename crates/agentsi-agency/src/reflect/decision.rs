@@ -11,6 +11,7 @@ use agentsi_store::reflection::write_reflections;
 use regex::Regex;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 static OVERLAY: LazyLock<Regex> =
@@ -140,7 +141,7 @@ pub fn reopen(
             }
             let undone = if proposal["target_hash"].is_null() {
                 // The approval made this agent. The one for all answers again.
-                agents::set_archived(tx, &agent, &[])
+                agents::set_archived(tx, &agent, &BTreeMap::new())
             } else {
                 agents::revert(tx, &agent, made - 1).map(drop)
             };

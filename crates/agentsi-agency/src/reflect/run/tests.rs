@@ -1033,3 +1033,13 @@ fn an_undo_of_an_approved_prompt_change_gives_the_old_text_back() {
     w.save("dev", "mine");
     assert!(matches!(undo(), Err(crate::marks::Error::Conflict(_))));
 }
+
+#[test]
+fn a_program_that_is_missing_stops_the_reflection_before_the_first_call() {
+    let mut w = world();
+    seed_memory(&w);
+    w.providers.claude = Claude::at(w.bin().join("nothing"));
+    let e = w.reflect_with(&Options::default(), &Cancel::default());
+    assert!(matches!(e, Err(Error::Failed(_))));
+    assert_eq!(w.calls(), 0);
+}

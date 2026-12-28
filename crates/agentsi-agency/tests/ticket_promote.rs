@@ -68,7 +68,7 @@ fn fixture(output: Option<Value>) -> Fixture {
         name: "Ada".into(),
         language: "English".into(),
     };
-    let mut ctx = ProposeCtx::new(store, root, product, config, block);
+    let mut ctx = ProposeCtx::new(store, root, product, config, block, Default::default());
     ctx.snapshot = Some("# Snapshot of p\n\nNothing yet.".into());
     let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = prompts.clone();

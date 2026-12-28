@@ -230,6 +230,9 @@ fn curate(
             .read(|c| Ok(agents::load(c, product, agent).ok()))?;
         inputs.push((agent, items, removed, own, def));
     }
+    env.providers
+        .check(inputs.iter().filter_map(|i| i.4.as_ref()))
+        .map_err(Error::Failed)?;
     let results: Vec<std::result::Result<Answer, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = inputs
             .iter()
@@ -399,9 +402,9 @@ pub fn reflect(env: &Env, product_id: &str, o: &Options) -> Result<ReflectOutcom
         .store
         .read(|c| Ok(read_evidence(c, &product, now_ms)))??;
 
-    let agents = agents_of(&e);
+    let learners = agents_of(&e);
     let proposing = !o.memory_only && !e.ready.is_empty();
-    if agents.is_empty() && !proposing {
+    if learners.is_empty() && !proposing {
         return Ok(ReflectOutcome::default());
     }
 
@@ -412,7 +415,18 @@ pub fn reflect(env: &Env, product_id: &str, o: &Options) -> Result<ReflectOutcom
         };
         env.providers.call(c, &watch).map_err(|f| f.message)
     };
-    let (curated, curation_cost) = curate(env, &p, &agents, &e, &call)?;
+    if proposing {
+        // The proposal runs one of these agents, and its replay runs the pm. Memory is paid first.
+        let defs = env.store.read(|c| {
+            let ready = e.ready.iter().map(|r| r.agent.as_str());
+            let ids = ready.chain([agents::LEAD]);
+            Ok(ids
+                .filter_map(|id| agents::load(c, &p, id).ok())
+                .collect::<Vec<_>>())
+        })?;
+        env.providers.check(&defs).map_err(Error::Failed)?;
+    }
+    let (curated, curation_cost) = curate(env, &p, &learners, &e, &call)?;
     let now_iso = clock::iso(now_ms);
 
     let mut warnings: Vec<String> = Vec::new();
@@ -457,7 +471,7 @@ pub fn reflect(env: &Env, product_id: &str, o: &Options) -> Result<ReflectOutcom
         return Err(Error::Conflict(CANCELED.into()));
     }
     warnings.extend(proposed.warnings.iter().cloned());
-    if agents.is_empty() && proposed.proposal.is_none() {
+    if learners.is_empty() && proposed.proposal.is_none() {
         return Ok(ReflectOutcome {
             entry: None,
             candidates: proposed.candidates,

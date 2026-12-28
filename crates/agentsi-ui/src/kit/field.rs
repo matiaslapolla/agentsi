@@ -20,6 +20,17 @@ pub fn line(example: impl Into<SharedString>, window: &mut Window, cx: &mut App)
     cx.new(|cx| InputState::new(window, cx).placeholder(example))
 }
 
+/// Makes the text of a one-line field for a password or a key: the letters do not show, and a
+/// copy takes nothing. Drop it after its use, so its undo history goes too.
+pub fn secret(example: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Line {
+    let example = example.into();
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(example)
+            .masked(true)
+    })
+}
+
 /// Makes the text of a field that grows from 3 to 10 lines.
 pub fn area(example: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Area {
     let example = example.into();

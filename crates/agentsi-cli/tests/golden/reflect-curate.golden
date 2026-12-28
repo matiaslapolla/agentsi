@@ -58,7 +58,8 @@ arg: --system-prompt
 arg: You curate the memory of one AgentSI agent. Memory is a list of items with ids; you never rewrite it.
 Return deltas only: `add` new items, `retire` items by id with a reason, mark ids `helpful` or `harmful`.
 Propose only deltas backed by the listed signals. Every add cites in `evidence` at least one signal ref exactly as listed.
-Learn from failures as well as successes: an accepted mark shows what to keep doing, a failure or a rejection shows what to avoid.
+Learn from failures as well as successes: an approved decision shows what to keep doing, a failure or a rejection shows what to avoid.
+The owner took away the texts under `removed`. Do not add one of them again, also not in other words.
 Retire items that are stale, duplicated or contradicted by the signals. Status snapshots (pending work, dates of today) do not belong in memory.
 At most 5 adds and 10 retires. Write new item texts in the language of the existing items, one short sentence each.
 Empty arrays are a valid answer.
@@ -107,8 +108,8 @@ stdin:
 - ref rf-02 · unresolved_source · docs/missing.md
 - ref rf-03 · unresolved_source · docs/missing.md
 - ref rf-05 · unresolved_source · docs/missing.md
-- ref rf-01 · mark_accepted · #0 Cortar el build
-- ref rf-02 · mark_rejected · #0 Citar el spec
+- ref rf-01 · decision_approved · Cortar el build
+- ref rf-02 · decision_rejected · Citar el spec
 </signals>
 === curate-pm
 DISABLE_PROMPT_CACHING=1
@@ -120,7 +121,8 @@ arg: --system-prompt
 arg: You curate the memory of one AgentSI agent. Memory is a list of items with ids; you never rewrite it.
 Return deltas only: `add` new items, `retire` items by id with a reason, mark ids `helpful` or `harmful`.
 Propose only deltas backed by the listed signals. Every add cites in `evidence` at least one signal ref exactly as listed.
-Learn from failures as well as successes: an accepted mark shows what to keep doing, a failure or a rejection shows what to avoid.
+Learn from failures as well as successes: an approved decision shows what to keep doing, a failure or a rejection shows what to avoid.
+The owner took away the texts under `removed`. Do not add one of them again, also not in other words.
 Retire items that are stale, duplicated or contradicted by the signals. Status snapshots (pending work, dates of today) do not belong in memory.
 At most 5 adds and 10 retires. Write new item texts in the language of the existing items, one short sentence each.
 Empty arrays are a valid answer.
@@ -167,8 +169,8 @@ stdin:
 - ref rf-02 · first_check_failure · Priority 2: objective "o9" must be one of the brief ids (o1, o2)
 - ref rf-02 · invented_source · docs/imaginary.md
 - ref rf-03 · error · claude timed out after 360s
-- ref rf-02 · mark_changed · #1 Ordenar el plan
 - ref rf-02 · decision_rejected · Borrar el importador
+- ref rf-02 · decision_approved · Ordenar el plan
 </signals>
 === curate-qa
 DISABLE_PROMPT_CACHING=1
@@ -180,7 +182,8 @@ arg: --system-prompt
 arg: You curate the memory of one AgentSI agent. Memory is a list of items with ids; you never rewrite it.
 Return deltas only: `add` new items, `retire` items by id with a reason, mark ids `helpful` or `harmful`.
 Propose only deltas backed by the listed signals. Every add cites in `evidence` at least one signal ref exactly as listed.
-Learn from failures as well as successes: an accepted mark shows what to keep doing, a failure or a rejection shows what to avoid.
+Learn from failures as well as successes: an approved decision shows what to keep doing, a failure or a rejection shows what to avoid.
+The owner took away the texts under `removed`. Do not add one of them again, also not in other words.
 Retire items that are stale, duplicated or contradicted by the signals. Status snapshots (pending work, dates of today) do not belong in memory.
 At most 5 adds and 10 retires. Write new item texts in the language of the existing items, one short sentence each.
 Empty arrays are a valid answer.
@@ -226,7 +229,7 @@ stdin:
 - ref rf-01 · sin_datos · 2 "sin datos"
 - ref rf-02 · sin_datos · 3 "sin datos"
 - ref rf-05 · sin_datos · 2 "sin datos"
-- ref rf-03 · mark_accepted · #0 Probar el borde
+- ref rf-03 · decision_approved · Probar el borde
 </signals>
 
 --- stderr

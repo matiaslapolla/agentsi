@@ -51,6 +51,7 @@ impl ProposeCtx {
         product: Product,
         config: StoryConfig,
         owner: Owner,
+        providers: Providers,
     ) -> ProposeCtx {
         ProposeCtx {
             store,
@@ -58,12 +59,12 @@ impl ProposeCtx {
             product,
             config,
             owner,
-            caller: Arc::new(|call: &Call, role: &str| {
+            caller: Arc::new(move |call: &Call, role: &str| {
                 let watch = Watch {
                     on_line: None,
                     cancel: &Cancel::default(),
                 };
-                let answer = Providers::default().call(call, &watch);
+                let answer = providers.call(call, &watch);
                 let Answer { output, mut usage } = answer.map_err(|f| f.message)?;
                 usage.role = role.into();
                 Ok((output, usage))

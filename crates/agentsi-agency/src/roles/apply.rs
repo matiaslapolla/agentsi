@@ -339,12 +339,12 @@ fn stage_agents(
     for (id, body) in &stage.overlays {
         let parts = text::parse(id, body, warnings);
         let template = parts.extends.clone();
-        let parent = match &template {
-            Some(t) => agents::shared(c, t)?.map(|a| a.content),
-            None => None,
-        };
         let before = agents::find(c, product, id)?;
         let before = before.as_ref().filter(|a| a.archived_at.is_none());
+        let parent = match &template {
+            Some(t) => agents::shared(c, t)?.map(|a| agents::base_of(before, a)),
+            None => None,
+        };
         let agent = Agent {
             product: product.into(),
             id: id.clone(),
@@ -506,8 +506,8 @@ pub fn write_plan(tx: &Transaction, planned: &Planned) -> super::Result<()> {
         if change.status == ChangeStatus::Removed {
             let own = agents::get(tx, id, agent)?;
             let left = !planned.plan.roster_after.iter().any(|a| a == agent);
-            let was_on: &[String] = if left { std::slice::from_ref(id) } else { &[] };
-            agents::set_archived(tx, &own, was_on)?;
+            let was_on = left.then(|| (id.clone(), String::new()));
+            agents::set_archived(tx, &own, &was_on.into_iter().collect())?;
         } else if let Some(next) = planned.stage.agents.iter().find(|a| a.id == agent) {
             write_agent(tx, next)?;
         }

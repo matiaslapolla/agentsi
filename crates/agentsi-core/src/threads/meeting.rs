@@ -19,7 +19,6 @@ use agentsi_agency::meeting::running::{Entry, Refused};
 use agentsi_agency::meeting::{
     Answered, Env, InThread, MeetingOptions, MeetingOutcome, Sink, brief, run_meeting,
 };
-use agentsi_agency::provider::Providers;
 use agentsi_agency::registry::Product;
 use agentsi_proto::events::{DataChanged, DataChangedParams, MeetingEvent, MeetingEventParams};
 use agentsi_proto::meeting_api::{
@@ -192,7 +191,7 @@ pub fn answer_brief(
     super::run::claim_free(core, &row)?;
     let done = begin(core, &store, &row, Origin::Brief(seq, answers), asked);
     if done.is_err() {
-        super::run::release(core, id);
+        super::run::release(core, lock(&core.threads.inner), id);
     }
     done.map(drop)
 }
@@ -322,7 +321,7 @@ fn begin(
     slot.generation = generation;
     slot.commands = Some(commands);
     slot.launched = None;
-    slot.stale = false;
+    slot.turn = Some(turn);
     slot.live = None;
     slot.actors += 1;
     slot.meeting = true;
@@ -610,7 +609,7 @@ impl Meeting {
             let root = agentsi_store::paths::data_root(None).map_err(|e| e.to_string())?;
             let registry = self.core.registry().map_err(|e| e.to_string())?;
             let store = open_store(&self.core).map_err(|e| e.message)?;
-            let providers = Providers::default();
+            let providers = providers::watched(&self.core);
             let env = Env {
                 store: &store,
                 root: &root,
@@ -766,13 +765,10 @@ impl Meeting {
             }
             if let Some(slot) = inner.slots.get_mut(id) {
                 slot.actors -= 1;
-                deleted = slot.deleted && slot.actors == 0;
+                deleted = slot.deleted;
                 if slot.generation == self.generation {
                     slot.commands = None;
                 }
-            }
-            if deleted {
-                inner.slots.remove(id);
             }
             core.threads.freed.notify_all();
         }
@@ -822,21 +818,10 @@ impl Sink for Meeting {
         let agent = a.agent.to_string();
         let (new, reason) = match a.result {
             Ok((answer, usage)) => {
-                providers::worked(&self.core, usage.provider);
                 lock(&self.spent).add(usage);
                 (answer_item(self.at.turn, a.agent, answer, usage), None)
             }
-            Err(fault) => {
-                let provider = lock(&self.run)
-                    .agents
-                    .iter()
-                    .find(|m| m.agent == agent)
-                    .and_then(|m| m.provider.as_ref().map(|p| p.id));
-                if let Some(provider) = provider {
-                    providers::failed(&self.core, provider, fault);
-                }
-                (Ok(None), Some(fault.message.clone()))
-            }
+            Err(fault) => (Ok(None), Some(fault.message.clone())),
         };
         let (new, reason, model) = match new {
             Ok(new) => {
@@ -995,47 +980,30 @@ fn close(
     Ok(seqs)
 }
 
-/// Closes the meetings that a crash of the core left, so none of them waits for ever. `before`:
-/// the start of this core.
-pub fn recover(core: &Core, before: &str) {
-    let Ok(Some(store)) = core.store() else {
-        return;
-    };
-    let found = match store.read(|c| rows::open_meetings(c, before)) {
-        Ok(found) => found,
-        Err(e) => return eprintln!("core: the open meetings were not read: {e}"),
-    };
-    for (thread, seq) in found {
-        let id = thread.clone();
-        let _inner = lock(&core.threads.inner);
-        let closed = store.try_write(move |tx| {
-            let row = rows::get(tx, &thread)
-                .map_err(rpc_store)?
-                .ok_or_else(|| gone(&thread))?;
-            let item = rows::item(tx, &thread, seq).map_err(rpc_store)?;
-            let turn = item.and_then(|(i, _)| i.turn).unwrap_or_default();
-            let at = At {
-                product: row.product,
-                thread,
-                turn,
-                seq,
-            };
-            let spent = answered_cost(tx, &at)?;
-            let end = End {
-                state: MeetingState::Interrupted,
-                message: Some(CORE_STOPPED.into()),
-                minutes: None,
-            };
-            close(tx, &at, end, spent, 0)
-        });
-        match closed.map_err(rpc_store).and_then(|r| r) {
-            Ok(seqs) => items::publish(core, &id, &seqs, false),
-            Err(e) => eprintln!(
-                "core: a meeting of the conversation {id} stays open: {}",
-                e.message
-            ),
-        }
+/// Closes the meetings that a crash of the core left, so none of them waits for ever. Call it
+/// before anything runs.
+pub fn close_open(tx: &Connection) -> agentsi_store::Result<()> {
+    for (thread, seq) in rows::open_meetings(tx)? {
+        let Some(row) = rows::get(tx, &thread)? else {
+            continue;
+        };
+        let item = rows::item(tx, &thread, seq)?;
+        let at = At {
+            product: row.product,
+            turn: item.and_then(|(i, _)| i.turn).unwrap_or_default(),
+            thread,
+            seq,
+        };
+        let end = End {
+            state: MeetingState::Interrupted,
+            message: Some(CORE_STOPPED.into()),
+            minutes: None,
+        };
+        answered_cost(tx, &at)
+            .and_then(|spent| close(tx, &at, end, spent, 0))
+            .map_err(|e| agentsi_store::Error::Other(e.message))?;
     }
+    Ok(())
 }
 
 /// What the answers of a meeting cost, from their items.

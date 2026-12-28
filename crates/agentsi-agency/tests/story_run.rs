@@ -2,6 +2,7 @@
 //! tests do it. The tests and gates run in the real bubblewrap sandbox; on a
 //! host with no bubblewrap the tests print a line and pass.
 
+use agentsi_agency::provider::Providers;
 use agentsi_agency::registry::Product;
 use agentsi_agency::sandbox;
 use agentsi_agency::story::claude::{SessionCall, SessionResult};
@@ -119,8 +120,10 @@ fn ctx(f: &Fixture, script: Arc<Script>, calls: Arc<Mutex<Vec<String>>>) -> RunC
         f.root.clone(),
         f.product.clone(),
         f.config.clone(),
+        Providers::default(),
     );
     ctx.code_graph = false;
+    ctx.ready = Arc::new(|_| Ok(()));
     ctx.caller = Arc::new(move |c: &SessionCall, _on: &dyn Fn(Option<u32>)| {
         calls.lock().unwrap().push(c.agent.clone());
         Ok(script(c))
@@ -191,6 +194,22 @@ fn a_session_writes_the_tests_then_the_work_and_ends_ready() {
         "the merge brings the work to main"
     );
     assert!(!f.repo.join(".worktrees/S001-make-it-done").exists());
+}
+
+#[test]
+fn an_agent_that_cannot_work_stops_the_story_before_the_first_session() {
+    let Some(f) = fixture("p-ready") else { return };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut ctx = ctx(&f, Arc::new(|_: &SessionCall| ok("")), calls.clone());
+    ctx.ready = Arc::new(|agents| {
+        let ids: Vec<_> = agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["dev", "qa"]);
+        Err("The agent dev cannot run.".into())
+    });
+    run::queue(&ctx, "S001").unwrap();
+    let s = run::execute(&ctx, "S001").unwrap().session.unwrap();
+    assert_eq!(s.failure.as_deref(), Some("The agent dev cannot run."));
+    assert!(calls.lock().unwrap().is_empty(), "nothing was paid");
 }
 
 #[test]
@@ -404,4 +423,43 @@ fn a_story_that_cannot_be_saved_stops_reject_and_accept_before_git() {
     assert!(lifecycle::accept(&f.store, &without_owner, "S001", &f.config).is_err());
     assert!(wt.exists(), "the work stays");
     assert!(!f.repo.join("done").exists(), "nothing was merged");
+}
+
+#[test]
+fn a_session_gives_an_agent_its_memory_only_while_its_learning_is_on() {
+    let Some(f) = fixture("p-learning") else {
+        return;
+    };
+    f.store
+        .write(|tx| {
+            for (agent, text) in [("qa", "Yak rule"), ("dev", "Zebra rule")] {
+                tx.execute(
+                    "insert into memory (product, agent, id, position, text, kind, helpful, harmful, source, created_at)
+                     values ('p-learning', ?1, 'm-1', 0, ?2, 'fact', 0, 0, 'old', '2026-10-01T00:00:00.000Z')",
+                    [agent, text],
+                )?;
+            }
+            agentsi_store::learning::set(tx, "p-learning", "dev", false, "t")
+        })
+        .unwrap();
+    let systems: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let seen = systems.clone();
+    let script: Arc<Script> = Arc::new(move |c: &SessionCall| {
+        seen.lock()
+            .unwrap()
+            .push((c.agent.clone(), c.system.clone()));
+        if c.agent == "qa" {
+            qa_writes_tests(c);
+        } else {
+            std::fs::write(Path::new(&c.cwd).join("done"), "").unwrap();
+        }
+        ok("done")
+    });
+    let ctx = ctx(&f, script, Arc::default());
+    run::queue(&ctx, "S001").unwrap();
+    run::execute(&ctx, "S001").unwrap();
+    let systems = systems.lock().unwrap();
+    let of = |agent: &str| &systems.iter().find(|(a, _)| a == agent).unwrap().1;
+    assert!(of("qa").contains("Yak rule"));
+    assert!(!of("dev").contains("Zebra rule"), "{}", of("dev"));
 }

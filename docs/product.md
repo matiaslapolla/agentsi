@@ -35,13 +35,13 @@ The `due` of each objective is the date of the monthly review. The data is in `a
      - Context injection into agents,
      - More audits,
      - the issue trackers and the docs of Third-party integrations.
-   - Signal: 75% or more of the marks of the month are `accepted`. The value 75% is a guess. The month of a mark is the month of its minutes. The query gives the share in percent:
+   - Signal: 75% or more of the decisions of the month that the owner decided are `approved`. The value 75% is a guess. The month of a decision is the month of its minutes. The query gives the share in percent:
 
      ```sh
      sqlite3 ~/.local/share/agentsi/data/agentsi.db \
-       "select round(100.0 * sum(p.mark = 'accepted') / count(*), 1)
-        from priorities p join minutes m on m.id = p.minutes_id
-        where p.mark is not null
+       "select round(100.0 * sum(d.status = 'approved') / count(*), 1)
+        from decisions d join minutes m on m.id = d.minutes_id
+        where d.status in ('approved', 'rejected')
           and substr(m.created_at, 1, 7) = '2026-12'"
      ```
 
@@ -67,7 +67,7 @@ Owner override: the owner's own top 3 was Cost monitoring, Context injection and
 The owner does the review once a month, on the review date of the objectives. The owner checks these items:
 1. The days with an owner message, from the query of objective 1.
 2. The number of items of the outside list, against the last review.
-3. The share of `accepted` marks, from the query of objective 2.
+3. The share of `approved` decisions, from the query of objective 2.
 4. The number of meetings on AgentSI:
 
    ```sh
@@ -79,7 +79,7 @@ After the review, the owner moves the review date of each objective to the last 
 
 The owner stops this north star and writes a new one in one of these cases:
 - AgentSI has fewer than 2 meetings by 2026-12-31.
-- Less than 50% of the marks are `accepted` at the review of 2026-12-31.
+- Less than 50% of the decisions are `approved` at the review of 2026-12-31.
 
 Outside list, on 2026-11-23. The items are a first guess from `ROADMAP.md`. The owner corrects them at the first review.
 - Push, pull and fetch in a terminal.

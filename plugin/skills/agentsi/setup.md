@@ -2,7 +2,7 @@
 
 Configure the roster, the brief and Stories mode of one product. You run in the current Claude Code session. Do not call `claude -p`. Talk to the owner in the owner's language, direct: the `owner.language` field that `agentsi whoami` prints.
 
-**Never write into the product repo.** You write only to a scratch dir. `agentsi roles apply` moves the files into `workspace/<product>/` of the data root.
+**Never write into the product repo.** You write only to a scratch dir. `agentsi agents apply` writes them into the database.
 
 Run each `agentsi` command alone in its Bash call: no pipes, redirects or `;`.
 
@@ -11,9 +11,9 @@ Run each `agentsi` command alone in its Bash call: no pipes, redirects or `;`.
 1. Run `agentsi whoami`.
    - Exit code 0: you have the product. Go to step 2.
    - Exit code 2: the cwd matches no product. Run `agentsi whoami --list` and ask the owner: pick one of those, or register this directory as a new product.
-2. Registering: propose an id (lowercase, from the repo folder name), a display name, and the absolute path of the repo (`pwd`). Wait for the owner's OK. Keep the three values for step 7. `agentsi roles apply --register` writes the registry entry.
+2. Registering: propose an id (lowercase, from the repo folder name), a display name, and the absolute path of the repo (`pwd`). Wait for the owner's OK. Keep the three values for step 7. `agentsi agents apply --register` writes the registry entry.
 3. Run `agentsi whoami --home`. It prints the data root, the folder that holds the database and `workspace/`.
-4. Check for a brief: the brief lives in the database (the `briefs` table), not in the data root. Run `agentsi roles validate` for the product: when the product is registered and the roster has a brief, this is **update mode** (section 9). Otherwise it is a first setup.
+4. Check for a brief: the brief lives in the database (the `briefs` table), not in the data root. Run `agentsi agents validate` for the product: when the product is registered and the roster has a brief, this is **update mode** (section 9). Otherwise it is a first setup.
 
 ## 2. Analyze the repo
 
@@ -24,7 +24,7 @@ Read, in this order:
 2. The manifest (`package.json`, `composer.json`, `Cargo.toml`, `pyproject.toml`) for stack and scripts. Note the test runner and the typecheck and lint scripts.
 3. North-star candidates: `docs/product.md`, `docs/vision*`, `ROADMAP*`, `docs/ideas/`, `docs/specs/`.
 4. Activity: `git log --oneline -30` and the open issues if `gh` has access.
-5. For a registered product: `agentsi status`, the last minutes, and `agentsi roles` for the current roster.
+5. For a registered product: `agentsi status`, the last minutes, and `agentsi agents` for the current roster.
 
 Use the `search` and `get_doc` MCP tools when the product is indexed. Use `Grep` and `Glob` before you read whole files. Do not read the lockfile, build output or tests.
 
@@ -146,14 +146,14 @@ If the repo has no north-star doc (no vision, product or roadmap doc), do not wr
 ## 7. Stage, dry run, diff, apply
 
 1. Make a scratch dir with `mktemp -d` (use `$CLAUDE_JOB_DIR/tmp` when it is set). Put `brief.json`, `roster.json`, `agents/*.md` and, if round 5 changed it, `stories.json` in it with the Write tool.
-2. Dry run. Without `--yes`, `agentsi roles apply` writes nothing:
-   - registered product: `agentsi roles apply <dir> --product <id>`
-   - new product: `agentsi roles apply <dir> --register --product <id> --name "<name>" --path <abs-path>`
+2. Dry run. Without `--yes`, `agentsi agents apply` writes nothing:
+   - registered product: `agentsi agents apply <dir> --product <id>`
+   - new product: `agentsi agents apply <dir> --register --product <id> --name "<name>" --path <abs-path>`
 3. If it fails, it prints the failures and exits 1. Fix the staged files, not the validation, and run the dry run again. Show the owner what you fixed.
 4. If it passes, it prints the roster change and a diff of every file. When the stories block changes, it also prints a `Stories:` line. Show that output in the chat, shortened if it is long. Say in two lines what changes for the meetings.
 5. Ask the owner to apply it. Wait for the owner's explicit yes. A silence, or a "go on" about something else, is not a yes.
-6. Run the same command with `--yes`. It moves the files into `workspace/<product>/`. It updates the roster and the stories block in the registry. It makes no commit.
-7. Run `agentsi roles validate`. Report its result.
+6. Run the same command with `--yes`. It saves the brief, the roster, the stories block and a new version of each agent that changed. The file names in the diff are only names.
+7. Run `agentsi agents validate`. Report its result.
 
 If the owner says no, change the stage, or stop and leave the scratch dir. Nothing was written.
 
@@ -170,8 +170,8 @@ Tell the owner in at most 6 lines:
 
 A brief exists.
 
-1. Read the brief and the roster (`agentsi roles`). Analyze the repo as in section 2, but only look for changes: new docs, a new area of code, a stage change, objectives past their date (`agentsi audit` lists them), north-star files that moved.
-2. Run `agentsi audit` and read the config and marks sections. An agent that is often rejected may need a different focus.
+1. Read the brief and the roster (`agentsi agents`). Analyze the repo as in section 2, but only look for changes: new docs, a new area of code, a stage change, objectives past their date (`agentsi audit` lists them), north-star files that moved.
+2. Run `agentsi audit` and read the config and decisions sections. An agent that is often rejected may need a different focus.
 3. Run `agentsi story list`. "Stories mode is off" means that the product has no stories block: ask round 5 once. Else ask the owner if the test command and the gate commands are still right, and check that the scripts exist. When the stage changes the block, the dry run of section 7 prints the current one and the new one.
 4. Show a short list of what changed against the brief, the roster and the stories block. Ask only about the changes, in numbered questions with a recommended answer.
 5. Stage a **complete** new set (the brief and roster as they will be, not a patch), plus the overlays that remain. The apply diff shows what is new, changed and removed. To drop an agent, leave it out of `roster.json` and out of `agents/`.
@@ -180,5 +180,5 @@ A brief exists.
 ## Limits
 
 - No write into the product repo, no push, no publish.
-- Only `agentsi roles apply --yes` changes the workspace and the registry, and only after the owner's yes. Never write into the database.
-- If a command fails, show the error. Do not write workspace files by hand.
+- Only `agentsi agents apply --yes` changes the brief and the agents, and only after the owner's yes. Never write into the database.
+- If a command fails, show the error. Do not go around it.

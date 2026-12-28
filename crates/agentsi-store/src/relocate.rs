@@ -125,8 +125,95 @@ fn refused(what: &str, path: &Path, bytes: u64, e: io::Error) -> Error {
 }
 
 /// Makes sure that `root` is the place of the data. `home_file` is the old file that names a
-/// data folder; `None` when the caller chose `root` itself. The caller holds the [`Guard`].
+/// data folder, and `used_file` holds the data folder of the last start; both are `None` when
+/// the caller chose `root` itself. The caller holds the [`Guard`].
 pub fn settle(
+    root: &Path,
+    home_file: Option<&Path>,
+    used_file: Option<&Path>,
+    now: SystemTime,
+    step: &mut dyn FnMut(Step),
+) -> Result<Place> {
+    if !root.join(DB_FILE).exists() {
+        same_folder(root, used_file)?;
+        set_aside(root)?;
+    }
+    let place = settle_in(root, home_file, now, step)?;
+    if let Some(file) = used_file {
+        // Without this file only the check for another data folder is lost, so a failure to
+        // write it must not stop the start.
+        if let Err(e) = remember(root, file) {
+            eprintln!("agentsi: cannot write {}: {e}", file.display());
+        }
+    }
+    Ok(place)
+}
+
+fn remember(root: &Path, file: &Path) -> io::Result<()> {
+    let line = format!("{}\n", root.display());
+    if std::fs::read_to_string(file).is_ok_and(|text| text == line) {
+        return Ok(());
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".partial");
+    std::fs::write(&tmp, line)?;
+    std::fs::rename(&tmp, file)
+}
+
+/// With another `XDG_DATA_HOME` the computed folder is another one. An empty start there, or a
+/// second copy of the old data, would hide the work of the owner.
+fn same_folder(root: &Path, used_file: Option<&Path>) -> Result<()> {
+    let Some(file) = used_file else {
+        return Ok(());
+    };
+    let Some(used) = named(file)? else {
+        return Ok(());
+    };
+    if same_place(&used, root) || !used.join(DB_FILE).exists() {
+        return Ok(());
+    }
+    Err(blocked(
+        format!(
+            "AgentSI used the data in {} until now, and this start looks in {}, which has none. {NOTHING}",
+            used.display(),
+            root.display()
+        ),
+        format!(
+            "XDG_DATA_HOME selects the folder. Give it the value that it had, or close AgentSI and move the first folder to the place of the second one. To start with no data here, delete the file {}. Then restart the core.",
+            file.display()
+        ),
+    ))
+}
+
+/// Renames the log of a database that is gone. SQLite would write it into the next file with the
+/// name of the database, for example a backup that the owner puts there.
+fn set_aside(root: &Path) -> Result<()> {
+    let db = root.join(DB_FILE);
+    for file in [wal_of(&db), journal_of(&db), shm_of(&db)] {
+        if !file.exists() {
+            continue;
+        }
+        let mut to = file.clone();
+        for n in 1u32.. {
+            to = file.with_extension(format!("{}.left-{n}", ending(&file)));
+            if !to.exists() {
+                break;
+            }
+        }
+        std::fs::rename(&file, &to)
+            .map_err(|e| refused("AgentSI cannot rename the file", &file, 0, e))?;
+    }
+    Ok(())
+}
+
+fn ending(file: &Path) -> std::borrow::Cow<'_, str> {
+    file.extension().unwrap_or_default().to_string_lossy()
+}
+
+fn settle_in(
     root: &Path,
     home_file: Option<&Path>,
     now: SystemTime,
@@ -142,7 +229,13 @@ pub fn settle(
                 write_record(root, &record)?;
             }
             let _ = std::fs::remove_dir_all(root.join(WORK));
-            return after_move(&record);
+            let place = after_move(&record)?;
+            if place.notice.is_some() {
+                // The owner reads the line during this run. A new change gives a new line.
+                (record.db, record.wal) = marks_of(&record.from);
+                write_record(root, &record)?;
+            }
+            return Ok(place);
         }
         if record.done {
             let known = crate::db::MIGRATIONS.last().map_or(0, |m| m.0);
@@ -286,14 +379,14 @@ fn after_move(record: &Record) -> Result<Place> {
     if in_use(&old_db) {
         return Err(older_runs(&record.from));
     }
-    let marks = (mark(&old_db), mark(&wal_of(&old_db)));
+    let marks = marks_of(&record.from);
     // A folder that the owner deleted has no marks, and that is fine.
     let changed = marks.0.is_some() && marks != (record.db.clone(), record.wal.clone());
     Ok(Place {
         old: Some(record.from.clone()),
         notice: changed.then(|| {
             format!(
-                "An older AgentSI changed the old data folder {} after the move of {}. That work is not in this version. This version uses its own data, and it did not change the old folder. The guide page \"Go back to the previous version\" says how to see that work.",
+                "The old data folder {} changed after the move of {}. If you worked with an older AgentSI since then, that work is not in this version. This version uses its own data, and it did not change the old folder. The guide page \"Go back to the previous version\" says how to see that work.",
                 record.from.display(),
                 record.date
             )
@@ -307,9 +400,7 @@ fn after_move(record: &Record) -> Result<Place> {
 pub fn in_use(db: &Path) -> bool {
     /// `UNIX_SHM_DMS` of SQLite.
     const OPEN_BYTE: libc::off_t = 128;
-    let mut shm = db.as_os_str().to_owned();
-    shm.push("-shm");
-    let Ok(file) = File::open(PathBuf::from(shm)) else {
+    let Ok(file) = File::open(shm_of(db)) else {
         return false;
     };
     // SAFETY: `flock` is plain data, and the descriptor lives until the end of the function.
@@ -322,6 +413,17 @@ pub fn in_use(db: &Path) -> bool {
         libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut ask) == 0
             && ask.l_type != libc::F_UNLCK as libc::c_short
     }
+}
+
+fn marks_of(folder: &Path) -> (Option<Mark>, Option<Mark>) {
+    let db = folder.join(DB_FILE);
+    (mark(&db), mark(&wal_of(&db)))
+}
+
+fn shm_of(db: &Path) -> PathBuf {
+    let mut shm = db.as_os_str().to_owned();
+    shm.push("-shm");
+    PathBuf::from(shm)
 }
 
 fn wal_of(db: &Path) -> PathBuf {

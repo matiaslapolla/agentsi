@@ -22,7 +22,7 @@ Kokoro has only these three Spanish voices. The accent is Latin American (`es-41
 
 The five English voices scored best in a blind listening test of 12 Kokoro English voices, on 2026-10-21. The model card gives its own grades, which are estimates.
 
-Kokoro runs on a CPU. To download the model, open Settings, section "Voice models", and press Download. `agentsi doctor` checks the model and the `espeak-ng` program.
+Kokoro runs on a CPU. To download the model, open Settings, section "Voice", and press Download. `agentsi doctor` checks the model and the `espeak-ng` program.
 
 | Part | License | Source |
 |---|---|---|
@@ -53,7 +53,7 @@ The model mishears product names, for example "Agent C" for "AgentSI". The vocab
 
 ## Change a voice
 
-1. Run `agentsi settings set voices.roles.dev kokoro:am_puck`. The name after `voices.roles.` is a role. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
+1. Open Settings, section "Voice", and choose a voice beside the name of the agent. The play button speaks a sample. Or run `agentsi settings set voices.roles.dev kokoro:am_puck`. The name after `voices.roles.` is a role. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
 2. `voices.roles` holds the English voices. For the Spanish ones, use `voices.es.roles.dev`. Each language that you do not change keeps the built-in voices.
 3. To change how a word sounds, run `agentsi settings set lexicon.en.softmax "soft max"`, or `lexicon.es.` for Spanish. The language of the owner selects the list.
 4. `agentsi settings get voices.roles` prints the voices in use. `agentsi settings set voices.roles --default` brings the built-in ones back.

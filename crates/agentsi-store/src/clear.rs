@@ -553,11 +553,6 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "memory_changes",
                     "delete from memory_changes where product = ?1",
                 ),
-                ("agents", "delete from agents where product = ?1"),
-                (
-                    "agent_versions",
-                    "delete from agent_versions where product = ?1",
-                ),
                 (
                     "agent_overlays",
                     "delete from agent_overlays where product = ?1",
@@ -1057,14 +1052,13 @@ mod tests {
             "memory",
             "memory_evidence",
             "memory_changes",
-            "agents",
-            "agent_versions",
             "agent_overlays",
             "briefs",
             "reflections",
         ] {
             assert_eq!(a[t], 0, "{t}");
         }
+        assert_eq!((a["agents"], a["agent_versions"]), (1, 1));
         assert_eq!((a["minutes"], a["documents"]), (2, 3));
         assert_eq!(a["learning_off"], 1, "a switch is no learning");
         assert_eq!(counts(&w.conn, "b"), b_before);

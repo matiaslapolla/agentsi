@@ -3,5 +3,5 @@ exit: 1
 
 --- stderr
 Missing --question
-Usage: agentsi meet [--product <id>] --question "<q>" [--roles pm,dev] [--audio]
+Usage: agentsi meet [--product <id>] --question "<q>" [--roles pm,dev]
 

@@ -1,19 +1,26 @@
-//! `agentsi decide <id> approve|reject`.
+//! `agentsi decide <id> approve|reject|undo`.
 
 use super::Fail;
+use crate::args::{self, Kind};
 use crate::core::Core;
-use agentsi_proto::marks_api::{DecideParams, DecisionDecide, Outcome, Verdict};
+use agentsi_proto::marks_api::{
+    DecideParams, DecisionDecide, DecisionUndo, DecisionUndoParams, Outcome, Verdict,
+};
 use agentsi_proto::rpc::ErrorKind;
 
-pub const USAGE: &str = "agentsi decide <decision-id> approve|reject";
+pub const USAGE: &str = "agentsi decide <decision-id> approve|reject [--reason \"<why>\"]\n       agentsi decide <decision-id> undo";
 
 pub fn run(argv: &[String]) -> Result<i32, Fail> {
-    let (Some(id), Some(verdict)) = (argv.first(), argv.get(1)) else {
+    let (a, positionals) =
+        args::parse_positional(argv, &[("reason", Kind::Text)]).map_err(Fail::Error)?;
+    let [id, verdict] = positionals.as_slice() else {
         return Err(Fail::Usage(USAGE.into()));
     };
+    let reason = a.text("reason").map(String::from);
     let status = match verdict.as_str() {
-        "approve" => Verdict::Approved,
-        "reject" => Verdict::Rejected,
+        "approve" => Some(Verdict::Approved),
+        "reject" => Some(Verdict::Rejected),
+        "undo" if reason.is_none() => None,
         _ => return Err(Fail::Usage(USAGE.into())),
     };
     let number = id
@@ -23,9 +30,16 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
         .flatten()
         .ok_or_else(|| Fail::Usage(USAGE.into()))?;
     let mut core = Core::connect()?;
+    let Some(status) = status else {
+        core.call::<DecisionUndo>(&DecisionUndoParams { decision: number })?;
+        println!("Decision {id} waits again.");
+        return Ok(0);
+    };
     let done = match core.call_kind::<DecisionDecide>(&DecideParams {
         decision: number,
         status,
+        reason,
+        delay_ms: None,
     }) {
         Ok(done) => done,
         // TypeScript prints this refusal as it is and returns 1.

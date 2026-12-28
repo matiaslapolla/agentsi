@@ -19,7 +19,7 @@ pub use manage::{
     archive, configure, create, delete, end_product, get, item, list, refresh, rename, rest,
     search, set_draft, view_of,
 };
-pub use meeting::{answer_brief, card_changed, recover};
+pub use meeting::{answer_brief, card_changed, close_open};
 pub use run::{Source, clear_queue, edit_queue, order_queue, queue_run, remove_queued, send, stop};
 
 use crate::activity::Msg;
@@ -86,6 +86,8 @@ struct Launched {
     agent: (String, u32),
     model: Option<String>,
     effort: Option<String>,
+    /// The whole prompt: the brief and the roster are in it.
+    system: String,
 }
 
 struct Slot {
@@ -107,8 +109,10 @@ struct Slot {
     /// The queue goes on after the run that the owner stopped.
     go_on: bool,
     launched: Option<Launched>,
-    /// Something in the prompt changed during a run.
-    stale: bool,
+    /// The `seq` of the owner message of the last run.
+    turn: Option<i64>,
+    /// The run that just ended answered. The activity record says so one time.
+    answered: bool,
     live: Option<LiveText>,
     /// The run is a meeting, which the activity record has as such.
     meeting: bool,
@@ -135,7 +139,8 @@ impl Slot {
             stop_asked: false,
             go_on: false,
             launched: None,
-            stale: false,
+            turn: None,
+            answered: false,
             live: None,
             meeting: false,
             rested: Instant::now(),
@@ -263,9 +268,21 @@ impl Threads {
     /// The data of a project was deleted, or of all with `None`. Its processes ended before.
     pub fn forget(&self, product: Option<&str>) {
         lock(&self.newest).retain(|p, _| product.is_some_and(|gone| gone != p));
-        lock(&self.inner)
+        let mut inner = lock(&self.inner);
+        let gone: Vec<String> = inner
             .slots
-            .retain(|_, s| s.actors > 0 || s.sending || product.is_some_and(|p| s.product != p));
+            .iter()
+            .filter(|(_, s)| product.is_none_or(|p| s.product == p))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            inner.end(&id);
+            match inner.slots.get_mut(&id) {
+                // A message that came between the end and the delete finds this.
+                Some(slot) if slot.actors > 0 || slot.sending => slot.deleted = true,
+                _ => drop(inner.slots.remove(&id)),
+            }
+        }
     }
 }
 
@@ -303,9 +320,10 @@ fn sync(core: &Core, inner: &mut Inner, id: &str) {
             product: product.clone(),
             thread: id.to_string(),
             who: slot.provider.label(),
+            // The end of a meeting is no answer in the chat: the record has the meeting.
+            answered: std::mem::take(&mut slot.answered) && !slot.meeting,
             state: now.0,
             message: now.1.clone(),
-            meeting: slot.meeting,
         });
         changed_with(core, id, now);
     }

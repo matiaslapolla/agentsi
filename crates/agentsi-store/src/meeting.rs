@@ -40,8 +40,8 @@ pub struct MinutesHead<'a> {
     pub created_at: &'a str,
 }
 
-/// Claims `head.id`, or `<id>-2`, `<id>-3` and so on, for the product of `head`:
-/// the first id that is free, or that this product holds already.
+/// Claims the first free id of `head.id`, `<id>-2`, `<id>-3` and so on. Two meetings with one
+/// question in the same minute keep their own minutes and decisions.
 pub fn reserve_minutes_id(tx: &Transaction, head: &MinutesHead) -> Result<String> {
     for n in 1.. {
         let id = if n == 1 {
@@ -49,13 +49,12 @@ pub fn reserve_minutes_id(tx: &Transaction, head: &MinutesHead) -> Result<String
         } else {
             format!("{}-{n}", head.id)
         };
-        let holder: String = tx.query_row(
+        let new = tx.execute(
             "insert into minutes (id, product, scope, question, status, created_at) values (?1, ?2, ?3, ?4, ?5, ?6)
-             on conflict (id) do update set id = minutes.id returning product",
+             on conflict (id) do nothing",
             params![id, head.product, head.scope, head.question, head.status, head.created_at],
-            |r| r.get(0),
         )?;
-        if holder == head.product {
+        if new == 1 {
             return Ok(id);
         }
     }
@@ -311,8 +310,8 @@ mod tests {
         let tx = c.transaction().unwrap();
         assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m");
         assert_eq!(reserve_minutes_id(&tx, &head("m", "b")).unwrap(), "m-2");
-        assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m");
-        assert_eq!(reserve_minutes_id(&tx, &head("m", "c")).unwrap(), "m-3");
+        assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m-3");
+        assert_eq!(reserve_minutes_id(&tx, &head("m", "c")).unwrap(), "m-4");
     }
 
     #[test]

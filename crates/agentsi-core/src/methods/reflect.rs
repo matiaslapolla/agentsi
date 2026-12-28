@@ -5,10 +5,10 @@
 //! product, because the `documents` rows hold the memory.
 
 use super::{Ctx, Router};
+use crate::providers;
 use crate::state::Core;
 use agentsi_agency::knowledge::index_product;
 use agentsi_agency::meeting::running::{self, Entry, Refused};
-use agentsi_agency::provider::Providers;
 use agentsi_agency::reflect::{
     self, Env, Error as ReflectError, Options, ReflectOutcome, memory, reflect as run_reflection,
     revert,
@@ -135,6 +135,7 @@ async fn run(ctx: Ctx, p: ReflectRunParams) -> Result<ReflectRunResult, RpcError
         memory_only: p.memory_only,
         budget_usd: None,
     };
+    let watched = providers::watched(&ctx.core);
     let done: ReflectOutcome = blocking(&ctx, move |w| {
         // The blocking work owns its entry: an aborted handler must not free the product.
         let _entry = entry;
@@ -143,7 +144,7 @@ async fn run(ctx: Ctx, p: ReflectRunParams) -> Result<ReflectRunResult, RpcError
             root: &w.root,
             registry: &w.registry,
             cancel: &cancel,
-            providers: &Providers::default(),
+            providers: &watched,
         };
         let mut done = run_reflection(&env, &product, &options)?;
         if done.entry.is_some() {

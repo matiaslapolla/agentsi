@@ -160,6 +160,7 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
         "threads_product_idx",
         "thread_items_meeting_idx",
         "thread_items_note_idx",
+        "thread_items_open_idx",
         "thread_queue_thread_idx",
         "thread_images_thread_idx",
     ]

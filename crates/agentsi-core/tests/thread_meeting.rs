@@ -625,6 +625,16 @@ fn an_agent_with_no_learning_reads_and_writes_no_memory_until_it_is_on_again() {
         w.read("prompt-dev").contains("Zebra")
     };
 
+    let trial = |c: &mut Framed| {
+        let dev = c.ok("agents.get", json!({"id": "dev"}));
+        c.ok(
+            "agents.try",
+            json!({"product": "alpha", "id": "dev", "question": "q",
+                "content": {"name": dev["name"], "prompt": dev["prompt"]}}),
+        );
+        w.read("prompt-dev").contains("Zebra")
+    };
+
     set(&mut c, false);
     let r = learned(&mut c);
     assert_eq!(
@@ -636,7 +646,10 @@ fn an_agent_with_no_learning_reads_and_writes_no_memory_until_it_is_on_again() {
         !tool(&mut c) && !search(&mut c),
         "no tool of a conversation gives it"
     );
-    assert!(!ask(&mut c) && !meet(&mut c), "no prompt has it");
+    assert!(
+        !ask(&mut c) && !trial(&mut c) && !meet(&mut c),
+        "no prompt has it"
+    );
     assert!(w.read("prompt-qa").contains("Yak rule"), "the others learn");
     assert_eq!(
         learned(&mut c)["items"].as_array().unwrap().len(),
@@ -647,7 +660,7 @@ fn an_agent_with_no_learning_reads_and_writes_no_memory_until_it_is_on_again() {
     assert_eq!(r["items"].as_array().unwrap().len(), 2);
 
     set(&mut c, true);
-    assert!(tool(&mut c) && search(&mut c) && ask(&mut c) && meet(&mut c));
+    assert!(tool(&mut c) && search(&mut c) && ask(&mut c) && trial(&mut c) && meet(&mut c));
     let r = c.ok("learning.get", who);
     let items = r["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);

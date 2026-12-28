@@ -46,6 +46,9 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `Choice` | `one_of` 2 to 5 words, `check`, `switch` | A `switch` applies at once |
 | `Select` | One of many | `searchable` for more than 10 |
 | `Section` | A part of a page, with facts: `fact`, `path`, `status` | |
+| `Progress` | How much of a known whole is there: a download, the use of a limit | `limit` when the end is a problem |
+| `Page` | A page that scrolls | The focus of the Tab key comes into view. A new id starts at the top |
+| `Sides` | A list of places beside the open one | Give it a `Select` of the same places for a narrow area |
 | `Tab`, `Tabs` | Open things of one place | Ctrl+Tab and Ctrl+W work while the tabs have the focus. The app binds them for the window |
 | `Palette` | Search for things and commands | The screen searches. Focus the query when it opens |
 | `Toast`, `Toasts` | News about a thing that is not in view | An error stays until the owner closes it. At most 3 show |
@@ -55,7 +58,7 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `DecisionBlock` | A decision or a priority | `Saving` shows Undo. The screen keeps the 5 s |
 | `ObjectBlock` | A table, diff, ticket, story or chart in a conversation | `on_open` opens it in Detail |
 
-`layout` has the areas (`canvas`, `surface`, `page`, `conversation`), `column`, `line` and `separator`. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
+`layout` has the areas (`canvas`, `surface`, `area`, `page`, `form`, `conversation`, `frame`), `column`, `line`, `separator`, and `said`: a sentence with the mark of a state. `kit::secret` makes the text of a field for a password or a key. `Gap` has the six spaces. `w_full`, `flex_1` and the other methods with no number are fine in a screen.
 
 ## When you move a screen
 

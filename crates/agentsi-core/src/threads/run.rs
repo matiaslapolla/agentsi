@@ -161,7 +161,13 @@ pub fn edit_queue(
 ) -> Result<Vec<QueuedMessage>, RpcError> {
     let store = open_store(core)?;
     let row = row(&store, id)?;
-    let body = json(&compose::checked(core, &store, &row, message)?)?;
+    let message = compose::checked(core, &store, &row, message)?;
+    if !named(&store, &row, &message)?.is_empty() {
+        return Err(RpcError::invalid_params(
+            "A message in the queue goes to the agent of this conversation. Send the one with @ as a new message.",
+        ));
+    }
+    let body = json(&message)?;
     change_queue(core, id, move |c, id| {
         rows::edit_queued(c, id, queued, &body)
     })
@@ -238,6 +244,9 @@ fn claim(
         return Err(stops());
     }
     let slot = inner.slot(row);
+    if slot.deleted {
+        return Err(gone(&row.id));
+    }
     if !slot.is_busy() {
         slot.sending = true;
         slot.stop_asked = false;
@@ -261,15 +270,20 @@ pub(super) fn claim_free(core: &Core, row: &Thread) -> Result<(), RpcError> {
 }
 
 /// Gives a claim back that led to nothing.
-pub(super) fn release(core: &Core, id: &str) {
-    let mut inner = lock(&core.threads.inner);
+pub(super) fn release(core: &Arc<Core>, mut inner: MutexGuard<Inner>, id: &str) {
     if let Some(slot) = inner.slots.get_mut(id) {
         slot.sending = false;
         if slot.state == ThreadState::Waiting {
             slot.set(ThreadState::Idle, None);
         }
+        if slot.deleted && slot.actors == 0 {
+            inner.slots.remove(id);
+        }
     }
     sync(core, &mut inner, id);
+    drop(inner);
+    // This one took a turn and no place, so the next one that waits can have it.
+    next_waiting(core);
 }
 
 /// What a claimed slot sends.
@@ -290,12 +304,32 @@ pub(super) enum Ran {
 /// Sends from a claimed slot. A message that was handed over or parked has released the claim
 /// under its lock already, and the slot can have another one by now.
 fn run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
-    let result = try_run(core, id, next);
-    if matches!(result, Ok(Ran::Sent(_) | Ran::Parked(_))) {
+    let mut next = next;
+    loop {
+        let result = try_run(core, id, next);
+        if matches!(result, Ok(Ran::Sent(_) | Ran::Parked(_))) {
+            return result;
+        }
+        let mut inner = lock(&core.threads.inner);
+        let has_more = matches!(result, Ok(Ran::Nothing)) && has_queue(core, id);
+        if let Some(slot) = inner.slots.get_mut(id) {
+            if has_more && !slot.stop_asked && !slot.deleted {
+                // A message came after the look into the empty queue.
+                next = Next::Queue;
+                continue;
+            }
+        }
+        release(core, inner, id);
         return result;
     }
-    release(core, id);
-    result
+}
+
+fn has_queue(core: &Core, id: &str) -> bool {
+    core.store()
+        .ok()
+        .flatten()
+        .and_then(|s| s.read(|c| rows::queue(c, id)).ok())
+        .is_some_and(|q| !q.is_empty())
 }
 
 fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
@@ -355,7 +389,6 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
 /// The agent with its whole prompt, and the folder.
 struct Plan {
     agent: Agent,
-    system: String,
     cwd: PathBuf,
     wanted: Launched,
 }
@@ -392,13 +425,9 @@ fn plan(core: &Core, store: &Store, row: &Thread) -> Result<Plan, RpcError> {
         agent: (agent.product.clone(), agent.version),
         model,
         effort,
-    };
-    Ok(Plan {
-        agent,
         system,
-        cwd,
-        wanted,
-    })
+    };
+    Ok(Plan { agent, cwd, wanted })
 }
 
 /// One prepared message on its way to the agent.
@@ -437,7 +466,13 @@ impl Work<'_> {
         }
         slot.provider = self.plan.agent.content.provider;
         if slot.stop_asked || matches!(place, Place::None) {
-            return self.park(&mut inner).map(Some);
+            let stopped = slot.stop_asked;
+            let parked = self.park(&mut inner)?;
+            drop(inner);
+            if stopped {
+                next_waiting(core);
+            }
+            return Ok(Some(parked));
         }
         let alive = matches!(place, Place::Process);
         let Some(recorded) = self.record(alive)? else {
@@ -460,6 +495,7 @@ impl Work<'_> {
             turn: recorded.seq,
         };
         let slot = inner.slot(self.row);
+        slot.turn = Some(recorded.seq);
         let handed = alive
             && slot
                 .commands
@@ -485,7 +521,7 @@ impl Work<'_> {
             if slot.deleted || slot.stop_asked {
                 return (inner, Place::None);
             }
-            let fits = !slot.stale && slot.launched.as_ref() == Some(&self.plan.wanted);
+            let fits = slot.launched.as_ref() == Some(&self.plan.wanted);
             if slot.commands.is_some() && fits {
                 return (inner, Place::Process);
             }
@@ -530,6 +566,9 @@ impl Work<'_> {
     /// second case the conversation waits for its turn.
     fn park(&self, inner: &mut Inner) -> Result<Ran, RpcError> {
         let (core, id) = (self.core, &self.row.id);
+        if self.source == Source::Desk && inner.slot(self.row).stop_asked {
+            return Err(busy("You stopped this message.", "Send it again."));
+        }
         if self.source == Source::Desk {
             return Err(busy(
                 "Too many conversations run at the same time.",
@@ -606,7 +645,6 @@ impl Work<'_> {
         slot.generation = generation;
         slot.commands = Some(commands);
         slot.launched = Some(self.plan.wanted.clone());
-        slot.stale = false;
         slot.live = None;
         slot.actors += 1;
         slot.set(ThreadState::Starting, None);
@@ -614,7 +652,7 @@ impl Work<'_> {
             cwd: self.plan.cwd.clone(),
             model: self.plan.wanted.model.clone(),
             effort: self.plan.wanted.effort.clone(),
-            instructions: self.plan.system.clone(),
+            instructions: self.plan.wanted.system.clone(),
             resume: recorded.resume.clone(),
             new_id: Some(recorded.new_id.clone()),
             keep: true,
@@ -855,7 +893,7 @@ pub fn queue_run(core: &Arc<Core>, id: &str, queued: Option<i64>) -> Result<(), 
 
 /// Sends the first message of the queue from a claimed slot, on a thread of its own. An error
 /// has nobody to go to, so the conversation shows it.
-fn go(core: &Arc<Core>, id: &str) {
+pub(super) fn go(core: &Arc<Core>, id: &str) {
     let running = Running::new();
     let (shared, thread) = (core.clone(), id.to_string());
     let spawned = std::thread::Builder::new()
@@ -891,30 +929,42 @@ pub(super) fn turn_over(core: &Arc<Core>, id: &str, well: bool, failed: Option<S
     let stopped = slot.state == ThreadState::Stopping;
     let go_on = std::mem::take(&mut slot.go_on) || (well && !stopped);
     slot.live = None;
+    slot.answered = well && !stopped;
     slot.rested = Instant::now();
     match failed {
         Some(message) => slot.set(ThreadState::Failed, Some(message)),
         None => slot.set(ThreadState::Idle, None),
     }
-    let more = go_on
-        && !inner.stopping
-        && core
-            .store()
-            .ok()
-            .flatten()
-            .and_then(|s| s.read(|c| rows::queue(c, id)).ok())
-            .is_some_and(|q| !q.is_empty());
-    if more && let Some(slot) = inner.slots.get_mut(id) {
-        slot.sending = true;
-        slot.stop_asked = false;
+    let more = go_on && claim_queue(core, &mut inner, id);
+    let leave = !more && !inner.waiting.is_empty();
+    if leave && let Some(slot) = inner.slots.get_mut(id) {
+        // In the same step, so no message goes to a process that ends.
+        slot.commands = None;
     }
     sync(core, &mut inner, id);
-    let leave = !more && !inner.waiting.is_empty();
     drop(inner);
     if more {
         go(core, id);
     }
     leave
+}
+
+/// Claims a slot for the first message of its queue. False when nothing waits there. The caller
+/// calls [`go`] with no lock.
+pub(super) fn claim_queue(core: &Core, inner: &mut Inner, id: &str) -> bool {
+    if inner.stopping || !has_queue(core, id) {
+        return false;
+    }
+    let Some(slot) = inner
+        .slots
+        .get_mut(id)
+        .filter(|s| !s.deleted && !s.is_busy())
+    else {
+        return false;
+    };
+    slot.sending = true;
+    slot.stop_asked = false;
+    true
 }
 
 /// A place is free: the first conversation that waits takes it.
@@ -1003,15 +1053,18 @@ fn hand_over(
     let (parent, product, new) = (row.id.clone(), row.product.clone(), children.clone());
     let link_title = row.title.clone().unwrap_or_else(|| title.clone());
     let name = title.clone();
-    let seqs = {
+    let seq = {
         // Under the lock, so the items of a run come in the order of their rows.
         let inner = lock(&core.threads.inner);
-        let seqs = store
+        let (seq, seqs) = store
             .write(move |tx| {
+                // Before the owner message: the next one looks only at what came after it.
+                let notes = rows::gather_notes(tx, &parent)?;
                 let Some(seq) = rows::add_item(tx, &parent, &owner)? else {
                     return Ok(None);
                 };
-                let mut seqs = vec![seq];
+                let mut seqs = notes;
+                seqs.push(seq);
                 if rows::get(tx, &parent)?.is_some_and(|r| r.title.is_none()) && !name.is_empty() {
                     rows::set_title(tx, &parent, &name)?;
                 }
@@ -1059,7 +1112,7 @@ fn hand_over(
                         }
                     }
                 }
-                Ok(Some(seqs))
+                Ok(Some((seq, seqs)))
             })
             .map_err(rpc_store)?
             .ok_or_else(|| gone(&row.id))?;
@@ -1069,7 +1122,7 @@ fn hand_over(
         for child in &children {
             changed(core, &inner, &child.id);
         }
-        seqs
+        seq
     };
     let mut opened = Vec::new();
     for child in children {
@@ -1078,7 +1131,7 @@ fn hand_over(
         opened.push(OpenedThread { thread, error });
     }
     Ok(ThreadsSendResult {
-        seq: seqs.first().copied(),
+        seq: Some(seq),
         queued: None,
         opened,
     })

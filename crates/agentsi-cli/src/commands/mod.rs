@@ -16,7 +16,6 @@ mod desk;
 mod doctor;
 pub(crate) mod index;
 mod interrupt;
-mod mark;
 mod meet;
 mod migrate;
 mod reflect;
@@ -30,7 +29,6 @@ mod story;
 mod transcript;
 mod web;
 mod whoami;
-mod wizard;
 
 use crate::args;
 use crate::core::Core;
@@ -160,7 +158,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     command(
         "audit",
-        "Health of the product's config, meetings, marks and memory (deterministic)",
+        "Health of the product's config, meetings, decisions and memory (deterministic)",
         audit::USAGE,
         audit::run,
     ),
@@ -174,7 +172,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     command(
         "decision",
-        "Record a pending decision outside a meeting",
+        "List the decisions that wait, or record one outside a meeting",
         decision::USAGE,
         decision::run,
     ),
@@ -183,12 +181,6 @@ pub const COMMANDS: &[Command] = &[
         "Stories mode: propose, approve, run and review stories",
         story::USAGE,
         story::run,
-    ),
-    command(
-        "mark",
-        "Mark priorities of a minutes file, or walk through everything pending",
-        mark::USAGE,
-        mark::run,
     ),
     command(
         "archive",

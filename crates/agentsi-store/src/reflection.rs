@@ -1,8 +1,6 @@
-//! The writes of reflection: the memory of an agent, the reflection entries and
-//! the overlay of an approved proposal. The rules copy `replaceItems` of
-//! `memory.ts`, `saveReflections` of `reflections.ts` and `writeOverlay` of
-//! `overlays.ts`. Each function takes the transaction of the caller, so one
-//! reflection writes as one.
+//! The writes of reflection: the memory of an agent and the reflection entries. The rules copy
+//! `replaceItems` of `memory.ts` and `saveReflections` of `reflections.ts`. Each function takes
+//! the transaction of the caller, so one reflection writes as one.
 
 use crate::error::Result;
 use crate::meeting::jsonb_order;
@@ -80,16 +78,6 @@ pub fn write_reflections(tx: &Transaction, product: &str, entries: &[Value]) -> 
     Ok(())
 }
 
-/// Stores the overlay of one agent, in place of the one it had.
-pub fn write_overlay(tx: &Transaction, product: &str, agent: &str, text: &str) -> Result<()> {
-    tx.execute(
-        "insert into agent_overlays (product, agent, body) values (?1, ?2, ?3)
-         on conflict (product, agent) do update set body = excluded.body",
-        params![product, agent, text],
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,15 +131,5 @@ mod tests {
         assert_eq!(back[1]["id"], "r-1");
         assert_eq!(back[0]["cost_usd"].to_string(), "1");
         assert_eq!(read::reflections(&tx, "b").unwrap().len(), 1);
-    }
-
-    #[test]
-    fn an_overlay_is_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut c = open_writer(&dir.path().join("agentsi.db")).unwrap();
-        let tx = c.transaction().unwrap();
-        write_overlay(&tx, "a", "dev", "one").unwrap();
-        write_overlay(&tx, "a", "dev", "two").unwrap();
-        assert_eq!(read::overlay(&tx, "a", "dev").unwrap().unwrap(), "two");
     }
 }

@@ -117,7 +117,6 @@ async fn run(socket: &SocketPath) -> (ExitCode, Option<server::HeldLock>) {
     tokio::spawn(agentsi_core::backup::daily(core.clone()));
     agentsi_core::activity::start(&core);
     tokio::spawn(agentsi_core::methods::marks::resume_delays(core.clone()));
-    recover_meetings(&core);
     agentsi_core::methods::git_watch::start(&core);
     let served = bound.serve(core.clone(), server::euid(), stop).await;
     let stopped_at = Instant::now();
@@ -137,15 +136,6 @@ async fn run(socket: &SocketPath) -> (ExitCode, Option<server::HeldLock>) {
             (ExitCode::FAILURE, None)
         }
     }
-}
-
-/// Closes the meetings that a crash left. A meeting that starts from now on is newer, so it is
-/// not one of them.
-fn recover_meetings(core: &std::sync::Arc<Core>) {
-    let (core, started) = (core.clone(), agentsi_core::clock::iso_now());
-    drop(agentsi_core::blocking::spawn(move || {
-        agentsi_core::threads::recover(&core, &started);
-    }));
 }
 
 /// Cancels each meeting, story session and conversation, and waits for them and for the blocking threads

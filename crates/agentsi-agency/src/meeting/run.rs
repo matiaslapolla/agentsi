@@ -160,7 +160,7 @@ fn team(env: &Env, product: &str, ids: &[String], lenient: bool) -> Result<Team>
     let mut unable = Vec::new();
     for id in ids {
         let found = reading(env.store, |c| prepare(c, product, id)).and_then(|agent| {
-            installed(env, [&agent.def].into_iter())?;
+            env.providers.check([&agent.def]).map_err(Error::Failed)?;
             Ok(agent)
         });
         match found {
@@ -179,7 +179,7 @@ fn team(env: &Env, product: &str, ids: &[String], lenient: bool) -> Result<Team>
         }
     }
     let lead = reading(env.store, |c| Ok(agents::load(c, product, LEAD)?)).and_then(|lead| {
-        installed(env, [&lead].into_iter())?;
+        env.providers.check([&lead]).map_err(Error::Failed)?;
         Ok(lead)
     });
     let lead = match (lead, agents.first()) {
@@ -249,21 +249,6 @@ impl Emit<'_> {
         };
         env.providers.call(call, &watch)
     }
-}
-
-/// Fails before any call is paid, when the program of an agent is not on this machine. An agent
-/// never runs on another provider than its own.
-fn installed<'a>(env: &Env, defs: impl Iterator<Item = &'a RoleDef>) -> Result<()> {
-    for def in defs {
-        if let Err(fault) = env.providers.get(def.provider).installed() {
-            return Err(Error::Failed(if def.provider.is_claude() {
-                fault.message
-            } else {
-                format!("The agent {} cannot run. {fault}", def.id)
-            }));
-        }
-    }
-    Ok(())
 }
 
 /// The index, the code graph and the snapshot, or the frozen snapshot.
@@ -767,7 +752,7 @@ pub fn ask(
     memory: &str,
     question: &str,
 ) -> Result<AskOutcome> {
-    installed(env, [def].into_iter())?;
+    env.providers.check([def]).map_err(Error::Failed)?;
     let emit = Emit {
         meeting: "",
         product: &product.id,

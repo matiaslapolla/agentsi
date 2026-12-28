@@ -16,13 +16,17 @@ use agentsi_proto::voice_api::{HookEvent, HookEventParams, HookKind};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::process::ExitCode;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The whole run of the bridge. The limit of the spec is 200 ms.
 const BUDGET: Duration = Duration::from_millis(170);
 /// The most that the bridge reads from stdin.
 const MAX_PAYLOAD: u64 = 8 << 20;
+
+/// The run ends one time: with its result, or at the time limit. The wait for the core has the same
+/// limit, so both can come at once, and only the first one writes a line.
+static ENDED: AtomicBool = AtomicBool::new(false);
 
 pub fn run(args: &[&str]) -> ExitCode {
     let terminal = std::env::var(TERMINAL_ENV).unwrap_or_default();
@@ -37,16 +41,24 @@ pub fn run(args: &[&str]) -> ExitCode {
     let log_terminal = terminal.clone();
     std::thread::spawn(move || {
         std::thread::sleep(BUDGET);
-        end(&log_terminal, &log_name, "no answer within the time limit");
+        if ENDED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        log(&log_terminal, &log_name, "no answer within the time limit");
         std::process::exit(0);
     });
-    match event {
-        None => end(&terminal, &name, "unknown hook event"),
-        Some(event) => {
-            if let Err(e) = forward(&terminal, event, start) {
-                end(&terminal, &name, &e);
-            }
+    let result = match event {
+        None => Err("unknown hook event".to_string()),
+        Some(event) => forward(&terminal, event, start),
+    };
+    if ENDED.swap(true, Ordering::SeqCst) {
+        // The thread writes its line and ends the process.
+        loop {
+            std::thread::park();
         }
+    }
+    if let Err(e) = result {
+        log(&terminal, &name, &e);
     }
     ExitCode::SUCCESS
 }
@@ -98,17 +110,6 @@ fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String
         let _ = stdout.flush();
     }
     Ok(())
-}
-
-/// Logs why the run ended, once: the deadline and the time limit of the socket come at almost the
-/// same moment. The second caller waits for the line of the first one, because it ends the
-/// process next.
-fn end(terminal: &str, event: &str, message: &str) {
-    static ENDED: Mutex<bool> = Mutex::new(false);
-    let mut ended = ENDED.lock().unwrap_or_else(|e| e.into_inner());
-    if !std::mem::replace(&mut *ended, true) {
-        log(terminal, event, message);
-    }
 }
 
 /// One line in `<data root>/logs/hook.log`. It never fails.

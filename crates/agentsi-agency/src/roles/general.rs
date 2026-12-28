@@ -102,9 +102,12 @@ pub fn used_by(c: &Connection, products: &[Product], id: &str) -> Result<Vec<Str
     let mut out = Vec::new();
     for p in products {
         let plays = |agent: &String| {
-            agents::resolve(c, &p.id, agent).is_ok_and(|a| match &a.template {
-                Some(t) => t == id,
-                None => a.is_shared() && a.id == id,
+            agents::resolve(c, &p.id, agent).is_ok_and(|a| {
+                if a.is_shared() {
+                    a.id == id
+                } else {
+                    a.template.as_deref() == Some(id)
+                }
             })
         };
         if p.roles.iter().any(plays) {
@@ -177,6 +180,13 @@ mod tests {
             description: "Reads the screens.".into(),
             body: "You are the designer.".into(),
         }
+    }
+
+    /// A database from before the agents.
+    fn old_db() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        (dir, conn)
     }
 
     fn db() -> (tempfile::TempDir, Connection) {
@@ -279,12 +289,14 @@ mod tests {
 
     #[test]
     fn a_role_that_a_roster_uses_is_not_deleted() {
-        let (_dir, conn) = db();
-        create(&conn, &role("designer")).unwrap();
-        let file = agents::text_of(&conn, &agents::get(&conn, ALL, "designer").unwrap()).unwrap();
+        let (_dir, conn) = old_db();
+        for (id, text) in templates::all().iter().map(|(id, c)| (*id, &c.prompt)) {
+            conn.execute("insert into role_files values (?1, ?2, 'x')", [id, text])
+                .unwrap();
+        }
         conn.execute(
-            "insert into role_files values ('designer', ?1, 'x')",
-            [file],
+            "insert into role_files values ('designer', 'You are the designer.', 'x')",
+            [],
         )
         .unwrap();
         overlay(&conn, "c", "ux", "---\nextends: designer\n---\nx");
@@ -316,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_custom_role_moves_to_a_general_role_and_the_roster_keeps_it() {
-        let (_dir, mut conn) = db();
+        let (_dir, mut conn) = old_db();
         overlay(
             &conn,
             "a",

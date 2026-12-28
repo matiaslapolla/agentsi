@@ -1656,7 +1656,7 @@ mod tests {
             let sent = methods_sent(&mut other);
             assert_eq!(sent.len(), 1, "{state:?}: {sent:?}");
             assert_eq!(sent[0].0, "desk.auth");
-            assert_eq!(sent[0].1, json!({"recheck": true, "product": "alpha"}));
+            assert_eq!(sent[0].1, json!({"recheck": true, "product": "demo"}));
             // The check still fails: the message stays and no desk process starts.
             conv.update(cx, |c, cx| {
                 c.recheck_done(

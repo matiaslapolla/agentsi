@@ -217,6 +217,7 @@ dependencies = [
 name = "agentsi-app"
 version = "0.2.0"
 dependencies = [
+ "agentsi-core",
  "agentsi-proto",
  "agentsi-term-view",
  "agentsi-ui",
@@ -225,9 +226,11 @@ dependencies = [
  "gpui",
  "gpui-kit",
  "gpui_platform",
+ "gpui_renderer_wgpu",
  "libc",
  "serde",
  "serde_json",
+ "tokio",
  "toml_edit 0.22.27",
 ]
 

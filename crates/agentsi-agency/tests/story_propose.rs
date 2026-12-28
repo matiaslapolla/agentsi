@@ -90,6 +90,7 @@ fn ctx(f: &Fixture, outputs: Vec<Value>, prompts: Arc<Mutex<Vec<String>>>) -> Pr
         f.product.clone(),
         config,
         owner,
+        Default::default(),
     );
     ctx.snapshot = Some("# Snapshot of p\n\nNothing yet.".into());
     let queue = Mutex::new(outputs);
@@ -199,4 +200,34 @@ fn suggest_may_propose_nothing_and_an_unknown_minutes_is_refused() {
     let err = propose::propose_story(&ctx(&f, vec![], Arc::default()), "x", None, Some("m-1"))
         .unwrap_err();
     assert_eq!(err.to_string(), "Unknown minutes \"m-1\" in p");
+}
+
+#[test]
+fn a_story_reads_the_memory_of_the_pm_only_while_the_learning_is_on() {
+    let f = fixture();
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "insert into memory (product, agent, id, position, text, kind, helpful, harmful, source, created_at)
+                 values ('p', 'pm', 'm-1', 0, 'Zebra rule', 'fact', 0, 0, 'old', '2026-10-01T00:00:00.000Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for on in [false, true] {
+        f.store
+            .write(move |tx| agentsi_store::learning::set(tx, "p", "pm", on, "t"))
+            .unwrap();
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let out = json!({"stories": [content("Ver el resultado", "src/app.ts")]});
+        let ctx = ctx(&f, vec![out], prompts.clone());
+        propose::propose_story(&ctx, "quiero ver el resultado", None, None).unwrap();
+        let prompts = prompts.lock().unwrap();
+        assert!(!prompts.is_empty());
+        assert!(
+            prompts.iter().all(|p| p.contains("Zebra rule") == on),
+            "learning on: {on}\n{prompts:?}"
+        );
+    }
 }

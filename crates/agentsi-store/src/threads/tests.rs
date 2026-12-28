@@ -319,14 +319,16 @@ fn search_is_fast_with_ten_thousand_messages() {
         Ok(())
     })
     .unwrap();
-    let timed = |q: &str, n: usize| {
+    let timed = |q: &str, limit: usize, n: usize| {
         let start = Instant::now();
-        let found = s.read(|c| search(c, q, None, 50)).unwrap();
+        let found = s.read(|c| search(c, q, None, limit)).unwrap();
         assert_eq!(found.len(), n, "{q}");
         start.elapsed()
     };
-    timed("needle", 1);
-    // About 1 ms and 30 ms in a debug build. The limits leave room for a busy machine.
-    assert!(timed("needle", 1) < Duration::from_millis(200));
-    assert!(timed("common", 20) < Duration::from_millis(1_000));
+    timed("needle", 50, 1);
+    // About 0.2 ms, 80 ms and 150 ms in a debug build. The limits leave room for a busy machine.
+    assert!(timed("needle", 50, 1) < Duration::from_millis(200));
+    assert!(timed("common", 50, 50) < Duration::from_millis(1_000));
+    // Also the oldest one, behind thousands of newer messages with the word.
+    assert!(timed("common", 100, 100) < Duration::from_millis(1_000));
 }

@@ -4,13 +4,13 @@
 //! loop, and its events reach each subscriber of the topic `meeting`.
 
 use super::{Ctx, Router};
+use crate::providers;
 use crate::state::Core;
 use agentsi_agency::Error as AgencyError;
 use agentsi_agency::meeting::running::{self, Entry, Refused};
 use agentsi_agency::meeting::{
     self, Env, Error as MeetingError, MeetingOptions, Sink, ask_role, run_meeting,
 };
-use agentsi_agency::provider::Providers;
 use agentsi_agency::registry::Registry;
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
@@ -161,7 +161,7 @@ async fn start(ctx: Ctx, p: MeetingStartParams) -> Result<MeetingStartResult, Rp
                 registry: &w.registry,
                 sink: &events,
                 cancel: &entry.cancel,
-                providers: &Providers::default(),
+                providers: &providers::watched(&events.core),
             },
             &MeetingOptions {
                 meeting: entry.name.clone(),
@@ -203,7 +203,7 @@ async fn ask(ctx: Ctx, p: MeetingAskParams) -> Result<MeetingAskResult, RpcError
                 registry: &w.registry,
                 sink: &events,
                 cancel: &entry.cancel,
-                providers: &Providers::default(),
+                providers: &providers::watched(&events.core),
             },
             &p.product,
             p.scope.as_deref(),

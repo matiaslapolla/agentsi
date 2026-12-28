@@ -209,10 +209,10 @@ Press `Ctrl+K`. The palette lists every action of the app. Type a few letters an
 | Tickets | `Ctrl+Shift+I` | Each ticket of the product, with filters by kind, state, assignee and author, and the Planning section |
 | Agents | Palette: "Open the agents of the active product" | The agent trees of the terminals of the product |
 | Memory | `Ctrl+Shift+Y` | What each agent learned, and the reflections |
-| Roles | `Ctrl+Shift+R` | The roster, the overlays and the specialists |
+| Roles | `Ctrl+Shift+R` | The agents of the product, and what is special to each |
 | Git | `Ctrl+Shift+B` | Branch, changed files and diff. You stage files, commit, see the diff of a commit, switch branches, fetch, pull and push here |
 | Setup | Palette: "Set up a new product" | Register a product or update its brief |
-| Settings | `Ctrl+,` | Look, voice, keys, guide, health of the tools, backup and data |
+| Settings | `Ctrl+,` | Your name, look, voice, keys, health of the tools, backup and data |
 
 Other keys: `Ctrl+T` opens a terminal in the active product. `Ctrl+Shift+T` opens `claude`. `Ctrl+1` to `Ctrl+9` select a product. On macOS, `Cmd` takes the place of `Ctrl`.
 
@@ -220,27 +220,37 @@ The app binds no key that a terminal program needs, such as `Ctrl+C` or `Ctrl+W`
 
 ### Settings and the look
 
-The Settings screen lists its sections at the left. A click shows one section at the right. When the list has the focus, `Up` and `Down` move in it. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
+The Settings screen lists its sections at the left. In a narrow window, a choice above the page takes the place of the list. The Tab key goes through the list and the page. In the list, `Up` and `Down` move and `Enter` opens a section. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
 
-The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start. The change applies at once.
+A choice applies at once, and there is no Save button. A text field applies when you press `Enter` or leave it. If AgentSI cannot use a choice, the reason shows under it.
 
-- When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice models, Vocabulary, Voices and Dictation key.
+| Section | What it has |
+|---|---|
+| You | Your name and your language |
+| Appearance | The theme, the text size, the motion, and the font of the terminals and the code |
+| Terminal | The text size, the line height, the colors, the cursor and the links, with a live sample. Also the history and the program of new terminals |
+| Voice | The language, the speed, the speaker, the local voice of each agent, the downloads and the memory. See [Voice](#voice) |
+| ElevenLabs | A second voice from the internet. See [ElevenLabs](#elevenlabs) |
+| Dictate and Talk | The microphone, the two keys and the words that dictation corrects |
+| Alerts | The tones, the quiet hours and the notifications of the system |
+| Keys | The keys of the window. See [Keys](#keys) |
+| Git | The git config for all products |
+| GitHub | The switch of the checks and the pull requests |
+| Health | The programs that AgentSI needs |
+| Data | The data folder, the backups and the delete. See [Data](#data) |
+| Old layout | One switch for each feature page |
+
+The section "Terminal" changes each open terminal at once. The history and the program apply to new terminals. If the program does not exist, a new terminal uses `$SHELL`, else `/bin/sh`, and the section says so.
+
+With the switch in the section "GitHub" on, AgentSI starts the program `gh` with your account: when a project opens, after a push, and each minute while a check runs. With the switch off, it does not start `gh` for this.
+
+The section "Health" shows first what is missing or does not work, and what that stops. "Check again" runs the checks of `agentsi doctor` again. In the section "Data", "Back up now" copies the database into the backups folder and shows the path of the copy.
+
+The section "Old layout" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start.
+
+- When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice, ElevenLabs, and Dictate and Talk.
 - A tab of the page that is open stays open until you close it.
 - The palette opens each page always. Type "Page:" and the name, for example "Page: Git".
-
-The section "Appearance" has these choices, and each applies at once:
-
-- Color theme: System, Dark or Light.
-- Text size: from −2 px to +4 px.
-- Motion: System, Reduced or Full. With Reduced, nothing moves.
-
-The section "Fonts" picks the font family of the terminals and the code. The list shows the bundled fonts first, then the fonts of your system, with a search field.
-
-The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line.
-
-The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the Git config, Health and Data. The section "Guide" shows this page in place.
-
-The Health section shows one row for each check of `agentsi doctor`: the tool, its status and what a failed check blocks. "Check again" runs the checks again. In the Data section, "Back up now" copies the database into the backups folder, and shows the path of the copy.
 
 AgentSI keeps each setting in its database. You can also change one with a command, and the window shows the change at once:
 
@@ -255,7 +265,7 @@ agentsi settings set terminal.font_size --default
 
 ![The Settings screen. The section Owner shows the name and the language, and the section Appearance shows Density, Corners and Text size below it.](img/settings.png)
 
-*The Settings screen. This shot is from before the list of sections.*
+*The Settings screen. This shot is from an older version.*
 
 ### The Git screen
 
@@ -308,7 +318,7 @@ In the app:
 
 The Setup screen writes nothing into your repo. In the Claude Code plugin, `/agentsi setup` does the same by interview.
 
-To change a product later, open the product menu and click "Update the brief". You can also edit the owner name and language in the section "Owner" of the Settings.
+To change a product later, open the product menu and click "Update the brief". You can also edit the owner name and language in the section "You" of the Settings.
 
 You can also add the product in Claude Code: open a session in the repo and run `/agentsi setup`. The PM interviews you and writes the brief and the roster. Then run `agentsi whoami` in the repo to check the match.
 
@@ -362,7 +372,7 @@ The steps of a meeting:
 5. A check in code validates the minutes. If the check fails, the PM repairs the minutes once.
 6. AgentSI stores the minutes.
 
-After step 6, you mark the priorities and decide. With `--audio`, AgentSI also renders the call.
+After step 6, you decide.
 
 *The steps of a meeting. If the check fails, the PM repairs the minutes once.*
 
@@ -378,7 +388,7 @@ From the top, the page shows:
 
 ### Read the minutes
 
-Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the marks and the status. Press `Enter` or click to open one minutes.
+Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the counts of its decisions and the status. Press `Enter` or click to open one minutes.
 
 One minutes has five tabs: Priorities, Disagreements, Decisions, Roles and Usage. The header shows the check result and the cost.
 
@@ -388,12 +398,12 @@ One minutes has five tabs: Priorities, Disagreements, Decisions, Roles and Usage
 
 ### Listen to the call
 
-A call is the audio of a meeting. Each role speaks its part with its own voice. The Call screen plays it and lights the role that speaks.
+A call is the audio of an old meeting. A new meeting has no call: a later part of 0.3.0 reads each answer aloud. Each role speaks its part with its own voice. The Call screen plays it and lights the role that speaks.
 
 You reach the call in three places:
 
 - On the Meetings page, a play mark shows on each row that has a call. Click the mark to open the Call screen.
-- On one minutes, the button "Listen" opens the Call screen. A minutes with no call shows "Make the call" in its place.
+- On one minutes, the button "Listen" opens the Call screen. Old minutes with a script and no call show "Make the call" in its place.
 - On the Meeting screen, "Listen" shows after the minutes of the meeting have a call.
 
 ![The Minutes screen of Lumen. Three meetings are listed, and a play mark shows on the row that has a call.](img/minutes-list.png)
@@ -402,7 +412,7 @@ You reach the call in three places:
 
 "Make the call" renders the call with the voices of the core. It takes minutes. The button shows the progress, segment by segment. You need the Kokoro model (see [Voice](#voice)) and `espeak-ng`.
 
-You can also run `agentsi render <minutes-id>`, or add `--audio` to `agentsi meet`.
+You can also run `agentsi render <minutes-id>`.
 
 On the Call screen, `Space` plays or pauses. `Left` and `Right` move between segments. `L` marks the call as listened. A call that plays to its end gets the mark. A click on a segment plays from its start. `Ctrl+Shift+P` opens the call of the open minutes.
 
@@ -412,39 +422,31 @@ On the Call screen, `Space` plays or pauses. `Left` and `Right` move between seg
 
 ## Decisions and priorities
 
-The minutes hold two kinds of items that wait for you. A priority waits for your mark. A decision waits for your approval.
+The minutes hold priorities and decisions. A priority says what matters and why. A decision waits for your approval.
 
 ### The desk
 
-The front desk lists the pending items of the product: the priorities with no mark and the decisions that wait. A decision shows its text, its reason and its action. Use the buttons Approve, Reject and Archive. On the keyboard, `A` approves, `R` rejects and `X` archives the decision under the cursor. A priority has the buttons Accept, Change, Reject and New, and the keys `A`, `C`, `R` and `N`. `Enter` opens the minutes of the item.
+The front desk lists the decisions of the product that wait. A decision shows its text, its reason and its action. Use the buttons Approve, Reject and Archive. On the keyboard, `A` approves, `R` rejects and `X` archives the decision under the cursor. `Enter` opens the minutes of the decision.
 
 The desk has three more buttons. "Update the index" reads the repos of the product again. "New decision" opens a form with the text, the reason and an optional action. "Show archived" lists the archived decisions, each with Restore.
 
 After you approve a decision that has an action, the button "Run in Claude" opens a Claude pane in the folder of the product with that action. Nothing runs before you click it.
 
-The conversation at the right of the desk has two selects, "Model" and "Effort". Each lists "Role default", then Fable, Opus, Sonnet and Haiku, or low, medium, high, xhigh and max. "Role default" uses the model or the effort of the `pm` role. The desk model and the desk effort are for each product, and they stay after a restart. A pick applies to the next message. A pick while a reply runs does not end the reply: the reply finishes with its model, a note says which model the next message uses, and the next message uses the new model. The palette entries "Desk: Choose model…" and "Desk: Choose effort…" make the same pick. The pick changes the desk conversation only, and meetings keep the model of their roles.
+The conversation at the right of the desk has two selects, "Model" and "Effort". Each lists "Role default", then Fable, Opus, Sonnet and Haiku, or low, medium, high, xhigh and max. "Role default" uses the model or the effort of the `pm` role. The desk model and the desk effort are for this conversation, and they stay after a restart. "New conversation" takes them along, and keeps the old conversation in the product. "Stop" ends the reply and keeps its text. A pick applies to the next message. A pick while a reply runs does not end the reply: the reply finishes with its model, a note says which model the next message uses, and the next message uses the new model. The palette entries "Desk: Choose model…" and "Desk: Choose effort…" make the same pick. The pick changes the desk conversation only, and meetings keep the model of their roles.
 
 An approved decision can carry an action. The action says what an agent does after your approval. A decision that AgentSI could not apply shows the reason.
 
-### Mark the priorities
+### Read the priorities
 
-On the Priorities tab of one minutes, each priority has the buttons Accept, Change and Reject. A button "New" flags a priority that you did not have in mind.
-
-- Keys: `A` accepts, `C` changes, `R` rejects and `N` flips the "new" flag.
-- You can change a mark later.
-- The marks feed the reflection. See [Roles learn](#roles-learn).
-
-![The Priorities tab of a minutes. The first priority is marked as changed, and the button Change is filled.](img/priorities.png)
-
-*The Priorities tab. The button of the current mark is filled.*
+The Priorities tab of one minutes shows each priority with its reason, its agent and its sources. Your verdicts on the decisions feed the reflection, not the priorities. See [Roles learn](#roles-learn).
 
 ### From the terminal
 
 ```sh
-agentsi mark --pending              # list what waits for you
-agentsi mark                        # walk through it, one item at a time
-agentsi mark <minutes-id> 1 accepted
+agentsi decision pending                          # list what waits for you
 agentsi decide <decision-id> approve
+agentsi decide <decision-id> reject --reason "Too early"
+agentsi decide <decision-id> undo                 # it waits again
 ```
 
 ### Archive
@@ -496,20 +498,20 @@ The steps of a story:
 
 ## Roles learn
 
-Each meeting leaves a log: which checks failed, which sources a role invented, and what it cost. Your marks say which priorities helped.
+Each meeting leaves a log: which checks failed, which sources a role invented, and what it cost. Your verdicts say which decisions helped.
 
 ### Reflect
 
-`agentsi reflect` reads the log and the marks. The Memory screen has the same action: the button "Reflect" asks one Confirm, the box "Memory only" skips the prompt proposal, and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
+`agentsi reflect` reads the log and your verdicts. The Memory screen has the same action: the button "Reflect" asks one Confirm, the box "Memory only" skips the prompt proposal, and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
 
 If a role fails often, the reflection proposes a new prompt. A replay tests the prompt on old meetings. The prompt passes only if no metric gets worse, and it waits for your decision.
 
 The steps of the learning:
 
-1. A meeting records its minutes and its log. You mark the priorities.
-2. `agentsi reflect` reads the log and the marks.
+1. A meeting records its minutes and its log. You approve or reject the decisions.
+2. `agentsi reflect` reads the log and your verdicts.
 3. The reflection curates the memory, which holds items for each agent. The next meeting uses the memory.
-4. If a role fails often, the reflection proposes a new prompt. It is an overlay of the role.
+4. If a role fails often, the reflection proposes a new prompt. It becomes a new version of the agent, and the old version stays.
 5. A replay tests the prompt on old meetings.
 6. If the replay passes, the prompt waits for your decision. You approve it with `agentsi decide`.
 
@@ -527,12 +529,37 @@ The Memory screen (`Ctrl+Shift+Y`) shows the items of each agent, newest first. 
 
 *The Memory screen. Items, reflections and proposals.*
 
+### Agents
+
+An agent has a name, a purpose, a prompt, a model, a memory, permissions and a voice. It works for one product or for all of them. `pm`, `dev`, `qa`, `scout` and `social` are templates that you can start from.
+
+| To do this | Run |
+|---|---|
+| See the agents of the product | `agentsi agents` |
+| See one with its prompt | `agentsi agents show qa` |
+| Start from a template | `agentsi agents new --name "Release QA" --template qa` |
+| Let AgentSI write a draft, with nothing saved | `agentsi agents draft "Watch the size of the build"` |
+| Try the draft, then save it | `agentsi agents draft "…" --json > draft.json`, `agentsi agents try --draft draft.json "…"`, `agentsi agents new --draft draft.json` |
+| Ask one question, read only, and see the cost | `agentsi agents try qa "What is not tested?"` |
+| Change the prompt | `agentsi agents edit qa --prompt qa.md` |
+| See each version, and bring one back | `agentsi agents versions qa`, `agentsi agents back qa 2` |
+| Turn one on or off in the product | `agentsi agents on scout`, `agentsi agents off scout` |
+| Put one away, and bring it back | `agentsi agents archive scout`, `agentsi agents restore scout` |
+
+- Add `--for-all` to work on the agent of all products.
+- Each save is a new version. No version is deleted.
+- An agent of a product has its own whole prompt. A later change of the agent for all products does not change it.
+- A draft and a try each make a paid call.
+
+**OpenAI Codex (Experimental).** An agent runs on Claude, or on OpenAI Codex if you choose it: `agentsi agents edit qa --provider codex`. You need Codex 0.180.0 or newer, and you must be signed in to it. Codex gives no cost in dollars, so AgentSI shows tokens and stops an answer at a limit of tokens (400,000 if you set none). It reads only the project. `agentsi agents providers` shows the state of both. If a provider is missing, not signed in or too old, the agent says so and does not run. AgentSI never changes to the other provider by itself.
+
 ### Brief, roster and audit
 
 - `/agentsi setup` in Claude Code interviews you and writes the brief and the roster of a product.
-- The Roles screen shows the roster, the specialists and the overlays. "Update the brief" opens the Setup screen. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
-- `agentsi roles` prints the roster. `agentsi reset <agent>` returns an agent to the global roles.
-- `agentsi audit` checks the config, the meetings, the marks and the memory. It makes no model call.
+- The Roles screen shows the agents of the product. "Update the brief" opens the Setup screen. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
+- `agentsi agents` prints the agents. `agentsi reset <agent>` archives the agent of the product, so the agent for all products works there again.
+- [Agents](#agents) says how to make and change one.
+- `agentsi audit` checks the config, the meetings, the decisions and the memory. It makes no model call.
 
 ![The Roles screen of Lumen. The roster lists the roles PM, Dev and QA with their model and effort, and each role has a reset button.](img/roles.png)
 
@@ -544,7 +571,7 @@ You can dictate into a terminal pane, talk to a Claude session with no hands, an
 
 ### Download the models
 
-Open Settings. The section "Voice models" lists each model with its size, its license and its state. Press Download. Each file has a pinned SHA-256 hash, and a wrong file is deleted.
+Open Settings, section "Voice". The part "Downloads" lists each model with its size, its license and its state. Press Download, and a bar shows the progress. Each file has a pinned SHA-256 hash, and a wrong file is deleted.
 
 - Speech in: Parakeet TDT v3. It turns your voice into text on your machine.
 - Speech out: Kokoro. It speaks the replies and renders the calls. It needs `espeak-ng`.
@@ -558,11 +585,11 @@ Open Settings. The section "Voice models" lists each model with its size, its li
 
 The pill loads each voice model at its first use. A model that you do not use stays out of memory. The speech model takes about 1.1 GB when loaded, and the voice about 0.45 GB.
 
-Choose how long a model stays after its last use in Settings, section "Voice models", row "Keep the models in memory":
+Choose how long a model stays after its last use in Settings, section "Voice", "Keep the models in memory":
 
 - "1 minute", "5 minutes" (the default), "15 minutes" or "1 hour": the pill frees the model after this time with no use.
-- "Always": a model stays once it loaded.
-- "Load at start": the models load when the pill starts, and stay. Choose it if the first word must have no wait.
+- "Always, after the first use": a model stays once it loaded.
+- "Always, from the start": the models load when the pill starts, and stay. Choose it if the first word must have no wait.
 
 The choice applies at once, with no restart of the pill. The line under the choice shows the memory of the pill now.
 
@@ -576,16 +603,16 @@ Hold the dictation key and speak. When you release the key, the text goes to the
 
 **Toggle dictation** starts on one press of the key and stops on the next press. You speak freely in between, with no time limit. The text arrives in pieces, after each pause of 0.6 seconds. The pill stops by itself after 10 minutes with no speech.
 
-Choose the form in Settings, section "Dictation key", row "Mode". The default is "Hold to dictate". The other is "Press to start, press to stop".
+Choose the form in Settings, section "Dictate and Talk". The default is "Hold it while you speak". The other is "Press to start, press to stop".
 
 ### Talk
 
 Talk lets you speak with one Claude pane with no hands. Each spoken turn goes to the pane. The pill speaks the reply, and then listens again.
 
-- Start it with the palette entry "Talk to this pane", with the menu of a pane, or with the conversation key.
+- Start it with the palette entry "Talk to this pane", with the menu of a pane, or with the key of Talk.
 - The target is the pane that has the focus at the start.
 - A turn ends after 1.2 seconds of silence.
-- Say "stop" or "para" alone to end the mode. A click on the pill, the conversation key and a closed pane also end it. So does a silence of 10 minutes.
+- Say "stop" or "para" alone to end the mode. A click on the pill, the key of Talk and a closed pane also end it. So does a silence of 10 minutes.
 
 The pill shows a small mark when the microphone is open with no key held.
 
@@ -593,21 +620,33 @@ The pill speaks only the short text above the line "On screen only". Each turn i
 
 ### The language and the voices
 
-The voice speaks the language in Settings, section "Owner": English or Spanish. For another language, it speaks English. Each agent has its own voice. Spanish has three voices, so some agents share one.
+The voice speaks the language in Settings, section "Voice": English or Spanish. For another language, it speaks English. Each agent has its own voice. Spanish has three voices, so some agents share one.
 
 The voice reads no code, tables or paths. It says that they are on the screen, or it says "a file" or "a path".
 
-To change a voice, see [VOICES.md](../../VOICES.md#change-a-voice).
+Choose the voice of each agent in the section "Voice". Press the play button beside a voice to hear it. The speed goes from 0.75x to 2x, and the voice keeps its pitch. [VOICES.md](../../VOICES.md#change-a-voice) says how to change the sound of a word.
+
+### ElevenLabs
+
+ElevenLabs is a second voice, from a service on the internet. It is off until you turn it on. **With ElevenLabs on, the text of each message that you play, and of each reply in Talk, leaves this machine and goes to elevenlabs.io.**
+
+1. Open Settings, section "ElevenLabs", and paste your API key. The key needs access to Text to Speech, Voices, Models and User.
+2. Press "Add key". AgentSI tests the key and stores it in the keyring of your system, or in a file that only you can read if there is no keyring. It never shows the key again.
+3. Turn on "Speak with ElevenLabs". The section then shows the model, the voices and the use of this month.
+
+Choose a default voice, and a voice for each agent that needs its own. A sample costs a few credits. The use is the one of your whole account.
+
+If ElevenLabs does not work, the local voice speaks the same text. The section says why: a key that does not work, a locked keyring, no credits or no network. "Replace key" and "Remove" are in the same section.
 
 ### The vocabulary
 
 No speech model knows the names of your products. The vocabulary fixes them. It is a list of terms, each with the forms that the model hears. The core replaces a heard form with its term in each transcript.
 
-Edit it in Settings, section "Vocabulary". The core seeds it once from your product names.
+Edit it in Settings, section "Dictate and Talk", "Words that dictation corrects". The core seeds it once from your product names.
 
 ## Keys
 
-The section "Keys" of the Settings screen lists each action with its key. Press Change, then press the new key. Press Escape to cancel. Press Reset to go back to the default.
+The section "Keys" of the Settings screen lists each action with its key. Press Change, then press the new key. Press Escape to cancel. Press "Use default" to go back to the default.
 
 The editor refuses a key and says why in these cases:
 
@@ -628,27 +667,27 @@ A Wayland app cannot read a global key. So the compositor runs one command when 
 
 AgentSI never edits your Hyprland config. It writes a bind file in its own config folder. You add the include line to your config one time.
 
-1. Open Settings and find the section "Dictation key".
+1. Open Settings and find the section "Dictate and Talk".
 2. Press Change, then press the key.
 3. If another bind holds the key, AgentSI refuses it and names that bind.
 4. Press Copy on the include line, and add the line to your Hyprland config.
-5. When Hyprland holds the bind, the section shows "Active".
+5. When Hyprland holds the bind, the section shows "It works."
 
-After that, a new key needs no hand edit. AgentSI writes the bind file and applies it at once. The section can also show "Add the include line", "The bind file is out of date" or "The key is taken by &lt;bind&gt;". The Remove button writes an empty bind file, so the include line stays valid.
+After that, a new key needs no hand edit. AgentSI writes the bind file and applies it at once. The section also says when the line is missing in your config, when the desktop has an older key, and when something else has the key. The Remove button writes an empty bind file, so the include line stays valid.
 
-The second row, "Conversation key", starts and stops Talk. It uses the same bind file. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand for each form of the Hyprland config.
+The second key, "Talk", starts and stops Talk. It uses the same bind file. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand for each form of the Hyprland config.
 
 ![The Settings screen scrolled to the section Dictation key. It shows the two commands to bind and the Mode choice, Hold to dictate or Press to start, press to stop.](img/settings-dictation.png)
 
-*The section "Dictation key". It shows the include line and its state.*
+*The dictation key in an older version.*
 
 ## Data
 
-The data root is the folder that holds your data: `~/.local/share/agentsi/data`, or `$XDG_DATA_HOME/agentsi/data` if you set that variable. The section "Data" of the Settings screen shows it.
+The data root is the folder that holds your data: `~/.local/share/agentsi/data`, or `$XDG_DATA_HOME/agentsi/data` if you set that variable. The section "Data" of the Settings screen shows it. To use another disk, stop AgentSI, move the folder, and then set the variable.
 
 | In the data root | What it holds |
 |---|---|
-| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, marks, decisions, stories, memory, transcripts of Talk and the index |
+| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, decisions, stories, memory, transcripts of Talk and the index |
 | `workspace/` | The audio of the calls |
 | `logs/` | The log files |
 | `backups/` | The backups |
@@ -691,16 +730,16 @@ The section "Data" of the Settings screen deletes what you select. A backup runs
 
 | Item | What goes |
 |---|---|
-| Product | Each row and file of one product, and its registry entry |
-| Meetings | The minutes of one product, all or older than a date, with their marks, decisions and calls |
+| Project | Each row and file of one product, and its registry entry |
+| Meetings | The minutes of one product, all or older than a date, with their decisions and calls |
 | Stories | The stories of one product that are done or rejected. Worktrees and branches stay |
-| Role learning | Memory, overlays, briefs and reflections of one product |
-| Call audio | The `audio/` folders. The minutes stay |
-| Voice transcripts, Logs, Backups | The files of each kind. Backups keeps the newest, and each backup from before an update |
+| What the agents learned | Memory, briefs and reflections of one product |
+| Audio of calls | The `audio/` folders. The minutes stay |
+| Transcripts of Talk, Logs, Backups | The files of each kind. Backups keeps the newest, and each backup from before an update |
 
 1. Check the items to delete. Choose a product or a date where the item allows it.
-2. Press Review. The screen shows the clear plan: the counts of rows and files, and the bytes.
-3. Press Delete and confirm. The screen shows the backup path and any file that could not go.
+2. Press "Show what goes". The screen shows the counts of rows and files, and the bytes.
+3. Press Delete, and Delete again in the question. The screen shows the backup path and any file that could not go.
 
 A product with a running pane, meeting or story session is refused. AgentSI never deletes a repo, a branch, a worktree or a model.
 
@@ -708,7 +747,7 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 
 ![The Settings screen scrolled to the section Data. The data kinds each have a check box and a product button, and the button Review comes before the button Delete.](img/settings-data.png)
 
-*The section "Data". Review comes before Delete.*
+*The section "Data" in an older version.*
 
 ## The CLI and the Claude Code plugin
 
@@ -722,12 +761,13 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi whoami` | Finds the product of a folder |
 | `agentsi desk` | Prints the front desk of a product as JSON |
 | `agentsi status` | Prints the state, the pending decisions and the last minutes |
-| `agentsi meet` | Runs a meeting. `--audio` renders the call |
+| `agentsi meet` | Runs a meeting |
 | `agentsi ask` | Asks one role one question |
-| `agentsi mark`, `agentsi decide` | Mark priorities, approve or reject decisions |
+| `agentsi decision pending`, `agentsi decide` | List the decisions that wait, approve or reject one, or take a verdict back |
 | `agentsi story` | Propose, approve, run and review stories |
 | `agentsi reflect` | Curates memory and may propose a prompt change |
-| `agentsi roles`, `agentsi reset` | Show the roster, return agents to the global roles |
+| `agentsi agents` | Show, make, edit, copy, archive and try agents, and bring back a version. `agentsi roles` is the old name |
+| `agentsi reset` | Return agents to the ones for all products |
 | `agentsi audit` | Checks the health of a product, with no model call |
 | `agentsi render` | Renders the call of a meeting |
 | `agentsi archive`, `agentsi restore` | Hide an item from the lists, bring it back |
@@ -738,10 +778,10 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 
 ### The Claude Code plugin
 
-Run `/agentsi` in a product repo. The PM greets you with the state of the product, the pending decisions and the last minutes. From there you can ask, convene a meeting, consult one role, mark, decide and manage stories.
+Run `/agentsi` in a product repo. The PM greets you with the state of the product, the pending decisions and the last minutes. From there you can ask, convene a meeting, consult one role, decide and manage stories.
 
 - `/agentsi setup` writes the brief and the roster.
-- `/agentsi audit`, `/agentsi roles`, `/agentsi reset` and `/agentsi reflect` run the matching commands.
+- `/agentsi audit`, `/agentsi agents`, `/agentsi reset` and `/agentsi reflect` run the matching commands.
 
 The plugin also gives Claude Code the roles as subagents and the `agentsi` MCP server. The server has the tools `search`, `get_doc`, `list_minutes`, `pending_decisions` and `role_memory`.
 

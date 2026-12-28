@@ -157,13 +157,6 @@ pub fn list(c: &Connection, f: &Filter) -> Result<Vec<Thread>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The conversations of a project, the archived ones too.
-pub fn ids(c: &Connection, product: &str) -> Result<Vec<String>> {
-    let mut stmt = c.prepare("select id from threads where product = ?1")?;
-    let rows = stmt.query_map([product], |r| r.get(0))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
 pub fn set_title(c: &Connection, id: &str, title: &str) -> Result<()> {
     c.execute("update threads set title = ?2 where id = ?1", [id, title])?;
     Ok(())
@@ -394,14 +387,14 @@ pub fn items_of_turn(c: &Connection, thread: &str, turn: i64, kind: &str) -> Res
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The meetings from before `before` that did not end, by conversation and `seq`. A core that
-/// starts finds here what a crash left.
-pub fn open_meetings(c: &Connection, before: &str) -> Result<Vec<(String, i64)>> {
+/// The meetings that did not end, by conversation and `seq`. A core that starts finds here what
+/// a crash left.
+pub fn open_meetings(c: &Connection) -> Result<Vec<(String, i64)>> {
     let mut stmt = c.prepare(
-        "select thread, seq from thread_items where kind = 'meeting' and at < ?1
+        "select thread, seq from thread_items where kind = 'meeting'
            and json_extract(body, '$.run.state') in ('answering','summing')",
     )?;
-    let rows = stmt.query_map([before], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -412,6 +405,16 @@ pub fn has_kind(c: &Connection, product: &str, kind: &str) -> Result<bool> {
            where t.product = ?1 and i.kind = ?2)",
         [product, kind],
         |r| r.get(0),
+    )?)
+}
+
+/// Ends the steps that a core left open when it stopped in the middle of a run. Call it before
+/// anything runs.
+pub fn close_steps(c: &Connection) -> Result<usize> {
+    Ok(c.execute(
+        "update thread_items set body = json_set(body, '$.status', 'stopped')
+         where kind = 'step' and json_extract(body, '$.status') = 'running'",
+        [],
     )?)
 }
 
@@ -674,9 +677,6 @@ pub fn image(c: &Connection, thread: &str, id: &str) -> Result<Option<Image>> {
 
 // ---- Search ---------------------------------------------------------------------------------
 
-/// The messages that one search looks at, the newest first. A word that is in almost every
-/// message would else read all of them.
-const MATCHES_MAX: u32 = 2_000;
 /// The messages of one conversation that a result shows.
 const HITS_MAX: usize = 3;
 
@@ -738,9 +738,9 @@ pub fn search(
            join thread_items i on i.id = f.rowid
          where thread_messages_fts match ?1
            and (?2 is null or i.thread in (select id from threads where product = ?2))
-         order by f.rowid desc limit ?3",
+         order by f.rowid desc",
     )?;
-    let matches = stmt.query_map(params![words, product, MATCHES_MAX], |r| {
+    let matches = stmt.query_map(params![words, product], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
     })?;
     for m in matches {
@@ -749,6 +749,10 @@ pub fn search(
             Some(i) if found[i].2.len() < HITS_MAX => found[i].2.push(id),
             None if found.len() < limit => found.push((thread, false, vec![id])),
             _ => {}
+        }
+        // Until then an older conversation can still have the words.
+        if found.len() >= limit && found.iter().all(|f| f.2.len() >= HITS_MAX) {
+            break;
         }
     }
     let mut hit = c.prepare_cached(

@@ -8,7 +8,7 @@ mod common;
 
 use agentsi_store::backup::backup;
 use agentsi_store::db::{MIGRATIONS, open_writer};
-use agentsi_store::schema::TABLES;
+use agentsi_store::schema::{TABLES, Table};
 use agentsi_store::upgrade::{self, Step};
 use agentsi_store::{Error, Result, Store};
 use common::{row, select_all};
