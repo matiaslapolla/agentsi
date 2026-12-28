@@ -115,6 +115,14 @@ impl Triggers {
             .is_some()
     }
 
+    /// Stops the runs of a project whose rows a delete removes. `None`: of all projects.
+    pub(crate) fn end_product(&self, product: Option<&str>) {
+        lock(&self.active)
+            .iter()
+            .filter(|((p, _), _)| product.is_none_or(|wanted| wanted == p))
+            .for_each(|(_, run)| run.cancel.cancel());
+    }
+
     pub(crate) fn running(&self, product: &str, agent: &str) -> bool {
         lock(&self.active).contains_key(&(product.to_string(), agent.to_string()))
     }
@@ -598,9 +606,15 @@ pub(crate) fn begin(
     let listed = serde_json::to_string(&listed).unwrap_or_default();
     let started = db
         .write(move |tx| {
+            // A delete can have taken the project since the caller looked.
+            let known = "select exists(select 1 from products where id = ?1)";
+            if !tx.query_row(known, [&p], |r| r.get::<_, bool>(0))? {
+                return Ok(Err(Refusal::Unavailable(format!("{p} was deleted."))));
+            }
             let limits = limits_of(tx, &a)?;
             if starts_today(tx, &a)? >= limits.starts_a_day {
-                return Ok(Err(limits.starts_a_day));
+                let message = daily_limit_message(limits.starts_a_day);
+                return Ok(Err(Refusal::Limit(message)));
             }
             let id = store::start_run(
                 tx,
@@ -617,7 +631,7 @@ pub(crate) fn begin(
             Ok(Ok((id, limits)))
         })
         .map_err(|e| Refusal::Unavailable(e.to_string()))?;
-    let (id, limits) = started.map_err(|n| Refusal::Limit(daily_limit_message(n)))?;
+    let (id, limits) = started?;
     let cancel = Cancel::default();
     active.insert(
         key,
@@ -748,8 +762,9 @@ pub(crate) fn execute(core: &Core, job: Job) -> Option<TriggerRun> {
     let (id, product, tried) = (job.id, job.product.clone(), job.tried);
     let written = db.write(move |tx| {
         // The owner sees the answer of a try at once.
-        store::end_run(tx, id, clock::now_ms(), &end, tried.then_some("seen"))?;
-        match item {
+        let kept = store::end_run(tx, id, clock::now_ms(), &end, tried.then_some("seen"))?;
+        // A run whose project was deleted leaves nothing in the record.
+        match item.filter(|_| kept) {
             Some(item) => record::add(tx, &product, &[item]),
             None => Ok(Vec::new()),
         }

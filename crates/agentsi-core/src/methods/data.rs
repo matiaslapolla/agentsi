@@ -358,12 +358,13 @@ fn cleared(items: &[Item]) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// Ends the conversations whose rows a delete of `items` removes, so no row comes back after
-/// it.
-fn end_threads(core: &Core, items: &[Item]) -> Result<(), RpcError> {
-    cleared(items)
-        .into_iter()
-        .try_for_each(|product| threads::end_product(core, product))
+/// Ends the conversations and the trigger runs whose rows a delete of `items` removes, so no
+/// row comes back after it.
+fn end_runs(core: &Core, items: &[Item]) -> Result<(), RpcError> {
+    cleared(items).into_iter().try_for_each(|product| {
+        core.triggers.end_product(product);
+        threads::end_product(core, product)
+    })
 }
 
 enum Outcome {
@@ -399,7 +400,7 @@ async fn clear_data(ctx: Ctx, p: DataClearParams) -> Result<DataClearResult, Rpc
     }
     let core = ctx.core.clone();
     let ending = items.clone();
-    crate::blocking::spawn(move || end_threads(&core, &ending))
+    crate::blocking::spawn(move || end_runs(&core, &ending))
         .await
         .map_err(internal)??;
     let core = ctx.core.clone();

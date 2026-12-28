@@ -26,6 +26,7 @@ printf '%s\n' "$@" > "$dir/args"
 cat > "$dir/prompt"
 echo x >> "$dir/calls"
 [ ! -f "$dir/sleep" ] || sleep "$(cat "$dir/sleep")"
+echo x >> "$dir/answered"
 printf '{"type":"result","is_error":false,"total_cost_usd":0.03,"duration_ms":5,"result":"%s","usage":{"input_tokens":100,"output_tokens":10}}\n' "$(cat "$dir/answer")"
 "#;
 
@@ -444,4 +445,34 @@ fn a_core_that_was_off_runs_a_missed_schedule_once_and_keeps_its_triggers() {
         .query_row("select count(*) from trigger_on", [], |r| r.get(0))
         .unwrap();
     assert_eq!(on, 2);
+}
+
+#[test]
+fn a_delete_of_a_project_ends_its_run_and_nothing_of_it_comes_back() {
+    let w = World::new();
+    let (_core, mut client) = w.start();
+    watcher(&mut client, json!([{"kind": "commit"}]));
+    on(&mut client, true);
+    std::fs::write(w.bin.join("sleep"), "6").unwrap();
+    w.commit("add the retry");
+    wait_within("the run starts", WAIT, || w.calls() == 1);
+    let items = json!([{"item": "product", "product": "p"}]);
+    let plan = client.ok("data.clear_plan", json!({"items": items}));
+    client.ok(
+        "data.clear",
+        json!({"items": items, "plan_id": plan["plan_id"]}),
+    );
+    // Past the time when the program would answer.
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!w.bin.join("answered").exists(), "the program was stopped");
+    for table in [
+        "trigger_on",
+        "trigger_events",
+        "trigger_runs",
+        "trigger_state",
+        "activity",
+    ] {
+        let sql = format!("select count(*) || '' from {table} where product = 'p'");
+        assert_eq!(cell(&w.root, &sql), "0", "{table}");
+    }
 }

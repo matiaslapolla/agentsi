@@ -305,14 +305,15 @@ pub struct End {
     pub duration_ms: u64,
 }
 
+/// False when a delete took the row of the run.
 pub fn end_run(
     c: &Connection,
     id: i64,
     ended_ms: i64,
     end: &End,
     mark: Option<&str>,
-) -> Result<()> {
-    c.execute(
+) -> Result<bool> {
+    let n = c.execute(
         "update trigger_runs set ended_ms = ?2, state = ?3, answer = ?4, message = ?5,
          cost_usd = ?6, tokens = ?7, duration_ms = ?8, mark = ?9 where id = ?1",
         params![
@@ -327,7 +328,7 @@ pub fn end_run(
             mark
         ],
     )?;
-    Ok(())
+    Ok(n > 0)
 }
 
 /// Ends the runs that a stopped core left: the ones that started before `started_ms`, when

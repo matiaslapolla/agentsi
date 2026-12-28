@@ -822,7 +822,8 @@ mod tests {
                ('{p}', 'x', 'meeting', 'meeting:{m1}', 't', '{{\"minutes\":\"{m1}\"}}'),
                ('{p}', 'x', 'story', 's1', 't', '{{\"id\":\"S001\"}}'),
                ('{p}', 'x', 'commit', 'k', 't', '{{}}');
-             insert into activity_state values ('{p}', 'since', '1');"
+             insert into activity_state values ('{p}', 'since', '1');
+             insert into trigger_state values ('{p}', 'note:dev', 'n');"
         ))
         .unwrap();
     }
@@ -937,6 +938,16 @@ mod tests {
                 [],
             )
             .unwrap();
+        // The switch for all triggers and the limits of an agent for all projects.
+        w.conn
+            .execute_batch(
+                "insert into trigger_state values ('', 'enabled', 'off');
+                 insert into trigger_limits (agent_product, agent) values ('', 'pm');",
+            )
+            .unwrap();
+        let triggers = |c: &Connection| {
+            strings(c, "select product from trigger_state order by 1", []).unwrap()
+        };
         let left = |c: &Connection| {
             strings(
                 c,
@@ -953,10 +964,14 @@ mod tests {
         );
         do_clear(&mut w, &[item(Kind::Product, Some("b"), None)]);
         assert_eq!(left(&w.conn), ["a commit"]);
+        assert_eq!(triggers(&w.conn), ["", "a"]);
         do_clear(&mut w, &[item(Kind::Everything, None, None)]);
         assert!(left(&w.conn).is_empty());
         let kept = strings(&w.conn, "select key from activity_state", []).unwrap();
         assert_eq!(kept, ["github"]);
+        assert_eq!(triggers(&w.conn), [""]);
+        let limits = strings(&w.conn, "select agent from trigger_limits", []).unwrap();
+        assert_eq!(limits, ["pm"]);
     }
 
     #[test]
