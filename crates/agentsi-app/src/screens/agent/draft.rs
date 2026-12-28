@@ -51,8 +51,8 @@ pub struct Paid {
 pub struct Drafts {
     drafts: BTreeMap<String, Draft>,
     paid: BTreeMap<String, Paid>,
-    /// Grows when a draft of AgentSI replaces the content, so an open form reads it again.
-    replaced: BTreeMap<String, u64>,
+    /// Grows with each change, so a form that did not make it reads the content again.
+    revisions: BTreeMap<String, u64>,
     file: Option<PathBuf>,
     save: Option<Task<()>>,
 }
@@ -96,20 +96,20 @@ impl Drafts {
         self.paid.get(key)
     }
 
-    pub fn replaced(&self, key: &str) -> u64 {
-        self.replaced.get(key).copied().unwrap_or_default()
+    pub fn revision(&self, key: &str) -> u64 {
+        self.revisions.get(key).copied().unwrap_or_default()
     }
 
     pub fn put(&mut self, key: &str, draft: Draft, cx: &mut Context<Self>) {
         if self.drafts.get(key) != Some(&draft) {
             self.drafts.insert(key.into(), draft);
-            self.changed(cx);
+            self.changed(key, cx);
         }
     }
 
     pub fn discard(&mut self, key: &str, cx: &mut Context<Self>) {
         if self.drafts.remove(key).is_some() {
-            self.changed(cx);
+            self.changed(key, cx);
         }
     }
 
@@ -125,15 +125,15 @@ impl Drafts {
 
     /// A draft of AgentSI is the new content.
     pub fn drafted(&mut self, key: &str, draft: Draft, cost: RunCost, cx: &mut Context<Self>) {
-        *self.replaced.entry(key.into()).or_default() += 1;
         let paid = self.paid.entry(key.into()).or_default();
         paid.drafting = false;
         paid.draft_cost = Some(cost);
         self.drafts.insert(key.into(), draft);
-        self.changed(cx);
+        self.changed(key, cx);
     }
 
-    fn changed(&mut self, cx: &mut Context<Self>) {
+    fn changed(&mut self, key: &str, cx: &mut Context<Self>) {
+        *self.revisions.entry(key.into()).or_default() += 1;
         cx.notify();
         let Some(file) = self.file.clone() else {
             return;

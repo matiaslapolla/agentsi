@@ -21,8 +21,16 @@ pub(super) struct Form {
     question: Line,
     /// For each trigger: the time of a schedule, or the branch of a commit.
     pub(super) triggers: Vec<Option<Line>>,
-    stamp: (u64, u64, u32, usize),
+    pub(super) stamp: (u64, u64, u32, usize),
     _subscriptions: Vec<Subscription>,
+}
+
+impl Form {
+    /// The text of the field of the name.
+    #[cfg(test)]
+    pub(super) fn name(&self, cx: &App) -> String {
+        self.name.read(cx).value().to_string()
+    }
 }
 
 fn line(example: &str, value: &str, window: &mut Window, cx: &mut Context<AgentScreen>) -> Line {
@@ -52,7 +60,7 @@ impl AgentScreen {
     /// Makes the fields, when there are none or their content came from elsewhere.
     pub(super) fn fill_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.draft(cx);
-        let replaced = self.key().map_or(0, |k| self.drafts.read(cx).replaced(&k));
+        let revision = self.revision(cx);
         let version = self.agent().map_or(0, |a| a.agent.version);
         // The changes of the owner stay in the fields when the saved agent moves on.
         let version = if self.dirty(cx) {
@@ -61,7 +69,7 @@ impl AgentScreen {
             version
         };
         let c = &draft.content;
-        let stamp = (self.reset, replaced, version, c.triggers.len());
+        let stamp = (self.reset, revision, version, c.triggers.len());
         if self.form.as_ref().is_some_and(|f| f.stamp == stamp) {
             return;
         }
@@ -79,8 +87,9 @@ impl AgentScreen {
             window,
             cx,
         );
-        let question = line("What would you check today?", "", window, cx);
+        let question = line("What would you check today?", &self.asked, window, cx);
         let mut subscriptions = vec![
+            on_text(&question, window, cx, |this, text, _| this.asked = text),
             on_text(&name, window, cx, |this, text, cx| {
                 this.edit(cx, |d| d.content.name = text)
             }),
@@ -352,6 +361,7 @@ impl AgentScreen {
                             // A model belongs to its provider.
                             d.content.model = None;
                             d.content.effort = None;
+                            d.content.turn_tokens = None;
                         }
                     })
                 })

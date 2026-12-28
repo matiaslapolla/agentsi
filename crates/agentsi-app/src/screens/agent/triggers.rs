@@ -37,7 +37,7 @@ fn new_trigger(kind: usize) -> Trigger {
 
 /// The fields of the limits, made again when the limits change.
 pub(super) struct Limits {
-    stamp: (u32, u64, u64, u32),
+    stamp: (u32, u64, u64, u32, bool),
     starts: Line,
     /// Dollars for Claude, tokens for Codex.
     cap: Line,
@@ -51,11 +51,12 @@ impl AgentScreen {
             return;
         };
         let l = t.limits;
-        let stamp = (l.starts_a_day, l.usd.to_bits(), l.tokens, l.minutes);
+        let codex = t.provider.experimental;
+        let stamp = (l.starts_a_day, l.usd.to_bits(), l.tokens, l.minutes, codex);
         if self.limits.as_ref().is_some_and(|f| f.stamp == stamp) {
             return;
         }
-        let cap = if t.provider.experimental {
+        let cap = if codex {
             l.tokens.to_string()
         } else {
             format!("{:.2}", l.usd)
@@ -389,7 +390,16 @@ impl AgentScreen {
         if runs.is_empty() {
             parts.push(quiet_line("No run yet.").into_any_element());
         }
-        for (i, run) in runs.iter().enumerate() {
+        // A run that waits for the owner stays in view, also after many runs since.
+        let core = self.core.read(cx);
+        let waiting: Vec<TriggerRun> = core
+            .runs
+            .iter()
+            .filter(|r| r.agent == self.id && r.product == self.product)
+            .filter(|r| runs.iter().all(|x| x.id != r.id))
+            .cloned()
+            .collect();
+        for (i, run) in runs.clone().iter().chain(&waiting).enumerate() {
             parts.push(self.run(i, run, cx));
         }
         parts

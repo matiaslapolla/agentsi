@@ -216,12 +216,32 @@ impl AgentListScreen {
     }
 
     fn restore(&mut self, a: &AgentView, cx: &mut Context<Self>) {
-        let call = self.core.read(cx).link.call::<AgentsRestore>(&key_of(a));
-        let name = a.name.clone();
+        let link = self.core.read(cx).link.clone();
+        let (key, name) = (key_of(a), a.name.clone());
         let work = async move {
-            call.await
-                .map(|_| format!("Brought {name} back."))
-                .map_err(|e| e.to_string())
+            let said = |e: CallError| e.to_string();
+            link.call::<AgentsRestore>(&key).await.map_err(said)?;
+            // The switches of before the delete are still on in the core. A trigger starts
+            // only after its own switch, so each one goes off.
+            let all = link
+                .call::<TriggersList>(&TriggersListParams { product: None })
+                .await
+                .map_err(said)?;
+            for t in all.agents {
+                let ours =
+                    t.agent == key.id && key.product.as_ref().is_none_or(|p| *p == t.product);
+                if ours && t.triggers.iter().any(|t| t.on) {
+                    link.call::<TriggersSet>(&TriggersSetParams {
+                        product: t.product,
+                        agent: t.agent,
+                        trigger: None,
+                        on: false,
+                    })
+                    .await
+                    .map_err(said)?;
+                }
+            }
+            Ok(format!("Brought {name} back. Its triggers are off."))
         };
         self.send(work.boxed_local(), cx);
     }

@@ -503,6 +503,14 @@ impl ScreenPanel {
         }
     }
 
+    /// Opens the part of an agent that the argument of the screen names.
+    pub fn follow_arg(&self, cx: &mut App) {
+        if let ScreenView::Agent(v) = &self.view {
+            let arg = self.arg.clone().unwrap_or_default();
+            v.update(cx, |s, cx| s.follow(&arg, cx));
+        }
+    }
+
     /// Runs the checks of the Health section of a settings screen.
     pub fn check_health(&self, cx: &mut App) {
         if let ScreenView::Settings(v) = &self.view {

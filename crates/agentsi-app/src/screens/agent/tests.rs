@@ -9,12 +9,13 @@ use gpui_kit::component::Root;
 use gpui_kit::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
-use super::{AgentScreen, Ask, NEW, Part, arg_parts, draft, key};
+use super::{AgentScreen, Ask, NEW, Part, arg_parts, draft, key, words};
 use crate::link::Link;
 use crate::model::CoreState;
 use crate::nav::Nav;
 use crate::screens::agent_list::AgentListScreen;
 use crate::screens::{ScreenKind, ScreenSpec};
+use agentsi_proto::agents_api::AgentContent;
 
 pub(crate) fn state(kind: &str, message: Option<&str>) -> Value {
     json!({"kind": kind, "message": message, "version": null, "resets_at": null})
@@ -344,4 +345,51 @@ fn no_screen_of_an_agent_renders_markdown_or_opens_a_link() {
             assert!(!text.contains(word), "{word}");
         }
     }
+}
+
+#[gpui::test]
+fn a_change_in_one_panel_reaches_the_fields_of_another(cx: &mut TestAppContext) {
+    let mut core = Core::new(cx);
+    let (first, vcx) = agent_screen(&core, "qa", cx);
+    core.serve(vcx);
+    vcx.update(|window, cx| first.update(cx, |s, cx| s.fill_form(window, cx)));
+    let (second, vcx) = agent_screen(&core, "qa#triggers", cx);
+    core.serve(vcx);
+    second.update(vcx, |s, cx| {
+        s.edit(cx, |d| d.content.name = "Watcher".into())
+    });
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            first.update(cx, |s, cx| {
+                s.fill_form(window, cx);
+                s.form.as_ref().expect("fields").name(cx)
+            })
+        })
+    };
+    assert_eq!(shown(vcx), "Watcher");
+    second.update(vcx, |s, cx| s.discard(cx));
+    assert_eq!(shown(vcx), "Release watcher", "also after a discard");
+}
+
+#[test]
+fn a_draft_keeps_what_the_owner_changed_while_it_ran() {
+    let then = AgentContent {
+        name: "Old".into(),
+        prompt: "Old prompt.".into(),
+        ..AgentContent::default()
+    };
+    let now = AgentContent {
+        prompt: "My prompt.".into(),
+        ..then.clone()
+    };
+    let made = AgentContent {
+        name: "Watcher".into(),
+        prompt: "Drafted.".into(),
+        ..AgentContent::default()
+    };
+    let got = words::keep_changes(made, &then, &now);
+    assert_eq!(
+        (got.name.as_str(), got.prompt.as_str()),
+        ("Watcher", "My prompt.")
+    );
 }

@@ -137,6 +137,8 @@ pub struct AgentScreen {
     limits: Option<triggers::Limits>,
     /// Grows when the content changed from outside the fields: the fields read it again.
     reset: u64,
+    /// The question of the try.
+    asked: String,
     /// The version that the owner looks at.
     version: Option<u32>,
     /// The learned item that the owner edits.
@@ -162,6 +164,7 @@ impl AgentScreen {
             cx.subscribe(&core, |this, _, e: &CoreEvent, cx| {
                 if *e == CoreEvent::Runs {
                     this.read_runs(cx);
+                    this.read_triggers(cx);
                 }
             }),
         ];
@@ -181,6 +184,7 @@ impl AgentScreen {
             form: None,
             limits: None,
             reset: 0,
+            asked: String::new(),
             version: None,
             editing: None,
             ask: None,
@@ -199,6 +203,13 @@ impl AgentScreen {
 
     fn is_new(&self) -> bool {
         self.id == NEW
+    }
+
+    /// The part that `arg` asks for, when it asks for one.
+    pub fn follow(&mut self, arg: &str, cx: &mut Context<Self>) {
+        if arg.contains('#') {
+            self.open_part(arg_parts(arg).1, cx);
+        }
     }
 
     /// Shows one part of the screen.
@@ -342,6 +353,10 @@ impl AgentScreen {
         self.agent().map(|a| words::content(&a.agent, &a.prompt))
     }
 
+    fn revision(&self, cx: &App) -> u64 {
+        self.key().map_or(0, |k| self.drafts.read(cx).revision(&k))
+    }
+
     /// What the fields show: the changes of the owner, else the saved agent.
     fn draft(&self, cx: &App) -> Draft {
         if let Some(d) = self
@@ -369,6 +384,7 @@ impl AgentScreen {
         let mut draft = self.draft(cx);
         change(&mut draft);
         let same = self.saved_content().as_ref() == Some(&draft.content);
+        let before = self.revision(cx);
         self.drafts.update(cx, |d, cx| {
             if same {
                 d.discard(&key, cx)
@@ -376,6 +392,11 @@ impl AgentScreen {
                 d.put(&key, draft, cx)
             }
         });
+        // The fields of this screen have the change already. A form that was behind reads all.
+        let now = self.revision(cx);
+        if let Some(form) = self.form.as_mut().filter(|f| f.stamp.1 == before) {
+            form.stamp.1 = now;
+        }
         self.flash = None;
         cx.notify();
     }
@@ -473,19 +494,25 @@ impl AgentScreen {
             let (Some(agent), Some(base_version)) = (self.agent_ref(), draft.base_version) else {
                 return;
             };
+            let sent = draft.content.clone();
             let params = AgentsUpdateParams {
                 agent,
                 base_version,
                 content: draft.content,
                 voice: None,
             };
-            self.send::<AgentsUpdate>(params, cx, |this, saved, cx| {
+            self.send::<AgentsUpdate>(params, cx, move |this, saved, cx| {
                 let version = saved.agent.version;
                 this.saved.settle(Ok(Some(saved)));
                 if let Some(key) = this.key() {
-                    this.drafts.update(cx, |d, cx| d.discard(&key, cx));
+                    this.drafts.update(cx, |d, cx| match d.get(&key).cloned() {
+                        Some(mut now) if now.content != sent => {
+                            now.base_version = Some(version);
+                            d.put(&key, now, cx);
+                        }
+                        _ => d.discard(&key, cx),
+                    });
                 }
-                this.reset += 1;
                 this.flash = Some(Flash::Done(format!("Saved as version {version}.")));
                 this.reload(cx);
             });
@@ -567,10 +594,11 @@ impl AgentScreen {
             let result = call.await;
             drafts.update(cx, |d, cx| match result {
                 Ok(r) => {
-                    // What the owner chose while the draft ran stays.
-                    let now = d.get(&key).cloned().unwrap_or(draft);
+                    // What the owner changed while the draft ran stays.
+                    let now = d.get(&key).cloned().unwrap_or_else(|| draft.clone());
+                    let content = words::keep_changes(r.content, &draft.content, &now.content);
                     let made = Draft {
-                        content: r.content,
+                        content,
                         template: None,
                         drafted: true,
                         ..now
@@ -705,7 +733,8 @@ impl AgentScreen {
         let (title, text, yes) = match &self.ask {
             Some(Ask::Draft) => (
                 "Draft the agent?",
-                "AgentSI calls the model to write a draft. It costs money. Nothing is saved.",
+                "AgentSI calls the model to write a draft. It costs money. The draft replaces the \
+                 name, the prompt and the triggers on this screen. Nothing is saved.",
                 "Draft",
             ),
             Some(Ask::Try) => (

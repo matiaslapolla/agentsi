@@ -112,6 +112,34 @@ pub fn content(a: &AgentView, prompt: &str) -> AgentContent {
     }
 }
 
+/// `made`, with each field that `now` changed since `then`.
+pub fn keep_changes(
+    mut made: AgentContent,
+    then: &AgentContent,
+    now: &AgentContent,
+) -> AgentContent {
+    macro_rules! keep {
+        ($($field:ident),*) => {$(
+            if now.$field != then.$field {
+                made.$field = now.$field.clone();
+            }
+        )*};
+    }
+    keep!(
+        name,
+        purpose,
+        provider,
+        model,
+        effort,
+        access,
+        tools,
+        turn_tokens,
+        triggers,
+        prompt
+    );
+    made
+}
+
 /// `Claude · opus · Read`.
 pub fn facts(a: &AgentView) -> String {
     format!(

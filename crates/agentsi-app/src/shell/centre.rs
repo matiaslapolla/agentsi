@@ -347,6 +347,7 @@ impl Shell {
         if let Some(s) = section {
             panel.update(cx, |p, cx| p.open_settings_section(s, cx));
         }
+        panel.update(cx, |p, cx| p.follow_arg(cx));
         match spec.kind.place() {
             Place::Centre => self.show(Centre::Screen(panel.clone()), window, cx),
             Place::Detail => self.show_detail(panel.clone(), cx),
