@@ -75,7 +75,7 @@ const ROWS: [Row; 9] = [
         kind: ClearKind::RoleLearning,
         id: "role-learning",
         title: "Role learning",
-        note: "Memory, overlays, briefs and reflections.",
+        note: "Memory, briefs and reflections.",
         scope: Scope::Product,
         date: false,
     },

@@ -57,6 +57,15 @@ pub fn thread(c: &Connection, product: &str) -> Result<Option<(String, Option<St
     .optional()?)
 }
 
+/// True when a reply of the present conversation of the desk ended.
+pub fn answered(c: &Connection, product: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "select exists (select 1 from desk_items where product = ?1 and kind = 'end')",
+        [product],
+        |r| r.get(0),
+    )?)
+}
+
 /// Keeps what the provider needs to continue the session `session`.
 pub fn set_thread(
     c: &Connection,
