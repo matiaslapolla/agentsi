@@ -225,6 +225,7 @@ dependencies = [
  "gpui",
  "gpui-kit",
  "gpui_platform",
+ "gpui_renderer_wgpu",
  "libc",
  "serde",
  "serde_json",
