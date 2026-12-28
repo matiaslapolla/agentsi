@@ -159,6 +159,8 @@ fn ended(core: &Arc<Core>, id: &str, generation: u64, end: End, inbox: &Receiver
             slot.live = None;
             wants = std::mem::take(&mut slot.go_on);
             match end {
+                // A message that came after the crash is in the line already.
+                _ if slot.state == ThreadState::Waiting => {}
                 End::Rest if items::runs(slot.state) => slot.set(ThreadState::Idle, None),
                 End::Rest => {}
                 End::Failed(message) => slot.set(ThreadState::Failed, Some(message)),
