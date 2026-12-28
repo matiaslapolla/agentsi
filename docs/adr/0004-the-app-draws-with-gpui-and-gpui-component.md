@@ -1,6 +1,6 @@
 # The app draws with GPUI from `gpui-pre`, and its components come from `gpui-component`
 
-**Status:** accepted 2026-11-02
+**Status:** superseded by ADR 0009 on 2026-12-28 · accepted 2026-11-02
 
 ## Context
 

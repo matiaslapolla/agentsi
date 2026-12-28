@@ -44,6 +44,7 @@ agentsi-app --bench scroll --seconds 10 --json
 agentsi-app --bench terminal --seconds 10 --json
 agentsi-app --bench attention --seconds 10 --json
 agentsi-app --bench start --runs 10 --json
+agentsi-app --bench stream --seconds 10 --json
 agentsi-app --bench idle --seconds 60 --panes 8 --program "<sh command>" --json
 ```
 
@@ -51,6 +52,7 @@ agentsi-app --bench idle --seconds 60 --panes 8 --program "<sh command>" --json
 - `--panes <n>` opens `n` panes, 1 to 16. `--program` gives their shell command. `--size WxH` fixes the area of the panes in pixels, so runs on different monitors compare.
 - `scroll`: the minutes list of the first product. The core needs a product with about 1,000 minutes. The bench moves the list at `--speed` px per second.
 - `attention`: the program turns `blocked` on a line `b` and `idle` on a blank line. Every 400 ms the bench sends `b`, and the marker records the time from the send to its paint. The pass line needs 20 samples.
+- `stream`: the front desk of the first product. A Markdown reply of 40 KB arrives in parts of 64 characters over 90 % of the measured time, then its stored item. The bench sends the events that the core sends, and the core stores nothing. Read `frame_ms` and `layout_ms` in the report.
 - `start`: the normal start, with the layout file read and never written. The marker starts when the first screen has its data, so the first paint is the front desk with its data.
 
 ## Screens

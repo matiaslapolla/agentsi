@@ -97,7 +97,7 @@ Until the switch-over, the TypeScript CLI keeps the name `agentsi`. The Rust bin
 - `rust-toolchain.toml` pins Rust. `mise.toml` pins Zig 0.17.0, which builds libghostty-vt from one pinned Ghostty commit.
 - If the pinned Zig is not on the `PATH`, `scripts/zig.sh` downloads it into `~/.cache/agentsi/zig/<version>/` and checks its hash. A fresh clone and CI need no manual step.
 - If `AGENTSI_GHOSTTY_VT_LIB` names a library file, `agentsi-vt` links it and runs no Zig.
-- `gpui-pre` is pinned to `=0.3.11`. `gpui-kit` and `gpui-component` are pinned to `=0.9.0`. The three move together.
+- `gpui`, `gpui_platform` and `gpui-kit` are pinned with `=` and move together (ADR 0009).
 - `CONTRIBUTING.md` lists the system packages and the commands from a fresh clone to a running app.
 - CI builds and tests on Linux, and on macOS from M2. Its cache key has the Zig version.
 

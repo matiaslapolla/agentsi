@@ -28,7 +28,7 @@ The owner wants the app to feel as good as Zed, Linear and Raycast. P4 found tha
 
 ### Library
 
-- `gpui-component` 0.9.0, through `gpui-kit` 0.9.0, gives the base components (ADR 0004).
+- `gpui-component`, through `gpui-kit`, gives the base components until the own kit replaces them (ADR 0009).
 - `agentsi-ui` sets the theme of `gpui-component` from the tokens. Screens use `agentsi-ui` and never set a color or a size by hand.
 - `agentsi-ui` uses a part of `gpui-component` when the library has it, for example `Tag`, `Kbd` and the value transitions of `gpui-base`.
 - These parts are own code on plain GPUI: the terminal pane, the pill, the hover and press transitions, and each icon that Lucide does not have.
