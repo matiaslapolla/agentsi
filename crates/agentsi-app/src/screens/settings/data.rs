@@ -1,28 +1,23 @@
-//! The Data section: the owner selects what to delete, reviews the clear plan, and
-//! deletes it after one Confirm. The core does the work (`data.clear_plan`, `data.clear`)
-//! and runs a backup first. Spec: `docs/specs/agentsi-desktop-clear-data.md`.
+//! The section "Data": where the data is, the backups, and the delete.
 //!
-//! "Delete" stays off until a plan shows. A change of the selection, of a product or of
-//! a date drops the plan, so the Confirm always names the counts of the plan that the
-//! core will check.
+//! The owner selects what to delete and reviews the plan of the core. A question then names the
+//! counts of the plan, and a backup runs before the delete (`data.clear_plan`, `data.clear`).
+//! A change of the selection, of a project or of a date drops the plan, so the question always
+//! names what the core will check. Spec: `docs/specs/agentsi-desktop-clear-data.md`.
 
 use agentsi_proto::clear_api::{
     ClearItem, ClearItemPlan, ClearKind, DataClear, DataClearParams, DataClearPlan,
     DataClearPlanParams, DataClearPlanResult, DataClearResult,
 };
-use agentsi_proto::ops_api::{DataBackup, DataBackupParams};
+use agentsi_proto::ops_api::{DataBackup, DataBackupParams, DataBackupResult};
 use agentsi_proto::rpc::ErrorKind;
-use agentsi_ui::components::Button;
-use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{self, Gap, Work, layout};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
-use super::{SettingsScreen, bytes};
+use super::models::bytes;
+use super::{Load, Section, SettingsScreen, named, problem, said, why};
 use crate::link::CallError;
-use crate::screens::parts::{mono, section};
 
 /// Which choices a row has.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,8 +36,6 @@ struct Row {
     title: &'static str,
     note: &'static str,
     scope: Scope,
-    /// The row takes a date: only what is older than it goes.
-    date: bool,
 }
 
 /// The items of the spec, in the order of its table.
@@ -50,74 +43,65 @@ const ROWS: [Row; 9] = [
     Row {
         kind: ClearKind::Product,
         id: "product",
-        title: "Product",
-        note: "Every row, the workspace folder and the registry entry of one product. Repos stay.",
+        title: "Project",
+        note: "One project with all that AgentSI has of it. Your repos stay.",
         scope: Scope::Product,
-        date: false,
     },
     Row {
         kind: ClearKind::Meetings,
         id: "meetings",
         title: "Meetings",
-        note: "Minutes, priorities, decisions, snapshots, listens and call folders. A date keeps the newer ones.",
+        note: "The minutes with their priorities, decisions and calls.",
         scope: Scope::Product,
-        date: true,
     },
     Row {
         kind: ClearKind::Stories,
         id: "stories",
         title: "Stories",
-        note: "Done and rejected stories with their logs. Worktrees and branches stay.",
+        note: "The stories that are done or rejected, with their logs. Branches and worktrees stay.",
         scope: Scope::Product,
-        date: false,
     },
     Row {
         kind: ClearKind::RoleLearning,
         id: "role-learning",
-        title: "Role learning",
-        note: "Memory, overlays, briefs and reflections.",
+        title: "What the agents learned",
+        note: "Their memory, briefs and reflections.",
         scope: Scope::Product,
-        date: false,
     },
     Row {
         kind: ClearKind::CallAudio,
         id: "call-audio",
-        title: "Call audio",
-        note: "The audio folders and their listens. Minutes stay.",
+        title: "Audio of calls",
+        note: "The minutes stay.",
         scope: Scope::ProductOrAll,
-        date: false,
     },
     Row {
         kind: ClearKind::VoiceTranscripts,
         id: "voice-transcripts",
-        title: "Voice transcripts",
-        note: "The files of voice/transcripts. A date keeps the newer ones.",
+        title: "Transcripts of Talk",
+        note: "The text of what you said and what the agents answered.",
         scope: Scope::Nothing,
-        date: true,
     },
     Row {
         kind: ClearKind::Logs,
         id: "logs",
         title: "Logs",
-        note: "logs/hook.log.",
+        note: "The log files of AgentSI.",
         scope: Scope::Nothing,
-        date: false,
     },
     Row {
         kind: ClearKind::Backups,
         id: "backups",
         title: "Backups",
-        note: "Every daily backup but the newest. The backups from before an update stay.",
+        note: "Each daily backup but the newest. The backups from before an update stay.",
         scope: Scope::Nothing,
-        date: false,
     },
     Row {
         kind: ClearKind::Everything,
         id: "everything",
         title: "Everything",
-        note: "All of the above for every product, and the products of the registry. The data root, the newest backup and the backups from before an update stay.",
+        note: "All of the above, for each project. The newest backup and the backups from before an update stay.",
         scope: Scope::Nothing,
-        date: false,
     },
 ];
 
@@ -149,14 +133,15 @@ pub(super) enum Phase {
 }
 
 /// The text fields of the dates.
+#[derive(Clone)]
 struct Dates {
-    meetings: Entity<InputState>,
-    transcripts: Entity<InputState>,
+    meetings: kit::Line,
+    transcripts: kit::Line,
 }
 
 pub(super) struct ClearState {
-    /// The data root and its size, from the last read.
-    root: Option<(String, u64)>,
+    /// The data folder and its size.
+    root: Load<(String, u64)>,
     /// The folder that AgentSI used before, if the data moved.
     old_root: Option<String>,
     checked: Vec<ClearKind>,
@@ -167,14 +152,14 @@ pub(super) struct ClearState {
     error: Option<String>,
     /// A backup runs.
     backing_up: bool,
-    /// The outcome of the last "Back up now": the lines to show, or the error.
-    pub(super) backup: Option<Result<Vec<String>, String>>,
+    /// The file of the last "Back up now", or its error.
+    pub(super) backup: Option<Result<String, String>>,
 }
 
 impl Default for ClearState {
     fn default() -> Self {
         ClearState {
-            root: None,
+            root: Load::Loading,
             old_root: None,
             checked: Vec::new(),
             choice: vec![Choice::Default; ROWS.len()],
@@ -197,7 +182,7 @@ fn name(item: &ClearItem) -> String {
     let mut text = row.title.to_string();
     match (&item.product, row.scope) {
         (Some(p), _) => text.push_str(&format!(" of {p}")),
-        (None, Scope::ProductOrAll) => text.push_str(" of all products"),
+        (None, Scope::ProductOrAll) => text.push_str(" of all projects"),
         _ => {}
     }
     if let Some(d) = &item.before {
@@ -211,7 +196,7 @@ fn describe(p: &ClearItemPlan) -> String {
     let mut parts: Vec<String> = p
         .tables
         .iter()
-        .map(|t| format!("{} {}", t.table, t.rows))
+        .map(|t| format!("{} {}", t.rows, t.table.replace('_', " ")))
         .collect();
     if !p.files.is_empty() {
         parts.push(format!(
@@ -221,19 +206,19 @@ fn describe(p: &ClearItemPlan) -> String {
         ));
     }
     if p.registry {
-        parts.push("registry entry".into());
+        parts.push("the project in the list".into());
     }
     if parts.is_empty() {
-        "nothing to delete".into()
+        "Nothing to delete".into()
     } else {
-        parts.join(" · ")
+        parts.join(", ")
     }
 }
 
-/// The sentence of the Confirm: the counts of the plan.
+/// The sentence of the question: the counts of the plan.
 pub(super) fn confirm_line(plan: &DataClearPlanResult) -> String {
     format!(
-        "Delete {} rows and {} files or folders ({})? A backup runs first. After it, only the backup brings them back.",
+        "{} rows and {} files or folders go ({}). A backup runs first. After it, only that backup brings them back.",
         plan.rows,
         plan.files,
         bytes(plan.bytes)
@@ -241,33 +226,23 @@ pub(super) fn confirm_line(plan: &DataClearPlanResult) -> String {
 }
 
 impl SettingsScreen {
-    /// Reads the data root and its size. The plan of no item gives them.
+    /// Reads the data folder and its size. The plan of no item gives them.
     pub(super) fn load_root(&mut self, cx: &mut Context<Self>) {
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<DataClearPlan>(&DataClearPlanParams { items: Vec::new() });
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| this.finish_root(result, cx));
-        })
-        .detach();
+        let nothing = DataClearPlanParams { items: Vec::new() };
+        self.ask::<DataClearPlan>(&nothing, cx, |this, result, cx| {
+            this.finish_root(result, cx)
+        });
     }
 
-    fn finish_root(
-        &mut self,
-        result: Result<DataClearPlanResult, CallError>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Ok(plan) = result {
-            self.clear.root = Some((plan.data_root, plan.root_bytes));
+    fn finish_root(&mut self, result: Result<DataClearPlanResult, String>, cx: &mut Context<Self>) {
+        self.clear.root.settle(result.map(|plan| {
             self.clear.old_root = plan.old_data_root;
-            cx.notify();
-        }
+            (plan.data_root, plan.root_bytes)
+        }));
+        cx.notify();
     }
 
-    /// The product ids of the core, in order. The choice of a row cycles through them.
+    /// The product ids of the core, in order.
     fn clear_products(&self, cx: &App) -> Vec<String> {
         self.core
             .read(cx)
@@ -309,51 +284,33 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    fn cycle_product(&mut self, row: usize, cx: &mut Context<Self>) {
-        let all = self.clear_products(cx);
-        let now = self.product_of(row, cx);
-        let at = now.as_ref().and_then(|p| all.iter().position(|a| a == p));
-        // The slot after the last product is "all products" where the row has it.
-        self.clear.choice[row] = match (at, now) {
-            (Some(i), _) if i + 1 < all.len() => Choice::Product(all[i + 1].clone()),
-            (Some(_), _) if ROWS[row].scope == Scope::ProductOrAll => Choice::All,
-            _ => all
-                .first()
-                .cloned()
-                .map_or(Choice::Default, Choice::Product),
-        };
+    fn choose_product(&mut self, row: usize, choice: Choice, cx: &mut Context<Self>) {
+        self.clear.choice[row] = choice;
         self.drop_plan();
         cx.notify();
     }
 
-    fn clear_dates(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Entity<InputState>, Entity<InputState>) {
+    fn clear_dates(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Dates {
         if let Some(d) = &self.clear.dates {
-            return (d.meetings.clone(), d.transcripts.clone());
+            return d.clone();
         }
-        let make = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        let mut make = || {
+            let line = kit::line("2026-01-31", window, cx);
+            let changed = cx.subscribe_in(&line, window, |this, _, e: &InputEvent, _, cx| {
+                if let InputEvent::Change = e {
+                    this.drop_plan();
+                    cx.notify();
+                }
+            });
+            self._inputs.push(changed);
+            line
         };
-        let meetings = make("older than YYYY-MM-DD", window, cx);
-        let transcripts = make("older than YYYY-MM-DD", window, cx);
-        for input in [&meetings, &transcripts] {
-            self._inputs.push(
-                cx.subscribe_in(input, window, |this, _, e: &InputEvent, _, cx| {
-                    if let InputEvent::Change = e {
-                        this.drop_plan();
-                        cx.notify();
-                    }
-                }),
-            );
-        }
-        self.clear.dates = Some(Dates {
-            meetings: meetings.clone(),
-            transcripts: transcripts.clone(),
-        });
-        (meetings, transcripts)
+        let dates = Dates {
+            meetings: make(),
+            transcripts: make(),
+        };
+        self.clear.dates = Some(dates.clone());
+        dates
     }
 
     /// The items the owner selected, in the order of the table.
@@ -368,10 +325,7 @@ impl SettingsScreen {
                 _ => self.product_of(i, cx),
             };
             if row.scope == Scope::Product && product.is_none() {
-                return Err(format!(
-                    "{} needs a product. This core has none.",
-                    row.title
-                ));
+                return Err(format!("{} needs a project, and there is none.", row.title));
             }
             let before = self.clear.dates.as_ref().and_then(|d| {
                 let input = match row.kind {
@@ -388,7 +342,7 @@ impl SettingsScreen {
             });
         }
         if items.is_empty() {
-            return Err("Select at least one item.".into());
+            return Err("Select what to delete first.".into());
         }
         Ok(items)
     }
@@ -406,43 +360,37 @@ impl SettingsScreen {
                 return;
             }
         };
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<DataClearPlan>(&DataClearPlanParams {
-                items: items.clone(),
-            });
         self.clear.error = None;
         self.clear.phase = Phase::Working;
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| this.finish_review(items, result, cx));
-        })
-        .detach();
+        let params = DataClearPlanParams {
+            items: items.clone(),
+        };
+        self.ask::<DataClearPlan>(&params, cx, |this, result, cx| {
+            this.finish_review(items, result, cx)
+        });
         cx.notify();
     }
 
     fn finish_review(
         &mut self,
         items: Vec<ClearItem>,
-        result: Result<DataClearPlanResult, CallError>,
+        result: Result<DataClearPlanResult, String>,
         cx: &mut Context<Self>,
     ) {
         match result {
             Ok(plan) => {
-                self.clear.root = Some((plan.data_root.clone(), plan.root_bytes));
+                self.clear.root = Load::Ready((plan.data_root.clone(), plan.root_bytes));
                 self.clear.phase = Phase::Review(Reviewed { items, plan });
             }
             Err(e) => {
-                self.clear.error = Some(e.to_string());
+                self.clear.error = Some(e);
                 self.clear.phase = Phase::Select;
             }
         }
         cx.notify();
     }
 
-    /// "Delete": shows the Confirm that names the counts.
+    /// "Delete": asks, with the counts.
     pub(super) fn ask_delete(&mut self, cx: &mut Context<Self>) {
         if let Phase::Review(r) = &self.clear.phase {
             self.clear.phase = Phase::Confirm(r.clone());
@@ -457,7 +405,7 @@ impl SettingsScreen {
         }
     }
 
-    /// "Confirm": deletes the reviewed plan.
+    /// Yes: deletes the reviewed plan.
     pub(super) fn confirm_delete(&mut self, cx: &mut Context<Self>) {
         let Phase::Confirm(r) = &self.clear.phase else {
             return;
@@ -496,7 +444,7 @@ impl SettingsScreen {
             }
             Err(e) => {
                 // A busy product or a failed backup deleted nothing: the plan holds.
-                self.clear.error = Some(e.to_string());
+                self.clear.error = Some(why(&e));
                 self.clear.phase = Phase::Review(back);
             }
         }
@@ -510,33 +458,23 @@ impl SettingsScreen {
         }
         self.clear.backing_up = true;
         self.clear.backup = None;
-        let call = self
-            .core
-            .read(cx)
-            .link
-            .call::<DataBackup>(&DataBackupParams::default());
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| this.finish_backup(result, cx));
-        })
-        .detach();
+        self.ask::<DataBackup>(&DataBackupParams::default(), cx, |this, result, cx| {
+            this.finish_backup(result, cx)
+        });
         cx.notify();
     }
 
     pub(super) fn finish_backup(
         &mut self,
-        result: Result<agentsi_proto::ops_api::DataBackupResult, CallError>,
+        result: Result<DataBackupResult, String>,
         cx: &mut Context<Self>,
     ) {
         self.clear.backing_up = false;
-        self.clear.backup = Some(match result {
-            Ok(done) => Ok(vec![format!("Backup: {}", done.file)]),
-            Err(e) => Err(e.to_string()),
-        });
+        self.clear.backup = Some(result.map(|done| done.file));
         cx.notify();
     }
 
-    /// Opens the Data section. With a product, it selects the "Product" row for it.
+    /// Opens the Data section. With a product, it selects the row "Project" for it.
     pub fn reveal_data(&mut self, product: Option<String>, cx: &mut Context<Self>) {
         if let Some(p) = product {
             let row = row_of(ClearKind::Product);
@@ -545,171 +483,203 @@ impl SettingsScreen {
             self.clear.checked.push(ClearKind::Product);
             self.drop_plan();
         }
-        self.open_section(super::Section::Data, cx);
+        self.open_section(Section::Data, cx);
     }
 
-    fn data_row(
-        &self,
-        i: usize,
-        dates: &(Entity<InputState>, Entity<InputState>),
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// A thing to delete. Its project and its date show when it is selected.
+    fn data_row(&self, i: usize, dates: &Dates, cx: &mut Context<Self>) -> Div {
         let row = &ROWS[i];
         let kind = row.kind;
         let on = self.clear.checked.contains(&kind);
         let busy = matches!(self.clear.phase, Phase::Working);
-        let left = div()
-            .flex()
-            .flex_col()
-            .gap(space(1))
-            .flex_1()
-            .min_w_0()
-            .child(
-                div()
-                    .debug_selector(move || format!("clear-check:{}", row.id))
-                    .child(
-                        Checkbox::new(("clear-check", i))
-                            .label(row.title)
-                            .checked(on)
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                this.toggle_clear(kind, *checked, cx)
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child(row.note),
-            );
-        let mut right = div().flex().items_center().gap(space(2));
-        if row.scope != Scope::Nothing {
-            let label = match self.product_of(i, cx) {
-                Some(p) => p,
-                None if row.scope == Scope::ProductOrAll => "all products".to_string(),
-                None => "no product".to_string(),
-            };
-            right = right.child(
-                Button::new(("clear-product", i))
-                    .secondary()
-                    .small()
-                    .label(label)
+        let change = self.on(cx, move |this, on: bool, _, cx| {
+            this.toggle_clear(kind, on, cx)
+        });
+        let check = kit::Choice::check(("clear-check", i), row.title, on, change)
+            .hint(row.note)
+            .disabled(busy);
+        let line =
+            layout::column(Gap::Medium).child(named(format!("clear-check:{}", row.id), check));
+        if !on {
+            return line;
+        }
+        let date = match kind {
+            ClearKind::Meetings => Some(&dates.meetings),
+            ClearKind::VoiceTranscripts => Some(&dates.transcripts),
+            _ => None,
+        };
+        line.children((row.scope != Scope::Nothing).then(|| self.product_choice(i, busy, cx)))
+            .children(date.map(|d| {
+                kit::Field::line(("clear-date", i), "Only what is older than", d)
+                    .hint("A date such as 2026-01-31. Empty: all of it.")
                     .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| this.cycle_product(i, cx))),
-            );
-        }
-        if row.date {
-            let input = if kind == ClearKind::Meetings {
-                &dates.0
-            } else {
-                &dates.1
-            };
-            right = right.child(div().w(space(45)).child(Input::new(input)));
-        }
-        pair_row(left, right)
+            }))
     }
 
-    fn plan_card(&self, r: &Reviewed, confirming: bool, cx: &mut Context<Self>) -> Div {
-        let lines = r.plan.items.iter().map(|p| {
-            div()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(size::sm())
-                        .font_weight(weight::MEDIUM)
-                        .text_color(text::primary())
-                        .child(name(&p.item)),
-                )
-                .child(mono(describe(p)))
+    fn product_choice(&self, i: usize, busy: bool, cx: &mut Context<Self>) -> Div {
+        let mut choices: Vec<Choice> = self
+            .clear_products(cx)
+            .into_iter()
+            .map(Choice::Product)
+            .collect();
+        if ROWS[i].scope == Scope::ProductOrAll {
+            choices.push(Choice::All);
+        }
+        let now = match self.product_of(i, cx) {
+            Some(p) => Choice::Product(p),
+            None => Choice::All,
+        };
+        let at = choices.iter().position(|c| *c == now);
+        let products = &self.core.read(cx).products;
+        let names: Vec<String> = choices
+            .iter()
+            .map(|c| match c {
+                Choice::Product(id) => products
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map_or_else(|| id.clone(), |p| p.name.clone()),
+                _ => "All projects".into(),
+            })
+            .collect();
+        let choose = self.on(cx, move |this, c: usize, _, cx| {
+            this.choose_product(i, choices[c].clone(), cx)
         });
-        div()
-            .debug_selector(|| "clear-plan".into())
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .p(space(4))
-            .rounded(radius::lg())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .child(section("Clear plan", None))
-            .children(lines)
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child(format!(
-                        "Total: {} rows, {} files or folders, {}.",
+        named(
+            format!("clear-product:{}", ROWS[i].id),
+            kit::Select::new(("clear-product", i), "Of the project", names, at)
+                .searchable()
+                .disabled(busy)
+                .on_choose(choose),
+        )
+    }
+
+    fn plan(&self, r: &Reviewed, cx: &mut Context<Self>) -> Div {
+        let lines = r.plan.items.iter().map(|p| {
+            layout::column(Gap::Tight)
+                .child(kit::Text::ui(name(&p.item)).strong())
+                .child(kit::Text::meta(describe(p)))
+        });
+        let delete = self.press(cx, |this, _, cx| this.ask_delete(cx));
+        named(
+            "clear-plan",
+            layout::column(Gap::Medium)
+                .child(kit::Text::ui("This goes:"))
+                .children(lines)
+                .child(
+                    kit::Text::ui(format!(
+                        "Together: {} rows and {} files or folders, {}.",
                         r.plan.rows,
                         r.plan.files,
                         bytes(r.plan.bytes)
-                    )),
-            )
-            .when(confirming, |el| {
-                el.child(
-                    div()
-                        .debug_selector(|| "clear-confirm-text".into())
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(confirm_line(&r.plan)),
+                    ))
+                    .quiet(),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .gap(space(2))
-                        .child(
-                            Button::new("clear-confirm")
-                                .danger()
-                                .small()
-                                .label("Confirm")
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
-                        )
-                        .child(
-                            Button::new("clear-cancel")
-                                .secondary()
-                                .small()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
-                        ),
-                )
-            })
+                .child(named(
+                    "clear-delete",
+                    kit::Button::danger("clear-delete", "Delete").on_press(delete),
+                )),
+        )
     }
 
-    fn done_card(done: &DataClearResult) -> Div {
-        div()
-            .debug_selector(|| "clear-done".into())
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .p(space(4))
-            .rounded(radius::lg())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .child(section("Deleted", None))
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::primary())
-                    .child(format!(
-                        "{} rows and {} files or folders ({}).",
+    fn deleted(done: &DataClearResult) -> Div {
+        named(
+            "clear-done",
+            layout::column(Gap::Small)
+                .child(said(
+                    Work::Done,
+                    format!(
+                        "Deleted: {} rows and {} files or folders, {}.",
                         done.rows,
                         done.files,
                         bytes(done.bytes)
-                    )),
+                    ),
+                ))
+                .child(kit::Text::ui("The backup from before the delete:").quiet())
+                .child(named(
+                    "clear-backup",
+                    kit::Text::mono(done.backup.clone()).path(),
+                ))
+                .children(done.failed.iter().map(|f| {
+                    named(
+                        "clear-failed",
+                        said(
+                            Work::NeedsYou,
+                            format!(
+                                "{} is still there: {}.",
+                                f.path,
+                                f.error.trim_end_matches('.')
+                            ),
+                        ),
+                    )
+                })),
+        )
+    }
+
+    fn delete_question(&self, cx: &mut Context<Self>) -> kit::Dialog {
+        let text = match &self.clear.phase {
+            Phase::Confirm(r) => Some(confirm_line(&r.plan)),
+            _ => None,
+        };
+        let no = |this: &Self, cx: &mut Context<Self>| {
+            this.press(cx, |this, _, cx| this.cancel_delete(cx))
+        };
+        let yes = self.press(cx, |this, _, cx| this.confirm_delete(cx));
+        kit::Dialog::new("clear-question", "Delete this data?", text.is_some())
+            .text(text.unwrap_or_default())
+            .action(kit::Button::secondary("clear-cancel", "Keep it").on_press(no(self, cx)))
+            .action(kit::Button::danger("clear-confirm", "Delete").on_press(yes))
+            .on_close(no(self, cx))
+    }
+
+    fn place_part(&self, cx: &mut Context<Self>) -> kit::Section {
+        let part = kit::Section::new("Place");
+        let part = match &self.clear.root {
+            Load::Loading => {
+                part.child(kit::Notice::loading("root", "Looking at the data folder").inline())
+            }
+            Load::Failed(e) => {
+                let retry = self.press(cx, |this, _, cx| this.load_root(cx));
+                part.child(
+                    kit::Notice::error("root", "The data folder was not read", e, retry).inline(),
+                )
+            }
+            Load::Ready((root, used)) => {
+                part.path("Folder", root.clone()).fact("Size", bytes(*used))
+            }
+        };
+        match &self.clear.old_root {
+            Some(old) => part.path("Old folder", old.clone()).child(named(
+                "clear-old-root",
+                kit::Text::ui("Your data came from the old folder. AgentSI does not use it now and never changes it. Delete it when you are sure that you do not go back to the version before.").quiet(),
+            )),
+            None => part,
+        }
+    }
+
+    fn backup_part(&self, cx: &mut Context<Self>) -> kit::Section {
+        let backup = self.press(cx, |this, _, cx| this.back_up_now(cx));
+        let outcome = self.clear.backup.as_ref().map(|outcome| {
+            named(
+                "backup-outcome",
+                match outcome {
+                    Ok(file) => layout::column(Gap::Tight)
+                        .child(said(Work::Done, "The backup is here:"))
+                        .child(kit::Text::mono(file.clone()).path()),
+                    Err(e) => said(Work::Failed, format!("The backup failed. {e}")),
+                },
             )
+        });
+        kit::Section::new("Backups")
             .child(
-                div()
-                    .debug_selector(|| "clear-backup".into())
-                    .child(mono(format!("Backup: {}", done.backup))),
+                kit::Text::ui("AgentSI makes one each day and keeps the last 14. The backup from before an update always stays.").quiet(),
             )
-            .children(done.failed.iter().map(|f| {
-                div()
-                    .debug_selector(|| "clear-failed".into())
-                    .text_size(size::sm())
-                    .text_color(Status::Warn.color())
-                    .child(format!("Could not delete {}: {}", f.path, f.error))
-            }))
+            .child(named(
+                "backup-now",
+                kit::Button::secondary("backup-now", "Back up now")
+                    .loading(self.clear.backing_up)
+                    .on_press(backup),
+            ))
+            .children(outcome)
     }
 
     pub(super) fn data_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -717,104 +687,66 @@ impl SettingsScreen {
         let rows: Vec<Div> = (0..ROWS.len())
             .map(|i| self.data_row(i, &dates, cx))
             .collect();
-        let busy = matches!(self.clear.phase, Phase::Working);
-        let reviewed = matches!(self.clear.phase, Phase::Review(_));
-        let backing_up = self.clear.backing_up;
-        let head = match &self.clear.root {
-            Some((root, used)) => format!("{root} · {}", bytes(*used)),
-            None => "Reading the data root…".to_string(),
-        };
-        let card = match &self.clear.phase {
-            Phase::Review(r) => Some(self.plan_card(&r.clone(), false, cx)),
-            Phase::Confirm(r) => Some(self.plan_card(&r.clone(), true, cx)),
-            Phase::Done(d) => Some(Self::done_card(d)),
+        let result = match &self.clear.phase {
+            Phase::Review(r) | Phase::Confirm(r) => Some(self.plan(r, cx)),
+            Phase::Done(d) => Some(Self::deleted(d)),
             _ => None,
         };
-        div()
+        let review = self.press(cx, |this, _, cx| this.review(cx));
+        let delete = kit::Section::new("Delete data")
+            .child(
+                kit::Text::ui("Select what to delete, then look at what goes. A backup runs before each delete. Your repos, branches and voice models stay.").quiet(),
+            )
+            .child(
+                layout::form()
+                    .children(rows)
+                    .child(named(
+                        "clear-review",
+                        kit::Button::secondary("clear-review", "Show what goes")
+                            .loading(matches!(self.clear.phase, Phase::Working))
+                            .on_press(review),
+                    ))
+                    .children(
+                        problem(self.clear.error.clone()).map(|p| named("clear-error", p)),
+                    )
+                    .children(result),
+            );
+        layout::column(Gap::Page)
             .debug_selector(|| "clear-section".into())
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .child(section("Data", None))
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child("Select what to delete, review what the delete removes, then delete. A backup runs before each delete. Repos, branches and models stay."),
-            )
-            .child(div().debug_selector(|| "clear-root".into()).child(mono(head)))
-            .when_some(self.clear.old_root.clone(), |el, old| {
-                el.child(
-                    div()
-                        .debug_selector(|| "clear-old-root".into())
-                        .text_size(size::sm())
-                        .text_color(text::secondary())
-                        .child(format!("The data moved here from {old}. AgentSI does not use that folder now and never changes it.")),
-                )
-            })
-            .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .gap(space(2))
-                    .child(
-                        Button::new("clear-review")
-                            .secondary()
-                            .small()
-                            .label("Review")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.review(cx))),
-                    )
-                    .child(
-                        Button::new("clear-delete")
-                            .danger()
-                            .small()
-                            .label("Delete")
-                            .disabled(!reviewed)
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),
-                    )
-                    .child(
-                        Button::new("backup-now")
-                            .secondary()
-                            .small()
-                            .label(if backing_up { "Backing up…" } else { "Back up now" })
-                            .disabled(backing_up)
-                            .on_click(cx.listener(|this, _, _, cx| this.back_up_now(cx))),
-                    ),
-            )
-            .when_some(self.clear.backup.clone(), |el, outcome| {
-                let lines = match outcome {
-                    Ok(lines) => lines,
-                    Err(e) => vec![format!("The backup failed: {e}")],
-                };
-                el.child(div().debug_selector(|| "backup-outcome".into()).children(
-                    lines.into_iter().map(mono),
-                ))
-            })
-            .when_some(self.clear.error.clone(), |el, e| {
-                el.child(
-                    div()
-                        .debug_selector(|| "clear-error".into())
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(e),
-                )
-            })
-            .when_some(card, |el, c| el.child(c))
+            .child(self.place_part(cx))
+            .child(self.backup_part(cx))
+            .child(delete)
+            .child(self.delete_question(cx))
     }
 }
 
-/// A row of the table: the choice on the left, the product and date on the right.
-fn pair_row(left: Div, right: Div) -> Div {
-    div()
-        .flex()
-        .items_start()
-        .justify_between()
-        .gap(space(4))
-        .py(space(2))
-        .child(left)
-        .child(right)
+#[cfg(test)]
+impl SettingsScreen {
+    /// A plan to delete the meetings of a project, and the question about it.
+    pub(super) fn data_for_shot(&mut self, asks: bool, cx: &mut Context<Self>) {
+        let plan: DataClearPlanResult = serde_json::from_value(serde_json::json!({
+            "plan_id": "p", "data_root": "/home/ana/.local/share/agentsi/data",
+            "old_data_root": "/home/ana/work/a/very/long/folder/name/for/the/old/checkout/of/agentsi/data",
+            "root_bytes": 48_200_000, "rows": 41, "files": 3, "bytes": 2_100_000,
+            "items": [{"item": "meetings", "product": "lumen", "before": "2026-10-01",
+                "tables": [{"table": "minutes", "rows": 12}, {"table": "priorities", "rows": 29}],
+                "files": [], "rows": 41, "bytes": 2_100_000, "registry": false}],
+        }))
+        .unwrap();
+        self.finish_root(Ok(plan.clone()), cx);
+        self.finish_backup(
+            Ok(DataBackupResult {
+                file: "/home/ana/.local/share/agentsi/data/backups/agentsi-2026-12-28.db".into(),
+                removed: vec![],
+            }),
+            cx,
+        );
+        self.clear.checked = vec![ClearKind::Meetings];
+        self.finish_review(Vec::new(), Ok(plan), cx);
+        if asks {
+            self.ask_delete(cx);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -822,31 +754,11 @@ mod tests {
 
     use agentsi_proto::clear_api::{DataClearPlanResult, DataClearResult};
     use agentsi_proto::desk_api::ProductInfo;
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, VisualTestContext};
     use serde_json::{Value, json};
 
-    use super::{CallError, ClearItem, ClearKind, Phase, Reviewed, confirm_line};
-    use crate::screens::settings::tests::support::{Setup, setup};
-
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
-    /// The plan is the last section: the rows and the buttons need more than one screen,
-    /// and a plan card grows the page.
-    fn bottom(t: &Setup, cx: &mut VisualTestContext) {
-        t.screen.update(cx, |s, _| s.scroll.scroll_to_bottom());
-        draw(cx);
-    }
-
-    fn click(t: &Setup, cx: &mut VisualTestContext, selector: &'static str) {
-        bottom(t, cx);
-        let b = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        cx.simulate_click(b.center(), Modifiers::none());
-        draw(cx);
-    }
+    use super::{CallError, ClearItem, ClearKind, Load, Phase, Reviewed, confirm_line};
+    use crate::screens::settings::tests::support::{Setup, draw, keys, press, setup};
 
     /// Reads the requests of the screen up to the next `method`.
     fn request_after(t: &mut Setup, method: &str) -> Value {
@@ -896,14 +808,6 @@ mod tests {
         core.update(cx, |c, _| c.products = vec![info("alpha"), info("beta")]);
     }
 
-    fn app_size(cx: &mut VisualTestContext) {
-        cx.simulate_resize(gpui::size(
-            agentsi_ui::tokens::control::WINDOW_WIDTH,
-            agentsi_ui::tokens::control::WINDOW_HEIGHT,
-        ));
-        draw(cx);
-    }
-
     fn phase(t: &Setup, cx: &mut VisualTestContext) -> &'static str {
         t.screen.read_with(cx, |s, _| match s.clear.phase {
             Phase::Select => "select",
@@ -933,8 +837,8 @@ mod tests {
 
     /// Selects `id`, asks for the plan and takes the plan the core would send.
     fn review(t: &mut Setup, cx: &mut VisualTestContext, check: &'static str, rows: u64) -> Value {
-        click(t, cx, check);
-        click(t, cx, "button:clear-review");
+        press(cx, check);
+        press(cx, "clear-review");
         let asked = request_after(t, "data.clear_plan");
         let items: Vec<ClearItem> =
             serde_json::from_value(asked["params"]["items"].clone()).unwrap();
@@ -949,7 +853,6 @@ mod tests {
     fn the_section_selects_reviews_confirms_and_shows_the_backup(cx: &mut TestAppContext) {
         let (mut t, cx) = setup(cx, None);
         t.open(cx, crate::screens::settings::Section::Data);
-        app_size(cx);
         with_products(&t, cx);
         draw(cx);
 
@@ -960,13 +863,17 @@ mod tests {
             .update(cx, |s, cx| s.finish_root(Ok(plan_for(&[], 0)), cx));
         draw(cx);
         assert_eq!(
-            t.screen.read_with(cx, |s, _| s.clear.root.clone()),
+            t.screen.read_with(cx, |s, _| match &s.clear.root {
+                Load::Ready(root) => Some(root.clone()),
+                _ => None,
+            }),
             Some(("/data/root".to_string(), 2_500_000))
         );
 
-        // Delete stays off until a plan shows, and a click on it sends nothing.
-        click(&t, cx, "button:clear-delete");
-        assert_eq!(phase(&t, cx), "select");
+        assert!(
+            cx.debug_bounds("clear-delete").is_none(),
+            "there is no Delete before a plan"
+        );
 
         let asked = review(&mut t, cx, "clear-check:meetings", 41);
         assert!(
@@ -980,18 +887,21 @@ mod tests {
         assert_eq!(phase(&t, cx), "review");
         assert!(cx.debug_bounds("clear-plan").is_some(), "the plan shows");
 
-        click(&t, cx, "button:clear-delete");
+        press(cx, "clear-delete");
         assert_eq!(phase(&t, cx), "confirm");
-        assert!(cx.debug_bounds("clear-confirm-text").is_some());
         let plan = reviewed(&t, cx).plan;
         assert_eq!(
             confirm_line(&plan),
-            "Delete 41 rows and 1 files or folders (2.0 KB)? A backup runs first. After it, only the backup brings them back."
+            "41 rows and 1 files or folders go (2.0 KB). A backup runs first. After it, only that backup brings them back."
         );
 
-        // Confirm sends the items and the id of the plan that the owner saw.
+        // The question has "Keep it" first, and Esc keeps the data too.
+        keys(cx, "escape");
+        assert_eq!(phase(&t, cx), "review");
+        press(cx, "clear-delete");
+        // Yes sends the items and the id of the plan that the owner saw.
         let seen = reviewed(&t, cx);
-        click(&t, cx, "button:clear-confirm");
+        keys(cx, "tab tab enter");
         assert_eq!(phase(&t, cx), "working");
         let del = request_after(&mut t, "data.clear");
         assert_eq!(del["params"]["plan_id"], "plan-1");
@@ -1006,7 +916,6 @@ mod tests {
             .update(cx, |s, cx| s.finish_delete(seen, Ok(done), cx));
         draw(cx);
         assert_eq!(phase(&t, cx), "done");
-        bottom(&t, cx);
         assert!(
             cx.debug_bounds("clear-backup").is_some(),
             "the backup path shows"
@@ -1028,15 +937,14 @@ mod tests {
     fn a_change_after_the_review_drops_the_plan_and_a_refusal_keeps_it(cx: &mut TestAppContext) {
         let (mut t, cx) = setup(cx, None);
         t.open(cx, crate::screens::settings::Section::Data);
-        app_size(cx);
         with_products(&t, cx);
         draw(cx);
         review(&mut t, cx, "clear-check:logs", 0);
 
         // A busy product: the delete is refused, nothing went, and the plan holds.
-        click(&t, cx, "button:clear-delete");
+        press(cx, "clear-delete");
         let seen = reviewed(&t, cx);
-        click(&t, cx, "button:clear-confirm");
+        keys(cx, "tab tab enter");
         request_after(&mut t, "data.clear");
         t.screen.update(cx, |s, cx| {
             s.finish_delete(
@@ -1053,9 +961,9 @@ mod tests {
         assert!(cx.debug_bounds("clear-error").is_some());
 
         // A plan that no longer matches needs a new review.
-        click(&t, cx, "button:clear-delete");
+        press(cx, "clear-delete");
         let seen = reviewed(&t, cx);
-        click(&t, cx, "button:clear-confirm");
+        keys(cx, "tab tab enter");
         request_after(&mut t, "data.clear");
         t.screen.update(cx, |s, cx| {
             s.finish_delete(
@@ -1073,10 +981,12 @@ mod tests {
         // A new choice drops a shown plan, and Delete is off again.
         review(&mut t, cx, "clear-check:backups", 0);
         assert_eq!(phase(&t, cx), "review");
-        click(&t, cx, "clear-check:stories");
+        press(cx, "clear-check:stories");
         assert_eq!(phase(&t, cx), "select");
-        click(&t, cx, "button:clear-delete");
-        assert_eq!(phase(&t, cx), "select", "Delete is off again");
+        assert!(
+            cx.debug_bounds("clear-delete").is_none(),
+            "Delete is gone again"
+        );
         assert!(quiet(&mut t), "no delete was sent");
     }
 
@@ -1104,20 +1014,18 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (t, cx) = setup(cx, None);
-        t.open(cx, crate::screens::settings::Section::Owner);
-        app_size(cx);
+        t.open(cx, crate::screens::settings::Section::You);
         with_products(&t, cx);
         draw(cx);
         assert!(
             cx.debug_bounds("clear-section").is_none(),
-            "the Owner section shows alone"
+            "another section shows alone"
         );
         t.screen
             .update(cx, |s, cx| s.reveal_data(Some("beta".into()), cx));
         draw(cx);
-        let window = f32::from(agentsi_ui::tokens::control::WINDOW_HEIGHT);
-        let top = f32::from(cx.debug_bounds("clear-section").unwrap().top());
-        assert!(top < window / 2., "the section is in view: {top}");
+        assert!(cx.debug_bounds("clear-section").is_some());
+        assert!(cx.debug_bounds("clear-product:product").is_some());
         let (checked, choice) = t
             .screen
             .read_with(cx, |s, cx| (s.clear.checked.clone(), s.product_of(0, cx)));

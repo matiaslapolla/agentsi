@@ -526,6 +526,7 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
         seq,
         session,
         thread,
+        new_id,
         notes,
     } = stored?;
     let (seqs, texts): (Vec<i64>, Vec<String>) = notes.into_iter().unzip();
@@ -595,7 +596,7 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
         effort: wanted.effort,
         instructions: plan.system,
         resume: thread,
-        new_id: Some(session.clone()),
+        new_id: Some(new_id),
         keep: true,
         access: Access::Read,
         protected: Vec::new(),
@@ -628,6 +629,8 @@ struct Recorded {
     session: String,
     /// The conversation of the provider that the process resumes.
     thread: Option<String>,
+    /// The id of a new conversation, for a provider that takes one.
+    new_id: String,
     /// The seqs and texts of the unsent notes.
     notes: Vec<(i64, String)>,
 }
@@ -649,13 +652,13 @@ fn record_owner(
     let body = serde_json::to_string(&item).map_err(|e| RpcError::internal(e.to_string()))?;
     let at = crate::clock::iso_now();
     let (p, stamp) = (product.to_string(), at.clone());
-    let (moved, seq, session, thread, notes) = store
+    let (moved, seq, session, thread, new_id, notes) = store
         .write(move |tx| {
             let session = match desk::session(tx, &p)? {
                 Some(s) => s,
                 None => {
                     desk::set_session(tx, &p, &fresh, &stamp)?;
-                    fresh
+                    fresh.clone()
                 }
             };
             // Only the provider that has the conversation can continue it.
@@ -677,9 +680,16 @@ fn record_owner(
                 }
                 None
             };
+            // Claude refuses an id that it had before, and it had this one if the desk was on
+            // Claude, then on another provider.
+            let new_id = if desk::answered(tx, &p)? {
+                fresh
+            } else {
+                session.clone()
+            };
             let notes = desk::unsent_notes(tx, &p)?;
             let seq = desk::add_item(tx, &p, "owner", &body, &stamp)?;
-            Ok((moved, seq, session, thread, notes))
+            Ok((moved, seq, session, thread, new_id, notes))
         })
         .map_err(rpc_store)?;
     if let Some((seq, item)) = moved {
@@ -707,6 +717,7 @@ fn record_owner(
         seq,
         session,
         thread,
+        new_id,
         notes,
     })
 }

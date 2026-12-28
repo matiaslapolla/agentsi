@@ -82,7 +82,7 @@ fn shared_lesson(
     }
     let mut holders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (other, agent) in all_memory_agents(c)? {
-        if other == product || agents::role_of(c, &other, &agent) != role {
+        if other == product || agents::base_of_id(c, &other, &agent) != role {
             continue;
         }
         let theirs = read::memory(c, &other, &agent)?;
@@ -129,16 +129,22 @@ pub fn choose_target(
     def: &RoleDef,
     items: &[MemoryItem],
 ) -> agentsi_store::Result<ProposalTarget> {
+    // An agent for all can come from a template, and is not that template.
+    let base = if def.source == RoleSource::Global {
+        &def.id
+    } else {
+        &def.role
+    };
     let shared = if def.source == RoleSource::Global {
-        shared_lesson(c, product, &def.role, items)?
+        shared_lesson(c, product, base, items)?
     } else {
         None
     };
     let live = |a: &Agent| a.archived_at.is_none();
-    let for_all = agents::find(c, ALL, &def.role)?.filter(live);
+    let for_all = agents::find(c, ALL, base)?.filter(live);
     let global = shared.is_some() && for_all.is_some();
     let path = if global {
-        format!("plugin/agents/{}.md", def.role)
+        format!("plugin/agents/{base}.md")
     } else {
         format!("workspace/{product}/agents/{}.md", def.id)
     };
@@ -155,7 +161,7 @@ pub fn choose_target(
     Ok(ProposalTarget {
         path,
         global,
-        role: def.role.clone(),
+        role: base.clone(),
         current,
         editable,
         shared: if global { shared } else { None },

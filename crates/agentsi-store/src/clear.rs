@@ -521,11 +521,6 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
             let t = &mut tables;
             for (table, sql) in [
                 ("memory", "delete from memory where product = ?1"),
-                ("agents", "delete from agents where product = ?1"),
-                (
-                    "agent_versions",
-                    "delete from agent_versions where product = ?1",
-                ),
                 (
                     "agent_overlays",
                     "delete from agent_overlays where product = ?1",
@@ -1023,16 +1018,10 @@ mod tests {
         let b_before = counts(&w.conn, "b");
         do_clear(&mut w, &[item(Kind::RoleLearning, Some("a"), None)]);
         let a = counts(&w.conn, "a");
-        for t in [
-            "memory",
-            "agents",
-            "agent_versions",
-            "agent_overlays",
-            "briefs",
-            "reflections",
-        ] {
+        for t in ["memory", "agent_overlays", "briefs", "reflections"] {
             assert_eq!(a[t], 0, "{t}");
         }
+        assert_eq!((a["agents"], a["agent_versions"]), (1, 1));
         assert_eq!((a["minutes"], a["documents"]), (2, 3));
         assert_eq!(counts(&w.conn, "b"), b_before);
     }

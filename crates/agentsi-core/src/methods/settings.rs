@@ -4,7 +4,7 @@ use super::{Ctx, Router};
 use crate::settings::{all, set as store};
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::settings::{self, Rule, SETTINGS, Values};
+use agentsi_proto::settings::{self, SETTINGS, Values};
 use agentsi_proto::settings_api::{
     SettingInfo, SettingsGet, SettingsGetParams, SettingsKeys, SettingsList, SettingsListResult,
     SettingsSet, SettingsSetParams, SettingsValues,
@@ -82,7 +82,7 @@ fn describe(values: &Values) -> Vec<SettingInfo> {
                     .unwrap_or(Value::Null),
                 stored: stored.is_some(),
                 about: s.about.into(),
-                window: matches!(s.rule, Rule::Window),
+                window: s.rule.is_window(),
             });
         }
     }

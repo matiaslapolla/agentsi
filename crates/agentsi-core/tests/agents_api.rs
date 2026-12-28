@@ -500,3 +500,87 @@ fn the_front_desk_and_a_question_run_on_codex_with_a_token_limit() {
         read(&w.bin.join("claude-args")).contains("--session-id")
     });
 }
+
+/// A front desk that keeps its process, and refuses the id of a conversation that it had.
+const CLAUDE_DESK: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+if [ "$1" = auth ]; then cat "$dir/auth"; exit 0; fi
+if [ "$1" = --version ]; then echo '2.1.358 (Claude Code)'; exit 0; fi
+last=
+for a in "$@"; do
+  if [ "$last" = --session-id ]; then
+    if grep -qx -- "$a" "$dir/had" 2>/dev/null; then echo "Error: Session ID $a is already in use." >&2; exit 1; fi
+    echo "$a" >> "$dir/had"
+  fi
+  if [ "$last" = --resume ]; then echo "$a" >> "$dir/resumed"; fi
+  last="$a"
+done
+while IFS= read -r line; do
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"From Claude."}]}}'
+  echo '{"type":"result","is_error":false,"total_cost_usd":0.03,"result":"From Claude."}'
+done
+"#;
+
+#[test]
+fn the_front_desk_goes_to_codex_and_back_to_claude() {
+    let dir = TempDir::new();
+    let w = setup(&dir);
+    install_codex(&w);
+    program(&w.bin.join("claude"), CLAUDE_DESK);
+    let (_core, mut c) = start(&dir, &w);
+    let ask = |c: &mut Framed, replies: usize| {
+        c.ok("desk.send", json!({"product": "alpha", "text": "Hi"}));
+        wait_until("a reply", || {
+            let h = c.ok("desk.history", json!({"product": "alpha"}));
+            let items = h["items"].as_array().unwrap();
+            let count = |kind: &str| items.iter().filter(|i| i["item"]["kind"] == kind).count();
+            assert_eq!(count("error"), 0, "{h}");
+            h["state"] == "idle" && count("end") == replies
+        });
+    };
+    let stopped = |c: &mut Framed| {
+        wait_until("the old process ends", || {
+            c.ok("desk.history", json!({"product": "alpha"}))["state"] == "stopped"
+        });
+    };
+    ask(&mut c, 1);
+    codex_pm(&mut c);
+    stopped(&mut c);
+    ask(&mut c, 2);
+    c.ok("agents.revert", json!({"id": "pm", "version": 1}));
+    stopped(&mut c);
+    ask(&mut c, 3);
+    let had = read(&w.bin.join("had"));
+    let had: Vec<&str> = had.lines().collect();
+    assert_eq!(had.len(), 2, "each conversation has an id of its own");
+    // A change that stays on Claude goes on with the last conversation.
+    let pm = c.ok("agents.get", json!({"id": "pm"}));
+    c.ok("agents.revert", json!({"id": "pm", "version": 2}));
+    c.ok(
+        "agents.revert",
+        json!({"id": "pm", "version": pm["version"]}),
+    );
+    stopped(&mut c);
+    ask(&mut c, 4);
+    assert_eq!(read(&w.bin.join("resumed")).trim(), had[1]);
+}
+
+#[test]
+fn a_run_that_fails_changes_the_state_of_its_provider() {
+    let dir = TempDir::new();
+    let w = setup(&dir);
+    install_codex(&w);
+    let (_core, mut c) = start(&dir, &w);
+    codex_pm(&mut c);
+    c.ok("agents.providers", json!({}));
+    let account = w.bin.join("codex.d/account_read");
+    std::fs::write(
+        &account,
+        "{\"id\":\"@ID@\",\"result\":{\"account\":null,\"requiresOpenaiAuth\":true}}\n",
+    )
+    .unwrap();
+    let ask = json!({"product": "alpha", "role": "pm", "question": "Q"});
+    assert!(c.call("meeting.ask", ask).get("error").is_some());
+    let pm = c.ok("agents.get", json!({"id": "pm"}));
+    assert_eq!(pm["state"]["kind"], "signed_out", "{pm}");
+}

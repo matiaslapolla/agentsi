@@ -158,6 +158,13 @@ impl Link {
         }
     }
 
+    /// Takes a message as if the core had sent it, for a link with no reader.
+    #[cfg(test)]
+    pub fn take(&self, message: &serde_json::Value) {
+        let frame = Frame::message(&message.to_string());
+        route(frame, &self.routes, &mpsc::unbounded().0);
+    }
+
     /// Sends one frame. A write error ends nothing here: the reader sees the broken socket.
     pub fn send(&self, frame: &Frame) {
         let _ = lock(&self.writer).write_all(&frame.encode());

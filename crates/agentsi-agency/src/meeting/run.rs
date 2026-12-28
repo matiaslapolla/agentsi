@@ -191,21 +191,6 @@ impl Emit<'_> {
     }
 }
 
-/// Fails before any call is paid, when the program of an agent is not on this machine. An agent
-/// never runs on another provider than its own.
-fn installed<'a>(env: &Env, defs: impl Iterator<Item = &'a RoleDef>) -> Result<()> {
-    for def in defs {
-        if let Err(fault) = env.providers.get(def.provider).installed() {
-            return Err(Error::Failed(if def.provider.is_claude() {
-                fault.message
-            } else {
-                format!("The agent {} cannot run. {fault}", def.id)
-            }));
-        }
-    }
-    Ok(())
-}
-
 /// The index, the code graph and the snapshot, or the frozen snapshot.
 fn context_of(
     env: &Env,
@@ -328,7 +313,9 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         o.roles.clone()
     };
     let (agents, pm) = reading(env.store, |c| prepare_agents(c, &product.id, &role_names))?;
-    installed(env, agents.iter().map(|a| &a.def).chain([&pm]))?;
+    env.providers
+        .check(agents.iter().map(|a| &a.def).chain([&pm]))
+        .map_err(Error::Failed)?;
     let cwd = product_cwd(&product, scope)?;
     let brief = reading(env.store, |c| Ok(read::brief(c, &product.id)?))?;
     let (snap, code_graph_projects) = context_of(env, emit, &product, scope, o.frozen.as_deref())?;
@@ -636,7 +623,7 @@ pub fn ask(
     memory: &str,
     question: &str,
 ) -> Result<AskOutcome> {
-    installed(env, [def].into_iter())?;
+    env.providers.check([def]).map_err(Error::Failed)?;
     let emit = Emit {
         meeting: "",
         product: &product.id,

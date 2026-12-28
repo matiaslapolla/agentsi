@@ -30,6 +30,8 @@ pub static FRAMES: AtomicU64 = AtomicU64::new(0);
 pub type EffectHook = Arc<dyn Fn(&Effect) + Send + Sync>;
 /// Called for each new keep time of the voice models, on the window thread.
 pub type KeepHook = Arc<dyn Fn(crate::keep::KeepTime) + Send + Sync>;
+/// Called when the voices of the settings changed, on the window thread.
+pub type VoicesHook = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Options {
     pub start: Model,
@@ -37,6 +39,7 @@ pub struct Options {
     pub events: UnboundedReceiver<LinkEvent>,
     pub hook: EffectHook,
     pub keep: KeepHook,
+    pub voices: VoicesHook,
     /// Stop the program after this time. `None` runs until the process ends.
     pub lifetime: Option<Duration>,
 }
@@ -59,6 +62,7 @@ pub fn run(options: Options) {
             mut events,
             hook,
             keep,
+            voices,
             lifetime,
         } = options;
         let app = cx.new(|_| PillApp {
@@ -79,6 +83,7 @@ pub fn run(options: Options) {
                     LinkEvent::Input(input) => app.input(input, cx),
                     LinkEvent::DictationTarget(_) => {}
                     LinkEvent::Keep(k) => keep(k),
+                    LinkEvent::Voices => voices(),
                 });
             }
         })

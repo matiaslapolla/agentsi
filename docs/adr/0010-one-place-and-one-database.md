@@ -31,5 +31,5 @@ So an owner had data in two or three places. The daily backup held the database 
 - An owner cannot edit a setting in a text editor. `agentsi settings` takes that place and checks each value. Comments in an old file stay in that file only.
 - The window opens before the core has the settings. It takes a copy of the last run from `$XDG_STATE_HOME/agentsi/window.json`. The copy can be deleted, and nothing else reads it.
 - A program of version 0.2.0 on the old folder writes data that this version does not take. The core stops while such a program runs, and it says later that the old folder changed.
-- An owner who wants the data on another disk sets `XDG_DATA_HOME`, or makes the folder a link.
+- An owner who wants the data on another disk stops the core, moves the folder and then sets `XDG_DATA_HOME`, or makes the folder a link. The file `$XDG_STATE_HOME/agentsi/data-folder` has the folder of the last start. A start in another folder with no data stops, so a new value of the variable never hides the data.
 - Rejected: one file per section with a watcher, which keeps two writers for one value. A move of the old folder, because a crash or a bug in it would touch the only copy. A `home` file with the new path, because one more place could be wrong.

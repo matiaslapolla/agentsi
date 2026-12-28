@@ -504,6 +504,44 @@ fn role_files_that_cannot_be_read_come_at_a_later_start_and_the_owner_wins() {
 }
 
 #[test]
+fn a_later_start_never_undoes_what_the_owner_did_with_an_agent() {
+    let old = old(4, &FILES[..2], &["pm", "dev"]);
+    let bad = old.dir.path().join("plugin/agents/designer.md");
+    std::fs::write(&bad, [0xff, 0xfe]).unwrap();
+    let store = Store::open(&old.db).unwrap();
+    run(&store, &old.sources()).unwrap();
+    let demo = |tx: &Connection| Registry::load(tx).unwrap().product("demo").unwrap().clone();
+    let before = store
+        .write(move |tx| {
+            // On from its template, moved to all projects, and back although it did not work.
+            agents::roster::enable(tx, "demo", "scout", true).unwrap();
+            let custom = agents::New {
+                product: "demo",
+                id: "guide",
+                template: None,
+                author: Author::Migration,
+                note: None,
+            };
+            let content = agents::get(tx, ALL, "pm").unwrap().content;
+            agents::add(tx, &custom, &content).unwrap();
+            tx.execute(
+                "insert into agent_overlays values ('demo', 'guide', 'You guide.')",
+                [],
+            )?;
+            agentsi_agency::roles::general::promote(tx, &demo(tx), "guide").unwrap();
+            let ux = agents::get(tx, "demo", "ux").unwrap();
+            agents::roster::restore(tx, &ux).unwrap();
+            Ok((agents::all(tx)?, demo(tx).roles))
+        })
+        .unwrap();
+    run(&store, &old.sources()).unwrap();
+    let after = store
+        .read(|c| Ok((agents::all(c)?, demo(c).roles)))
+        .unwrap();
+    assert_eq!(after, before);
+}
+
+#[test]
 fn the_upgrade_backup_and_the_daily_backup_have_the_roles_and_the_agents() {
     let old = old(4, FILES, &ROSTER);
     let store = Store::open(&old.db).unwrap();

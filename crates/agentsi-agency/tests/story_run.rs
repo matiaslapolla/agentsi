@@ -2,6 +2,7 @@
 //! tests do it. The tests and gates run in the real bubblewrap sandbox; on a
 //! host with no bubblewrap the tests print a line and pass.
 
+use agentsi_agency::provider::Providers;
 use agentsi_agency::registry::Product;
 use agentsi_agency::sandbox;
 use agentsi_agency::story::claude::{SessionCall, SessionResult};
@@ -119,8 +120,10 @@ fn ctx(f: &Fixture, script: Arc<Script>, calls: Arc<Mutex<Vec<String>>>) -> RunC
         f.root.clone(),
         f.product.clone(),
         f.config.clone(),
+        Providers::default(),
     );
     ctx.code_graph = false;
+    ctx.ready = Arc::new(|_| Ok(()));
     ctx.caller = Arc::new(move |c: &SessionCall, _on: &dyn Fn(Option<u32>)| {
         calls.lock().unwrap().push(c.agent.clone());
         Ok(script(c))
@@ -191,6 +194,22 @@ fn a_session_writes_the_tests_then_the_work_and_ends_ready() {
         "the merge brings the work to main"
     );
     assert!(!f.repo.join(".worktrees/S001-make-it-done").exists());
+}
+
+#[test]
+fn an_agent_that_cannot_work_stops_the_story_before_the_first_session() {
+    let Some(f) = fixture("p-ready") else { return };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut ctx = ctx(&f, Arc::new(|_: &SessionCall| ok("")), calls.clone());
+    ctx.ready = Arc::new(|agents| {
+        let ids: Vec<_> = agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["dev", "qa"]);
+        Err("The agent dev cannot run.".into())
+    });
+    run::queue(&ctx, "S001").unwrap();
+    let s = run::execute(&ctx, "S001").unwrap().session.unwrap();
+    assert_eq!(s.failure.as_deref(), Some("The agent dev cannot run."));
+    assert!(calls.lock().unwrap().is_empty(), "nothing was paid");
 }
 
 #[test]

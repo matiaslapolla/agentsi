@@ -14,7 +14,7 @@ create table agents (
   created_at text not null,
   archived_at text,
   -- The projects where the agent was on when the owner archived it.
-  was_on text not null default '[]' check (json_valid(was_on)),
+  was_on text not null default '{}' check (json_valid(was_on)),
   primary key (product, id)
 );
 

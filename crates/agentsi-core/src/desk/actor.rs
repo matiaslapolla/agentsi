@@ -276,7 +276,10 @@ impl Actor {
                     {
                         continue;
                     }
-                    let id = thread.get_or_insert_with(|| self.s.session.clone());
+                    let id = thread.get_or_insert_with(|| {
+                        let chosen = self.s.spec.new_id.as_ref();
+                        chosen.unwrap_or(&self.s.session).clone()
+                    });
                     self.keep_thread(id);
                     reply_started = None;
                     if self.ended(end) {

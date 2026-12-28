@@ -30,6 +30,7 @@ impl World {
             &[
                 ("XDG_DATA_HOME", &self.at("share")),
                 ("XDG_CONFIG_HOME", &self.at("config")),
+                ("XDG_STATE_HOME", &self.at("state")),
                 ("HOME", &self.dir.0),
             ],
         )
@@ -428,7 +429,7 @@ fn the_way_back_when_the_data_moved() {
     let mut c = Framed::connect(&core.socket.path);
     assert_eq!(c.ok("registry.get", json!({}))["owner"]["name"], "Bea");
     let notices = c.ok("core.status", json!({}))["notices"].to_string();
-    assert!(notices.contains("changed the old data folder"), "{notices}");
+    assert!(notices.contains("changed after the move"), "{notices}");
     drop((c, core));
 
     // With the new folder renamed, the work of the old version comes along.
@@ -437,4 +438,64 @@ fn the_way_back_when_the_data_moved() {
     let mut c = Framed::connect(&core.socket.path);
     let t = c.ok("ticket.list", json!({"product": "alpha"}));
     assert_eq!(t["tickets"][0]["title"], "From the old version");
+}
+
+#[test]
+fn a_home_that_is_a_link_takes_a_path_in_its_real_form() {
+    let w = version_0_2();
+    let real = w.at("real");
+    std::fs::create_dir_all(real.join("src/alpha")).unwrap();
+    std::os::unix::fs::symlink(&real, w.at("link")).unwrap();
+    w.put(
+        "checkout/data/agentsi.config.json",
+        &json!({"products": [{"id": "alpha", "name": "Alpha", "paths": [real.join("src/alpha")], "status": "active", "roles": ["pm"]}]}).to_string(),
+    );
+    let core = CoreProc::start_with(
+        &w.dir,
+        &[
+            ("XDG_DATA_HOME", &w.at("share")),
+            ("XDG_CONFIG_HOME", &w.at("config")),
+            ("XDG_STATE_HOME", &w.at("state")),
+            ("HOME", &w.at("link")),
+        ],
+    );
+    let mut c = Framed::connect(&core.socket.path);
+    let r = c.ok("registry.get", json!({}));
+    assert_eq!(
+        r["products"][0]["paths"],
+        json!([w.at("link/src/alpha").display().to_string()])
+    );
+}
+
+#[test]
+fn a_corrected_vocabulary_is_read_after_a_first_use_with_a_broken_one() {
+    let w = version_0_2();
+    w.put("config/agentsi/vocabulary.toml", "[[entry]\n");
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    c.ok("vocabulary.get", json!({}));
+    drop((c, core));
+    w.put(
+        "config/agentsi/vocabulary.toml",
+        "[[entry]]\nterm = \"Lumen\"\nheard = [\"loo men\"]\n",
+    );
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    let v = c.ok("vocabulary.get", json!({})).to_string();
+    assert!(v.contains("loo men"), "{v}");
+}
+
+#[test]
+fn a_secret_cannot_go_into_a_setting_of_the_window() {
+    let w = World {
+        dir: TempDir::new(),
+    };
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    let r = c.call(
+        "settings.set",
+        json!({"changes": [{"key": "voice.elevenlabs", "value": {"api_key": "SECRET"}}]}),
+    );
+    assert_eq!(r["error"]["data"]["kind"], "invalid");
+    assert!(!r.to_string().contains("SECRET"));
 }
