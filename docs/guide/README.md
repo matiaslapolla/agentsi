@@ -505,7 +505,7 @@ The permission is Read or Work. Read: the agent reads the files of the project a
 
 "Versions" shows each save, how it differs from the present one, and "Bring back version".
 
-"Triggers" sets when the agent starts by itself: at a time, on a commit, on a check or on a new ticket. Each trigger is off until you turn it on. An automatic run only reads. The screen has the limits (6 starts a day if you set none), "Try (costs money)" and the last runs with their state, cost and answer. An answer that waits for you is in "Needs you". "Automatic starts, all agents" turns each trigger off.
+"Triggers" sets when the agent starts by itself: at a time, on a commit, on a check or on a new ticket. Each trigger is off until you turn it on. An automatic run only reads. The screen has the limits (6 starts a day if you set none), "Try (costs money)" and the last runs with their state, cost and answer. An answer that waits for you is in "Needs you". The switch "All triggers" turns each trigger of all agents off.
 
 #### From the terminal
 

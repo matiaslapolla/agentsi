@@ -291,11 +291,11 @@ impl AgentScreen {
         let mut parts = vec![
             Choice::switch(
                 "agent-all-triggers",
-                "Automatic starts, all agents",
+                "All triggers",
                 list.enabled,
                 move |on, _, cx| switch.update(cx, |this, cx| this.set_switch(on, cx)),
             )
-            .hint("Off stops each trigger of each agent, in each project.")
+            .hint("Off stops the triggers of all agents, in all projects.")
             .into_any_element(),
         ];
         if let Some(t) = self.own_triggers() {

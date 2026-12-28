@@ -3,9 +3,6 @@
 //! `agentsi reset` call. `roles.apply` and `roles.reset` write only when
 //! `yes` is true. The field order of each struct is the key order of the
 //! TypeScript output where the CLI prints the struct as it is.
-//!
-//! `roles.roster` and `role.general.*` are the writes of the roles screen. Spec:
-//! `docs/specs/agentsi-desktop-global-roles.md`. Each write sends `data.changed` of kind `roles`.
 
 use crate::agents_api::{Access, ProviderId};
 use crate::method::{Catalog, Method};
@@ -167,7 +164,7 @@ pub struct RolesBriefResult {
 impl Method for RolesBrief {
     const NAME: &'static str = "roles.brief";
     const DESCRIPTION: &'static str = "Gives the brief of a product, or null when it has none. \
-        It never writes. The Roles screen shows it.";
+        It never writes.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = RolesBriefParams;
     type Result = RolesBriefResult;

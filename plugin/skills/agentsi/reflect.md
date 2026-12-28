@@ -50,7 +50,7 @@ Show:
 3. The **replay table**: per held-out case and totals, before versus after, for first-pass check rate, unresolved sources of the agent, invented sources, missing objectives and cost.
 4. A verdict in one sentence: no metric got worse and at least one improved, or why you doubt it. Say how many held-out cases back the claim. With few cases, say the evidence is thin.
 
-Then ask what the owner wants. Do not decide for the owner. The owner approves in the front desk. When the owner says "approve <id>", run `agentsi decide <decision-id> approve` (or `reject`). Run it only after the owner says so for that decision. The Memory screen of the desktop app (`Ctrl+Shift+Y`) also shows the proposal. A click on Approve or Reject there is the owner's word.
+Then ask what the owner wants. Do not decide for the owner. The owner approves in the front desk. When the owner says "approve <id>", run `agentsi decide <decision-id> approve` (or `reject`). Run it only after the owner says so for that decision. The desktop app also shows the proposal with the other decisions. A click on Approve or Reject there is the owner's word.
 
 Approving saves the changed prompt as a new version of the agent. If the agent changed since the proposal, approval refuses and marks the proposal stale; say that, and offer to run reflect again. Rejecting records it, and reflect will not propose the same diff again.
 
@@ -60,7 +60,7 @@ In at most 5 lines: what it learned, what it changed, what waits for the owner's
 
 ## 6. Revert
 
-If the owner dislikes a memory change, run `agentsi reflect revert <reflection-id>` after the owner's OK. It applies the inverse of that entry's memory changes, bumps `harmful` on the items it added, and records the revert. A reverted reflection counts as a signal next time. The Memory screen of the desktop app has a Revert button next to the entry. Revert shows what it will change, and a click on Confirm writes it. That click is the owner's word.
+If the owner dislikes a memory change, run `agentsi reflect revert <reflection-id>` after the owner's OK. It applies the inverse of that entry's memory changes, bumps `harmful` on the items it added, and records the revert. A reverted reflection counts as a signal next time. In the desktop app, the screen of an agent has "Learning", where the owner edits or deletes one item.
 
 To undo an approved prompt change, run `agentsi agents versions <agent>`, show the version from before the change, and after the owner's OK run `agentsi agents back <agent> <version>`. For the agent of all products, add `--for-all` to both. The old text comes back as a new version.
 

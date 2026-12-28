@@ -1,5 +1,4 @@
-//! The methods of `agentsi reflect` and of the Memory screen (U25): `reflect.run`,
-//! `reflect.revert`, `reflect.cancel`, `memory.list` and `memory.retire`.
+//! The methods of `agentsi reflect`: `reflect.run`, `reflect.revert` and `reflect.cancel`.
 //!
 //! The field order of each struct is the key order of `agentsi reflect --json`.
 //! A stored entry can be older than a field, so each struct reads a missing field

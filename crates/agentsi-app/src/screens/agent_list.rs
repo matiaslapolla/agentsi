@@ -105,6 +105,17 @@ impl AgentListScreen {
         .detach();
     }
 
+    /// The data of the screen, for the images.
+    #[cfg(test)]
+    pub(super) fn set_data(
+        &mut self,
+        agents: Result<Vec<AgentView>, String>,
+        triggers: Result<TriggersListResult, String>,
+    ) {
+        self.agents.settle(agents);
+        self.triggers.settle(triggers);
+    }
+
     fn triggers_of(&self, id: &str) -> Option<&AgentTriggers> {
         self.triggers.value()?.agents.iter().find(|a| a.agent == id)
     }
@@ -236,9 +247,9 @@ impl AgentListScreen {
         Nav::open(cx, ScreenSpec::agent(&self.product, agent::NEW));
     }
 
-    fn new_button(&self, id: &'static str, cx: &mut Context<Self>) -> Button {
+    fn new_button(&self, id: &'static str, label: &'static str, cx: &mut Context<Self>) -> Button {
         let entity = cx.entity();
-        Button::primary(id, "New agent").on_press(move |_, cx| entity.read(cx).open_new(cx))
+        Button::primary(id, label).on_press(move |_, cx| entity.read(cx).open_new(cx))
     }
 
     fn block(&self, i: usize, a: &AgentView, cx: &mut Context<Self>) -> Div {
@@ -368,7 +379,7 @@ impl AgentListScreen {
 
 impl Render for AgentListScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = Header::new("Agents").action(self.new_button("agents-new", cx));
+        let header = Header::new("Agents").action(self.new_button("agents-new", "New agent", cx));
         let entity = cx.entity();
         let retry =
             move |_: &mut Window, cx: &mut App| entity.update(cx, |this, cx| this.reload(cx));
@@ -387,11 +398,11 @@ impl Render for AgentListScreen {
         if let Some(t) = self.triggers.value() {
             let entity = cx.entity();
             column = column.child(
-                Choice::switch("agents-triggers", "Automatic starts", t.enabled, {
+                Choice::switch("agents-triggers", "All triggers", t.enabled, {
                     move |on, _, cx| entity.update(cx, |this, cx| this.switch_all(on, cx))
                 })
                 .hint(if t.enabled {
-                    "Off stops each trigger of each agent, in each project."
+                    "Off stops the triggers of all agents, in all projects."
                 } else {
                     "Off: no trigger starts a run."
                 }),
@@ -401,7 +412,7 @@ impl Render for AgentListScreen {
         if shown.is_empty() {
             column = column.child(detail::empty(
                 "No agent works on this project yet.",
-                self.new_button("agents-first", cx),
+                self.new_button("agents-first", "Add one", cx),
             ));
         } else {
             let mut own = Vec::new();
