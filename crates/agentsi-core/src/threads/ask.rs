@@ -115,7 +115,10 @@ fn settle(
     let item = ThreadItem::Permission {
         permission: p.clone(),
     };
-    items::replace(core, &p.thread, seq, &item, None)?;
+    // The row counts. The program must hear the answer also when its item was not stored.
+    if let Err(e) = items::replace(core, &p.thread, seq, &item, None) {
+        eprintln!("core: the item of a request was not stored: {}", e.message);
+    }
     core.publish::<ThreadsPermission>(&PermissionResult {
         permission: p.clone(),
     });
@@ -193,8 +196,17 @@ pub fn answer(core: &Core, id: &str, answer: PermissionAnswer) -> Result<Permiss
             return Err(conflict("You can allow this only one time."));
         }
     };
-    let settled = settle(core, p, seq, state, None, keep)
-        .and_then(|p| p.ok_or_else(|| conflict("This request has an answer already.")))?;
+    let settled = match settle(core, p, seq, state, None, keep) {
+        Ok(Some(p)) => p,
+        Ok(None) => return Err(conflict("This request has an answer already.")),
+        Err(e) => {
+            // Nothing was stored, so the owner can answer again.
+            if let Some(slot) = inner.slots.get_mut(&thread) {
+                slot.asks.insert(id.to_string(), keys);
+            }
+            return Err(e);
+        }
+    };
     send(&inner, &thread, id, state != PermissionState::Denied);
     told(core, &inner, &thread);
     Ok(settled)

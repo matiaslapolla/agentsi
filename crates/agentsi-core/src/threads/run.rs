@@ -320,7 +320,15 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
     let store = open_store(core)?;
     loop {
         let row = live_row(&store, id)?;
-        let plan = plan(core, &store, &row)?;
+        // The first message gives the title, and the branch of a work copy has it.
+        let titled = Thread {
+            title: row.title.clone().or_else(|| match &next {
+                Next::New(message, _) => compose::title(message),
+                Next::Queue => None,
+            }),
+            ..row.clone()
+        };
+        let plan = plan(core, &store, &titled)?;
         let provider = plan.agent.content.provider;
         if let Err(message) = auth::require(core, provider) {
             let mut inner = lock(&core.threads.inner);

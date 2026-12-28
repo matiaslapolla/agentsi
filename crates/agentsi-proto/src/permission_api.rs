@@ -329,8 +329,12 @@ pub struct ThreadsChangesResult {
     /// True: the diff is longer than what is here. The files are complete.
     pub diff_cut: bool,
     /// The branch of the project folder that `threads.apply` changes. Null: the folder is on no
-    /// branch, and the changes cannot go there now.
+    /// branch.
     pub into: Option<String>,
+    /// Why `threads.apply` cannot work now, as one sentence: do not offer it. With an empty
+    /// `version`, somebody deleted the folder and the branch of the copy, and `threads.discard`
+    /// with that empty version starts again.
+    pub problem: Option<String>,
 }
 
 impl Method for ThreadsChanges {

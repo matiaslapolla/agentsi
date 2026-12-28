@@ -117,7 +117,7 @@ fn open(folder: &Path, work: &Work) -> worktrees::Result<Copy> {
 }
 
 /// The place for the next message. In a mode that works, it makes the work copy when there is
-/// none. A conversation with a copy also reads there, so the agent sees its own work.
+/// none. A conversation with changes in its copy also reads there, so the agent sees its work.
 pub(super) fn place(
     core: &Core,
     row: &Thread,
@@ -135,7 +135,10 @@ pub(super) fn place(
         hidden: Mask::default(),
     };
     if !mode.works() {
-        let copy = work.and_then(|w| open(folder, &w).ok());
+        // Without a change of its own, the agent reads the present files of the owner.
+        let copy = work
+            .and_then(|w| open(folder, &w).ok())
+            .filter(|c| c.unmerged().is_ok_and(|n| n > 0));
         return Ok(reads(copy.map_or_else(|| folder.into(), |c| c.cwd())));
     }
     let copy = match work {
@@ -318,9 +321,24 @@ pub fn changes(core: &Core, id: &str) -> Result<ThreadsChangesResult, RpcError> 
             diff: String::new(),
             diff_cut: false,
             into: None,
+            problem: None,
         });
     };
-    let copy = open(&folder_of(core, &row.product)?, &work).map_err(failed)?;
+    let copy = match open(&folder_of(core, &row.product)?, &work) {
+        Ok(copy) => copy,
+        Err(e) if !Path::new(&work.path).exists() => {
+            return Ok(ThreadsChangesResult {
+                work: Some(shown(&work)),
+                version: String::new(),
+                files: Vec::new(),
+                diff: String::new(),
+                diff_cut: false,
+                into: None,
+                problem: Some(e.to_string()),
+            });
+        }
+        Err(e) => return Err(failed(e)),
+    };
     let found = copy.changes().map_err(failed)?;
     Ok(ThreadsChangesResult {
         work: Some(shown(&work)),
@@ -329,6 +347,7 @@ pub fn changes(core: &Core, id: &str) -> Result<ThreadsChangesResult, RpcError> 
         diff: found.diff,
         diff_cut: found.diff_cut,
         into: copy.repo.branch(),
+        problem: copy.problem(),
     })
 }
 
@@ -480,10 +499,11 @@ pub(super) fn drop_copy(
     ))
 }
 
+/// A copy that nobody can look at stays on the disk, so it does not stop a delete.
 fn may_go(copy: &Copy) -> Result<(), RpcError> {
-    match copy.unmerged().map_err(failed)? {
-        0 => Ok(()),
-        n => Err(conflict(
+    match copy.unmerged() {
+        Ok(0) | Err(_) => Ok(()),
+        Ok(n) => Err(conflict(
             lost(n),
             "Apply them, or delete the conversation with `discard`.",
         )),

@@ -387,3 +387,74 @@ fn a_bad_name_gives_no_place() {
         );
     }
 }
+
+#[test]
+fn an_apply_never_brings_commits_that_the_changes_do_not_show() {
+    let w = World::new();
+    sh(&w.project(), &["checkout", "-qb", "feature"]);
+    w.write("feature.txt", "x\n");
+    w.commit("not ready");
+    let mut copy = w.copy();
+    put(&copy, "new.txt", "x\n");
+    let version = copy.changes().unwrap().version;
+    assert_eq!(copy.problem(), None);
+    sh(&w.project(), &["checkout", "-q", "main"]);
+    let before = w.state();
+    assert!(
+        copy.problem()
+            .unwrap()
+            .contains("commits that main does not have")
+    );
+    assert!(matches!(
+        copy.apply(&version, "main", "t"),
+        Err(Error::Changed(_))
+    ));
+    assert_eq!(w.state(), before);
+    assert!(!w.project().join("feature.txt").exists());
+}
+
+#[test]
+fn a_merge_by_hand_counts() {
+    let w = World::new();
+    let copy = w.copy();
+    let again = || {
+        Copy::reopen(
+            copy.repo.clone(),
+            copy.path.clone(),
+            copy.branch.clone(),
+            copy.base.clone(),
+        )
+        .unwrap()
+    };
+    put(&copy, "new.txt", "x\n");
+    w.write("owner.txt", "x\n");
+    w.commit("of the owner");
+    // The owner takes main into the copy: that is no change of the agent.
+    sh(&copy.path, &["merge", "-q", "main"]);
+    let files = again().changes().unwrap().files;
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "new.txt");
+    sh(&copy.path, &["add", "-A"]);
+    sh(&copy.path, &["commit", "-qm", "work"]);
+    assert_eq!(again().unmerged().unwrap(), 1);
+    sh(
+        &w.project(),
+        &["merge", "-q", "--no-ff", "--no-edit", "agentsi/one"],
+    );
+    assert_eq!(again().unmerged().unwrap(), 0);
+}
+
+#[test]
+fn a_worktree_of_the_owner_that_is_away_is_not_forgotten() {
+    let w = World::new();
+    let own = w.dir.path().join("own");
+    sh(
+        &w.project(),
+        &["worktree", "add", "-q", "-b", "own", own.to_str().unwrap()],
+    );
+    let away = w.dir.path().join("away");
+    std::fs::rename(&own, &away).unwrap();
+    w.copy().remove().unwrap();
+    std::fs::rename(&away, &own).unwrap();
+    assert_eq!(sh(&own, &["branch", "--show-current"]), "own");
+}

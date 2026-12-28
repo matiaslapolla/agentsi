@@ -73,6 +73,8 @@ struct File {
     id: String,
     path: PathBuf,
     at: i64,
+    /// The place of the file says that it belongs to the project.
+    ours: bool,
 }
 
 /// One page of the sessions in the folders of a project, the newest first. `own` has the ids of
@@ -224,6 +226,7 @@ fn claude_files(places: &Places, folders: &[PathBuf]) -> Result<Vec<File>, Strin
         if !names.iter().any(|n| name.starts_with(n.as_str())) {
             continue;
         }
+        let ours = names.contains(&name);
         for entry in entries(&dir.path(), "Claude Code")? {
             let name = entry.file_name().to_string_lossy().into_owned();
             if let Some(id) = name.strip_suffix(".jsonl").filter(|id| is_uuid(id)) {
@@ -232,6 +235,7 @@ fn claude_files(places: &Places, folders: &[PathBuf]) -> Result<Vec<File>, Strin
                     id: id.into(),
                     at: millis(&entry),
                     path: entry.path(),
+                    ours,
                 });
             }
         }
@@ -269,6 +273,7 @@ fn codex_files(places: &Places) -> Result<Vec<File>, String> {
                     id: id.into(),
                     at: millis(&entry),
                     path: entry.path(),
+                    ours: false,
                 });
             }
         }
@@ -313,8 +318,9 @@ fn read(file: &File, folders: &[PathBuf]) -> Outcome {
             session(found.title, Some(found.folder), problem)
         }
         Ok(None) => Outcome::Other,
-        // The folder of Claude Code already says the project.
-        Err(why) if file.provider.is_claude() => session(None, None, Some(why)),
+        Err(why) if file.ours => session(None, None, Some(why)),
+        // A folder with a longer name can be of another project.
+        Err(_) if file.provider.is_claude() => Outcome::Other,
         Err(why) => Outcome::Lost(why),
     }
 }
@@ -661,6 +667,7 @@ mod tests {
         let w = World::new();
         let p = &w.project;
         w.claude(p, 1, &[], 1);
+        w.claude(&w.dir.path().join("my.app-old"), 6, &[], 1);
         w.claude(p, 2, &[json!("no message")], 2);
         w.claude(&p.join("old"), 3, &[user(&p.join("old"), "a")], 3);
         w.put(w.rollout(4, "jsonl"), "{broken", 4);

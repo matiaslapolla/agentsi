@@ -370,14 +370,40 @@ impl Copy {
                     copy.branch
                 )));
             }
-            copy.repo.git(&["worktree", "prune"]);
             let path = copy.path.to_string_lossy();
             copy.repo
-                .git(&["worktree", "add", "--quiet", &path, &copy.branch])
+                .git(&["worktree", "add", "--force", "--quiet", &path, &copy.branch])
                 .ok("AgentSI cannot make the work copy again")?;
         }
         copy.link()?;
-        Ok(copy)
+        Ok(copy.with_present_base())
+    }
+
+    /// The owner can merge the branch in a terminal, or merge new commits into the copy. What
+    /// both sides have then is no change of the agent any more.
+    fn with_present_base(mut self) -> Copy {
+        let both = self
+            .repo
+            .git(&["merge-base", "HEAD", &format!("refs/heads/{}", self.branch)]);
+        let both = both.text();
+        if !both.is_empty() && self.repo.is_ancestor(&self.base, &both) {
+            self.base = both;
+        }
+        self
+    }
+
+    /// Why the changes cannot go into the project folder now. A merge would also bring the
+    /// commits before the start of the copy, and the owner does not see those in the changes.
+    pub fn problem(&self) -> Option<String> {
+        let Some(branch) = self.repo.branch() else {
+            return Some("The project folder is on no branch. Switch it to a branch first.".into());
+        };
+        (!self.repo.is_ancestor(&self.base, "HEAD")).then(|| {
+            format!(
+                "The work copy starts from commits that {branch} does not have. Switch the \
+                 project folder to the branch where the work began."
+            )
+        })
     }
 
     /// Where an agent works: the project folder in the copy.
@@ -562,6 +588,9 @@ impl Copy {
                 "The project folder is not on the branch {into} any more."
             )));
         }
+        if let Some(problem) = self.problem() {
+            return Err(Error::Changed(problem));
+        }
         let tree = self.unchanged(version)?;
         if tree == self.tree_of(&self.base)? {
             return Err(Error::Changed("There is nothing to apply.".into()));
@@ -675,14 +704,20 @@ impl Copy {
     /// Deletes the copy and its branch. The caller knows that nothing gets lost, or the owner
     /// said yes.
     pub fn remove(&self) -> Result<()> {
-        if self.path.is_dir() {
+        let there = self.path.is_dir();
+        if there {
             self.link()?;
-            let path = self.path.to_string_lossy();
-            self.repo
-                .git(&["worktree", "remove", "--force", &path])
-                .ok("AgentSI cannot delete the work copy")?;
         }
-        self.repo.git(&["worktree", "prune"]);
+        // No `worktree prune`: it would also forget a worktree of the owner on a disk that is
+        // not connected now.
+        let path = self.path.to_string_lossy();
+        let removed = self
+            .repo
+            .git(&["worktree", "remove", "--force", &path])
+            .ok("AgentSI cannot delete the work copy");
+        if there {
+            removed?;
+        }
         if self.head().is_some() {
             self.repo
                 .git(&["update-ref", "-d", &format!("refs/heads/{}", self.branch)])

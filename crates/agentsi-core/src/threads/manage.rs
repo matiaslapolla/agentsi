@@ -185,7 +185,12 @@ pub fn delete(core: &Core, id: &str, discard: Option<&str>) -> Result<WorkLeft, 
     let left = match deleted {
         Ok(left) => left,
         Err(e) => {
-            inner.slot(&row).deleted = false;
+            let slot = inner.slot(&row);
+            slot.deleted = false;
+            // It is not in the line for a place any more.
+            if slot.state == ThreadState::Waiting {
+                slot.set(ThreadState::Idle, None);
+            }
             sync(core, &mut inner, id);
             return Err(e);
         }

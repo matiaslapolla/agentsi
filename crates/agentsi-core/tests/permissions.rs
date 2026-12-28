@@ -85,6 +85,7 @@ impl World {
     /// `None` where no sandbox can start: then no mode that works can run.
     fn new() -> Option<World> {
         if !agentsi_agency::sandbox::works() {
+            assert!(std::env::var_os("CI").is_none(), "CI has bubblewrap");
             eprintln!("skipped: bubblewrap cannot start a sandbox here");
             return None;
         }
@@ -635,6 +636,22 @@ fn no_change_is_lost_with_an_archive_or_a_delete() {
     assert_eq!(r["work"], json!({"result": "removed"}));
     assert!(!copy.exists());
     assert_eq!(git(&w.repo, &["worktree", "list"]).lines().count(), 1);
+
+    // Git cannot read a repo with no commit, and that does not hold the conversation back.
+    let id = thread(&mut c, "alpha", "auto_edit");
+    send(&mut c, &id, "write new.txt");
+    until(&mut c, &id, "idle");
+    let copy = copy_of(&mut c, &id);
+    let branch = view(&mut c, &id)["work"]["branch"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(branch.starts_with("agentsi/write-new-txt-"), "{branch}");
+    std::fs::create_dir(copy.join("sub")).unwrap();
+    git(&copy.join("sub"), &["init", "-q"]);
+    let r = c.ok("threads.delete", json!({"thread": id}));
+    assert_eq!(r["work"]["result"], "kept", "{r}");
+    assert!(copy.join("new.txt").exists());
 
     // A copy that nobody can look at stays, and the answer says so.
     let id = thread(&mut c, "alpha", "auto_edit");
