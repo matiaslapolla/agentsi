@@ -75,7 +75,8 @@ pub struct StorySession {
     pub state: String,
     /// `story/<id>-<slug>`
     pub branch: String,
-    /// `<repo>/.worktrees/<id>-<slug>`
+    /// `$XDG_STATE_HOME/agentsi/worktrees/<product>/<id>-<slug>`. A session of a version before
+    /// 0.3.0 has `<repo>/.worktrees/<id>-<slug>`, and stays there.
     pub worktree: String,
     pub base: String,
     #[serde(default)]

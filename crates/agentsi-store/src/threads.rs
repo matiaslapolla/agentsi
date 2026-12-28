@@ -23,11 +23,13 @@ pub struct Thread {
     pub effort: Option<String>,
     pub model_for: Option<String>,
     pub draft: String,
+    /// `read`, `ask` or `auto_edit`: what the owner chose.
+    pub mode: String,
     pub queued: u32,
 }
 
 const COLUMNS: &str = "t.n, t.id, t.product, t.agent, t.title, t.created_at, t.updated_at, \
-    t.archived_at, t.parent, t.parent_seq, t.model, t.effort, t.model_for, t.draft, \
+    t.archived_at, t.parent, t.parent_seq, t.model, t.effort, t.model_for, t.draft, t.mode, \
     (select count(*) from thread_queue q where q.thread = t.id)";
 
 fn thread_of(r: &Row) -> rusqlite::Result<Thread> {
@@ -46,7 +48,8 @@ fn thread_of(r: &Row) -> rusqlite::Result<Thread> {
         effort: r.get(11)?,
         model_for: r.get(12)?,
         draft: r.get(13)?,
-        queued: r.get(14)?,
+        mode: r.get(14)?,
+        queued: r.get(15)?,
     })
 }
 
@@ -187,6 +190,11 @@ pub fn set_model(
     Ok(())
 }
 
+pub fn set_mode(c: &Connection, id: &str, mode: &str) -> Result<()> {
+    c.execute("update threads set mode = ?2 where id = ?1", [id, mode])?;
+    Ok(())
+}
+
 pub fn set_draft(c: &Connection, id: &str, draft: &str) -> Result<()> {
     c.execute("update threads set draft = ?2 where id = ?1", [id, draft])?;
     Ok(())
@@ -195,6 +203,9 @@ pub fn set_draft(c: &Connection, id: &str, draft: &str) -> Result<()> {
 /// Deletes a conversation with all that it holds. False when there is none.
 pub fn delete(c: &Connection, id: &str) -> Result<bool> {
     for table in [
+        "thread_permissions",
+        "thread_allowed",
+        "thread_work",
         "thread_images",
         "thread_queue",
         "thread_items",
@@ -247,6 +258,17 @@ pub fn member_of(c: &Connection, thread: &str, agent: &str) -> Result<Option<Mem
 /// The conversation and the agent of a session of `agentsi mcp`.
 pub fn by_session(c: &Connection, session: &str) -> Result<Option<Member>> {
     member(c, "session = ?1", &[session])
+}
+
+/// The ids of all conversations at their providers, so nobody takes them for sessions that the
+/// owner started.
+pub fn provider_sessions(c: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = c.prepare_cached(
+        "select session from thread_agents
+         union select provider_session from thread_agents where provider_session is not null",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Keeps the id with which the provider goes on.

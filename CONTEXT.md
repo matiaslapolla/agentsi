@@ -462,6 +462,22 @@ _Avoid_: Sigil, mode
 The second step of a palette entry: the prompt of the entry, over the query of the palette. Escape in the prompt opens the palette again at that query. "Git: Switch branch…" and "Move the active tab to a product" use it.
 _Avoid_: Sub-palette, wizard
 
+**Mode**:
+What the agent of a conversation may do: `read`, `ask` or `auto_edit`. The screens say Read, Ask and Auto-edit. The permission of the agent also counts, and the stricter one wins.
+_Avoid_: Access level, permission mode
+
+**Permission request**:
+A question of an agent to the owner about one action, with the exact command or the diff. The answers are Allow, Allow in this chat and Deny. It ends with the program that asks, and an end is never a yes.
+_Avoid_: Approval, prompt, confirmation
+
+**Work copy**:
+The git worktree of one conversation or one story, outside the project, on a branch of its own. The owner applies its changes or discards them.
+_Avoid_: Sandbox, clone, checkout
+
+**Local session**:
+A session of Claude Code or Codex that the owner started outside AgentSI. AgentSI reads it and never writes it.
+_Avoid_: External session, imported session
+
 **Clear plan**:
 The list of rows and files that a delete of the "Data" section removes, with counts and bytes. `data.clear_plan` makes it and writes nothing. `data.clear` deletes only a plan of the last 5 minutes whose counts still match.
 _Avoid_: Preview, dry run

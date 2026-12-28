@@ -4,8 +4,8 @@
 use super::super::Codex;
 use super::schema::assert_valid;
 use crate::provider::{
-    Access, Decision, Event, Fault, FaultKind, Health, Image, Limit, McpServer, Outcome, Provider,
-    Session, Spec, StepKind, StepStatus, TurnEnd,
+    Access, Action, Approval, Decision, Event, Fault, FaultKind, FileChange, Health, Image, Limit,
+    McpServer, Outcome, Provider, Session, Spec, StepKind, StepStatus, TurnEnd,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -224,6 +224,7 @@ impl Fake {
             new_id: None,
             keep: true,
             protected: Vec::new(),
+            hidden: Default::default(),
             access: Access::Read,
             mcp: Some(McpServer {
                 name: "agentsi".into(),
@@ -243,7 +244,7 @@ impl Fake {
 
     /// Opens a session that asks before it changes something.
     fn open_ask(&self) -> Box<dyn Session> {
-        self.on("thread/start", &[answer(opened("on-request"))]);
+        self.on("thread/start", &[answer(opened("untrusted"))]);
         let spec = Spec {
             access: Access::Ask,
             ..self.spec()
@@ -569,21 +570,19 @@ fn an_approval_waits_for_its_answer() {
     s.send("Build the docs").unwrap();
     let asks = |e: &Event| matches!(e, Event::Approval(_));
     let events = until(&mut s, asks);
-    let Some(Event::Approval(card)) = events.last() else {
-        panic!()
-    };
+    let card = card(&events);
     assert_eq!(card.step.as_deref(), Some("c1"));
-    assert_eq!(
-        (card.kind, card.title.as_str()),
-        (StepKind::Command, "make docs")
-    );
     assert_eq!(card.reason.as_deref(), Some("It writes files"));
-    assert!(!card.in_chat);
-    let id = card.id.clone();
+    // No item of the model said that it stays in the sandbox.
     assert_eq!(
-        s.answer(&id, Decision::AllowInChat).unwrap_err().kind,
-        FaultKind::Unsupported
+        card.action,
+        Action::Command {
+            command: "make docs".into(),
+            cwd: Some("/work/app".into()),
+            inside: false,
+        }
     );
+    let id = card.id.clone();
     s.answer(&id, Decision::Allow).unwrap();
     assert!(s.answer(&id, Decision::Allow).is_err());
 
@@ -593,24 +592,21 @@ fn an_approval_waits_for_its_answer() {
             .iter()
             .any(|e| matches!(e, Event::ApprovalGone { .. }))
     );
-    let Some(Event::Approval(card)) = events.last() else {
-        panic!()
+    let asked = self::card(&events);
+    let Action::Files { files, diff } = &asked.action else {
+        panic!("{asked:?}")
     };
-    assert_eq!(
-        (card.kind, card.title.as_str()),
-        (StepKind::Edit, "Edit: /work/app/a.md")
-    );
-    assert!(card.detail.as_ref().unwrap().contains("one"));
-    s.answer(&card.id, Decision::Deny).unwrap();
+    assert_eq!(files[0].path, PathBuf::from("/work/app/a.md"));
+    assert_eq!(files[0].change, FileChange::Add);
+    assert_eq!(diff, "--- /dev/null\n+++ /work/app/a.md\n+one\n");
+    s.answer(&asked.id, Decision::Deny("no".into())).unwrap();
 
-    let events = until(&mut s, asks);
+    // More rights for the turn get a no with no card.
+    let events = until(&mut s, is_end);
     assert!(matches!(&events[0], Event::Step(s)
         if s.status == StepStatus::Denied && s.files == ["/work/app/a.md"]));
-    let Some(Event::Approval(card)) = events.last() else {
-        panic!()
-    };
-    s.answer(&card.id, Decision::AllowInChat).unwrap();
-    assert_eq!(turn_end(&until(&mut s, is_end)).outcome, Outcome::Done);
+    assert!(!events.iter().any(asks));
+    assert_eq!(turn_end(&events).outcome, Outcome::Done);
 
     let answers: Vec<Value> = fake
         .written()
@@ -621,9 +617,96 @@ fn an_approval_waits_for_its_answer() {
     assert_eq!(answers[1]["result"], json!({"decision": "decline"}));
     assert_eq!(
         answers[2]["result"],
-        json!({"permissions": {"network": {"enabled": true}}, "scope": "session"})
+        json!({"permissions": {}, "scope": "turn"})
     );
     assert!(answers[3]["error"].is_object());
+}
+
+fn card(events: &[Event]) -> &Approval {
+    match events.last() {
+        Some(Event::Approval(card)) => card,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The request for a command does not say if it leaves the sandbox. The item of the model does.
+#[test]
+fn a_command_is_inside_only_with_the_call_of_the_model() {
+    let call = |id: &str, args: Value| {
+        in_turn(
+            "rawResponseItem/completed",
+            "t1",
+            json!({"item": {"type": "function_call", "name": "exec_command", "call_id": id,
+                "arguments": args.to_string()}}),
+        )
+    };
+    let ask = |n: u32, id: &str, more: Value| {
+        let mut params = json!({"threadId": THREAD, "turnId": "t1", "itemId": id,
+            "startedAtMs": 1, "command": "/bin/bash -lc make"});
+        for (k, v) in more.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        json!({"method": "item/commandExecution/requestApproval", "id": n, "params": params})
+    };
+    let fake = Fake::new();
+    let mut lines = started("t1").to_vec();
+    lines.extend([
+        call("c1", json!({"cmd": "make"})),
+        ask(0, "c1", json!({})),
+        call(
+            "c2",
+            json!({"cmd": "make", "sandbox_permissions": "require_escalated"}),
+        ),
+        ask(1, "c2", json!({})),
+        // The second try of a command runs outside.
+        ask(2, "c1", json!({"approvalId": "again"})),
+        ask(3, "c1", json!({"kind": "writeStdin"})),
+        ask(
+            4,
+            "c1",
+            json!({"networkApprovalContext": {"host": "a.example", "protocol": "https"}}),
+        ),
+        completed("t1", "completed", Value::Null),
+    ]);
+    fake.on("turn/start", &lines);
+    let mut s = fake.open_ask();
+    s.send("Hi").unwrap();
+    let inside: Vec<Option<bool>> = until(&mut s, is_end)
+        .iter()
+        .filter_map(|e| match e {
+            Event::Approval(a) => Some(match &a.action {
+                Action::Command {
+                    inside, command, ..
+                } => {
+                    assert_eq!(command, "make");
+                    Some(*inside)
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inside, [Some(true), Some(false), Some(false), None, None]);
+    let start = &fake.sent("thread/start")[0]["params"];
+    assert_eq!(start["experimentalRawEvents"], true);
+    assert_eq!(start["approvalPolicy"], "untrusted");
+}
+
+/// The sandbox of Codex makes these folders. A program that dies leaves them.
+#[test]
+fn a_session_that_dies_leaves_no_empty_folder() {
+    let fake = Fake::new();
+    let project = fake.project.path();
+    std::fs::create_dir(project.join(".agents")).unwrap();
+    fake.on("turn/start", &started("t1"));
+    fake.stops_after("turn/start", "it broke");
+    let mut s = fake.open_ask();
+    std::fs::create_dir(project.join(".codex")).unwrap();
+    s.send("Hi").unwrap();
+    until(&mut s, |e| matches!(e, Event::Closed(_)));
+    drop(s);
+    assert!(!project.join(".codex").exists());
+    assert!(project.join(".agents").exists(), "it was there before");
 }
 
 #[test]

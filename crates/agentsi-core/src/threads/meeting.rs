@@ -580,6 +580,8 @@ impl Meeting {
                         Cmd::Interrupt | Cmd::End => cancel.cancel(),
                         // The slot is busy, so a message goes to the queue.
                         Cmd::Send(_) => {}
+                        // The agents of a meeting only read, so none of them asks.
+                        Cmd::Answer { .. } => {}
                     }
                 }
             });

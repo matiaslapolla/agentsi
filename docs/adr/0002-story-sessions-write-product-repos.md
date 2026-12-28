@@ -7,6 +7,7 @@
 
 ## Decision
 - A story session writes into a worktree on a `story/*` branch. Only `agentsi story accept` merges, locally, after the owner reviews the diff.
+- The worktree is in `$XDG_STATE_HOME/agentsi/worktrees/<project>/`, outside the repo (updated 2026-12-28, decision datos-5). One in `.worktrees/` of an earlier version still works.
 - Agent code runs in two sandboxes:
   - The session gets `--settings` with the Claude Code Bash sandbox: no network, writes only in the worktree and temp dir, no unsandboxed retry, no start without the sandbox. The main `.git` and `node_modules` are not writable.
   - The runner runs each test and gate command in bwrap: a read-only root, the worktree writable, its `node_modules` read-only, a private `/tmp`, no network.

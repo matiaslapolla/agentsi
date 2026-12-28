@@ -1,18 +1,21 @@
 //! One Codex thread: the turns, their steps and the approvals.
 
+use super::inside::Proofs;
 use super::rpc::{Incoming, Rpc, failed};
 use super::wire::{self, CommandAction, Item, ItemStatus, Tokens, TurnStatus};
 use crate::desk::args::MCP_SERVER;
 use crate::desk::stream::{is_show_tool, tool_line};
+use crate::provider::leftovers::Leftovers;
 use crate::provider::steps::{Steps, title};
 use crate::provider::{
-    Access, Approval, Decision, Event, Fault, FaultKind, INTERRUPT_GRACE, Image, Outcome, Session,
-    Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker,
+    Access, Action, Approval, Decision, Event, Fault, FaultKind, FileAsk, FileChange,
+    INTERRUPT_GRACE, Image, Outcome, Session, Spec, Step, StepKind, StepStatus, TurnEnd, Usage,
+    Waker,
 };
 use agentsi_proto::base64;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// The words of `codexErrorInfo` for a limit of the account.
@@ -38,6 +41,9 @@ pub struct CodexSession {
     turn: Option<Turn>,
     steps: Steps,
     approvals: Vec<Waiting>,
+    proofs: Proofs,
+    /// What each edit that did not end changes. The request for its approval does not say it.
+    edits: HashMap<String, (Vec<FileAsk>, String)>,
     /// The last total of the thread.
     total: Option<Tokens>,
     /// The usage windows of the account: the short one and the long one.
@@ -45,6 +51,8 @@ pub struct CodexSession {
     /// AgentSI said once that it cannot read a line.
     unreadable: bool,
     closed: bool,
+    /// After `rpc`, so the program is gone when it cleans up.
+    _leftovers: Option<Leftovers>,
 }
 
 struct Turn {
@@ -70,14 +78,6 @@ struct Waiting {
     /// The id for the caller: the text of `request`.
     id: String,
     request: Value,
-    kind: Asks,
-    in_chat: bool,
-}
-
-enum Asks {
-    Decision,
-    /// The permissions that the agent asked for.
-    Permissions(Value),
 }
 
 impl CodexSession {
@@ -86,6 +86,7 @@ impl CodexSession {
         spec: &Spec,
         limit: Option<u64>,
         opened: wire::ThreadOpened,
+        leftovers: Option<Leftovers>,
     ) -> CodexSession {
         let started = Event::Started {
             session: opened.thread.id.clone(),
@@ -107,10 +108,13 @@ impl CodexSession {
             turn: None,
             steps: Steps::default(),
             approvals: Vec::new(),
+            proofs: Proofs::default(),
+            edits: HashMap::new(),
             total: None,
             windows: [None, None],
             unreadable: false,
             closed: false,
+            _leftovers: leftovers,
         }
     }
 
@@ -191,6 +195,11 @@ impl CodexSession {
                     self.item(changed.item, method == "item/completed");
                 }
             }
+            "rawResponseItem/completed" => {
+                if let Some(raw) = self.read::<wire::RawItem>(params) {
+                    self.proofs.see(&raw.item);
+                }
+            }
             "thread/tokenUsage/updated" => {
                 if let Some(u) = self.read::<wire::TokenUsageUpdated>(params) {
                     self.tokens(&u.turn_id, u.token_usage);
@@ -269,24 +278,28 @@ impl CodexSession {
                 id,
                 changes,
                 status,
-            } => Step {
-                id,
-                kind: StepKind::Edit,
-                title: match &changes[..] {
-                    [one] => format!("Edit: {}", one.path),
-                    many => format!("Edit {} files", many.len()),
-                },
-                status: status.into(),
-                ms: None,
-                output: Some(
-                    changes
-                        .iter()
-                        .map(|c| format!("{}\n{}", c.path, c.diff))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-                files: changes.into_iter().map(|c| c.path).collect(),
-            },
+            } => {
+                let diff = changes.iter().map(patch).collect::<Vec<_>>().join("\n");
+                if completed {
+                    self.edits.remove(&id);
+                } else {
+                    // A step keeps only the end of a long diff, and a card shows all of it.
+                    let files = changes.iter().map(file_ask).collect();
+                    self.edits.insert(id.clone(), (files, diff.clone()));
+                }
+                Step {
+                    id,
+                    kind: StepKind::Edit,
+                    title: match &changes[..] {
+                        [one] => format!("Edit: {}", one.path),
+                        many => format!("Edit {} files", many.len()),
+                    },
+                    status: status.into(),
+                    ms: None,
+                    output: Some(diff),
+                    files: changes.into_iter().map(|c| c.path).collect(),
+                }
+            }
             Item::McpToolCall {
                 id,
                 server,
@@ -492,81 +505,68 @@ impl CodexSession {
 
     /// A request of Codex. Each one gets an answer, or its turn would wait forever.
     fn asked(&mut self, method: &str, id: &Value, params: &Value) {
-        let card = if params["threadId"] == *self.thread && self.turn.is_some() {
-            self.card(method, id, params)
-        } else {
-            None
-        };
-        match card {
-            None => {
-                let _ = self.rpc.refuse(id);
-            }
-            Some((_, asks)) if matches!(self.access, Access::Read | Access::Work) => {
-                let _ = self.rpc.reply(id, verdict(&asks, Decision::Deny));
-            }
-            Some((approval, kind)) => {
-                self.approvals.push(Waiting {
-                    id: approval.id.clone(),
-                    request: id.clone(),
-                    kind,
-                    in_chat: approval.in_chat,
-                });
-                self.out.push_back(Event::Approval(approval));
-            }
+        if params["threadId"] != *self.thread || self.turn.is_none() {
+            let _ = self.rpc.refuse(id);
+            return;
         }
+        if method == "item/permissions/requestApproval" {
+            // More rights for the rest of the turn: no card can show what they permit.
+            let _ = self
+                .rpc
+                .reply(id, json!({"permissions": {}, "scope": "turn"}));
+            return;
+        }
+        let Some(approval) = self.card(method, id, params) else {
+            let _ = self.rpc.refuse(id);
+            return;
+        };
+        if self.access != Access::Ask {
+            let _ = self.rpc.reply(id, verdict(false));
+            return;
+        }
+        self.approvals.push(Waiting {
+            id: approval.id.clone(),
+            request: id.clone(),
+        });
+        self.out.push_back(Event::Approval(approval));
     }
 
-    fn card(&mut self, method: &str, id: &Value, params: &Value) -> Option<(Approval, Asks)> {
+    fn card(&mut self, method: &str, id: &Value, params: &Value) -> Option<Approval> {
         let id = id.to_string();
         match method {
             "item/commandExecution/requestApproval" => {
                 let a = self.read::<wire::CommandApproval>(params)?;
-                let command = a.command.as_deref().map(inner_command);
-                let (kind, text) = match (&a.network_approval_context, &command) {
-                    (Some(n), _) => (StepKind::Web, format!("Connect to {}", n.host)),
-                    (None, Some(c)) => (StepKind::Command, c.clone()),
-                    (None, None) => (StepKind::Command, "Run a command".into()),
+                let refused = |why: &str| Action::Refused { why: why.into() };
+                let action = if a.kind.as_deref().is_some_and(|k| k != "command") {
+                    refused("AgentSI cannot show what goes into a program that runs.")
+                } else if a.network_approval_context.is_some() || a.additional_permissions.is_some()
+                {
+                    refused("AgentSI gives a command no more rights.")
+                } else {
+                    let command = inner_command(&a.command.unwrap_or_default());
+                    Action::Command {
+                        inside: a.approval_id.is_none() && self.proofs.inside(&a.item_id, &command),
+                        command,
+                        cwd: a.cwd.map(Into::into),
+                    }
                 };
-                let in_chat = a
-                    .available_decisions
-                    .is_some_and(|d| d.iter().any(|d| d == "acceptForSession"));
-                let approval = Approval {
+                Some(Approval {
                     id,
                     step: Some(a.item_id),
-                    kind,
-                    title: title(&text),
-                    detail: command,
+                    action,
                     reason: a.reason,
-                    in_chat,
-                };
-                Some((approval, Asks::Decision))
+                })
             }
             "item/fileChange/requestApproval" => {
                 let a = self.read::<wire::FileApproval>(params)?;
-                let step = self.steps.get(&a.item_id);
-                let approval = Approval {
-                    id,
-                    kind: StepKind::Edit,
-                    title: step.map_or("Edit files".into(), |s| s.title.clone()),
-                    detail: step.and_then(|s| s.output.clone()),
-                    step: Some(a.item_id),
-                    reason: a.reason,
-                    in_chat: true,
-                };
-                Some((approval, Asks::Decision))
-            }
-            "item/permissions/requestApproval" => {
-                let a = self.read::<wire::PermissionsApproval>(params)?;
-                let approval = Approval {
+                // Without the files, `permit` says no.
+                let (files, diff) = self.edits.get(&a.item_id).cloned().unwrap_or_default();
+                Some(Approval {
                     id,
                     step: Some(a.item_id),
-                    kind: StepKind::Tool,
-                    title: "Get more permissions".into(),
-                    detail: serde_json::to_string_pretty(&a.permissions).ok(),
+                    action: Action::Files { files, diff },
                     reason: a.reason,
-                    in_chat: true,
-                };
-                Some((approval, Asks::Permissions(a.permissions)))
+                })
             }
             _ => None,
         }
@@ -641,15 +641,9 @@ impl Session for CodexSession {
             .iter()
             .position(|w| w.id == id)
             .ok_or_else(|| Fault::new(FaultKind::Failed, "This question is closed."))?;
-        if decision == Decision::AllowInChat && !self.approvals[at].in_chat {
-            return Err(Fault::new(
-                FaultKind::Unsupported,
-                "Codex can allow this only once.",
-            ));
-        }
         let waiting = self.approvals.remove(at);
         self.rpc
-            .reply(&waiting.request, verdict(&waiting.kind, decision))
+            .reply(&waiting.request, verdict(decision == Decision::Allow))
     }
 
     fn interrupt(&mut self) -> Result<(), Fault> {
@@ -712,19 +706,37 @@ fn simple(id: String, kind: StepKind, title: String, completed: bool) -> Step {
     }
 }
 
-/// The body of the answer to an approval.
-fn verdict(asks: &Asks, decision: Decision) -> Value {
-    match asks {
-        Asks::Decision => json!({"decision": match decision {
-            Decision::Allow => "accept",
-            Decision::AllowInChat => "acceptForSession",
-            Decision::Deny => "decline",
-        }}),
-        Asks::Permissions(asked) => match decision {
-            Decision::Allow => json!({"permissions": asked, "scope": "turn"}),
-            Decision::AllowInChat => json!({"permissions": asked, "scope": "session"}),
-            Decision::Deny => json!({"permissions": {}, "scope": "turn"}),
+/// The body of the answer to an approval. It is always for this one action: Codex would keep a
+/// wider one in the settings of the owner.
+fn verdict(allow: bool) -> Value {
+    json!({"decision": if allow { "accept" } else { "decline" }})
+}
+
+fn file_ask(c: &wire::FileChange) -> FileAsk {
+    FileAsk {
+        path: c.path.clone().into(),
+        change: match &c.kind {
+            wire::PatchKind::Add {} => FileChange::Add,
+            wire::PatchKind::Delete {} => FileChange::Delete,
+            wire::PatchKind::Update { move_path: None } => FileChange::Edit,
+            wire::PatchKind::Update {
+                move_path: Some(to),
+            } => FileChange::Move(to.into()),
         },
+    }
+}
+
+/// One file as a part of a diff. Codex gives the text of a new and of a deleted file as it is.
+fn patch(c: &wire::FileChange) -> String {
+    let lines = |sign: char| -> String { c.diff.lines().map(|l| format!("{sign}{l}\n")).collect() };
+    let path = &c.path;
+    match &c.kind {
+        wire::PatchKind::Add {} => format!("--- /dev/null\n+++ {path}\n{}", lines('+')),
+        wire::PatchKind::Delete {} => format!("--- {path}\n+++ /dev/null\n{}", lines('-')),
+        wire::PatchKind::Update { move_path } => {
+            let to = move_path.as_ref().unwrap_or(path);
+            format!("--- {path}\n+++ {to}\n{}", c.diff)
+        }
     }
 }
 
@@ -764,8 +776,17 @@ fn command_title(command: &str, actions: &[CommandAction]) -> (StepKind, String)
     (kind, title)
 }
 
-/// Codex runs `/bin/bash -lc '<command>'`. The owner reads only the command.
+/// Codex runs `/bin/bash -lc '<command>'`. The owner reads only the command. One word has no
+/// quotes.
 fn inner_command(command: &str) -> String {
+    let bare = [" -lc ", " -c "].iter().find_map(|flag| {
+        let (shell, word) = command.split_once(flag)?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
+        (!shell.contains(' ') && !word.is_empty() && word.chars().all(plain)).then_some(word)
+    });
+    if let Some(word) = bare {
+        return word.to_string();
+    }
     let inner = command
         .split_once(" -lc '")
         .or_else(|| command.split_once(" -c '"))

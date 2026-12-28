@@ -10,6 +10,7 @@ use crate::core_api::Empty;
 use crate::desk_session_api::View;
 use crate::meeting_api::{BriefAsk, MeetingAnswer, MeetingCard, MeetingRun};
 use crate::method::{Catalog, Event, Method};
+use crate::permission_api::{ModeView, Permission, WorkCopy, WorkLeft};
 use crate::rpc::ErrorKind;
 use crate::ticket_api::TicketState;
 use schemars::JsonSchema;
@@ -136,6 +137,11 @@ pub struct ThreadView {
     pub model: Option<String>,
     /// The effort that the owner chose for this conversation. Null: the one of the agent.
     pub effort: Option<String>,
+    pub mode: ModeView,
+    /// The permission requests that wait for the owner. The run waits with them.
+    pub permissions: u32,
+    /// The work copy, once a message made it.
+    pub work: Option<WorkCopy>,
 }
 
 /// Something that goes with a message.
@@ -287,6 +293,8 @@ pub enum ThreadItem {
     /// Before the first meeting of a project with no brief: the core asks what the project is.
     /// `meeting.brief` answers or skips, and the meeting starts.
     Brief { ask: BriefAsk },
+    /// A question of the agent to the owner. The same item comes again with the answer.
+    Permission { permission: Permission },
     /// The end of a run.
     End {
         /// 0 for a provider that gives no cost: see `tokens`.
@@ -324,6 +332,7 @@ impl ThreadItem {
             ThreadItem::Answer { .. } => "answer",
             ThreadItem::Card { .. } => "card",
             ThreadItem::Brief { .. } => "brief",
+            ThreadItem::Permission { .. } => "permission",
             ThreadItem::End { .. } => "end",
             ThreadItem::Error { .. } => "error",
             ThreadItem::Text { .. } => "text",
@@ -555,13 +564,21 @@ impl Method for ThreadsRename {
 
 pub struct ThreadsArchive;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsArchiveResult {
+    pub thread: ThreadView,
+    /// What happened with the work copy. Only a copy with nothing to lose goes.
+    pub work: WorkLeft,
+}
+
 impl Method for ThreadsArchive {
     const NAME: &'static str = "threads.archive";
     const DESCRIPTION: &'static str = "Moves a conversation to the archive. `busy` while it \
-        runs. In the archive it can be read and found, and it takes no message.";
+        runs. In the archive it can be read and found, and it takes no message. A work copy \
+        with changes stays, and the answer says so.";
     const ERRORS: &'static [ErrorKind] = RUN_ERRORS;
     type Params = ThreadIdParams;
-    type Result = ThreadResult;
+    type Result = ThreadsArchiveResult;
 }
 
 pub struct ThreadsRestore;
@@ -576,13 +593,31 @@ impl Method for ThreadsRestore {
 
 pub struct ThreadsDelete;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsDeleteParams {
+    pub thread: String,
+    /// `version` of the `threads.changes` that the owner saw and agreed to lose. Without it, a
+    /// conversation with changes in its work copy stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadsDeleteResult {
+    /// What happened with the work copy. `kept`: AgentSI could not read it, so it stays on the
+    /// disk with its branch.
+    pub work: WorkLeft,
+}
+
 impl Method for ThreadsDelete {
     const NAME: &'static str = "threads.delete";
     const DESCRIPTION: &'static str = "Deletes a conversation with its messages, its queue, its \
-        draft and its images, and stops its run. Nothing brings it back. The client asks first.";
+        draft and its images, and stops its run. Nothing brings it back. The client asks first. \
+        `conflict` when its work copy has changes that `discard` does not name: then nothing is \
+        deleted, and the message says how many files it is about.";
     const ERRORS: &'static [ErrorKind] = RUN_ERRORS;
-    type Params = ThreadIdParams;
-    type Result = Empty;
+    type Params = ThreadsDeleteParams;
+    type Result = ThreadsDeleteResult;
 }
 
 pub struct ThreadsConfigure;
@@ -998,7 +1033,8 @@ pub struct ThreadsChanged;
 impl Event for ThreadsChanged {
     const NAME: &'static str = "threads.changed";
     const DESCRIPTION: &'static str = "A conversation is new, or its row of the list changed: \
-        the state, the title, the time, the archive mark, the queue or the model.";
+        the state, the title, the time, the archive mark, the queue, the model, the mode, the \
+        permission requests or the work copy.";
     type Params = ThreadResult;
 }
 

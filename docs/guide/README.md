@@ -59,7 +59,8 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
 |---|---|
 | Claude Code, logged in | meetings, `ask`, `reflect` and stories |
 | git, with `user.name` and `user.email` | stories and the knowledge base |
-| `bwrap` | story sessions |
+| `bwrap` | story sessions, and conversations in the modes Ask and Auto-edit |
+| `socat` | the same, when the agent runs on Claude |
 | `espeak-ng` | the voice and calls (optional) |
 | `gh` | open issues in the knowledge base (optional) |
 
@@ -331,7 +332,7 @@ You can also add the product in Claude Code: open a session in the repo and run 
 
 The index reads the docs, the journal, the git log of 90 days and the open issues. It stores their text in the SQLite file, outside your repo.
 
-With Stories mode, a story session works in `.worktrees/`, in the branch `story/<id>`. A sandbox with no network isolates it. The branch reaches main when you run `agentsi story accept`.
+With Stories mode, a story session works in a copy outside your repo, in the branch `story/<id>`. A sandbox with no network isolates it. The branch reaches main when you run `agentsi story accept`.
 
 The minutes and the memory never enter your repo.
 
@@ -339,7 +340,8 @@ What AgentSI reads and writes in your repo:
 
 - The index reads the docs (`README` and `docs/**/*.md`), the journal (`.claude/JOURNAL.md`), the history (`git log`, 90 days) and the open GitHub issues (`gh`). It stores their text in the knowledge base, a SQLite file outside your repo.
 - The roles read the repo with the tools Read, Grep and Glob.
-- A story session runs in `bwrap` with no network. It commits to the branch `story/<id>` in `.worktrees/`.
+- A story session runs in `bwrap` with no network. It works in a copy in `~/.local/state/agentsi/worktrees/`, and only its branch `story/<id>` is in your repo. A copy that an older version made in `.worktrees/` stays there and still works.
+- A conversation only reads, until you choose the mode Ask or Auto-edit. Then its agent works in a copy at the same place, on a branch `agentsi/<title>`. Your files change only when you apply the changes.
 - The branch reaches `main` when you accept it.
 
 *What AgentSI reads and writes in your repo.*

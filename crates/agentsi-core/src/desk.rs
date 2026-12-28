@@ -12,6 +12,7 @@ use agentsi_proto::desk_session_api::{
     AuthState, DESK_EFFORTS, DESK_MODELS, DeskChoice, DeskEntry, DeskHistoryParams,
     DeskHistoryResult, DeskItem, DeskState,
 };
+use agentsi_proto::permission_api::PermissionState;
 use agentsi_proto::rpc::RpcError;
 use agentsi_proto::threads_api::{Message, StepStatus, ThreadItem};
 use agentsi_store::Store;
@@ -48,6 +49,16 @@ pub fn item_of(item: &ThreadItem) -> Option<DeskItem> {
         ThreadItem::Note { text, .. } | ThreadItem::Info { text } => DeskItem::Note { text },
         ThreadItem::Link { name, title, .. } => DeskItem::Note {
             text: format!("Another conversation, with {name}: {title}"),
+        },
+        ThreadItem::Permission { permission: p } => DeskItem::Note {
+            text: match p.state {
+                PermissionState::Waiting => format!("Waits for you: {}", p.title),
+                PermissionState::Allowed | PermissionState::AllowedInChat => {
+                    format!("You allowed: {}", p.title)
+                }
+                PermissionState::Denied => format!("You denied: {}", p.title),
+                PermissionState::Ended => format!("Not done: {}", p.title),
+            },
         },
         ThreadItem::End {
             cost_usd,
