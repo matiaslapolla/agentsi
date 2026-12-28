@@ -33,6 +33,19 @@ struct Fixture {
     config: StoryConfig,
 }
 
+impl Fixture {
+    /// The folder of the worktrees, outside the repo.
+    fn copies(&self) -> PathBuf {
+        self.root.with_file_name("state")
+    }
+
+    fn worktree(&self) -> PathBuf {
+        self.copies()
+            .join(&self.product.id)
+            .join("S001-make-it-done")
+    }
+}
+
 fn fixture(id: &str) -> Option<Fixture> {
     if !sandbox::works() {
         eprintln!("skipped: bubblewrap cannot start a sandbox here");
@@ -48,7 +61,6 @@ fn fixture(id: &str) -> Option<Fixture> {
     git(&repo, &["config", "user.name", "Test"]);
     git(&repo, &["config", "user.email", "test@example.invalid"]);
     git(&repo, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(repo.join(".gitignore"), ".worktrees/\n").unwrap();
     std::fs::write(repo.join("README.md"), "app\n").unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "init"]);
@@ -121,6 +133,7 @@ fn ctx(f: &Fixture, script: Arc<Script>, calls: Arc<Mutex<Vec<String>>>) -> RunC
         f.config.clone(),
     );
     ctx.code_graph = false;
+    ctx.worktrees = Some(f.copies());
     ctx.caller = Arc::new(move |c: &SessionCall, _on: &dyn Fn(Option<u32>)| {
         calls.lock().unwrap().push(c.agent.clone());
         Ok(script(c))
@@ -190,7 +203,7 @@ fn a_session_writes_the_tests_then_the_work_and_ends_ready() {
         f.repo.join("done").exists(),
         "the merge brings the work to main"
     );
-    assert!(!f.repo.join(".worktrees/S001-make-it-done").exists());
+    assert!(!f.worktree().exists());
 }
 
 #[test]
@@ -284,7 +297,7 @@ fn a_rejected_session_stops_and_writes_no_failure() {
     let rejected = lifecycle::reject(&f.store, &f.product, "S001", false, &f.config).unwrap();
     assert!(rejected.session.is_none());
     assert_eq!(rejected.results[0].result, "discarded");
-    assert!(!f.repo.join(".worktrees/S001-make-it-done").exists());
+    assert!(!f.worktree().exists());
 }
 
 /// A QA that writes the tests, and an owner that writes `done`.
@@ -399,7 +412,7 @@ fn a_story_that_cannot_be_saved_stops_reject_and_accept_before_git() {
         roles: vec!["pm".into(), "qa".into()],
         ..f.product.clone()
     };
-    let wt = f.repo.join(".worktrees/S001-make-it-done");
+    let wt = f.worktree();
     assert!(lifecycle::reject(&f.store, &without_owner, "S001", false, &f.config).is_err());
     assert!(lifecycle::accept(&f.store, &without_owner, "S001", &f.config).is_err());
     assert!(wt.exists(), "the work stays");

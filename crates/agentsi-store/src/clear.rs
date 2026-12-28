@@ -18,7 +18,7 @@ pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backu
 
 /// Each table with the work of the owner, children first. The settings, the agents for all
 /// projects and their old role files stay.
-pub const TABLES: [&str; 27] = [
+pub const TABLES: [&str; 30] = [
     "priorities",
     "usage",
     "documents",
@@ -38,6 +38,9 @@ pub const TABLES: [&str; 27] = [
     "reflections",
     "archive_records",
     "tickets",
+    "thread_permissions",
+    "thread_allowed",
+    "thread_work",
     "thread_images",
     "thread_queue",
     "thread_items",
@@ -371,6 +374,18 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "delete from archive_records where product = ?1",
                 ),
                 ("tickets", "delete from tickets where product = ?1"),
+                (
+                    "thread_permissions",
+                    "delete from thread_permissions where thread in (select id from threads where product = ?1)",
+                ),
+                (
+                    "thread_allowed",
+                    "delete from thread_allowed where thread in (select id from threads where product = ?1)",
+                ),
+                (
+                    "thread_work",
+                    "delete from thread_work where thread in (select id from threads where product = ?1)",
+                ),
                 (
                     "thread_images",
                     "delete from thread_images where thread in (select id from threads where product = ?1)",
@@ -788,6 +803,9 @@ mod tests {
              insert into thread_items (thread, seq, kind, body, at) values ('u-{p}', 1, 'owner', '{{}}', 'x');
              insert into thread_queue (thread, position, body, at) values ('u-{p}', 1, '{{}}', 'x');
              insert into thread_images (id, thread, name, mime, bytes, at) values ('i-{p}', 'u-{p}', 'a', 'image/png', x'00', 'x');
+             insert into thread_permissions (id, thread, seq, body, state, at) values ('q-{p}', 'u-{p}', 1, '{{}}', 'waiting', 'x');
+             insert into thread_allowed (thread, keys, text, at) values ('u-{p}', '[]', 't', 'x');
+             insert into thread_work values ('u-{p}', '/w', 'b', 'c', 0, 'x');
              insert into activity (product, at, type, key, text, ref) values
                ('{p}', 'x', 'meeting', 'meeting:{m1}', 't', '{{\"minutes\":\"{m1}\"}}'),
                ('{p}', 'x', 'story', 's1', 't', '{{\"id\":\"S001\"}}'),
@@ -853,7 +871,8 @@ mod tests {
                 let pred = match *t {
                     "priorities" | "usage" => by_minutes,
                     "products" => "id = ?1",
-                    "thread_images" | "thread_queue" | "thread_items" | "thread_agents" => {
+                    "thread_images" | "thread_queue" | "thread_items" | "thread_agents"
+                    | "thread_permissions" | "thread_allowed" | "thread_work" => {
                         "thread in (select id from threads where product = ?1)"
                     }
                     _ => "product = ?1",

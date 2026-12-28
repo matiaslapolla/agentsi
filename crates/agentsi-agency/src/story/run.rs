@@ -16,6 +16,7 @@ use crate::clock;
 use crate::provider::{ProviderId, Providers};
 use crate::registry::Product;
 use crate::sandbox::{self, Mask, kill_group, node_modules_dirs, run_command, sandboxed};
+use crate::worktrees;
 use agentsi_proto::story_api::{Story, StoryConfig, StorySession, StoryStop};
 use agentsi_store::Store;
 use regex::Regex;
@@ -125,6 +126,8 @@ pub struct RunCtx {
     pub caller: Arc<Caller>,
     /// Tests turn the code graph off.
     pub code_graph: bool,
+    /// The folder of the worktrees. `None`: the one of the program. A test has its own.
+    pub worktrees: Option<PathBuf>,
 }
 
 impl RunCtx {
@@ -142,6 +145,7 @@ impl RunCtx {
                     .map_err(|f| f.message)
             }),
             code_graph: true,
+            worktrees: None,
         }
     }
 }
@@ -174,18 +178,12 @@ pub fn queue(ctx: &RunCtx, id: &str) -> Result<Story> {
         }
         let name = file_base(&story);
         let branch = format!("story/{name}");
-        let worktree = repo.join(".worktrees").join(&name);
-        if !git(
-            repo,
-            &["check-ignore", "-q", &format!(".worktrees/{name}/")],
-        )
-        .ok
-        {
-            return Err(Error::invalid(format!(
-                ".worktrees/ is not gitignored in {}. Add it to the product's .gitignore before a story session.",
-                ctx.config.repo
-            )));
-        }
+        let worktree = match &ctx.worktrees {
+            Some(root) => root.join(&product.id).join(&name),
+            None => {
+                worktrees::place(&product.id, &name).map_err(|e| Error::invalid(e.to_string()))?
+            }
+        };
         if branch_exists(repo, &branch) || worktree.exists() {
             return Err(Error::invalid(format!(
                 "Branch {branch} or worktree {} exists from an earlier session. Run agentsi story reject {id} first.",
@@ -770,11 +768,15 @@ impl Run<'_> {
             }
         }
         self.live()?;
+        for m in crate::lockfiles::missing(repo) {
+            self.log(&format!("Before the run: {}", m.message));
+        }
+        let wt = self.wt();
+        worktrees::make_parent(&wt).map_err(|e| Error::invalid(e.to_string()))?;
         git_out(
             repo,
             &["worktree", "add", "-b", &s.branch, &s.worktree, &s.base],
         )?;
-        let wt = self.wt();
         self.git_link = std::fs::read_to_string(wt.join(".git")).unwrap_or_default();
         if let Some(install) = install_command(&wt) {
             self.log(&format!("Install: {install}"));

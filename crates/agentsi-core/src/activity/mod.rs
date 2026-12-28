@@ -47,6 +47,12 @@ pub enum Msg {
         state: ThreadState,
         message: Option<String>,
     },
+    /// The permission requests of a conversation changed. `waits`: one waits for the owner.
+    Asks {
+        product: String,
+        thread: String,
+        waits: bool,
+    },
     /// Something that the line of a project shows changed.
     Line(String),
     Stop,
@@ -68,6 +74,8 @@ struct Live {
     terminals: BTreeMap<String, (String, ProgramState)>,
     /// The product of each conversation that works.
     threads: BTreeMap<String, String>,
+    /// The product of each conversation that waits for the owner.
+    asks: BTreeMap<String, String>,
 }
 
 /// The line that the clients have, and when it was sent. A line with nothing to say starts no
@@ -193,6 +201,14 @@ fn run(core: Weak<Core>, inbox: Receiver<Msg>, started: i64) {
                 chat(&core, &product, thread, who, state, message);
                 lines.insert(product);
             }
+            Some(Msg::Asks {
+                product,
+                thread,
+                waits,
+            }) => {
+                asks(&core, &product, thread, waits);
+                lines.insert(product);
+            }
             Some(Msg::Line(product)) => {
                 lines.insert(product);
             }
@@ -304,6 +320,35 @@ fn agent(core: &Core, report: AgentReport) -> Option<String> {
     Some(product)
 }
 
+/// Records that a conversation waits for the owner, one time for all its requests.
+fn asks(core: &Core, product: &str, thread: String, waits: bool) {
+    {
+        let mut live = lock(&core.activity.live);
+        if !waits {
+            live.asks.remove(&thread);
+            return;
+        }
+        if live.asks.insert(thread.clone(), product.into()).is_some() {
+            return;
+        }
+    }
+    if let Ok(Some(db)) = core.store() {
+        let now = clock::now_ms();
+        let item = Item {
+            kind: ActivityType::Agent,
+            key: format!("chat:{thread}:blocked:{now}"),
+            at_ms: now,
+            actor: None,
+            text: "An agent asks for a permission in the chat".into(),
+            state: Some("blocked".into()),
+            open: ActivityRef::Chat {
+                thread: Some(thread),
+            },
+        };
+        record(core, &db, product, item);
+    }
+}
+
 /// Records the end of an answer in a conversation, or its failure.
 fn chat(
     core: &Core,
@@ -396,12 +441,18 @@ fn line(core: &Core, product: &str) -> ActivityLine {
                 .collect()
         };
         let blocked = in_state(ProgramState::Blocked);
-        if let Some(first) = blocked.first() {
-            let text = match blocked.len() {
+        let mut chats = live.asks.iter().filter(|(_, p)| *p == product);
+        let chat = chats.next().map(|(id, _)| ActivityRef::Chat {
+            thread: Some(id.clone()),
+        });
+        let count = blocked.len() + usize::from(chat.is_some()) + chats.count();
+        if count > 0 {
+            let text = match count {
                 1 => "1 agent needs you".to_string(),
                 n => format!("{n} agents need you"),
             };
-            return say(ActivityFact::NeedsYou, text, terminal(first));
+            let open = blocked.first().and_then(|id| terminal(id)).or(chat);
+            return say(ActivityFact::NeedsYou, text, open);
         }
         if ci_state == Some(CiState::Failed) {
             let open = ci.as_ref().map(|e| e.open.clone());

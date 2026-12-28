@@ -221,6 +221,13 @@ pub struct McpStartup {
     pub status: String,
 }
 
+/// `rawResponseItem/completed`: one item of the model, as OpenAI gives it.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RawItem {
+    pub item: Value,
+}
+
 /// `item/started` and `item/completed`.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -309,6 +316,16 @@ pub enum CommandAction {
 pub struct FileChange {
     pub path: String,
     pub diff: String,
+    pub kind: PatchKind,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PatchKind {
+    Add {},
+    Delete {},
+    Update { move_path: Option<String> },
 }
 
 #[derive(Debug, Deserialize)]
@@ -328,16 +345,15 @@ pub struct McpError {
 #[serde(rename_all = "camelCase")]
 pub struct CommandApproval {
     pub item_id: String,
+    /// `command`, or for example `writeStdin`: text for a program that runs. Missing: a command.
+    pub kind: Option<String>,
+    /// Set for a second try, which runs outside the sandbox.
+    pub approval_id: Option<String>,
+    pub cwd: Option<String>,
     pub command: Option<String>,
     pub reason: Option<String>,
-    pub network_approval_context: Option<NetworkContext>,
-    pub available_decisions: Option<Vec<Value>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct NetworkContext {
-    pub host: String,
+    pub network_approval_context: Option<Value>,
+    pub additional_permissions: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,15 +362,6 @@ pub struct NetworkContext {
 pub struct FileApproval {
     pub item_id: String,
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct PermissionsApproval {
-    pub item_id: String,
-    pub reason: Option<String>,
-    pub permissions: Value,
 }
 
 /// The parts of `config/read` that AgentSI needs. The program gives more.

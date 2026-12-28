@@ -3,10 +3,12 @@
 use super::items::{Names, entry_of, whole_entry_of};
 use super::{
     Inner, changed, compose, gone, known_product, new_id, open_store, resolve, row, rpc_store, run,
-    sync, view,
+    sync, view, work,
 };
+use crate::activity::Msg;
 use crate::state::{Core, lock};
 use agentsi_agency::agents::LEAD;
+use agentsi_proto::permission_api::WorkLeft;
 use agentsi_proto::rpc::{ErrorKind, RpcError};
 use agentsi_proto::threads_api::{
     FoundMessage, FoundPart, FoundThread, ITEMS_MAX, ITEMS_PAGE, LIST_MAX, LIST_PAGE, Message,
@@ -79,18 +81,27 @@ pub fn rename(core: &Core, id: &str, title: &str) -> Result<ThreadView, RpcError
     view_of(core, id)
 }
 
+pub(super) fn runs() -> RpcError {
+    RpcError::new(
+        ErrorKind::Busy,
+        "This conversation runs.",
+        "Stop it, then archive it.",
+    )
+}
+
+/// Takes a conversation out of the archive.
+pub fn restore(core: &Core, id: &str) -> Result<ThreadView, RpcError> {
+    archive(core, id, false)
+}
+
 /// Moves a conversation to the archive, or takes it out.
-pub fn archive(core: &Core, id: &str, archived: bool) -> Result<ThreadView, RpcError> {
+pub(super) fn archive(core: &Core, id: &str, archived: bool) -> Result<ThreadView, RpcError> {
     let store = open_store(core)?;
     let row = row(&store, id)?;
     if row.archived_at.is_some() != archived {
         let mut inner = lock(&core.threads.inner);
         if archived && inner.slots.get(id).is_some_and(|s| s.is_busy()) {
-            return Err(RpcError::new(
-                ErrorKind::Busy,
-                "This conversation runs.",
-                "Stop it, then archive it.",
-            ));
+            return Err(runs());
         }
         inner.end(id);
         let (thread, at) = (id.to_string(), archived.then(crate::clock::iso_now));
@@ -105,7 +116,7 @@ pub fn archive(core: &Core, id: &str, archived: bool) -> Result<ThreadView, RpcE
 }
 
 /// Waits until the processes of `ids` are gone, so none of them writes after a delete.
-fn wait_ended<'g>(
+pub(super) fn wait_ended<'g>(
     core: &'g Core,
     mut inner: MutexGuard<'g, Inner>,
     ids: &[String],
@@ -134,33 +145,54 @@ fn wait_ended<'g>(
     }
 }
 
-/// Stops the run and deletes the conversation with all that it holds.
-pub fn delete(core: &Core, id: &str) -> Result<(), RpcError> {
+/// Stops the run and deletes the conversation with all that it holds. `discard` is the version
+/// of the changes of its work copy that the owner agreed to lose. An error deletes nothing.
+pub fn delete(core: &Core, id: &str, discard: Option<&str>) -> Result<WorkLeft, RpcError> {
     let store = open_store(core)?;
     let row = row(&store, id)?;
+    if discard.is_none() {
+        // Before the stop, so a refused delete does not end a run.
+        work::can_delete(core, &row)?;
+    }
     let ids = [id.to_string()];
     let mut inner = lock(&core.threads.inner);
     inner.waiting.retain(|w| w != id);
     inner.end(id);
     let mut inner = wait_ended(core, inner, &ids)?;
-    if let Some(slot) = inner.slots.get_mut(id) {
-        // A message that is prepared now finds this, and stores nothing.
-        slot.deleted = true;
-    }
+    // A message that is prepared now finds this, and stores nothing.
+    inner.slot(&row).deleted = true;
+    drop(inner);
     let thread = id.to_string();
-    store
-        .write(move |tx| rows::delete(tx, &thread))
-        .map_err(rpc_store)?;
+    let deleted = work::drop_copy(core, &row, discard).and_then(|left| {
+        store
+            .write(move |tx| rows::delete(tx, &thread))
+            .map_err(rpc_store)?;
+        Ok(left)
+    });
+    let mut inner = lock(&core.threads.inner);
+    let left = match deleted {
+        Ok(left) => left,
+        Err(e) => {
+            inner.slot(&row).deleted = false;
+            sync(core, &mut inner, id);
+            return Err(e);
+        }
+    };
     core.threads.forget_newest(&row.product);
     if inner.slots.get(id).is_some_and(|s| !s.sending) {
         inner.slots.remove(id);
     }
     core.threads.freed.notify_all();
+    core.activity.send(Msg::Asks {
+        product: row.product.clone(),
+        thread: id.to_string(),
+        waits: false,
+    });
     core.publish::<ThreadsRemoved>(&ThreadsRemovedParams {
         product: row.product,
         thread: id.to_string(),
     });
-    Ok(())
+    Ok(left)
 }
 
 /// Ends the processes of a project, or of all projects, before a delete of its data. When it

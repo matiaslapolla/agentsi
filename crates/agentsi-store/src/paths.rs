@@ -53,6 +53,11 @@ pub fn config_dir() -> Option<PathBuf> {
     base("XDG_CONFIG_HOME", ".config").map(|d| d.join("agentsi"))
 }
 
+/// `$XDG_STATE_HOME/agentsi`: what the program can lose, and the work copies of the projects.
+pub fn state_dir() -> Option<PathBuf> {
+    base("XDG_STATE_HOME", ".local/state").map(|d| d.join("agentsi"))
+}
+
 /// `<data root>/agentsi.db`.
 pub fn db_path(root: &Path) -> PathBuf {
     root.join(crate::db::DB_FILE)

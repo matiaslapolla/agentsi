@@ -6,7 +6,7 @@
 
 use super::items::{self, Put};
 use super::run::{EARLIER, next_waiting, turn_over};
-use super::{Limits, Running, auth, compose, open_store, rpc_store, sync};
+use super::{Limits, Running, ask, auth, compose, open_store, rpc_store, sync};
 use crate::providers;
 use crate::state::{Core, lock};
 use agentsi_agency::desk::auth::Auth;
@@ -16,12 +16,14 @@ use agentsi_agency::provider::{
     TurnEnd,
 };
 use agentsi_proto::desk_session_api::{AuthState, DeskDelta, DeskDeltaParams};
+use agentsi_proto::permission_api::Mode;
 use agentsi_proto::threads_api::{
     LiveText, StepKind, StepStatus, ThreadItem, ThreadState, ThreadsDelta, ThreadsDeltaParams,
 };
 use agentsi_store::threads::{self as rows, By};
 use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,6 +32,11 @@ pub(super) enum Cmd {
     Send(Delivery),
     /// Stops the turn and keeps the session.
     Interrupt,
+    /// The answer of the owner to the permission request `id`.
+    Answer {
+        id: String,
+        allow: bool,
+    },
     /// Ends the process.
     End,
 }
@@ -86,6 +93,9 @@ pub(super) struct Start {
     pub generation: u64,
     pub provider: ProviderId,
     pub spec: Spec,
+    /// The mode at the start, and the work copy of a mode that works.
+    pub mode: Mode,
+    pub copy: Option<PathBuf>,
     pub first: Delivery,
     pub inbox: Receiver<Cmd>,
     pub waker: Wake,
@@ -107,6 +117,9 @@ pub(super) fn spawn(core: Arc<Core>, start: Start) -> std::io::Result<()> {
                 model,
                 turn,
                 steps: HashMap::new(),
+                asks: Vec::new(),
+                waits_since: None,
+                waited: Duration::ZERO,
             };
             // A panic here is an error of AgentSI. It must end this conversation only.
             let end =
@@ -137,6 +150,12 @@ fn ended(core: &Arc<Core>, id: &str, generation: u64, end: End, inbox: &Receiver
         if let Some(slot) = inner.slots.get_mut(id) {
             slot.actors -= 1;
             deleted = slot.deleted && slot.actors == 0;
+            let own = slot.generation == generation;
+            if own {
+                ask::program_gone(core, &mut inner, id);
+            }
+        }
+        if let Some(slot) = inner.slots.get_mut(id) {
             if slot.generation == generation {
                 slot.commands = None;
                 slot.live = None;
@@ -166,15 +185,19 @@ fn ended(core: &Arc<Core>, id: &str, generation: u64, end: End, inbox: &Receiver
     next_waiting(core);
 }
 
-struct Actor {
-    core: Arc<Core>,
-    s: Start,
+pub(super) struct Actor {
+    pub(super) core: Arc<Core>,
+    pub(super) s: Start,
     /// The model that answers. The program says the exact one.
     model: Option<String>,
     /// The `seq` of the owner message of the run.
-    turn: i64,
+    pub(super) turn: i64,
     /// The steps that run: the id of the provider, the `seq` and the item.
     steps: HashMap<String, (i64, ThreadItem)>,
+    /// The requests that wait for the owner, since when, and how long others waited before.
+    pub(super) asks: Vec<ask::Open>,
+    pub(super) waits_since: Option<Instant>,
+    pub(super) waited: Duration,
 }
 
 /// What a process did with its first message.
@@ -185,7 +208,7 @@ enum Served {
 }
 
 impl Actor {
-    fn by(&self) -> By {
+    pub(super) fn by(&self) -> By {
         By {
             agent: self.s.agent.clone(),
             provider: Some(self.s.provider.key().into()),
@@ -307,6 +330,7 @@ impl Actor {
     /// Gives one message to the process, then marks its notes sent.
     fn deliver(&mut self, p: &mut dyn Session, d: &Delivery) -> Result<(), End> {
         self.turn = d.turn;
+        self.waited = Duration::ZERO;
         if let Err(fault) = p.send_with(&d.text, &d.images) {
             let message = format!("The message did not arrive. {fault}");
             self.error(&message);
@@ -358,8 +382,12 @@ impl Actor {
         let mut ahead = VecDeque::new();
         loop {
             // The place of a rest ends under the lock, so no message gets lost.
+            // The clock of a run stands still while it waits for the owner.
             let due = match run_since {
-                Some(t) => t + self.s.limits.reply,
+                Some(t) => match self.waited() {
+                    Some(waited) => t + self.s.limits.reply + waited,
+                    None => Instant::now() + self.s.limits.reply,
+                },
                 None => rest_since + self.s.limits.idle,
             };
             let late = Instant::now() >= due;
@@ -374,6 +402,10 @@ impl Actor {
                 Some(Cmd::Interrupt) => {
                     // A failed write means that the process stopped. `next` reports it.
                     let _ = p.interrupt();
+                    continue;
+                }
+                Some(Cmd::Answer { id, allow }) => {
+                    self.answered(p, &id, allow);
                     continue;
                 }
                 Some(Cmd::End) => {
@@ -470,8 +502,13 @@ impl Actor {
                     self.error(&message);
                     return Served::End(End::Failed(message));
                 }
-                // A conversation only reads, so nothing asks. Unit C2 shows the approvals.
-                Event::Approval(_) | Event::ApprovalGone { .. } | Event::Notice(_) => {}
+                Event::Approval(approval) => {
+                    answered = true;
+                    self.working();
+                    self.asked(p, approval);
+                }
+                Event::ApprovalGone { id } => self.not_needed(&id),
+                Event::Notice(_) => {}
             }
         }
     }
@@ -587,6 +624,7 @@ impl Actor {
     /// Keeps what the run wrote up to now: the message that streams, and the steps that did not
     /// end.
     fn close_turn(&mut self) {
+        self.end_asks();
         let text = lock(&self.core.threads.inner)
             .slots
             .get_mut(&self.s.thread)

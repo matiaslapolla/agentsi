@@ -7,35 +7,44 @@
 //! work runs under the lock: a login check and the start of a program come before or after it.
 
 mod actor;
+mod ask;
 pub mod auth;
 pub mod compose;
 mod items;
 mod manage;
 mod run;
+mod work;
 
+pub use ask::{allowed, answer, disallow, end_lost, list as permissions};
 pub use items::{Names, entry_of, note, note_here, show, store_checked};
 pub use manage::{
-    archive, configure, create, delete, end_product, get, item, list, refresh, rename, rest,
+    configure, create, delete, end_product, get, item, list, refresh, rename, rest, restore,
     search, set_draft, view_of,
 };
 pub use run::{Source, clear_queue, edit_queue, order_queue, queue_run, remove_queued, send, stop};
+
+pub use work::{apply, archive, changes, discard, set_mode};
 
 use crate::activity::Msg;
 use crate::state::{Core, lock};
 use actor::Commands;
 use agentsi_agency::agents::{self, Agent};
 use agentsi_agency::desk::auth::Auth;
+use agentsi_agency::permit;
 use agentsi_agency::registry::Registry;
-use agentsi_proto::agents_api::{AgentContent, ProviderId};
+use agentsi_proto::agents_api::{Access, AgentContent, ProviderId};
 use agentsi_proto::desk_session_api::{DeskState, DeskStateEvent, DeskStateParams};
+use agentsi_proto::permission_api::Mode;
 use agentsi_proto::rpc::{ErrorKind, RpcError};
 use agentsi_proto::threads_api::{
     LiveText, ThreadAgent, ThreadResult, ThreadState, ThreadView, ThreadsChanged,
 };
 use agentsi_store::Store;
+use agentsi_store::permissions as asks;
 use agentsi_store::threads::{self as rows, Thread};
 use rusqlite::Connection;
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -84,6 +93,8 @@ struct Launched {
     agent: (String, u32),
     model: Option<String>,
     effort: Option<String>,
+    /// The mode and the folder.
+    place: (Mode, PathBuf),
 }
 
 struct Slot {
@@ -108,6 +119,8 @@ struct Slot {
     /// Something in the prompt changed during a run.
     stale: bool,
     live: Option<LiveText>,
+    /// The requests of the process that wait for the owner.
+    asks: ask::Asks,
     /// When the process ended its last run.
     rested: Instant,
     deleted: bool,
@@ -133,6 +146,7 @@ impl Slot {
             launched: None,
             stale: false,
             live: None,
+            asks: HashMap::new(),
             rested: Instant::now(),
             deleted: false,
             shown: (ThreadState::Idle, None),
@@ -339,7 +353,7 @@ fn changed(core: &Core, inner: &Inner, id: &str) {
 }
 
 /// The agent of a conversation as it is now, and what it runs with.
-fn agent_now(c: &Connection, row: &Thread) -> agentsi_store::Result<ThreadAgent> {
+fn agent_now(c: &Connection, row: &Thread) -> agentsi_store::Result<(ThreadAgent, Access)> {
     let found = match agents::resolve(c, &row.product, &row.agent) {
         Ok(agent) => Some(agent.content),
         // An archived agent still has its name.
@@ -359,13 +373,14 @@ fn agent_now(c: &Connection, row: &Thread) -> agentsi_store::Result<ThreadAgent>
         },
     };
     let (model, effort) = chosen(row, &content);
-    Ok(ThreadAgent {
+    let agent = ThreadAgent {
         id: row.agent.clone(),
         name: content.name,
         provider: content.provider.into(),
         model,
         effort,
-    })
+    };
+    Ok((agent, content.access))
 }
 
 /// The model and the effort of the next message: what the owner chose for the conversation,
@@ -393,8 +408,9 @@ fn view(
     row: &Thread,
     (state, message): (ThreadState, Option<String>),
 ) -> agentsi_store::Result<ThreadView> {
-    let agent = agent_now(c, row)?;
+    let (agent, access) = agent_now(c, row)?;
     let (model, effort) = own_choice(row, agent.provider.id);
+    let agent_name = agent.name.clone();
     Ok(ThreadView {
         id: row.id.clone(),
         product: row.product.clone(),
@@ -409,6 +425,9 @@ fn view(
         queued: row.queued,
         model,
         effort,
+        mode: permit::mode_view(Mode::parse(&row.mode), access, &agent_name),
+        permissions: asks::count_waiting(c, &row.id)?,
+        work: asks::work(c, &row.id)?.as_ref().map(work::shown),
     })
 }
 

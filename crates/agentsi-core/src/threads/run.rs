@@ -9,14 +9,14 @@ use super::actor::{self, Cmd, Commands, Delivery};
 use super::items::{self, Put, new_item};
 use super::{
     Inner, Launched, Limits, Running, auth, changed, chosen, compose, gone, new_id, open_store,
-    places, registry, resolve, row, rpc_store, sync, unknown_product,
+    places, registry, resolve, row, rpc_store, sync, unknown_product, work,
 };
 use crate::state::{Core, lock};
 use agentsi_agency::agents::{Agent, LEAD};
 use agentsi_agency::compose::mention::{Mention, mentions};
 use agentsi_agency::desk::args::{DeskContext, mcp_server, owner_text, system_prompt};
 use agentsi_agency::prompt_inputs::brief_xml;
-use agentsi_agency::provider::{Access, CODEX_TURN_TOKENS, Limit, Spec};
+use agentsi_agency::provider::{CODEX_TURN_TOKENS, Limit, Spec};
 use agentsi_proto::agents_api::ProviderId;
 use agentsi_proto::rpc::{ErrorKind, RpcError};
 use agentsi_proto::threads_api::{
@@ -339,7 +339,7 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
 struct Plan {
     agent: Agent,
     system: String,
-    cwd: PathBuf,
+    place: work::Place,
     wanted: Launched,
 }
 
@@ -359,6 +359,7 @@ fn plan(core: &Core, store: &Store, row: &Thread) -> Result<Plan, RpcError> {
         .read(|c| agentsi_store::read::brief(c, &row.product))
         .map_err(rpc_store)?;
     let agent = resolve(store, &row.product, &row.agent)?;
+    let place = work::place(core, row, &agent, &cwd, &socket(core))?;
     let system = system_prompt(
         &agent.content.prompt,
         &DeskContext {
@@ -366,7 +367,8 @@ fn plan(core: &Core, store: &Store, row: &Thread) -> Result<Plan, RpcError> {
             product: &product.name,
             owner: &registry.owner.name,
             language: &registry.owner.language,
-            cwd: &cwd.to_string_lossy(),
+            cwd: &place.cwd.to_string_lossy(),
+            works: place.mode.works(),
             brief: &brief.as_ref().map(brief_xml).unwrap_or_default(),
         },
     );
@@ -375,11 +377,12 @@ fn plan(core: &Core, store: &Store, row: &Thread) -> Result<Plan, RpcError> {
         agent: (agent.product.clone(), agent.version),
         model,
         effort,
+        place: (place.mode, place.cwd.clone()),
     };
     Ok(Plan {
         agent,
         system,
-        cwd,
+        place,
         wanted,
     })
 }
@@ -594,15 +597,16 @@ impl Work<'_> {
         slot.actors += 1;
         slot.set(ThreadState::Starting, None);
         let spec = Spec {
-            cwd: self.plan.cwd.clone(),
+            cwd: self.plan.place.cwd.clone(),
             model: self.plan.wanted.model.clone(),
             effort: self.plan.wanted.effort.clone(),
             instructions: self.plan.system.clone(),
             resume: recorded.resume.clone(),
             new_id: Some(recorded.new_id.clone()),
             keep: true,
-            access: Access::Read,
-            protected: Vec::new(),
+            access: self.plan.place.access(),
+            protected: self.plan.place.protected.clone(),
+            hidden: self.plan.place.hidden.clone(),
             mcp: Some(mcp_server(
                 &agentsi_program(),
                 &socket(self.core),
@@ -621,6 +625,8 @@ impl Work<'_> {
                 generation,
                 provider: content.provider,
                 spec,
+                mode: self.plan.place.mode,
+                copy: self.plan.place.copy.clone(),
                 first,
                 inbox,
                 waker,
@@ -999,7 +1005,8 @@ fn hand_over(
     )?;
     let from = store
         .read(|c| super::agent_now(c, row))
-        .map_err(rpc_store)?;
+        .map_err(rpc_store)?
+        .0;
     let (parent, product, new) = (row.id.clone(), row.product.clone(), children.clone());
     let link_title = row.title.clone().unwrap_or_else(|| title.clone());
     let name = title.clone();
