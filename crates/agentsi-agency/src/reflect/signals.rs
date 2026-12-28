@@ -112,28 +112,30 @@ fn log_signals(entry: &Value) -> Vec<Signal> {
     out
 }
 
+/// A decision with the reason of its verdict.
+pub(super) fn verdict_text(decision: &Value) -> String {
+    match text(decision, "reason") {
+        "" => text(decision, "text").to_string(),
+        reason => format!("{} (reason: {reason})", text(decision, "text")),
+    }
+}
+
 fn minutes_signals(m: &Value) -> Vec<Signal> {
     let mut out = Vec::new();
     let reference = text(m, "id");
-    for (idx, p) in list(m, "priorities").iter().enumerate() {
-        if is_truthy(p.get("mark")) {
-            out.push(signal(
-                text(p, "owner_role"),
-                &format!("mark_{}", text(p, "mark")),
-                reference,
-                format!("#{idx} {}", text(p, "title")),
-            ));
-        }
-    }
     for d in list(m, "decisions") {
-        if text(d, "status") == "rejected" {
-            out.push(signal(
-                SYNTHESIS_AGENT,
-                "decision_rejected",
-                reference,
-                text(d, "text"),
-            ));
-        }
+        let kind = match (text(d, "status"), text(d, "agent")) {
+            ("rejected", _) => "decision_rejected",
+            // Nobody proposed it, so nobody learns from the approval.
+            ("approved", "") => continue,
+            ("approved", _) => "decision_approved",
+            _ => continue,
+        };
+        let agent = match text(d, "agent") {
+            "" => SYNTHESIS_AGENT,
+            agent => agent,
+        };
+        out.push(signal(agent, kind, reference, verdict_text(d)));
     }
     out
 }
@@ -144,7 +146,7 @@ fn key(agent: &str, kind: &str, reference: &str, detail: &str) -> String {
 
 /// Grounded signals that no earlier reflection consumed. A meeting log line counts
 /// by minutes id, so a meeting that landed after a reflection started counts in the
-/// next one. Marks, rejected decisions and reverts count when no earlier entry
+/// next one. The verdicts on decisions and the reverts count when no earlier entry
 /// recorded them.
 pub fn collect_signals(log: &[Value], minutes: &[Value], reflections: &[Value]) -> Vec<Signal> {
     let consumed = consumed_by(reflections);
@@ -237,24 +239,30 @@ mod tests {
     }
 
     #[test]
-    fn marks_go_to_the_owner_role_and_rejected_decisions_to_pm() {
-        let m = json!({"id": "m1", "priorities": [
-            {"title": "A", "owner_role": "dev", "mark": "accepted"},
-            {"title": "B", "owner_role": "qa", "mark": null},
-            {"title": "C", "owner_role": "qa", "mark": "rejected"},
-        ], "decisions": [{"text": "D", "status": "rejected"}, {"text": "E", "status": "pending"}]});
-        let got = collect_signals(&[], &[m], &[]);
-        assert_eq!(got.len(), 3);
-        assert_eq!(got[0].kind, "mark_accepted");
-        assert_eq!(got[0].detail, "#0 A");
-        assert_eq!(got[1].agent, "qa");
-        assert_eq!(got[1].detail, "#2 C");
-        assert_eq!(got[2].agent, "pm");
-        assert_eq!(got[2].kind, "decision_rejected");
+    fn a_verdict_goes_to_the_agent_that_proposed_the_decision_and_an_old_rejection_to_pm() {
+        let minutes = [json!({"id": "m1", "priorities": [
+            {"title": "A", "owner_role": "dev", "mark": "accepted"}],
+            "decisions": [
+                {"text": "One", "status": "approved", "agent": "dev"},
+                {"text": "Two", "status": "rejected", "agent": "qa", "reason": "Too early"},
+                {"text": "Three", "status": "rejected"},
+                {"text": "Four", "status": "approved"},
+                {"text": "Five", "agent": "dev"}]})];
+        let got: Vec<(String, String, String)> = collect_signals(&[], &minutes, &[])
+            .into_iter()
+            .map(|s| (s.agent, s.kind, s.detail))
+            .collect();
+        let want = [
+            ("dev", "decision_approved", "One"),
+            ("qa", "decision_rejected", "Two (reason: Too early)"),
+            ("pm", "decision_rejected", "Three"),
+        ]
+        .map(|(a, k, d)| (a.to_string(), k.to_string(), d.to_string()));
+        assert_eq!(got, want, "an old mark is no signal");
     }
 
     #[test]
-    fn a_consumed_line_and_a_recorded_mark_do_not_count_again() {
+    fn a_consumed_line_and_a_recorded_verdict_do_not_count_again() {
         let log = [
             entry(
                 "m1",
@@ -270,10 +278,11 @@ mod tests {
             ),
         ];
         let minutes = [json!({"id": "m1", "priorities": [
-            {"title": "A", "owner_role": "dev", "mark": "accepted"}], "decisions": []})];
+            {"title": "A", "owner_role": "dev"}],
+            "decisions": [{"text": "A", "agent": "dev", "status": "approved"}]})];
         let reflections = [
             json!({"id": "r-1", "created_at": "2026-10-03", "consumed": ["m1"],
-            "signals": [{"agent": "dev", "kind": "mark_accepted", "ref": "m1", "detail": "#0 A"}]}),
+            "signals": [{"agent": "dev", "kind": "decision_approved", "ref": "m1", "detail": "A"}]}),
         ];
         let got = collect_signals(&log, &minutes, &reflections);
         assert_eq!(got.len(), 1);

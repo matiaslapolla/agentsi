@@ -123,19 +123,58 @@ fn holds(path: &str, dir: &str) -> bool {
 pub fn story_mask(repo: &Path, home: &Path, root: &Path) -> Mask {
     let old = agentsi_store::relocate::old_folder(root).old;
     let repo_s = s(repo);
-    let worktrees = s(&repo.join(".worktrees"));
+    // The present place of the worktrees, and the one of the versions before 0.3.0.
+    let worktrees: Vec<String> = std::iter::once(repo.join(".worktrees"))
+        .chain(crate::worktrees::root())
+        .map(|p| s(&p))
+        .collect();
     let hide = SECRET_DIRS
         .iter()
         .map(|d| s(&home.join(d)))
         .chain(std::iter::once(s(root)))
         .chain(old.iter().map(|o| s(o)))
         .chain(env_files(repo))
-        .filter(|p| !holds(p, &repo_s) && !holds(p, &worktrees))
+        .filter(|p| !holds(p, &repo_s) && !worktrees.iter().any(|w| holds(p, w)))
         .collect();
     Mask {
         hide,
         keep: KEPT_DIRS.iter().map(|d| s(&home.join(d))).collect(),
     }
+}
+
+/// More places of the home folder with keys and logins.
+const MORE_SECRETS: [&str; 13] = [
+    ".codex",
+    ".docker",
+    ".kube",
+    ".azure",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".password-store",
+    ".local/share/keyrings",
+    ".mozilla",
+    ".cargo/credentials.toml",
+    ".gem/credentials",
+];
+
+/// The mask of a conversation that works on a copy of `repo`: the one of a story, more places
+/// with logins, and the folder of the socket of the core. A command that reaches the core could
+/// answer its own question.
+pub fn conversation_mask(repo: &Path, home: &Path, root: &Path, socket: &Path) -> Mask {
+    let mut mask = story_mask(repo, home, root);
+    let repo = s(repo);
+    let copies = crate::worktrees::root().map(|p| s(&p));
+    let more = MORE_SECRETS
+        .iter()
+        .map(|d| home.join(d))
+        .chain(socket.parent().map(Path::to_path_buf))
+        .map(|p| s(&p))
+        .filter(|p| !holds(p, &repo) && !copies.as_ref().is_some_and(|c| holds(p, c)));
+    mask.hide.extend(more);
+    mask.hide.retain(|p| kind(p).is_some());
+    mask
 }
 
 /// The real paths, each one once, in the first order.

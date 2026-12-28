@@ -27,6 +27,13 @@ fn flip(
     label: &str,
 ) -> Result<()> {
     let changed = if archive {
+        if kind == "decision" {
+            // A verdict that still waits for its delay goes: an archived decision takes none.
+            tx.execute(
+                "delete from decision_delays where decision = ?1",
+                [reference],
+            )?;
+        }
         tx.execute(
             "insert into archive_records (product, kind, ref) values (?1, ?2, ?3) on conflict do nothing",
             params![product, kind, reference],

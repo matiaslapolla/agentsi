@@ -23,11 +23,13 @@ pub struct Thread {
     pub effort: Option<String>,
     pub model_for: Option<String>,
     pub draft: String,
+    /// `read`, `ask` or `auto_edit`: what the owner chose.
+    pub mode: String,
     pub queued: u32,
 }
 
 const COLUMNS: &str = "t.n, t.id, t.product, t.agent, t.title, t.created_at, t.updated_at, \
-    t.archived_at, t.parent, t.parent_seq, t.model, t.effort, t.model_for, t.draft, \
+    t.archived_at, t.parent, t.parent_seq, t.model, t.effort, t.model_for, t.draft, t.mode, \
     (select count(*) from thread_queue q where q.thread = t.id)";
 
 fn thread_of(r: &Row) -> rusqlite::Result<Thread> {
@@ -46,7 +48,8 @@ fn thread_of(r: &Row) -> rusqlite::Result<Thread> {
         effort: r.get(11)?,
         model_for: r.get(12)?,
         draft: r.get(13)?,
-        queued: r.get(14)?,
+        mode: r.get(14)?,
+        queued: r.get(15)?,
     })
 }
 
@@ -187,6 +190,11 @@ pub fn set_model(
     Ok(())
 }
 
+pub fn set_mode(c: &Connection, id: &str, mode: &str) -> Result<()> {
+    c.execute("update threads set mode = ?2 where id = ?1", [id, mode])?;
+    Ok(())
+}
+
 pub fn set_draft(c: &Connection, id: &str, draft: &str) -> Result<()> {
     c.execute("update threads set draft = ?2 where id = ?1", [id, draft])?;
     Ok(())
@@ -195,6 +203,9 @@ pub fn set_draft(c: &Connection, id: &str, draft: &str) -> Result<()> {
 /// Deletes a conversation with all that it holds. False when there is none.
 pub fn delete(c: &Connection, id: &str) -> Result<bool> {
     for table in [
+        "thread_permissions",
+        "thread_allowed",
+        "thread_work",
         "thread_images",
         "thread_queue",
         "thread_items",
@@ -202,6 +213,11 @@ pub fn delete(c: &Connection, id: &str) -> Result<bool> {
     ] {
         c.execute(&format!("delete from {table} where thread = ?1"), [id])?;
     }
+    // The minutes of a meeting stay, with no link to what is gone.
+    c.execute(
+        "update minutes set thread = null, turn = null where thread = ?1",
+        [id],
+    )?;
     Ok(c.execute("delete from threads where id = ?1", [id])? == 1)
 }
 
@@ -242,6 +258,17 @@ pub fn member_of(c: &Connection, thread: &str, agent: &str) -> Result<Option<Mem
 /// The conversation and the agent of a session of `agentsi mcp`.
 pub fn by_session(c: &Connection, session: &str) -> Result<Option<Member>> {
     member(c, "session = ?1", &[session])
+}
+
+/// The ids of all conversations at their providers, so nobody takes them for sessions that the
+/// owner started.
+pub fn provider_sessions(c: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = c.prepare_cached(
+        "select session from thread_agents
+         union select provider_session from thread_agents where provider_session is not null",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Keeps the id with which the provider goes on.
@@ -350,7 +377,10 @@ pub fn add_item(c: &Connection, thread: &str, item: &NewItem) -> Result<Option<i
         item.sent,
         item.at
     ])?;
-    if matches!(item.kind.as_str(), "owner" | "reply" | "end" | "error") {
+    if matches!(
+        item.kind.as_str(),
+        "owner" | "reply" | "answer" | "card" | "end" | "error"
+    ) {
         c.execute(
             "update threads set updated_at = ?2 where id = ?1",
             [thread, &item.at],
@@ -373,6 +403,36 @@ pub fn set_item(
         params![thread, seq, body, output],
     )?;
     Ok(n == 1)
+}
+
+/// The items of one kind of a run, oldest first.
+pub fn items_of_turn(c: &Connection, thread: &str, turn: i64, kind: &str) -> Result<Vec<Item>> {
+    let mut stmt = c.prepare_cached(&format!(
+        "select {ITEM} from thread_items where thread = ?1 and turn = ?2 and kind = ?3 order by seq"
+    ))?;
+    let rows = stmt.query_map(params![thread, turn, kind], item_of)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The meetings that did not end, by conversation and `seq`. A core that starts finds here what
+/// a crash left.
+pub fn open_meetings(c: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut stmt = c.prepare(
+        "select thread, seq from thread_items where kind = 'meeting'
+           and json_extract(body, '$.run.state') in ('answering','summing')",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// True when a conversation of the project has an item of this kind.
+pub fn has_kind(c: &Connection, product: &str, kind: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "select exists (select 1 from thread_items i join threads t on t.id = i.thread
+           where t.product = ?1 and i.kind = ?2)",
+        [product, kind],
+        |r| r.get(0),
+    )?)
 }
 
 /// Ends the steps that a core left open when it stopped in the middle of a run. Call it before
@@ -455,7 +515,8 @@ pub fn last_messages(
 ) -> Result<Vec<(String, Option<String>, String)>> {
     let mut stmt = c.prepare_cached(
         "select kind, agent, coalesce(json_extract(body, '$.text'), '') from thread_items
-         where thread = ?1 and seq < ?2 and kind in ('owner','reply') order by seq desc limit ?3",
+         where thread = ?1 and seq < ?2 and kind in ('owner','reply','answer','card')
+         order by seq desc limit ?3",
     )?;
     let rows = stmt.query_map(params![thread, before, limit], |r| {
         Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -497,12 +558,16 @@ pub fn gather_notes(c: &Connection, thread: &str) -> Result<Vec<i64>> {
     Ok(seqs)
 }
 
-/// What the agent has not heard of, oldest first: the notes and the links to other
-/// conversations, with their bodies.
+/// What the agent has not heard of, oldest first: the notes, the links to other conversations,
+/// and what a meeting said, which is in its output and comes as a note.
 pub fn unsent(c: &Connection, thread: &str) -> Result<Vec<(i64, String)>> {
     let mut stmt = c.prepare_cached(
-        "select seq, body from thread_items
-         where thread = ?1 and kind in ('note','link') and sent = 0 order by seq",
+        "select seq, case kind when 'meeting' then json_object('kind', 'note', 'text', output)
+             else body end
+         from thread_items
+         where thread = ?1 and sent = 0
+           and (kind in ('note','link') or (kind = 'meeting' and output is not null))
+         order by seq",
     )?;
     let rows = stmt.query_map([thread], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

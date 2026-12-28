@@ -152,9 +152,13 @@ impl Registry {
             .ok_or_else(|| Error::NotFound(format!("Unknown product \"{id}\"")))
     }
 
-    /// The product whose folder holds `cwd`. The longest folder wins.
+    /// The product whose folder holds `cwd`. The longest folder wins. A work copy belongs to the
+    /// product that it is a copy of.
     pub fn detect(&self, cwd: &Path) -> Option<&Product> {
         let abs = normalize(cwd);
+        if let Some(id) = crate::worktrees::product_of(&abs) {
+            return self.products.iter().find(|p| p.id == id);
+        }
         let mut best: Option<(&Product, usize)> = None;
         for product in &self.products {
             for root in &product.paths {

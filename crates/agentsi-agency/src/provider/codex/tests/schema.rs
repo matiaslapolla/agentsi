@@ -43,6 +43,12 @@ const NOTIFICATIONS: [&str; 12] = [
     "thread/status/changed",
 ];
 
+/// The list of the notifications leaves this one out, and it has a file of its own.
+const RAW_ITEM: (&str, &str) = (
+    "rawResponseItem/completed",
+    "RawResponseItemCompletedNotification",
+);
+
 const SERVER_REQUESTS: [(&str, &str); 4] = [
     (
         "item/commandExecution/requestApproval",
@@ -340,11 +346,11 @@ fn every_type_reads_what_codex_sends() {
     assert_reads::<wire::RateLimitsUpdated>(note("account/rateLimits/updated"));
     assert_reads::<wire::RequestResolved>(note("serverRequest/resolved"));
     assert_reads::<wire::McpStartup>(note("mcpServer/startupStatus/updated"));
+    assert_reads::<wire::RawItem>(note("rawResponseItem/completed"));
 
     let ask = |m: &str| &s["serverRequests"][m]["params"];
     assert_reads::<wire::CommandApproval>(ask("item/commandExecution/requestApproval"));
     assert_reads::<wire::FileApproval>(ask("item/fileChange/requestApproval"));
-    assert_reads::<wire::PermissionsApproval>(ask("item/permissions/requestApproval"));
 }
 
 #[test]
@@ -442,6 +448,7 @@ fn extract() -> Value {
     for m in NOTIFICATIONS {
         out["notifications"][m] = json!({"params": notes[m]});
     }
+    out["notifications"][RAW_ITEM.0] = json!({"params": answer(RAW_ITEM.1)});
     for (m, result) in SERVER_REQUESTS {
         out["serverRequests"][m] = json!({"params": asks[m], "result": answer(result)});
     }

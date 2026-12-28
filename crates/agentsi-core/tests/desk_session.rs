@@ -526,10 +526,12 @@ fn a_view_names_decisions_of_the_product_and_decision_get_reads_them() {
         r["decisions"],
         json!([
             {"id": 2, "kind": "product", "minutes_id": null, "text": "Old one", "why": "w",
-             "action": null, "status": "pending", "archived": true},
+             "action": null, "status": "pending", "archived": true, "agent": null, "reason": null,
+             "decided_at": null, "waiting": null},
             {"id": 1, "kind": "product", "minutes_id": null, "text": "Ship it",
              "why": "It is ready", "action": "Run the release", "status": "pending",
-             "archived": false},
+             "archived": false, "agent": null, "reason": null, "decided_at": null,
+             "waiting": null},
         ])
     );
     let r = c.call("decision.get", json!({"product": "nope", "ids": [1]}));
@@ -577,21 +579,8 @@ fn object_views_name_objects_of_the_product_and_accept_on_a_priority_writes_no_o
         assert_eq!(c.next_event("desk.item")["item"]["view"], view);
     }
 
-    // The priorities view sets a mark with mark.set. The core stores it and a desk note, and
-    // no owner message.
-    c.ok(
-        "mark.set",
-        json!({"entries": [{"minutes_id": "m1", "idx": 0, "mark": "accepted"}], "unmarked_only": true}),
-    );
-    let r = c.ok("minutes.get", json!({"id": "m1"}));
-    assert_eq!(r["priorities"][0]["mark"], "accepted");
     let h = history(&mut c);
-    assert_eq!(
-        kinds(&h),
-        ["owner", "reply", "end", "view", "view", "view", "note"]
-    );
-    let n = &h["items"].as_array().unwrap()[6]["item"]["text"];
-    assert!(n.as_str().unwrap().contains("accepted"), "{n}");
+    assert_eq!(kinds(&h), ["owner", "reply", "end", "view", "view", "view"]);
 }
 
 #[test]

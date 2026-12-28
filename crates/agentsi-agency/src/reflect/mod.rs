@@ -8,14 +8,15 @@
 
 mod curate;
 mod decision;
-mod diff;
+pub(crate) mod diff;
+pub mod learned;
 pub mod memory;
 mod proposal;
 mod replay;
 mod run;
 mod signals;
 
-pub use decision::{Settled, settle, target_hash};
+pub use decision::{Reopened, Settled, reopen, settle, target_hash};
 use diff::unified_diff;
 pub use run::{Env, Options, ReflectOutcome, reflect, revert};
 
@@ -33,6 +34,8 @@ pub enum Error {
     NotFound(String),
     /// The reflection is in another state, or the owner canceled it.
     Conflict(String),
+    /// The input is wrong.
+    Invalid(String),
     /// A model call failed, so nothing was written.
     Failed(String),
 }
@@ -43,7 +46,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Agency(e) => e.fmt(f),
-            Error::NotFound(m) | Error::Conflict(m) | Error::Failed(m) => f.write_str(m),
+            Error::NotFound(m) | Error::Conflict(m) | Error::Invalid(m) | Error::Failed(m) => {
+                f.write_str(m)
+            }
         }
     }
 }

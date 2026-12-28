@@ -3,7 +3,9 @@
 
 use super::{Error, Result, typed_entry};
 use crate::registry::Product;
+use agentsi_proto::learning_api::ITEM_MAX;
 use agentsi_proto::reflect_api::{AgentMemory, MemoryEntry, MemoryListResult};
+use agentsi_store::learning::{self, Change};
 use agentsi_store::meeting::{new_item_id, normalize_text};
 use agentsi_store::read::{self, MemoryItem};
 use agentsi_store::reflection::write_memory;
@@ -91,7 +93,11 @@ pub fn list(c: &Connection, product: &Product) -> Result<MemoryListResult> {
     })
 }
 
-/// `memory.retire`: retires one active item, with a reason.
+/// Who changes an item. Only the owner does today.
+const OWNER: &str = "owner";
+
+/// `memory.retire` and `learning.delete`: retires one active item, with a reason. The text does
+/// not come back from a later reflection.
 pub fn retire_item(
     tx: &Transaction,
     product: &str,
@@ -113,10 +119,65 @@ pub fn retire_item(
     if found.retired_at.is_some() {
         return Err(Error::Conflict(format!("Item {id} is already retired.")));
     }
+    let change = Change {
+        item: id.into(),
+        action: "deleted".into(),
+        before: found.text.clone(),
+        after: None,
+        source: found.source.clone(),
+        author: OWNER.into(),
+        at: at.into(),
+    };
+    learning::add_change(tx, product, agent, &change)?;
     retire(&mut items, id, &why, at);
     write_memory(tx, product, agent, &items)?;
     let item = items.into_iter().find(|i| i.id == id);
     Ok(entry(item.expect("the item was found above")))
+}
+
+/// `learning.edit`: gives one active item another text. It keeps its id, its date and its
+/// source.
+pub fn edit_item(
+    tx: &Transaction,
+    product: &str,
+    agent: &str,
+    id: &str,
+    new: &str,
+    at: &str,
+) -> Result<()> {
+    let new = normalize_text(new);
+    let n = new.chars().count();
+    if n == 0 || n > ITEM_MAX {
+        return Err(Error::Invalid(format!(
+            "An item has 1 to {ITEM_MAX} characters. This one has {n}."
+        )));
+    }
+    let mut items = read::memory(tx, product, agent)?;
+    let same = |i: &MemoryItem| i.id != id && i.retired_at.is_none() && i.text == new;
+    if items.iter().any(same) {
+        return Err(Error::Conflict("Another item says this already.".into()));
+    }
+    let Some(item) = items
+        .iter_mut()
+        .find(|i| i.id == id && i.retired_at.is_none())
+    else {
+        return Err(Error::NotFound("This item is not there any more.".into()));
+    };
+    if item.text == new {
+        return Ok(());
+    }
+    let change = Change {
+        item: id.into(),
+        action: "edited".into(),
+        before: std::mem::replace(&mut item.text, new.clone()),
+        after: Some(new),
+        source: item.source.clone(),
+        author: OWNER.into(),
+        at: at.into(),
+    };
+    learning::add_change(tx, product, agent, &change)?;
+    write_memory(tx, product, agent, &items)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -137,7 +137,7 @@ pub const TOOLS: [Tool; 9] = [
     },
     Tool {
         name: "list_minutes",
-        description: "List recent meeting minutes: id, status, date, question and the owner's marks on the priorities. Read one with get_doc kind=minutes.",
+        description: "List recent meeting minutes: id, status, date, question and how many of its decisions wait, are approved or are rejected. Read one with get_doc kind=minutes.",
         props: &[
             PRODUCT,
             Prop {

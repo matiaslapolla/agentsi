@@ -18,7 +18,7 @@ A project had one conversation. "New conversation" deleted it. A message during 
 
 - A screen. The present front desk works on the newest conversation of the project.
 - Permission questions, modes and sessions of a terminal (unit C2). An agent still only reads.
-- `@all` (unit M1). Until then its words go to the agent in charge.
+- `@all` (unit M1): see `redesign-m1-meetings.md`.
 - The one tool `show` with 12 components, and the colors of code (info-2). They are of unit U1.
 - A stop of an agent that reads a secret file by itself. The check here is on what the owner attaches.
 
@@ -69,7 +69,7 @@ A message during a run goes to the queue. The queue goes on by itself only after
 
 `@` with the id or the name of another agent, at the start of a word, opens a conversation with it. The message goes there, with a copy of the last messages of this one as context, and not to the agent in charge. Both conversations get a `link` item. The agent in charge hears of it with the next message. If the agent cannot run, the message is the draft of the new conversation.
 
-`named()` in `threads/run.rs` has the case `Mention::All` for unit M1.
+`@all` is a meeting in this conversation: see `redesign-m1-meetings.md`.
 
 ### Attachments
 

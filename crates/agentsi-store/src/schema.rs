@@ -26,7 +26,7 @@ pub struct Column {
 pub struct Table {
     pub name: &'static str,
     pub columns: &'static [Column],
-    /// The primary key. `usage` has none, so it is empty there.
+    /// The primary key. `usage` and `memory_evidence` have none, so it is empty there.
     pub key: &'static [&'static str],
 }
 
@@ -49,6 +49,8 @@ pub const TABLES: &[Table] = &[
             c("file", Text),
             c("data", Json),
             c("usage", Json),
+            c("thread", Text),
+            c("turn", Int),
         ],
         key: &["id"],
     },
@@ -155,6 +157,52 @@ pub const TABLES: &[Table] = &[
             c("kind", Text),
             c("reflection_id", Text),
             c("action", Text),
+            c("agent", Text),
+            c("reason", Text),
+        ],
+        key: &["id"],
+    },
+    Table {
+        name: "decision_delays",
+        columns: &[
+            c("decision", Int),
+            c("status", Text),
+            c("reason", Text),
+            c("due_at", Time),
+        ],
+        key: &["decision"],
+    },
+    Table {
+        name: "learning_off",
+        columns: &[c("product", Text), c("agent", Text), c("at", Time)],
+        key: &["product", "agent"],
+    },
+    Table {
+        name: "memory_evidence",
+        columns: &[
+            c("product", Text),
+            c("agent", Text),
+            c("item", Text),
+            c("ref", Text),
+            c("kind", Text),
+            c("detail", Text),
+            c("decision", Int),
+        ],
+        key: &[],
+    },
+    Table {
+        name: "memory_changes",
+        columns: &[
+            c("id", Int),
+            c("product", Text),
+            c("agent", Text),
+            c("item", Text),
+            c("action", Text),
+            c("before", Text),
+            c("after", Text),
+            c("source", Text),
+            c("author", Text),
+            c("at", Time),
         ],
         key: &["id"],
     },
@@ -320,8 +368,44 @@ pub const TABLES: &[Table] = &[
             c("effort", Text),
             c("model_for", Text),
             c("draft", Json),
+            c("mode", Text),
         ],
         key: &["n"],
+    },
+    Table {
+        name: "thread_permissions",
+        columns: &[
+            c("id", Text),
+            c("thread", Text),
+            c("seq", Int),
+            c("body", Json),
+            c("state", Text),
+            c("at", Time),
+        ],
+        key: &["id"],
+    },
+    Table {
+        name: "thread_allowed",
+        columns: &[
+            c("id", Int),
+            c("thread", Text),
+            c("keys", Json),
+            c("text", Text),
+            c("at", Time),
+        ],
+        key: &["id"],
+    },
+    Table {
+        name: "thread_work",
+        columns: &[
+            c("thread", Text),
+            c("path", Text),
+            c("branch", Text),
+            c("base", Text),
+            c("not_in_copy", Int),
+            c("created_at", Time),
+        ],
+        key: &["thread"],
     },
     Table {
         name: "thread_agents",

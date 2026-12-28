@@ -28,6 +28,8 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                 ("priorities", "mark") => t("accepted"),
                 ("decisions", "status") => t("pending"),
                 ("decisions", "kind") => t("minutes"),
+                ("decision_delays", "status") => t("approved"),
+                ("memory_changes", "action") => t("edited"),
                 ("archive_records", "kind") => t("minutes"),
                 ("tickets", "id") => t("C001"),
                 ("tickets", "kind") => t("note"),
@@ -42,6 +44,8 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                 ("agent_versions", "author") => t("owner"),
                 ("agent_versions" | "thread_agents", "provider") => t("codex"),
                 ("threads", "model_for") => t("codex"),
+                ("threads", "mode") => t("ask"),
+                ("thread_permissions", "state") => t("waiting"),
                 ("agent_versions", "access") => t("read"),
                 _ => match c.kind {
                     Kind::Text => t(&format!("{}-{}", table.name, c.name)),

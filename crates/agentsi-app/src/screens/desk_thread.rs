@@ -112,5 +112,14 @@ pub fn item(i: ThreadItem) -> DeskItem {
             error,
         },
         ThreadItem::Error { message } => DeskItem::Error { message },
+        // The present screen has no cards: each of these shows as text.
+        ThreadItem::Meeting { run } => DeskItem::Note {
+            text: format!("Meeting: {}", run.question),
+        },
+        ThreadItem::Answer { text, .. } | ThreadItem::Card { text, .. } => DeskItem::Reply { text },
+        ThreadItem::Brief { ask } => DeskItem::Note { text: ask.text },
+        ThreadItem::Permission { permission } => DeskItem::Note {
+            text: format!("{} asks: {}", permission.agent_name, permission.title),
+        },
     }
 }

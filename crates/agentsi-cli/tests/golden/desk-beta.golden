@@ -22,7 +22,7 @@ exit: 0
   },
   "status": {
     "ok": true,
-    "markdown": "# Beta — AgentSI status\n\n- Roles: pm, dev, scout · status planned\n- Index: 5 docs, 3 commits, 2 open issues, indexed <N> min ago\n- Last commit: <DATE> minutes(beta-001): add the minutes\n- Pending decisions: 1\n- Minutes: 1 total\n\n## Pending decisions\n\n- [8] Publish the docs (beta-001)\n\n## Last minutes\n\n- beta-001 — Is Beta ready? — valid — 1 accepted\n"
+    "markdown": "# Beta — AgentSI status\n\n- Roles: pm, dev, scout · status planned\n- Index: 5 docs, 3 commits, 2 open issues, indexed <N> min ago\n- Last commit: <DATE> minutes(beta-001): add the minutes\n- Pending decisions: 1\n- Minutes: 1 total\n\n## Pending decisions\n\n- [8] Publish the docs (beta-001)\n\n## Last minutes\n\n- beta-001 — Is Beta ready? — valid — 1 pending\n"
   },
   "pending_decisions": [
     {

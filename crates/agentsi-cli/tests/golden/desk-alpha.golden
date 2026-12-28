@@ -22,7 +22,7 @@ exit: 0
   },
   "status": {
     "ok": true,
-    "markdown": "# Alpha — AgentSI status\n\n- Roles: pm, dev, qa · status active\n- Index: 0 docs, 0 commits, 0 open issues, indexed never\n- Last commit: none indexed\n- Pending decisions: 5\n- Minutes: 4 total\n\n## Pending decisions\n\n- [2] Drop the legacy export (alpha-002)\n- [3] Move the demo date (alpha-002)\n- [4] Pick a license\n- [5] Rename the module (alpha-003)\n- [7] Retire the old prompt of dev\n\n## Last minutes\n\n- alpha-003 — Should Alpha split the module? — invalid — no priorities\n- alpha-002 — What blocks the beta? — valid — 2 unmarked\n- alpha-001 — What should Alpha do first? — valid — 1 changed, 1 accepted, 1 rejected\n"
+    "markdown": "# Alpha — AgentSI status\n\n- Roles: pm, dev, qa · status active\n- Index: 0 docs, 0 commits, 0 open issues, indexed never\n- Last commit: none indexed\n- Pending decisions: 5\n- Minutes: 4 total\n\n## Pending decisions\n\n- [2] Drop the legacy export (alpha-002)\n- [3] Move the demo date (alpha-002)\n- [4] Pick a license\n- [5] Rename the module (alpha-003)\n- [7] Retire the old prompt of dev\n\n## Last minutes\n\n- alpha-003 — Should Alpha split the module? — invalid — 1 pending\n- alpha-002 — What blocks the beta? — valid — 3 pending\n- alpha-001 — What should Alpha do first? — valid — 1 approved\n"
   },
   "pending_decisions": [
     {

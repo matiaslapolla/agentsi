@@ -4,12 +4,14 @@
 
 pub mod claude;
 pub mod codex;
+mod leftovers;
 mod steps;
 
 pub use crate::desk::process::Waker;
 pub use agentsi_proto::agents_api::ProviderId;
 
 use crate::meeting::Cancel;
+use crate::sandbox::Mask;
 use crate::story::claude::{Call, SessionCall, SessionResult};
 use agentsi_proto::meeting_api::MeetingUsage;
 use agentsi_proto::roles_api::RoleDef;
@@ -145,7 +147,7 @@ pub trait Session: Send {
     fn send_with(&mut self, text: &str, images: &[Image]) -> Result<(), Fault>;
     /// The next event, or `None` when none came within `wait` or a [`Waker`] fired.
     fn next(&mut self, wait: Duration) -> Option<Event>;
-    /// Answers the approval `id` of an [`Event::Approval`].
+    /// Answers the approval `id` of an [`Event::Approval`], one time.
     fn answer(&mut self, id: &str, decision: Decision) -> Result<(), Fault>;
     /// Stops the turn that runs and keeps the session. The turn still ends with
     /// [`Event::TurnEnd`]. A program that does not stop within [`INTERRUPT_GRACE`] is killed:
@@ -168,10 +170,10 @@ pub struct Image {
 pub enum Access {
     /// It reads the project folder and never asks.
     Read,
-    /// It reads the project folder, and asks for each change.
+    /// It works in the folder, a copy of the project, and asks for each action that is not a
+    /// plain read. `crate::permit` answers, or the owner. The commands run in a sandbox that
+    /// writes only in the folder and has no network.
     Ask,
-    /// It changes files of the project folder, and asks for the rest.
-    Edit,
     /// It changes files of the project folder and never asks: what the sandbox stops fails.
     /// For a story, whose folder is a worktree of its own.
     Work,
@@ -194,8 +196,11 @@ pub struct Spec {
     /// False: the provider keeps no history of the session, and nothing can resume it.
     pub keep: bool,
     pub access: Access,
-    /// Paths in the project folder that a session that writes may only read.
+    /// Paths that a session that writes may only read.
     pub protected: Vec<PathBuf>,
+    /// What a command of a session on Claude cannot read. Codex reads only the folder and the
+    /// programs of the system.
+    pub hidden: Mask,
     /// The only MCP server of the session.
     pub mcp: Option<McpServer>,
     /// The JSON schema of the answer of each turn.
@@ -371,28 +376,60 @@ pub struct Step {
     pub files: Vec<String>,
 }
 
-/// A permission card.
+/// An action that waits for an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
     pub id: String,
     /// The step that waits.
     pub step: Option<String>,
-    pub kind: StepKind,
-    pub title: String,
-    /// The full command, or the diff.
-    pub detail: Option<String>,
+    pub action: Action,
     /// Why the agent asks, in its words.
     pub reason: Option<String>,
-    /// True: the provider takes [`Decision::AllowInChat`].
-    pub in_chat: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the agent wants to do, exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Command {
+        command: String,
+        /// `None`: the folder of the session.
+        cwd: Option<PathBuf>,
+        /// True only with a proof that the command runs in the sandbox. False: it can run
+        /// outside, with the rights of the owner.
+        inside: bool,
+    },
+    Files {
+        files: Vec<FileAsk>,
+        diff: String,
+    },
+    /// Something that AgentSI never permits.
+    Refused {
+        why: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAsk {
+    /// Absolute, or from the folder of the session.
+    pub path: PathBuf,
+    pub change: FileChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileChange {
+    Add,
+    Edit,
+    Delete,
+    Move(PathBuf),
+}
+
+/// The answer to one action. A provider keeps no answer: AgentSI remembers what the owner
+/// allowed for a conversation, because no program keeps it as its text says.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Allow,
-    /// Allow this and the same thing again, until the session ends.
-    AllowInChat,
-    Deny,
+    /// The reason goes to an agent that can read it.
+    Deny(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1,6 +1,6 @@
 # Mark wizard
 
-**Status:** draft · **Source:** The owner's request on 2026-10-17 and a grilling round the same day
+**Status:** gone in 0.3.0, with the marks: see `redesign-m1-meetings.md` · **Source:** The owner's request on 2026-10-17 and a grilling round the same day
 
 ## Problem
 

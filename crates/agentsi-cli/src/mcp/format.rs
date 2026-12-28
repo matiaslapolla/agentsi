@@ -177,19 +177,19 @@ pub fn minutes_text(product: &str, minutes: &[KbRecentMinutes]) -> String {
     minutes
         .iter()
         .map(|m| {
-            let marks: Vec<String> = m
-                .marks
+            let decisions: Vec<String> = m
+                .decisions
                 .iter()
-                .map(|k| format!("{} {}", k.count, k.mark))
+                .map(|k| format!("{} {}", k.count, k.status))
                 .collect();
-            let marks = if marks.is_empty() {
-                "no priorities".to_string()
+            let decisions = if decisions.is_empty() {
+                "none".to_string()
             } else {
-                marks.join(", ")
+                decisions.join(", ")
             };
             let null = || "null".to_string();
             format!(
-                "{} | {} | {} | {} | marks: {marks}{}",
+                "{} | {} | {} | {} | decisions: {decisions}{}",
                 m.id,
                 m.status.clone().unwrap_or_else(null),
                 m.created_at.as_deref().map_or_else(String::new, stamp),
@@ -281,7 +281,7 @@ fn epoch_seconds(iso: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentsi_proto::knowledge_api::{KbMarkCount, KbPendingRow};
+    use agentsi_proto::knowledge_api::{KbDecisionCount, KbPendingRow};
 
     fn hit(kind: &str, reference: &str, title: &str, snippet: &str) -> KbSearchHit {
         KbSearchHit {
@@ -361,13 +361,13 @@ mod tests {
             status: Some("valid".into()),
             created_at: None,
             question: Some("What?".into()),
-            marks: vec![
-                KbMarkCount {
-                    mark: "accepted".into(),
+            decisions: vec![
+                KbDecisionCount {
+                    status: "approved".into(),
                     count: 2,
                 },
-                KbMarkCount {
-                    mark: "unmarked".into(),
+                KbDecisionCount {
+                    status: "pending".into(),
                     count: 1,
                 },
             ],
@@ -375,7 +375,7 @@ mod tests {
         }];
         assert_eq!(
             minutes_text("alpha", &minutes),
-            "m-1 | valid |  | What? | marks: 2 accepted, 1 unmarked | archived"
+            "m-1 | valid |  | What? | decisions: 2 approved, 1 pending | archived"
         );
         assert_eq!(minutes_text("alpha", &[]), "No minutes yet for alpha.");
 

@@ -8,7 +8,7 @@ mod common;
 
 use agentsi_store::backup::backup;
 use agentsi_store::db::{MIGRATIONS, open_writer};
-use agentsi_store::schema::TABLES;
+use agentsi_store::schema::{TABLES, Table};
 use agentsi_store::upgrade::{self, Step};
 use agentsi_store::{Error, Result, Store};
 use common::{row, select_all};
@@ -129,6 +129,18 @@ fn assert_sound(db: &Path) {
     assert_eq!(check, "ok");
 }
 
+/// The rows of a table with the columns that schema 10 has: schema 11 adds two at the end of the
+/// minutes and of the decisions.
+fn old_columns(conn: &Connection, table: &Table) -> Vec<Vec<Value>> {
+    let mut found = select_all(conn, table);
+    if ["minutes", "decisions"].contains(&table.name) {
+        for row in &mut found {
+            row.truncate(table.columns.len() - 2);
+        }
+    }
+    found
+}
+
 /// Each row of each table that schema 4 has. The products and the desk conversation have their
 /// own columns there.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
@@ -169,12 +181,26 @@ fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
         .iter()
         .filter(|t| t.name != "products")
         .filter(|t| conn.table_exists(None, t.name).unwrap())
-        .map(|t| (t.name, select_all(&conn, t)))
+        .map(|t| (t.name, old_columns(&conn, t)))
         .collect();
     all.push(("products", products));
     all.push(("desk_sessions", desks));
     all.push(("desk_items", desk_items));
     all
+}
+
+fn select_columns(c: &Connection, table: &str, columns: &[String]) -> Vec<Vec<Value>> {
+    let sql = format!(
+        "select {} from \"{table}\" order by rowid",
+        columns.join(", ")
+    );
+    let n = columns.len();
+    c.prepare(&sql)
+        .unwrap()
+        .query_map([], |r| (0..n).map(|k| r.get(k)).collect())
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
 }
 
 fn backups(root: &Path) -> Vec<String> {
@@ -260,10 +286,10 @@ fn a_schema_1_file_gets_a_backup_with_each_row_and_opens_in_the_store() {
     assert_eq!(tables.len(), 17, "the tables of schema 1");
     // The products have other columns now. `the_folders_of_schema_4_get_a_table` compares them.
     for table in tables.iter().filter(|t| t.name != "products") {
-        let old = select_all(&copy, table);
+        let old = old_columns(&copy, table);
         assert_eq!(old.len(), 1, "{}", table.name);
         assert_eq!(
-            store.read(|c| Ok(select_all(c, table))).unwrap(),
+            store.read(|c| Ok(old_columns(c, table))).unwrap(),
             old,
             "{}",
             table.name
@@ -873,8 +899,50 @@ fn a_schema_4_file_gets_the_tables_of_the_activity_record_and_keeps_its_rows() {
 }
 
 #[test]
-fn an_upgrade_from_schema_4_7_or_8_adds_the_triggers_and_keeps_each_row() {
-    for version in [4, 7, 8] {
+fn an_old_decision_gets_its_agent_only_where_the_minutes_say_it() {
+    let (_dir, db) = schema_4();
+    let conn = Connection::open(&db).unwrap();
+    let data = r#"{"decisions": [
+        {"text": "one", "priorities": [0, 1]}, {"text": "two", "priorities": [0, 2]},
+        {"text": "three", "priorities": []}, "four", {"text": "five", "priorities": [0, 9]},
+        {"text": "six", "priorities": [3]}, {"text": "another text", "priorities": [0]},
+        {"text": "eight"}]}"#;
+    conn.execute(
+        "insert into minutes (id, product, data) values ('old', 'q', ?1), ('none', 'q', null),
+           ('odd', 'q', '{\"decisions\": 3}')",
+        [data],
+    )
+    .unwrap();
+    conn.execute_batch(
+        "insert into priorities (minutes_id, idx, owner_role) values
+           ('old', 0, 'dev'), ('old', 1, 'dev'), ('old', 2, 'qa'), ('old', 3, null);
+         insert into decisions (product, minutes_id, text) values
+           ('q', 'old', 'one'), ('q', 'old', 'two'), ('q', 'old', 'three'), ('q', 'old', 'four'),
+           ('q', 'old', 'five'), ('q', 'old', 'six'), ('q', 'old', 'seven'), ('q', 'old', 'eight'),
+           ('q', 'none', 'nine'), ('q', 'odd', 'ten'), ('q', 'gone', 'eleven');
+         insert into decisions (product, text, kind) values ('q', 'twelve', 'product');",
+    )
+    .unwrap();
+    conn.close().unwrap();
+    let store = Store::open(&db).unwrap();
+    let found: Vec<(String, Option<String>)> = store
+        .read(|c| {
+            Ok(agentsi_store::read::decisions(c, "q", None)?
+                .into_iter()
+                .map(|d| (d.text.unwrap(), d.agent))
+                .collect())
+        })
+        .unwrap();
+    assert_eq!(found.len(), 12);
+    for (text, agent) in found {
+        let want = (text == "one").then_some("dev");
+        assert_eq!(agent.as_deref(), want, "{text}");
+    }
+}
+
+#[test]
+fn an_upgrade_from_an_older_schema_adds_the_new_tables_and_keeps_each_row() {
+    for version in [4, 7, 8, 9, 10] {
         let dir = tempfile::tempdir().unwrap();
         let db = old_file(dir.path(), version);
         // Schema 6 moves the folders of a product, and schema 8 the desk conversation.
@@ -882,22 +950,49 @@ fn an_upgrade_from_schema_4_7_or_8_adds_the_triggers_and_keeps_each_row() {
         let kept: Vec<_> = TABLES
             .iter()
             .filter(|t| t.name != "products" && old.table_exists(None, t.name).unwrap())
-            .map(|t| (t, select_all(&old, t)))
+            .map(|t| {
+                // A later migration can add a column to a table that is already there.
+                let sql = format!("select name from pragma_table_info('{}')", t.name);
+                let columns: Vec<String> = old
+                    .prepare(&sql)
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap();
+                (t, columns.clone(), select_columns(&old, t.name, &columns))
+            })
             .collect();
         old.close().unwrap();
         let conn = open_writer(&db).unwrap();
-        for (table, rows) in &kept {
+        for (table, columns, rows) in &kept {
             // The upgrade of the desk conversation adds its rows to these.
-            let now = select_all(&conn, table);
+            let now = select_columns(&conn, table.name, columns);
+            assert!(!rows.is_empty(), "schema {version}, {}", table.name);
             assert!(
                 rows.iter().all(|row| now.contains(row)),
                 "schema {version}, {}",
                 table.name
             );
         }
-        for table in TABLES.iter().filter(|t| t.name.starts_with("trigger_")) {
+        let new = TABLES.iter().filter(|t| match t.name {
+            "trigger_on" | "trigger_limits" | "trigger_events" | "trigger_runs"
+            | "trigger_state" => version < 9,
+            "thread_permissions" | "thread_allowed" | "thread_work" => version < 10,
+            "decision_delays" | "learning_off" | "memory_evidence" | "memory_changes" => true,
+            _ => false,
+        });
+        for table in new {
             assert!(select_all(&conn, table).is_empty(), "{}", table.name);
         }
+        // Each conversation from before the modes only reads.
+        let mode = if version < 10 { "read" } else { "ask" };
+        let modes = select_columns(&conn, "threads", &["mode".to_string()]);
+        assert!(!modes.is_empty(), "schema {version}");
+        assert!(
+            modes.iter().all(|m| m[0] == Value::Text(mode.into())),
+            "schema {version}"
+        );
         let names = backups(dir.path());
         assert!(
             names[0].starts_with(&format!("agentsi-schema-{version}-")),
@@ -907,7 +1002,7 @@ fn an_upgrade_from_schema_4_7_or_8_adds_the_triggers_and_keeps_each_row() {
 }
 
 #[test]
-fn the_daily_backup_holds_the_conversations_and_the_triggers() {
+fn the_daily_backup_holds_each_table() {
     let dir = tempfile::tempdir().unwrap();
     let newest = MIGRATIONS.len();
     let db = old_file(dir.path(), newest);

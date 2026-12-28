@@ -57,6 +57,7 @@ pub fn own_environment() {
             std::env::remove_var("AGENTSI_HOME");
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
             std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
         }
     });
 }
@@ -123,6 +124,7 @@ impl CoreProc {
             // A test never reaches the data and the settings of the person who runs it.
             .env("XDG_DATA_HOME", socket.path.with_file_name("xdg-data"))
             .env("XDG_CONFIG_HOME", socket.path.with_file_name("xdg-config"))
+            .env("XDG_STATE_HOME", socket.path.with_file_name("xdg-state"))
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         c

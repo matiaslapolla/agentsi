@@ -16,7 +16,7 @@ use agentsi_proto::desk_session_api::{
 };
 use agentsi_proto::events::{DataChanged, Lagged};
 use agentsi_proto::marks_api::{
-    DecideParams, DecideResult, DecisionDecide, DecisionGet, DecisionGetParams, DecisionInfo, Mark,
+    DecideParams, DecideResult, DecisionDecide, DecisionGet, DecisionGetParams, DecisionInfo,
     Verdict,
 };
 use agentsi_proto::rpc::Notification;
@@ -76,8 +76,6 @@ enum Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Decide(i64, Verdict),
-    /// A mark on the priority `idx` of a minutes.
-    Mark(String, u32, Mark),
 }
 
 pub struct DeskConversation {
@@ -698,7 +696,6 @@ impl DeskConversation {
     pub fn confirmed(&mut self, cx: &mut Context<Self>) {
         match self.confirm.take() {
             Some(Confirm::Decide(id, verdict)) => self.decide(id, verdict, cx),
-            Some(Confirm::Mark(minutes_id, idx, mark)) => self.set_mark(minutes_id, idx, mark, cx),
             None => {}
         }
         cx.notify();
@@ -717,6 +714,8 @@ impl DeskConversation {
             .call::<DecisionDecide>(&DecideParams {
                 decision: id,
                 status: verdict,
+                reason: None,
+                delay_ms: None,
             });
         cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -1318,7 +1317,8 @@ mod tests {
             "agent": {"id": "pm", "name": "PM", "model": "claude-opus-5-5", "effort": null,
                 "provider": {"id": "claude", "name": "Claude", "experimental": false}},
             "created_at": "2026-11-09T10:00:00.000Z", "updated_at": "2026-11-09T10:00:00.000Z",
-            "archived_at": null, "parent": null, "queued": 0, "model": model, "effort": effort})
+            "archived_at": null, "parent": null, "queued": 0,
+            "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "model": model, "effort": effort})
     }
 
     pub(super) fn history(state: &str, message: Option<&str>, items: Value) -> ThreadsGetResult {
@@ -1393,6 +1393,10 @@ mod tests {
             action: Some("git tag v1".into()),
             status: Some(status.into()),
             archived: false,
+            agent: None,
+            reason: None,
+            decided_at: None,
+            waiting: None,
         }
     }
 
@@ -1686,6 +1690,7 @@ mod tests {
                     status: Outcome::Approved,
                     action: Some("git tag v1".into()),
                     refused: None,
+                    applies_at: None,
                 }),
                 cx,
             )

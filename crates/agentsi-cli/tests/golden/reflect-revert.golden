@@ -562,21 +562,9 @@ exit: 0
           },
           {
             "agent": "dev",
-            "detail": "#0 Cortar el build",
-            "kind": "mark_accepted",
+            "detail": "Cortar el build",
+            "kind": "decision_approved",
             "ref": "rf-01"
-          },
-          {
-            "agent": "dev",
-            "detail": "#0 Citar el spec",
-            "kind": "mark_rejected",
-            "ref": "rf-02"
-          },
-          {
-            "agent": "pm",
-            "detail": "#1 Ordenar el plan",
-            "kind": "mark_changed",
-            "ref": "rf-02"
           },
           {
             "agent": "pm",
@@ -585,9 +573,21 @@ exit: 0
             "ref": "rf-02"
           },
           {
+            "agent": "dev",
+            "detail": "Citar el spec",
+            "kind": "decision_rejected",
+            "ref": "rf-02"
+          },
+          {
+            "agent": "pm",
+            "detail": "Ordenar el plan",
+            "kind": "decision_approved",
+            "ref": "rf-02"
+          },
+          {
             "agent": "qa",
-            "detail": "#0 Probar el borde",
-            "kind": "mark_accepted",
+            "detail": "Probar el borde",
+            "kind": "decision_approved",
             "ref": "rf-03"
           }
         ],

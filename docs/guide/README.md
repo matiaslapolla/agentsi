@@ -59,7 +59,8 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
 |---|---|
 | Claude Code, logged in | meetings, `ask`, `reflect` and stories |
 | git, with `user.name` and `user.email` | stories and the knowledge base |
-| `bwrap` | story sessions |
+| `bwrap` | story sessions, and conversations in the modes Ask and Auto-edit |
+| `socat` | the same, when the agent runs on Claude |
 | `espeak-ng` | the voice and calls (optional) |
 | `gh` | open issues in the knowledge base (optional) |
 
@@ -290,7 +291,7 @@ You can also add the product in Claude Code: open a session in the repo and run 
 
 The index reads the docs, the journal, the git log of 90 days and the open issues. It stores their text in the SQLite file, outside your repo.
 
-With Stories mode, a story session works in `.worktrees/`, in the branch `story/<id>`. A sandbox with no network isolates it. The branch reaches main when you run `agentsi story accept`.
+With Stories mode, a story session works in a copy outside your repo, in the branch `story/<id>`. A sandbox with no network isolates it. The branch reaches main when you run `agentsi story accept`.
 
 The minutes and the memory never enter your repo.
 
@@ -298,7 +299,8 @@ What AgentSI reads and writes in your repo:
 
 - The index reads the docs (`README` and `docs/**/*.md`), the journal (`.claude/JOURNAL.md`), the history (`git log`, 90 days) and the open GitHub issues (`gh`). It stores their text in the knowledge base, a SQLite file outside your repo.
 - The roles read the repo with the tools Read, Grep and Glob.
-- A story session runs in `bwrap` with no network. It commits to the branch `story/<id>` in `.worktrees/`.
+- A story session runs in `bwrap` with no network. It works in a copy in `~/.local/state/agentsi/worktrees/`, and only its branch `story/<id>` is in your repo. A copy that an older version made in `.worktrees/` stays there and still works.
+- A conversation only reads, until you choose the mode Ask or Auto-edit. Then its agent works in a copy at the same place, on a branch `agentsi/<title>`. Your files change only when you apply the changes.
 - The branch reaches `main` when you accept it.
 
 *What AgentSI reads and writes in your repo.*
@@ -332,7 +334,7 @@ The steps of a meeting:
 5. A check in code validates the minutes. If the check fails, the PM repairs the minutes once.
 6. AgentSI stores the minutes.
 
-After step 6, you mark the priorities and decide. With `--audio`, AgentSI also renders the call.
+After step 6, you decide.
 
 *The steps of a meeting. If the check fails, the PM repairs the minutes once.*
 
@@ -348,7 +350,7 @@ From the top, the page shows:
 
 ### Read the minutes
 
-Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the marks and the status. Press `Enter` or click to open one minutes.
+Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the counts of its decisions and the status. Press `Enter` or click to open one minutes.
 
 One minutes has five views: Priorities, Disagreements, Decisions, Agents and Usage. The header shows the check result and the cost.
 
@@ -360,12 +362,12 @@ On the view Decisions, a decision that waits has Approve and Reject. One press d
 
 ### Listen to the call
 
-A call is the audio of a meeting. Each role speaks its part with its own voice. The Call screen plays it and lights the role that speaks.
+A call is the audio of an old meeting. A new meeting has no call: a later part of 0.3.0 reads each answer aloud. Each role speaks its part with its own voice. The Call screen plays it and lights the role that speaks.
 
 You reach the call in three places:
 
 - On the Meetings page, a play mark shows on each row that has a call. Click the mark to open the Call screen.
-- On one minutes, the button "Listen" opens the Call screen. A minutes with no call shows "Make the call" in its place.
+- On one minutes, the button "Listen" opens the Call screen. Old minutes with a script and no call show "Make the call" in its place.
 - On the Meeting screen, "Listen" shows after the minutes of the meeting have a call.
 
 ![The Minutes screen of Lumen. Three meetings are listed, and a play mark shows on the row that has a call.](img/minutes-list.png)
@@ -374,7 +376,7 @@ You reach the call in three places:
 
 "Make the call" renders the call with the voices of the core. It takes minutes. The button shows the progress, segment by segment. You need the Kokoro model (see [Voice](#voice)) and `espeak-ng`.
 
-You can also run `agentsi render <minutes-id>`, or add `--audio` to `agentsi meet`.
+You can also run `agentsi render <minutes-id>`.
 
 On the Call screen, `Space` plays or pauses. `Left` and `Right` move between segments. `L` marks the call as listened. A call that plays to its end gets the mark. A click on a segment plays from its start. `Ctrl+Shift+P` opens the call of the open minutes.
 
@@ -384,11 +386,11 @@ On the Call screen, `Space` plays or pauses. `Left` and `Right` move between seg
 
 ## Decisions and priorities
 
-The minutes hold two kinds of items that wait for you. A priority waits for your mark. A decision waits for your approval.
+The minutes hold priorities and decisions. A priority says what matters and why. A decision waits for your approval.
 
 ### The desk
 
-The front desk lists the pending items of the product: the priorities with no mark and the decisions that wait. A decision shows its text, its reason and its action. Use the buttons Approve, Reject and Archive. On the keyboard, `A` approves, `R` rejects and `X` archives the decision under the cursor. A priority has the buttons Accept, Change, Reject and New, and the keys `A`, `C`, `R` and `N`. `Enter` opens the minutes of the item.
+The front desk lists the decisions of the product that wait. A decision shows its text, its reason and its action. Use the buttons Approve, Reject and Archive. On the keyboard, `A` approves, `R` rejects and `X` archives the decision under the cursor. `Enter` opens the minutes of the decision.
 
 The desk has three more buttons. "Update the index" reads the repos of the product again. "New decision" opens a form with the text, the reason and an optional action. "Show archived" lists the archived decisions, each with Restore.
 
@@ -398,25 +400,17 @@ The conversation at the right of the desk has two selects, "Model" and "Effort".
 
 An approved decision can carry an action. The action says what an agent does after your approval. A decision that AgentSI could not apply shows the reason.
 
-### Mark the priorities
+### Read the priorities
 
-On the view Priorities of one minutes, each priority has the buttons Accept, Change and Reject. A button "New" flags a priority that you did not have in mind.
-
-- Keys: `A` accepts, `C` changes, `R` rejects and `N` flips the "new" flag.
-- You can change a mark later.
-- The marks feed the reflection. See [Roles learn](#roles-learn).
-
-![The Priorities tab of a minutes. The first priority is marked as changed, and the button Change is filled.](img/priorities.png)
-
-*The Priorities tab. The button of the current mark is filled.*
+The view Priorities of one minutes shows each priority with its reason, its agent and its sources. Your verdicts on the decisions feed the reflection, not the priorities. See [Roles learn](#roles-learn).
 
 ### From the terminal
 
 ```sh
-agentsi mark --pending              # list what waits for you
-agentsi mark                        # walk through it, one item at a time
-agentsi mark <minutes-id> 1 accepted
+agentsi decision pending                          # list what waits for you
 agentsi decide <decision-id> approve
+agentsi decide <decision-id> reject --reason "Too early"
+agentsi decide <decision-id> undo                 # it waits again
 ```
 
 ### Archive
@@ -468,18 +462,18 @@ The steps of a story:
 
 ## Roles learn
 
-Each meeting leaves a log: which checks failed, which sources a role invented, and what it cost. Your marks say which priorities helped.
+Each meeting leaves a log: which checks failed, which sources a role invented, and what it cost. Your verdicts say which decisions helped.
 
 ### Reflect
 
-`agentsi reflect` reads the log and the marks. The Memory screen has the same action: the button "Reflect" asks one Confirm, the box "Memory only" skips the prompt proposal, and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
+`agentsi reflect` reads the log and your verdicts. The Memory screen has the same action: the button "Reflect" asks one Confirm, the box "Memory only" skips the prompt proposal, and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
 
 If a role fails often, the reflection proposes a new prompt. A replay tests the prompt on old meetings. The prompt passes only if no metric gets worse, and it waits for your decision.
 
 The steps of the learning:
 
-1. A meeting records its minutes and its log. You mark the priorities.
-2. `agentsi reflect` reads the log and the marks.
+1. A meeting records its minutes and its log. You approve or reject the decisions.
+2. `agentsi reflect` reads the log and your verdicts.
 3. The reflection curates the memory, which holds items for each agent. The next meeting uses the memory.
 4. If a role fails often, the reflection proposes a new prompt. It becomes a new version of the agent, and the old version stays.
 5. A replay tests the prompt on old meetings.
@@ -529,7 +523,7 @@ An agent has a name, a purpose, a prompt, a model, a memory, permissions and a v
 - The Roles screen shows the agents of the product. "Update the brief" opens the Setup screen. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
 - `agentsi agents` prints the agents. `agentsi reset <agent>` archives the agent of the product, so the agent for all products works there again.
 - [Agents](#agents) says how to make and change one.
-- `agentsi audit` checks the config, the meetings, the marks and the memory. It makes no model call.
+- `agentsi audit` checks the config, the meetings, the decisions and the memory. It makes no model call.
 
 ![The Roles screen of Lumen. The roster lists the roles PM, Dev and QA with their model and effort, and each role has a reset button.](img/roles.png)
 
@@ -673,7 +667,7 @@ The data root is the folder that holds your data: `~/.local/share/agentsi/data`,
 
 | In the data root | What it holds |
 |---|---|
-| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, marks, decisions, stories, memory, transcripts of Talk and the index |
+| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, decisions, stories, memory, transcripts of Talk and the index |
 | `workspace/` | The audio of the calls |
 | `logs/` | The log files |
 | `backups/` | The backups |
@@ -717,7 +711,7 @@ The section "Data" of the Settings screen deletes what you select. A backup runs
 | Item | What goes |
 |---|---|
 | Project | Each row and file of one product, and its registry entry |
-| Meetings | The minutes of one product, all or older than a date, with their marks, decisions and calls |
+| Meetings | The minutes of one product, all or older than a date, with their decisions and calls |
 | Stories | The stories of one product that are done or rejected. Worktrees and branches stay |
 | What the agents learned | Memory, briefs and reflections of one product |
 | Audio of calls | The `audio/` folders. The minutes stay |
@@ -747,9 +741,9 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi whoami` | Finds the product of a folder |
 | `agentsi desk` | Prints the front desk of a product as JSON |
 | `agentsi status` | Prints the state, the pending decisions and the last minutes |
-| `agentsi meet` | Runs a meeting. `--audio` renders the call |
+| `agentsi meet` | Runs a meeting |
 | `agentsi ask` | Asks one role one question |
-| `agentsi mark`, `agentsi decide` | Mark priorities, approve or reject decisions |
+| `agentsi decision pending`, `agentsi decide` | List the decisions that wait, approve or reject one, or take a verdict back |
 | `agentsi story` | Propose, approve, run and review stories |
 | `agentsi reflect` | Curates memory and may propose a prompt change |
 | `agentsi agents` | Show, make, edit, copy, archive and try agents, and bring back a version. `agentsi roles` is the old name |
@@ -764,7 +758,7 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 
 ### The Claude Code plugin
 
-Run `/agentsi` in a product repo. The PM greets you with the state of the product, the pending decisions and the last minutes. From there you can ask, convene a meeting, consult one role, mark, decide and manage stories.
+Run `/agentsi` in a product repo. The PM greets you with the state of the product, the pending decisions and the last minutes. From there you can ask, convene a meeting, consult one role, decide and manage stories.
 
 - `/agentsi setup` writes the brief and the roster.
 - `/agentsi audit`, `/agentsi agents`, `/agentsi reset` and `/agentsi reflect` run the matching commands.

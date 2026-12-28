@@ -279,6 +279,8 @@ impl MemoryScreen {
             .call::<DecisionDecide>(&DecideParams {
                 decision,
                 status: verdict,
+                reason: None,
+                delay_ms: None,
             });
         self.write(call, move |r| decision_flash(decision, &r), cx);
     }
@@ -1006,6 +1008,7 @@ mod tests {
             status,
             action: None,
             refused: None,
+            applies_at: None,
         };
         let refused = DecideResult {
             refused: Some("Decision 9 rejected: no proposal.".into()),

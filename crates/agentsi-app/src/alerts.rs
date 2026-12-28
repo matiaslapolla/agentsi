@@ -665,6 +665,7 @@ mod tests {
             text: format!("Pick {id}"),
             why: None,
             action: None,
+            agent: None,
             priorities: Vec::new(),
         };
         assert!(st.desk("p", &[decision(1)]).is_empty());

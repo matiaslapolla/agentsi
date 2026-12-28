@@ -42,7 +42,9 @@ pub struct Facts {
 pub fn approval_policy(access: Access) -> &'static str {
     match access {
         Access::Read | Access::Work => "never",
-        Access::Ask | Access::Edit => "on-request",
+        // Codex asks for each command, and runs an approved one in its sandbox. With
+        // `on-request`, a command that deletes files of the folder would not ask.
+        Access::Ask => "untrusted",
     }
 }
 
@@ -54,6 +56,10 @@ pub fn thread_params(spec: &Spec, cwd: &Path, facts: &Facts) -> Map<String, Valu
     // Without this, Codex lets a model approve the requests of a session that can write.
     params.insert("approvalsReviewer".into(), "user".into());
     params.insert("permissions".into(), PROFILE.into());
+    if spec.access == Access::Ask {
+        // The calls of the model. Only they say if a command stays in the sandbox.
+        params.insert("experimentalRawEvents".into(), true.into());
+    }
     if !spec.keep {
         params.insert("ephemeral".into(), true.into());
     }
@@ -96,8 +102,8 @@ fn config(spec: &Spec, cwd: &Path, facts: &Facts) -> Value {
 
 fn profile(spec: &Spec, facts: &Facts) -> Value {
     let project = match spec.access {
-        Access::Read | Access::Ask => json!("read"),
-        Access::Edit | Access::Work => json!({".": "write", ".git": "read"}),
+        Access::Read => json!("read"),
+        Access::Ask | Access::Work => json!({".": "write", ".git": "read"}),
     };
     let mut files = json!({
         // The programs and libraries of the system.
