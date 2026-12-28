@@ -28,6 +28,8 @@ impl Type {
     pub(super) const HEADING: Type = Type::of(16., 24., FontWeight::SEMIBOLD);
     pub(super) const TITLE: Type = Type::of(20., 28., FontWeight::SEMIBOLD);
     pub(super) const STRONG: FontWeight = FontWeight::MEDIUM;
+    /// The size of UI text before the owner changes the text size.
+    pub(super) const UI_SIZE: f32 = 14.;
 
     const fn of(size: f32, line: f32, weight: FontWeight) -> Type {
         Type { size, line, weight }
@@ -110,6 +112,8 @@ pub(super) mod measure {
     pub const LABEL: Pixels = px(140.);
     pub const CONVERSATION: Pixels = px(680.);
     pub const PAGE: Pixels = px(880.);
+    /// From this width, a panel shows a list beside its detail.
+    pub const SIDE_BY_SIDE: Pixels = px(640.);
     pub const CHART_LABEL: Pixels = px(120.);
     pub const CHART_BAR: Pixels = px(8.);
     /// A line of a loading block.

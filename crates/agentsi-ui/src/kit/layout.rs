@@ -33,6 +33,22 @@ pub fn line(gap: Gap) -> Div {
     bar(gap).flex_wrap()
 }
 
+/// Parts of a panel, one under the other, with the space from its edge.
+pub fn panel(gap: Gap) -> Div {
+    stack(gap).w_full().p(Gap::Large.px())
+}
+
+/// The root of a panel: a surface that fills its room. It is `relative`, so an element that
+/// measures it can lie over it.
+pub fn fill() -> Div {
+    surface().relative().size_full().min_h_0().overflow_hidden()
+}
+
+/// The part of a panel that takes the rest of the height, or of the width.
+pub fn rest() -> Div {
+    div().flex().flex_col().flex_1().min_w_0().min_h_0()
+}
+
 /// The column of a page: at most 880 px, in the middle.
 pub fn page() -> Div {
     stack(Gap::Page)
@@ -54,4 +70,10 @@ pub fn conversation() -> Div {
 /// A line that separates two parts.
 pub fn separator() -> Div {
     div().w_full().h(measure::LINE).flex_none().bg(ink().line)
+}
+
+/// Whether an area of this width has room for a list beside its detail. A larger text needs a
+/// wider area.
+pub fn side_by_side(width: Pixels) -> bool {
+    width >= measure::SIDE_BY_SIDE * (f32::from(Type::UI.size()) / Type::UI_SIZE)
 }

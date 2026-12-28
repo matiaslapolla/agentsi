@@ -3,7 +3,7 @@ use gpui_kit::*;
 
 use super::icon::Icon;
 use super::scale::{Gap, ink, radius};
-use super::text::Text;
+use super::text::{Text, Tone};
 use super::touch::{bar, probe};
 use crate::palette::Color;
 
@@ -133,5 +133,39 @@ impl RenderOnce for Status {
                     .rounded(radius::CONTROL)
                     .bg(self.work.tint()),
             })
+    }
+}
+
+/// A short word on a tint: a kind, a git letter, "archived".
+#[derive(IntoElement)]
+pub struct Badge {
+    text: SharedString,
+    tone: Tone,
+}
+
+impl Badge {
+    pub fn new(text: impl Into<SharedString>) -> Badge {
+        Badge {
+            text: text.into(),
+            tone: Tone::Quiet,
+        }
+    }
+    pub fn tone(mut self, tone: Tone) -> Badge {
+        self.tone = tone;
+        self
+    }
+}
+
+impl RenderOnce for Badge {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div()
+            .debug_selector(probe("status"))
+            .flex_none()
+            .max_w_full()
+            .pl(Gap::Tight.px())
+            .pr(Gap::Tight.px())
+            .rounded(radius::CONTROL)
+            .bg(self.tone.tint())
+            .child(Text::meta(self.text).tone(self.tone).one_line())
     }
 }

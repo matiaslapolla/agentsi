@@ -20,6 +20,7 @@ pub mod desk;
 pub mod desk_conversation;
 pub mod desk_model;
 pub mod desk_tickets;
+pub mod detail;
 pub mod form;
 pub mod git;
 pub mod git_config;

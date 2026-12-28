@@ -52,6 +52,10 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `Message` | One message | A reply that streams gives a `TextViewState` as its body |
 | `Composer` | Where the owner writes to an agent | Clear the text after you take the message |
 | `ToolLine` | One step of an agent | The error of a failed step is always in view |
+| `Code` | Code, a patch or the output of a program | It has a copy button. `diff` colors the lines. `fill` draws only the lines in view |
+| `CopyButton` | Copy for a text that another part draws | |
+| `Badge` | A kind, a git letter | A `Tone` says new, changed or removed. A state of work uses `Status` |
+| `Scroller` | The body of a panel | It scrolls with the arrows when its content is higher |
 | `DecisionBlock` | A decision or a priority | `Saving` shows Undo. The screen keeps the 5 s |
 | `ObjectBlock` | A table, diff, ticket, story or chart in a conversation | `on_open` opens it in Detail |
 

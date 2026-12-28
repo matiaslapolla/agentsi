@@ -14,6 +14,7 @@ mod atomic;
 mod bench;
 mod chime;
 mod columns;
+mod delayed;
 mod dictation_bind;
 mod favorites;
 mod features;
