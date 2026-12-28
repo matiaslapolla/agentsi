@@ -1705,16 +1705,16 @@ impl SetupScreen {
         card()
             .child(section("Done", None))
             .children(self.notes.iter().cloned().map(mono))
-            .child(hint("The front desk of the product is open. Run `agentsi roles validate` to check the roster."))
+            .child(hint("The project is ready."))
             .child(
                 div().child(
                     Button::new("setup-open-desk")
                         .primary()
                         .small()
-                        .label("Open the front desk")
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            Nav::open(cx, ScreenSpec::desk(&id))
-                        })),
+                        .label("Open its newest chat")
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| Nav::open(cx, ScreenSpec::desk(&id))),
+                        ),
                 ),
             )
     }

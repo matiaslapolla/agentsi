@@ -80,6 +80,8 @@ pub struct Voice {
     told: Option<String>,
     /// Grows at each press, so a late answer of an old one does nothing.
     turn: u64,
+    /// A call of `voice.play` has no answer yet.
+    calling: bool,
     /// What to play when the download ends.
     waiting: Vec<Part>,
     _notices: Subscription,
@@ -113,6 +115,7 @@ impl Voice {
             speed: 1.,
             told: None,
             turn: 0,
+            calling: false,
             waiting: Vec::new(),
             _notices: notices,
         };
@@ -179,17 +182,6 @@ impl Voice {
             return;
         }
         self.turn += 1;
-        let turn = self.turn;
-        let params = PlayParams {
-            parts: parts
-                .iter()
-                .map(|p| PlayPart {
-                    agent: p.agent.clone(),
-                    text: p.text.clone(),
-                })
-                .collect(),
-            local: false,
-        };
         self.say = None;
         self.ended = None;
         self.now = Some(Now {
@@ -199,11 +191,41 @@ impl Voice {
             at: 0,
             sentence: SharedString::default(),
         });
+        // One call at a time, so the core gets the plays in the order of the presses.
+        if !self.calling {
+            self.start(cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks the core for the play of `now`.
+    fn start(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = &self.now else { return };
+        self.calling = true;
+        let turn = self.turn;
+        let params = PlayParams {
+            parts: now
+                .parts
+                .iter()
+                .map(|p| PlayPart {
+                    agent: p.agent.clone(),
+                    text: p.text.clone(),
+                })
+                .collect(),
+            local: false,
+        };
         let call = self.core.read(cx).link.call::<Play>(&params);
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
+                this.calling = false;
                 if this.turn != turn {
+                    if this.now.is_some() {
+                        // The next play stops this one.
+                        this.start(cx);
+                    } else if let Ok(r) = result {
+                        this.end(r.play, cx);
+                    }
                     return;
                 }
                 match result {
@@ -224,7 +246,6 @@ impl Voice {
             });
         })
         .detach();
-        cx.notify();
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -232,16 +253,23 @@ impl Voice {
             return;
         };
         self.turn += 1;
+        // Without its id, the play stops when the answer of its call comes.
+        if let Some(play) = now.play {
+            self.end(play, cx);
+        }
+        cx.notify();
+    }
+
+    fn end(&mut self, play: String, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
             .link
-            .call::<Stop>(&StopParams { play: now.play });
+            .call::<Stop>(&StopParams { play: Some(play) });
         cx.background_spawn(async move {
             let _ = call.await;
         })
         .detach();
-        cx.notify();
     }
 
     pub fn skip(&mut self, by: SkipBy, cx: &mut Context<Self>) {

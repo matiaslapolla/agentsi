@@ -11,7 +11,7 @@ use std::time::Duration;
 use agentsi_proto::Event as _;
 use agentsi_proto::core_api::{Empty, Subscribe, SubscribeParams, Topic};
 use agentsi_proto::desk_api::ProductList;
-use agentsi_proto::events::Lagged;
+use agentsi_proto::events::{Lagged, ModelsDone, ModelsError};
 use agentsi_proto::ops_api::CoreStatus;
 use agentsi_proto::settings_api::SettingsChanged;
 use agentsi_proto::terminal_api::{Agents, List};
@@ -24,7 +24,7 @@ use gpui_kit::*;
 use super::{Persist, Shell, palette_actions};
 use crate::connect::{Dial, Dialed, First, LONG_PAUSE, Line, PAUSES};
 use crate::link::{Link, LinkEvent};
-use crate::model::{CoreState, LinkState, read_chats, read_facts, take_event};
+use crate::model::{ChatNotice, CoreState, LinkState, read_chats, read_facts, take_event};
 use crate::pane::QUITTING;
 use crate::screens::parts::first_screen_ready;
 use crate::screens::settings::SettingsFeed;
@@ -128,9 +128,13 @@ impl Shell {
                     if SettingsFeed::takes(&n) {
                         feed.update(cx, |_, cx| cx.emit(n.clone()));
                     }
-                    // A `models.*` event goes to the settings only, so no other view draws.
+                    // The progress of a download goes to the settings only, so no other view
+                    // draws. The voice waits for its end.
                     if n.method.starts_with("models.") {
                         crate::model::raise_alerts(&core, &n, cx);
+                        if n.method == ModelsDone::NAME || n.method == ModelsError::NAME {
+                            core.update(cx, |_, cx| cx.emit(ChatNotice(n)));
+                        }
                     } else {
                         take_event(&core, &n, cx);
                     }
@@ -371,6 +375,9 @@ impl Shell {
         }
         self.after_terminals_left(window, cx);
         Self::read_sessions(self.core.clone(), cx);
+        // What played and what waited can be over: their events went to no one.
+        crate::voice::shared(&self.core, cx).update(cx, |v, cx| v.read(cx));
+        crate::verdicts::shared(&self.core, cx).update(cx, |v, cx| v.reread(None, cx));
         self.reload_screens(cx);
         self.grids_changed(cx);
     }

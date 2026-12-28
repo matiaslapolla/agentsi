@@ -223,7 +223,7 @@ impl RenderOnce for Message {
 /// Markdown that an agent wrote: the owner can select it, and each block of code has a copy button.
 /// It loads no image, because its address can carry data to another computer, and a press opens
 /// only a link of the web or a mail address.
-fn agent_text(text: TextView) -> TextView {
+pub fn agent_text(text: TextView) -> TextView {
     text.selectable(true)
         .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
         .on_link_click(|url, _, _, cx| {

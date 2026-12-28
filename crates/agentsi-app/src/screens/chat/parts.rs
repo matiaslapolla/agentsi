@@ -49,6 +49,8 @@ pub(super) struct Parts {
     asked: HashSet<String>,
     /// The options that the owner chose, by the item and then by the question.
     picked: HashMap<i64, Vec<HashSet<usize>>>,
+    /// The questions whose answer went to the core.
+    sent: HashSet<i64>,
 }
 
 impl Parts {
@@ -59,6 +61,24 @@ impl Parts {
         self.asked
             .retain(|k| kind.is_some_and(|kind| !k.starts_with(kind)));
         self.asked.len() != before
+    }
+
+    /// True for the first answer to the question `seq`.
+    pub(super) fn sent_once(&mut self, seq: i64) -> bool {
+        self.sent.insert(seq)
+    }
+
+    /// The answer to the question `seq` did not go, so the owner can choose again.
+    pub(super) fn take_back(&mut self, seq: i64) {
+        self.sent.remove(&seq);
+        self.picked.remove(&seq);
+    }
+
+    /// The run ended and nothing waits. A question with no message after it is open again.
+    pub(super) fn reopen(&mut self) -> bool {
+        let had = !self.sent.is_empty();
+        self.sent.clear();
+        had
     }
 
     /// The changes of the work copy, which the screen reads at the end of each run.
@@ -407,7 +427,7 @@ impl ChatScreen {
 
     fn question(&mut self, seq: i64, questions: &[Question], cx: &mut Context<Self>) -> AnyElement {
         let id = seq as usize;
-        let closed = self.answered(seq);
+        let closed = self.answered(seq) || self.parts.sent.contains(&seq);
         let none = vec![HashSet::new(); questions.len()];
         let picked = self.parts.picked.get(&seq).unwrap_or(&none).clone();
         // One question with one answer needs no second press.
@@ -440,8 +460,8 @@ impl ChatScreen {
                     }
                     if at_once {
                         let text = answers(&all, picks);
-                        if !text.is_empty() {
-                            this.say(text, cx);
+                        if !text.is_empty() && this.parts.sent_once(seq) {
+                            this.reply(Some(seq), text, cx);
                         }
                     }
                     this.cards_changed(cx);
@@ -462,12 +482,15 @@ impl ChatScreen {
                     .disabled(!ready)
                     .on_press(self.press(cx, move |this, _, cx| {
                         let picks = this.parts.picked.get(&seq).cloned().unwrap_or_default();
-                        this.say(answers(&all, &picks), cx);
+                        if this.parts.sent_once(seq) {
+                            this.reply(Some(seq), answers(&all, &picks), cx);
+                            this.cards_changed(cx);
+                        }
                     })),
             )
         });
         let hint = if closed {
-            "You answered below."
+            "You answered."
         } else {
             "You can also write your own answer."
         };
@@ -480,6 +503,10 @@ impl ChatScreen {
             .children(send)
             .child(kit::Text::meta(hint))
             .into_any_element()
+    }
+
+    pub(super) fn plan_key(&self, seq: i64) -> String {
+        format!("plan:{}:{seq}", self.thread)
     }
 
     fn plan(
@@ -520,20 +547,23 @@ impl ChatScreen {
                 )
         });
         let started = steps.iter().any(|s| s.status != PlanStatus::Todo);
-        if newer || started || self.answered(seq) {
+        let key = self.plan_key(seq);
+        // A yes that waits keeps its Undo.
+        let waits = delayed::shared(cx).read(cx).can_undo(&key);
+        if !waits && (newer || started || self.answered(seq)) {
             return block.into_any_element();
         }
-        let key = format!("plan:{}:{seq}", self.thread);
+        let which = name.map_or_else(String::new, |n| format!(" \"{n}\""));
         let (link, thread) = (self.core.read(cx).link.clone(), self.thread.clone());
         let send: Dispatch = std::rc::Rc::new(move |verdict, cx: &mut App| {
             let text = match verdict {
-                Verdict::Approve => "I approve the plan. Go on with it.",
-                Verdict::Reject => "I do not want this plan. Do not start it.",
+                Verdict::Approve => format!("I approve the plan{which}. Go on with it."),
+                Verdict::Reject => format!("I do not want the plan{which}. Do not start it."),
             };
             let call = link.call::<ThreadsSend>(&ThreadsSendParams {
                 thread: thread.clone(),
                 message: Message {
-                    text: text.into(),
+                    text,
                     attachments: Vec::<Attachment>::new(),
                 },
             });
@@ -691,6 +721,18 @@ impl ChatScreen {
             .iter()
             .map(|id| {
                 let known = verdicts.update(cx, |v, cx| v.get(&self.product, *id, cx).cloned());
+                let why = verdicts.read(cx).missing(*id).cloned();
+                if let (None, Some(why)) = (&known, why) {
+                    let (id, verdicts) = (*id, verdicts.clone());
+                    return kit::Notice::error(
+                        ("decision-missing", id as usize),
+                        format!("Decision {id} did not load"),
+                        why,
+                        move |_, cx| verdicts.update(cx, |v, cx| v.retry(id, cx)),
+                    )
+                    .inline()
+                    .into_any_element();
+                }
                 let Some(d) = known else {
                     return kit::Notice::loading(
                         ("decision", *id as usize),

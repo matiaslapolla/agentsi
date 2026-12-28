@@ -16,7 +16,7 @@ pub const FAILED_SHOWN: usize = 5;
 
 /// The items of a conversation, in order, with how often each one changed.
 #[derive(Default)]
-pub struct Items(Vec<(ThreadEntry, u64)>);
+pub struct Items(Vec<(ThreadEntry, u64)>, u64);
 
 impl Items {
     pub fn get(&self, seq: i64) -> Option<&ThreadEntry> {
@@ -26,6 +26,11 @@ impl Items {
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &ThreadEntry> {
         self.0.iter().map(|(e, _)| e)
+    }
+
+    /// Grows when an item comes or changes.
+    pub fn version(&self) -> u64 {
+        self.1
     }
 
     pub fn len(&self) -> usize {
@@ -53,6 +58,7 @@ impl Items {
 
     /// Takes an item that is new or that changed.
     pub fn put(&mut self, entry: ThreadEntry) {
+        self.1 += 1;
         match self.at(entry.seq) {
             Ok(i) if self.0[i].0 == entry => {}
             Ok(i) => self.0[i] = (entry, self.0[i].1 + 1),

@@ -6,9 +6,7 @@
 //! approved decision with an action has "Run in Claude". A button archives or restores the
 //! minutes, and the palette has an entry for each action.
 //!
-//! "Listen" shows when the minutes have a call, and "Make the call" when they have a script and
-//! no call. "Make the call" runs `call.render` and reads `call.get` each second to show the progress that
-//! `meeting.render` reports, as the Call screen does.
+//! Play reads the answers and then the summary aloud (`crate::voice`).
 
 use agentsi_proto::desk_api::{MinutesDecision, MinutesDetail, MinutesGet, MinutesGetParams};
 use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore};

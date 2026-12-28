@@ -33,6 +33,8 @@ const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 pub enum Said {
     /// The owner sent a message, so the end of the conversation comes into view.
     Sent,
+    /// The answer to this item did not go.
+    Refused(i64),
 }
 
 /// The list at the word under the cursor.
@@ -46,7 +48,9 @@ struct List {
 struct Editing {
     id: i64,
     text: kit::Area,
-    attachments: Vec<Attachment>,
+    before: Message,
+    /// The core sent the message before the owner saved the change.
+    gone: bool,
 }
 
 pub struct Composer {
@@ -129,7 +133,7 @@ impl Composer {
             next: None,
             _subs: [typed, quit, voice],
         };
-        me.read_providers(cx);
+        me.read_providers(false, cx);
         me
     }
 
@@ -174,6 +178,22 @@ impl Composer {
         self.attachments = message.attachments;
         self.close_list(cx);
         self.typed(cx);
+    }
+
+    /// Adds `message` after what the owner wrote.
+    pub fn add(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
+        let mut all = self.message(cx);
+        if !all.text.trim().is_empty() {
+            all.text = format!("{}\n\n", all.text.trim_end());
+        }
+        all.text += &message.text;
+        all.attachments.extend(message.attachments);
+        self.put(all, window, cx);
+    }
+
+    /// Messages wait in the queue.
+    pub(super) fn waits(&self) -> bool {
+        !self.queue.is_empty()
     }
 
     pub(super) fn message(&self, cx: &App) -> Message {
@@ -446,6 +466,7 @@ impl Composer {
         self.failed = None;
         self.draft = None;
         self.close_list(cx);
+        let sent = message.clone();
         let call = self
             .core
             .read(cx)
@@ -460,16 +481,29 @@ impl Composer {
                 this.sending = false;
                 match result {
                     Ok(r) => {
-                        this.text.update(cx, |t, cx| t.set_value("", window, cx));
-                        this.attachments.clear();
+                        // What came into the composer during the call stays.
+                        let now = this.message(cx);
+                        let text = match now.text.strip_prefix(&sent.text) {
+                            Some(rest) => rest.trim_start().to_string(),
+                            None => now.text,
+                        };
+                        this.text.update(cx, |t, cx| {
+                            t.set_value("", window, cx);
+                            t.insert(text, window, cx);
+                        });
+                        this.attachments.retain(|a| !sent.attachments.contains(a));
                         this.saved = Message::default();
+                        this.changed(cx);
                         // The agent of the other conversation cannot run: the message is its draft.
                         if let Some(why) = r.opened.into_iter().find_map(|o| o.error) {
                             this.failed = Some(why.into());
                         }
                         cx.emit(Said::Sent);
                     }
-                    Err(e) => this.failed = Some(e.to_string().into()),
+                    Err(e) => {
+                        this.failed = Some(format!("Not sent: {e}").into());
+                        this.changed(cx);
+                    }
                 }
                 cx.notify();
             });
@@ -478,8 +512,9 @@ impl Composer {
         cx.notify();
     }
 
-    /// Sends `message` at once, and leaves the text of the composer alone.
-    pub fn say(&mut self, message: Message, cx: &mut Context<Self>) {
+    /// Sends `message` at once, and leaves the text of the composer alone. It answers the item
+    /// `seq`, when there is one.
+    pub fn say(&mut self, message: Message, seq: Option<i64>, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
@@ -498,7 +533,12 @@ impl Composer {
                         this.saved = Message::default();
                         this.changed(cx);
                     }
-                    Err(e) => this.failed = Some(e.to_string().into()),
+                    Err(e) => {
+                        this.failed = Some(format!("Not sent: {e}").into());
+                        if let Some(seq) = seq {
+                            cx.emit(Said::Refused(seq));
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -531,10 +571,14 @@ impl Composer {
         if self.queue == queue {
             return;
         }
-        if let Some(e) = &self.editing
+        // What the owner changed stays, also when the core sent the message in the meantime.
+        if let Some(e) = &mut self.editing
             && !queue.iter().any(|q| q.id == e.id)
         {
-            self.editing = None;
+            e.gone = true;
+            if e.text.read(cx).value() == e.before.text {
+                self.editing = None;
+            }
         }
         self.queue = queue;
         cx.notify();
@@ -545,12 +589,13 @@ impl Composer {
             return;
         };
         let text = kit::area("The message that waits", window, cx);
-        text.update(cx, |t, cx| t.set_value(q.message.text, window, cx));
+        text.update(cx, |t, cx| t.set_value(q.message.text.clone(), window, cx));
         window.focus(&text.focus_handle(cx), cx);
         self.editing = Some(Editing {
             id,
             text,
-            attachments: q.message.attachments,
+            before: q.message,
+            gone: false,
         });
         cx.notify();
     }
@@ -559,8 +604,16 @@ impl Composer {
         let Some(e) = &self.editing else { return };
         let message = Message {
             text: e.text.read(cx).value().to_string(),
-            attachments: e.attachments.clone(),
+            attachments: e.before.attachments.clone(),
         };
+        if e.gone {
+            self.editing = None;
+            if !message.is_empty() {
+                self.say(message, None, cx);
+            }
+            cx.notify();
+            return;
+        }
         let link = self.core.read(cx).link.clone();
         if message.is_empty() {
             let id = e.id;
@@ -579,6 +632,7 @@ impl Composer {
     }
 
     pub(super) fn remove(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.editing.take_if(|e| e.id == id);
         let call = self
             .core
             .read(cx)
@@ -591,6 +645,7 @@ impl Composer {
     }
 
     fn clear_queue(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
         let call = self
             .core
             .read(cx)
@@ -636,12 +691,12 @@ impl Composer {
 
     // ---- The mode, the model and the effort -------------------------------------------
 
-    fn read_providers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn read_providers(&mut self, recheck: bool, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
             .link
-            .call::<AgentsProviders>(&AgentsProvidersParams::default());
+            .call::<AgentsProviders>(&AgentsProvidersParams { recheck });
         cx.spawn(async move |this, cx| {
             if let Ok(r) = call.await {
                 let _ = this.update(cx, |this, cx| {
@@ -909,8 +964,16 @@ impl Composer {
     }
 
     fn queue_view(&self, row: &ThreadView, cx: &Context<Self>) -> Option<Div> {
+        let gone = self.editing.as_ref().filter(|e| e.gone).map(|e| {
+            layout::column(Gap::Small)
+                .child(layout::said(
+                    kit::Work::NeedsYou,
+                    "The agent got this message before you saved the change.",
+                ))
+                .child(self.edit_view(e, "Send this one too", cx))
+        });
         if self.queue.is_empty() {
-            return None;
+            return gone;
         }
         let busy = row.state.is_busy();
         let title = match (busy, self.queue.len()) {
@@ -933,28 +996,7 @@ impl Composer {
         let rows = self.queue.iter().map(|q| {
             let id = q.id;
             if let Some(e) = self.editing.as_ref().filter(|e| e.id == id) {
-                let save = kit::Button::primary("save-queued", "Save");
-                let cancel = kit::Button::secondary("cancel-queued", "Cancel");
-                let me = cx.weak_entity();
-                return layout::column(Gap::Small)
-                    .child(
-                        kit::Field::area("queued", "Message that waits", &e.text).on_cancel(
-                            move |_, cx| {
-                                let _ = me.update(cx, |this, cx| {
-                                    this.editing = None;
-                                    cx.notify();
-                                });
-                            },
-                        ),
-                    )
-                    .child(
-                        layout::line(Gap::Small)
-                            .child(self.button(save, cx, |this, _, cx| this.save_edit(cx)))
-                            .child(self.button(cancel, cx, |this, _, cx| {
-                                this.editing = None;
-                                cx.notify();
-                            })),
-                    );
+                return self.edit_view(e, "Save", cx);
             }
             let key = |name: &'static str| (name, id as usize);
             let now = kit::Button::quiet(key("send-queued"), "Send now");
@@ -966,7 +1008,37 @@ impl Composer {
                 .child(self.button(edit, cx, move |this, window, cx| this.edit(id, window, cx)))
                 .child(self.button(remove, cx, move |this, _, cx| this.remove(id, cx)))
         });
-        Some(layout::column(Gap::Tight).child(head).children(rows))
+        Some(
+            layout::column(Gap::Tight)
+                .child(head)
+                .children(rows)
+                .children(gone),
+        )
+    }
+
+    fn edit_view(&self, e: &Editing, save: &'static str, cx: &Context<Self>) -> Div {
+        let save = kit::Button::primary("save-queued", save);
+        let cancel = kit::Button::secondary("cancel-queued", "Cancel");
+        let me = cx.weak_entity();
+        layout::column(Gap::Small)
+            .child(
+                kit::Field::area("queued", "Message that waits", &e.text).on_cancel(
+                    move |_, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.editing = None;
+                            cx.notify();
+                        });
+                    },
+                ),
+            )
+            .child(
+                layout::line(Gap::Small)
+                    .child(self.button(save, cx, |this, _, cx| this.save_edit(cx)))
+                    .child(self.button(cancel, cx, |this, _, cx| {
+                        this.editing = None;
+                        cx.notify();
+                    })),
+            )
     }
 
     fn chips(&self, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -1064,6 +1136,7 @@ impl Render for Composer {
         let composer = kit::Composer::new("composer", &self.text, now, move |_, window, cx| {
             send(window, cx)
         })
+        .works(busy)
         .on_stop(press(|this, _, cx| this.stop(cx)))
         .on_escape(press(|this, _, cx| this.escape(cx)))
         .on_paste(move |item, _, cx| {

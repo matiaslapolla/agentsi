@@ -6,6 +6,8 @@
 //! [`offered`] has. The last four variants are from before 0.3.0: no agent can show one now, and
 //! an old conversation still has them.
 
+use std::path::Component;
+
 use crate::method::{Catalog, Method};
 use crate::rpc::ErrorKind;
 use schemars::JsonSchema;
@@ -18,6 +20,8 @@ pub fn register(c: &mut Catalog) {
 
 /// The limits of the data that an agent gives.
 pub const TEXT_MAX: usize = 200;
+/// The longest link and path, in bytes.
+const LINK_MAX: usize = 2000;
 pub const COLUMNS_MAX: usize = 12;
 pub const ROWS_MAX: usize = 200;
 pub const POINTS_MAX: usize = 50;
@@ -167,6 +171,14 @@ fn long(what: &str, text: &str) -> Result<(), String> {
     }
 }
 
+/// The limit of a link and of a path.
+fn short(what: &str, text: &str) -> Result<(), String> {
+    match text.len() {
+        n if n > LINK_MAX => Err(format!("{what} has {n} bytes. The limit is {LINK_MAX}.")),
+        _ => Ok(()),
+    }
+}
+
 fn count(what: &str, n: usize, min: usize, max: usize) -> Result<(), String> {
     if n < min || n > max {
         return Err(format!("{what} has {n} entries. Give {min} to {max}."));
@@ -220,6 +232,9 @@ impl View {
                 count("checks", checks.len(), 1, ITEMS_MAX)?;
                 for (n, c) in checks.iter().enumerate() {
                     long(&format!("Check {}", n + 1), &c.name)?;
+                    if let Some(link) = &c.link {
+                        short(&format!("The link of check {}", n + 1), link)?;
+                    }
                     if c.link
                         .as_deref()
                         .is_some_and(|l| !l.starts_with("https://"))
@@ -272,7 +287,9 @@ impl View {
                     ));
                 }
                 for (n, (label, value)) in labels.iter().zip(values).enumerate() {
-                    long(&format!("Label {}", n + 1), label)?;
+                    if !label.is_empty() {
+                        long(&format!("Label {}", n + 1), label)?;
+                    }
                     if !value.is_finite() {
                         return Err(format!("Value {} is not a finite number.", n + 1));
                     }
@@ -286,13 +303,14 @@ impl View {
             }
             View::File { path, title } => {
                 title.as_deref().map_or(Ok(()), |t| long("title", t))?;
-                let inside = !path.is_empty()
-                    && std::path::Path::new(path)
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_)));
+                short("path", path)?;
+                let parts = || std::path::Path::new(path).components();
+                let inside = parts().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+                    && parts().any(|c| matches!(c, Component::Normal(_)));
                 if !inside {
                     return Err(format!(
-                        "The path \"{path}\" is not a path inside the project folder."
+                        "\"{path}\" is not a relative path inside the project folder. Give one \
+                         such as docs/plan.md."
                     ));
                 }
             }
@@ -441,6 +459,8 @@ mod tests {
             json!({"kind": "question", "questions": [{"text": "Q", "options": ["a", "b"]}]}),
             json!({"kind": "plan", "steps": [{"text": "a"}, {"text": "b", "status": "done"}]}),
             json!({"kind": "changes"}),
+            json!({"kind": "file", "path": "./docs/plan.md"}),
+            json!({"kind": "chart", "chart": "bar", "title": "T", "labels": ["a", ""], "values": [1.0, 2.0]}),
             json!({"kind": "changes", "story": "S1"}),
             json!({"kind": "checks", "title": "CI", "checks": [{"name": "a", "state": "failed"}]}),
             json!({"kind": "decisions", "ids": [1]}),

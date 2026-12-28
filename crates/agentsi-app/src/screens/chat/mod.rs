@@ -27,6 +27,7 @@ use agentsi_proto::Event as _;
 use agentsi_proto::events::{DataChanged, Lagged};
 use agentsi_proto::permission_api::ThreadsChanges;
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::show_api::View as Shown;
 use agentsi_proto::threads_api::{
     Attachment, Message, ThreadEntry, ThreadIdParams, ThreadItem, ThreadState, ThreadView,
     ThreadsChanged, ThreadsDelta, ThreadsDeltaParams, ThreadsGet, ThreadsGetParams,
@@ -74,8 +75,15 @@ pub struct ChatScreen {
     rows: Vec<Row>,
     place: Place,
     live: Option<Live>,
-    /// The events that came before the first read ended.
+    /// The events that came while a read ran. Its answer can be older than they are.
     early: Vec<Notification>,
+    reading: bool,
+    /// A part of the message that streams did not come.
+    gap: bool,
+    /// What the rows were made from.
+    synced: Option<(u64, u64, bool, bool)>,
+    /// Grows when a block opens or closes.
+    opened: u64,
     /// The first item of each block of steps that the owner opened.
     open: HashSet<i64>,
     /// The steps that the owner opened, with what they gave.
@@ -133,6 +141,10 @@ impl ChatScreen {
                     this.place.to_end();
                     cx.notify();
                 }
+                Said::Refused(seq) => {
+                    this.parts.take_back(*seq);
+                    this.cards_changed(cx);
+                }
             }),
         ];
         let stamp = Screens::tick(cx);
@@ -149,6 +161,10 @@ impl ChatScreen {
             place,
             live: None,
             early: Vec::new(),
+            reading: false,
+            gap: false,
+            synced: None,
+            opened: 0,
             open: HashSet::new(),
             outputs: HashMap::new(),
             texts: HashMap::new(),
@@ -220,6 +236,7 @@ impl ChatScreen {
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reads += 1;
+        self.reading = true;
         let read = self.reads;
         let call = self
             .core
@@ -248,9 +265,15 @@ impl ChatScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reading = false;
+        let early = std::mem::take(&mut self.early);
         let r = match result {
             Ok(r) => r,
             Err(e) => {
+                if self.read.value().is_some() {
+                    early.iter().for_each(|n| self.apply(n, cx));
+                    self.sync(cx);
+                }
                 self.read.settle(Err(e.to_string()));
                 cx.notify();
                 return;
@@ -263,25 +286,29 @@ impl ChatScreen {
             .is_some_and(|e| self.items.last().is_some_and(|last| last >= e.seq));
         if !goes_on {
             self.items = Items::default();
+            self.synced = None;
             self.texts.clear();
             self.more = r.more_before;
         }
         r.items.into_iter().for_each(|e| self.items.put(e));
+        // An image that did not load gets another try.
+        self.images.retain(|_, image| image.is_some());
         self.live = None;
         if let Some(live) = r.live {
             self.stream(&live.by.agent, 0, &live.text, cx);
         }
-        self.core.update(cx, |s, cx| {
-            if s.chats.put(r.thread) {
-                cx.notify();
-            }
-        });
+        // The list has a newer row when the row changed during the read.
+        if !early.iter().any(|n| n.method == ThreadsChanged::NAME) {
+            self.core.update(cx, |s, cx| {
+                if s.chats.put(r.thread) {
+                    cx.notify();
+                }
+            });
+        }
         self.composer
             .update(cx, |c, cx| c.loaded(r.queue, r.draft, window, cx));
         self.read.settle(Ok(()));
-        for n in std::mem::take(&mut self.early) {
-            self.apply(&n, cx);
-        }
+        early.iter().for_each(|n| self.apply(n, cx));
         self.sync(cx);
         self.count_changes(cx);
         cx.notify();
@@ -348,25 +375,22 @@ impl ChatScreen {
             }
             return;
         }
-        if let Some(p) = n.parse::<ThreadsQueue>() {
-            if p.thread == self.thread {
-                self.composer.update(cx, |c, cx| c.take_queue(p.queue, cx));
-            }
-            return;
-        }
         let ours = n.params.get("thread").is_some_and(|t| {
             t.as_str() == Some(&self.thread) || t["id"].as_str() == Some(&self.thread)
         });
         if !ours {
             return;
         }
-        // An event before the conversation waits for it.
-        if self.read.value().is_none() {
+        if self.reading || self.read.value().is_none() {
             self.early.push(n.clone());
             return;
         }
+        let gap = self.gap;
         self.apply(n, cx);
         self.sync(cx);
+        if self.gap && !gap {
+            self.load(window, cx);
+        }
     }
 
     fn apply(&mut self, n: &Notification, cx: &mut Context<Self>) {
@@ -378,6 +402,8 @@ impl ChatScreen {
                 ..
             } = p;
             self.stream(&agent, offset, &text, cx);
+        } else if let Some(p) = n.parse::<ThreadsQueue>() {
+            self.composer.update(cx, |c, cx| c.take_queue(p.queue, cx));
         } else if let Some(p) = n.parse::<ThreadsItemEvent>() {
             self.item(p.entry, cx);
         } else if let Some(p) = n.parse::<ThreadsChanged>()
@@ -385,6 +411,10 @@ impl ChatScreen {
         {
             // The run ended: a message that never got its item goes.
             self.live = None;
+            // An answer that is still in the queue stays sent. One that the owner removed does not.
+            if p.thread.queued == 0 && self.parts.reopen() {
+                self.cards_changed(cx);
+            }
             self.count_changes(cx);
         }
     }
@@ -398,6 +428,17 @@ impl ChatScreen {
         if goes_on && self.live.as_ref().is_some_and(|l| at < l.bytes) {
             return;
         }
+        // Without the text before it, a part would make a message with a hole. A new read has all.
+        let here = self
+            .live
+            .as_ref()
+            .filter(|_| goes_on)
+            .map_or(0, |l| l.bytes);
+        if at > here {
+            self.gap = true;
+            return;
+        }
+        self.gap = false;
         if !goes_on {
             let state = cx.new(|cx| TextViewState::markdown("", cx));
             // The text parses in the background, so its height changes after the part came.
@@ -424,7 +465,22 @@ impl ChatScreen {
     /// An item that is new or that changed.
     fn item(&mut self, entry: ThreadEntry, cx: &mut Context<Self>) {
         let seq = entry.seq;
+        self.gap = false;
         match &entry.item {
+            // A yes to the plan before this one must not read as a yes to this one.
+            ThreadItem::View {
+                view: Shown::Plan { .. },
+                ..
+            } => {
+                let plans = self.items.iter().filter(|e| {
+                    let ThreadItem::View { view, .. } = &e.item else {
+                        return false;
+                    };
+                    e.seq < seq && matches!(view, Shown::Plan { .. })
+                });
+                let keys: Vec<_> = plans.map(|e| self.plan_key(e.seq)).collect();
+                keys.iter().for_each(|k| crate::delayed::undo(k, cx));
+            }
             ThreadItem::Reply { text, .. } => {
                 // The text that streamed is the message now, so nothing parses again.
                 if let Some(live) = self.live.take() {
@@ -452,7 +508,13 @@ impl ChatScreen {
 
     /// Makes the rows again, and tells the list only what is different.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let new = rows::rows(&self.items, &self.open, self.busy(cx), self.live.is_some());
+        let (busy, live) = (self.busy(cx), self.live.is_some());
+        let from = Some((self.items.version(), self.opened, busy, live));
+        if self.synced == from {
+            return;
+        }
+        self.synced = from;
+        let new = rows::rows(&self.items, &self.open, busy, live);
         if let Some((gone, come)) = rows::change(&self.rows, &new) {
             if gone.len() == come {
                 self.place.changed(gone);
@@ -600,6 +662,7 @@ impl ChatScreen {
         if !self.open.remove(&first) {
             self.open.insert(first);
         }
+        self.opened += 1;
         self.sync(cx);
         cx.notify();
     }
@@ -645,6 +708,18 @@ impl ChatScreen {
         }
         let parts = self.spoken(seq);
         voice.update(cx, |v, cx| v.play(parts, cx));
+    }
+
+    /// Whether the owner message `seq` started a meeting that has something to play.
+    fn meets(&self, seq: i64, turn: Option<i64>) -> bool {
+        let turn = turn.unwrap_or(seq);
+        self.items
+            .between(seq, i64::MAX)
+            .take_while(|e| e.turn.is_none_or(|t| t <= turn))
+            .any(|e| {
+                e.turn == Some(turn)
+                    && matches!(e.item, ThreadItem::Answer { .. } | ThreadItem::Card { .. })
+            })
     }
 
     /// What the message `seq` says. The answers of a meeting come in their order, then the card
@@ -716,21 +791,22 @@ impl ChatScreen {
 
     /// Sends `text` as a message of the owner.
     fn say(&mut self, text: String, cx: &mut Context<Self>) {
-        self.composer.update(cx, |c, cx| {
-            c.say(
-                Message {
-                    text,
-                    attachments: Vec::new(),
-                },
-                cx,
-            )
-        });
+        self.reply(None, text, cx);
     }
 
-    /// Puts `text` in the composer, for the owner to change.
+    /// Sends `text` as the answer to the item `seq`.
+    fn reply(&mut self, seq: Option<i64>, text: String, cx: &mut Context<Self>) {
+        let message = Message {
+            text,
+            attachments: Vec::new(),
+        };
+        self.composer.update(cx, |c, cx| c.say(message, seq, cx));
+    }
+
+    /// Adds `text` to the composer, for the owner to change.
     fn write(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |c, cx| {
-            c.put(
+            c.add(
                 Message {
                     text,
                     attachments: Vec::new(),
@@ -752,8 +828,32 @@ impl ChatScreen {
             _ => None,
         });
         if let Some(message) = last {
-            self.composer.update(cx, |c, cx| c.say(message, cx));
+            self.composer.update(cx, |c, cx| c.say(message, None, cx));
         }
+    }
+
+    /// "Try again" when the agent could not start: what the owner wrote, what waits, or the last
+    /// message when it has no answer.
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let composer = self.composer.clone();
+        if !composer.read(cx).message(cx).is_empty() {
+            composer.update(cx, |c, cx| c.send(window, cx));
+        } else if composer.read(cx).waits() {
+            composer.update(cx, |c, cx| c.run(None, cx));
+        } else if self.unanswered() {
+            self.again(cx);
+        } else {
+            composer.update(cx, |c, cx| c.read_providers(true, cx));
+        }
+    }
+
+    /// The last thing in the conversation is a message of the owner.
+    fn unanswered(&self) -> bool {
+        self.items
+            .iter()
+            .rev()
+            .find(|e| !matches!(e.item, ThreadItem::End { .. } | ThreadItem::Note { .. }))
+            .is_some_and(|e| matches!(e.item, ThreadItem::Owner { .. }))
     }
 
     /// An owner message after the item `seq`: what the item asked has its answer.
@@ -966,19 +1066,37 @@ impl ChatScreen {
                 kit::Work::Running,
                 "Other chats work now. This one starts when one of them ends.".into(),
             ),
+            // A failure during a run is an item. One before it has only these words.
+            ThreadState::Failed
+                if !self
+                    .items
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .any(|e| matches!(e.item, ThreadItem::Error { .. })) =>
+            {
+                (
+                    kit::Work::Failed,
+                    row.message
+                        .clone()
+                        .unwrap_or_else(|| format!("{} did not start.", row.agent.name)),
+                )
+            }
             ThreadState::Stopping => (kit::Work::Running, "Stopping".into()),
             _ => return None,
         };
         let line = layout::split().child(layout::rest().child(layout::said(work, text)));
-        Some(if row.state == ThreadState::Auth {
-            line.child(
-                kit::Button::secondary("auth-again", "Try again")
-                    .small()
-                    .on_press(self.press(cx, |this, _, cx| this.again(cx))),
-            )
-        } else {
-            line
-        })
+        Some(
+            if matches!(row.state, ThreadState::Auth | ThreadState::Failed) {
+                line.child(
+                    kit::Button::secondary("auth-again", "Try again")
+                        .small()
+                        .on_press(self.press(cx, |this, window, cx| this.go_on(window, cx))),
+                )
+            } else {
+                line
+            },
+        )
     }
 }
 

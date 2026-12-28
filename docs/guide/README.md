@@ -61,7 +61,7 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
 | git, with `user.name` and `user.email` | stories and the knowledge base |
 | `bwrap` | story sessions, and conversations in the modes Ask and Auto-edit |
 | `socat` | the same, when the agent runs on Claude |
-| `espeak-ng` | the voice and calls (optional) |
+| `espeak-ng` | the voice (optional) |
 | `gh` | open issues in the knowledge base (optional) |
 
 ### Steps

@@ -42,8 +42,13 @@ pub fn show(core: &Core, p: &ThreadsShowParams) -> Result<ThreadsShowResult, Rpc
             };
             (item, None)
         }
-        Err(why) => {
-            let text = words(&p.view).chars().take(TEXT_MAX).collect();
+        Err(mut why) => {
+            let all = words(&p.view);
+            let mut text: String = all.chars().take(TEXT_MAX).collect();
+            if text.len() < all.len() {
+                text.push('…');
+                why += &format!(" The owner sees only the first {TEXT_MAX} characters.");
+            }
             (ThreadItem::Text { text }, Some(why))
         }
     };

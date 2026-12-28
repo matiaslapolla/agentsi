@@ -23,6 +23,15 @@ enum Ask {
     Discard,
 }
 
+/// What the dialog asks about: the changes that showed when it opened.
+#[derive(Clone)]
+struct Asking {
+    what: Ask,
+    version: String,
+    into: String,
+    files: usize,
+}
+
 pub struct ChangesScreen {
     thread: String,
     core: Entity<CoreState>,
@@ -30,9 +39,9 @@ pub struct ChangesScreen {
     allowed: Vec<Allowed>,
     /// The file whose diff shows, by its path.
     file: Option<String>,
-    ask: Option<Ask>,
+    ask: Option<Asking>,
     /// The question of the dialog stays after the answer, so it leaves with its words.
-    last_ask: Ask,
+    last_ask: Option<Asking>,
     busy: bool,
     said: Option<(Work, String)>,
     room: Room,
@@ -74,7 +83,7 @@ impl ChangesScreen {
             allowed: Vec::new(),
             file: None,
             ask: None,
-            last_ask: Ask::Apply,
+            last_ask: None,
             busy: false,
             said: None,
             room: Room::default(),
@@ -114,6 +123,19 @@ impl ChangesScreen {
             let allowed = allowed.await;
             let _ = this.update(cx, |this, cx| {
                 this.data.settle(changes);
+                // The owner did not see these changes, so the question is about nothing now.
+                let version = this.data.value().map(|d| &d.version);
+                if this
+                    .ask
+                    .as_ref()
+                    .is_some_and(|a| Some(&a.version) != version)
+                {
+                    this.ask = None;
+                    this.said = Some((
+                        Work::NeedsYou,
+                        "The changes are other ones now. Look at them, and choose again.".into(),
+                    ));
+                }
                 if let Ok(r) = allowed {
                     this.allowed = r.allowed;
                 }
@@ -129,20 +151,34 @@ impl ChangesScreen {
 
     #[cfg(test)]
     pub(crate) fn ask_apply(&mut self) {
-        self.ask = Some(Ask::Apply);
+        self.open(Ask::Apply);
     }
 
-    fn apply(&mut self, cx: &mut Context<Self>) {
+    #[cfg(test)]
+    pub(crate) fn asks(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    fn open(&mut self, what: Ask) {
         let Some(d) = self.data.value() else { return };
-        let Some(into) = d.into.clone() else { return };
+        self.ask = Some(Asking {
+            what,
+            version: d.version.clone(),
+            into: d.into.clone().unwrap_or_default(),
+            files: d.files.len(),
+        });
+        self.last_ask = self.ask.clone();
+    }
+
+    fn apply(&mut self, seen: Asking, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
             .link
             .call::<ThreadsApply>(&ThreadsApplyParams {
                 thread: self.thread.clone(),
-                version: d.version.clone(),
-                into,
+                version: seen.version,
+                into: seen.into,
             });
         self.write(call, cx, |r| match r {
             ThreadsApplyResult::Applied { branch, commit } => (
@@ -169,15 +205,14 @@ impl ChangesScreen {
         });
     }
 
-    fn discard(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.data.value() else { return };
+    fn discard(&mut self, seen: Asking, cx: &mut Context<Self>) {
         let call = self
             .core
             .read(cx)
             .link
             .call::<ThreadsDiscard>(&ThreadsDiscardParams {
                 thread: self.thread.clone(),
-                version: d.version.clone(),
+                version: seen.version,
             });
         self.write(call, cx, |_| (Work::Done, "The changes are gone.".into()));
     }
@@ -261,21 +296,22 @@ impl ChangesScreen {
         }
     }
 
-    fn dialog(&self, d: Option<&ThreadsChangesResult>, cx: &Context<Self>) -> kit::Dialog {
-        let n = files(d.map_or(0, |d| d.files.len()));
-        let into = d.and_then(|d| d.into.clone()).unwrap_or_default();
+    fn dialog(&self, cx: &Context<Self>) -> kit::Dialog {
+        let asking = self.ask.as_ref().or(self.last_ask.as_ref());
+        let n = files(asking.map_or(0, |a| a.files));
+        let into = asking.map_or("", |a| &a.into);
         let answer = |yes: bool| {
             self.press(cx, move |this, _, cx| {
                 let ask = this.ask.take();
                 match ask.filter(|_| yes) {
-                    Some(Ask::Apply) => this.apply(cx),
-                    Some(Ask::Discard) => this.discard(cx),
+                    Some(a) if a.what == Ask::Apply => this.apply(a, cx),
+                    Some(a) => this.discard(a, cx),
                     None => {}
                 }
                 cx.notify();
             })
         };
-        let (title, text, yes) = match self.ask.unwrap_or(self.last_ask) {
+        let (title, text, yes) = match asking.map_or(Ask::Apply, |a| a.what) {
             Ask::Apply => (
                 format!("Merge {n} into {into}?"),
                 format!(
@@ -350,7 +386,7 @@ impl Render for ChangesScreen {
                     .small()
                     .disabled(off)
                     .on_press(self.press(cx, |this, _, cx| {
-                        (this.ask, this.last_ask) = (Some(Ask::Discard), Ask::Discard);
+                        this.open(Ask::Discard);
                         cx.notify();
                     })),
             );
@@ -363,7 +399,7 @@ impl Render for ChangesScreen {
                     .loading(self.busy)
                     .disabled(off || !ready)
                     .on_press(self.press(cx, |this, _, cx| {
-                        (this.ask, this.last_ask) = (Some(Ask::Apply), Ask::Apply);
+                        this.open(Ask::Apply);
                         cx.notify();
                     })),
             );
@@ -425,7 +461,7 @@ impl Render for ChangesScreen {
             .child(lines)
             .child(body)
             .children(self.allowed(cx))
-            .child(self.dialog(data.map(|d| &**d), cx))
+            .child(self.dialog(cx))
     }
 }
 

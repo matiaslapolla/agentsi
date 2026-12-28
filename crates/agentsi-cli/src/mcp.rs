@@ -68,11 +68,16 @@ fn desk_session(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 /// The component of a call of `show`. A model can leave the wrapper `view` out, or write the
-/// component as a JSON string.
+/// component as a JSON string. With other fields beside `view`, all of it goes to the core, so
+/// that no data gets lost.
 fn view_of(given: &Value) -> Value {
-    let view = given.get("view").unwrap_or(given);
+    let view = match given.as_object() {
+        Some(o) if o.len() == 1 => o.get("view").unwrap_or(given),
+        _ => given,
+    };
     view.as_str()
         .and_then(|text| serde_json::from_str(text).ok())
+        .filter(Value::is_object)
         .unwrap_or_else(|| view.clone())
 }
 
@@ -558,6 +563,9 @@ mod tests {
             assert_eq!(view_of(&given), view, "{given}");
         }
         assert_eq!(view_of(&json!({"view": "just words"})), "just words");
+        assert_eq!(view_of(&json!({"view": "2026"})), "2026");
+        let beside = json!({"view": "table", "title": "T", "rows": [["1"]]});
+        assert_eq!(view_of(&beside), beside);
         assert_eq!(view_of(&json!({})), json!({}));
     }
 

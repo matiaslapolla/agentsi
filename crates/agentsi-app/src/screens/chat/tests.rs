@@ -937,6 +937,14 @@ fn apply_asks_first_and_sends_the_version_that_shows(cx: &mut TestAppContext) {
             assert_eq!(asked[0]["into"], "main");
         }
     }
+    // Other changes than the ones that the owner saw close the question.
+    changes.update(r.cx, |c, _| c.ask_apply());
+    let mut newer = super::shots::changes();
+    newer["version"] = json!("v2");
+    r.fake.data.answers.insert("threads.changes", newer);
+    changes.update(r.cx, |c, cx| c.reload(cx));
+    r.settle();
+    changes.read_with(r.cx, |c, _| assert!(!c.asks()));
 }
 
 #[gpui::test]
@@ -985,4 +993,191 @@ fn two_thousand_items_open_scroll_and_stream_in_little_time(cx: &mut TestAppCont
     // A frame has 16 ms. This is a debug build on a busy machine, so the limit is wide: a part
     // that costs the length of the conversation takes far more.
     assert!(each < Duration::from_millis(120), "{each:?} for one part");
+}
+
+/// An answer can be older than the events that came while the core made it.
+#[gpui::test]
+fn what_came_during_a_read_stays_after_its_answer(cx: &mut TestAppContext) {
+    let mut d = data(vec![owner(1, "Go"), step(2, "running")]);
+    d.threads[0]["state"] = json!("working");
+    let mut r = rig(cx, d);
+    r.chat.update_in(r.cx, |c, window, cx| c.reload(window, cx));
+    r.cx.run_until_parked();
+    // The core still has the old step in its answer.
+    let done = json!({"product": "lumen", "thread": "c1", "entry": step(2, "done")});
+    r.event("threads.item", done);
+    r.chat.read_with(r.cx, |c, _| {
+        assert_eq!(
+            serde_json::to_value(c.items.get(2)).unwrap(),
+            step(2, "done")
+        )
+    });
+}
+
+#[gpui::test]
+fn a_part_that_did_not_come_reads_the_chat_again_one_time(cx: &mut TestAppContext) {
+    let mut d = data(vec![owner(1, "Go")]);
+    d.threads[0]["state"] = json!("working");
+    let mut r = rig(cx, d);
+    r.delta(0, "One ");
+    r.asked("threads.get");
+    r.delta(9, "three");
+    assert_eq!(r.asked("threads.get").len(), 1);
+    r.delta(14, " four");
+    assert_eq!(
+        r.asked("threads.get").len(),
+        0,
+        "it does not read in a loop"
+    );
+    r.item(said(2, "One two three four"));
+    assert_eq!(r.asked("threads.get").len(), 0);
+}
+
+#[gpui::test]
+fn a_question_takes_one_answer_and_opens_again_when_it_did_not_go(cx: &mut TestAppContext) {
+    let mut d = data(components()[..1].to_vec());
+    d.fails.insert("threads.send", "The core stopped.");
+    let mut r = rig(cx, d);
+    let press = |r: &mut Rig| {
+        r.act(|c, _, cx| {
+            if c.parts.sent_once(10) {
+                c.reply(Some(10), "Only one try".into(), cx)
+            }
+        })
+    };
+    press(&mut r);
+    assert_eq!(r.asked("threads.send").len(), 1);
+    r.fake.data.fails.clear();
+    r.fake.data.answers.insert(
+        "threads.send",
+        json!({"seq": null, "queued": 4, "opened": []}),
+    );
+    press(&mut r);
+    press(&mut r);
+    assert_eq!(
+        r.asked("threads.send").len(),
+        1,
+        "the second press does nothing"
+    );
+}
+
+/// A yes to a plan must not read as a yes to the plan after it.
+#[gpui::test]
+fn a_newer_plan_takes_back_a_yes_that_waits(cx: &mut TestAppContext) {
+    use agentsi_ui::kit::Verdict;
+    let mut r = rig(cx, data(components()[1..2].to_vec()));
+    let key = r.chat.read_with(r.cx, |c, _| c.plan_key(11));
+    let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = sent.clone();
+    r.cx.update(|_, cx| {
+        let send = std::rc::Rc::new(move |_, cx: &mut gpui_kit::App| {
+            count.set(count.get() + 1);
+            cx.background_spawn(async { Ok(()) })
+        });
+        crate::delayed::decide(key, Verdict::Approve, send, cx);
+    });
+    let mut newer = components()[1].clone();
+    newer["seq"] = json!(12);
+    r.item(newer);
+    r.cx.executor().advance_clock(Duration::from_secs(6));
+    r.settle();
+    assert_eq!(sent.get(), 0);
+}
+
+#[gpui::test]
+fn a_stop_before_the_answer_of_play_stops_that_play(cx: &mut TestAppContext) {
+    let mut d = data(vec![said(1, "Hello."), said(2, "Bye.")]);
+    d.answers
+        .insert("voice.play", json!({"play": "p1", "sentences": [1]}));
+    let mut r = rig(cx, d);
+    r.chat.update(r.cx, |c, cx| c.play(1, cx));
+    let core = r.core.clone();
+    let v = r.cx.update(|_, cx| voice::shared(&core, cx));
+    v.update(r.cx, |v, cx| v.stop(cx));
+    r.settle();
+    assert_eq!(r.asked("voice.stop"), [json!({"play": "p1"})]);
+    // Two quick plays reach the core one after the other, and the last one stays.
+    r.chat.update(r.cx, |c, cx| c.play(1, cx));
+    r.chat.update(r.cx, |c, cx| c.play(2, cx));
+    r.settle();
+    let asked = r.asked("voice.play");
+    let texts: Vec<_> = asked.iter().map(|p| &p["parts"][0]["text"]).collect();
+    assert_eq!(texts, ["Hello.", "Hello.", "Bye."]);
+    v.read_with(r.cx, |v, _| {
+        assert_eq!(v.now().and_then(|n| n.part()).map(|p| p.seq), Some(2))
+    });
+}
+
+#[gpui::test]
+fn a_decision_that_does_not_load_is_asked_one_time_and_again_on_a_press(cx: &mut TestAppContext) {
+    let mut d = data(components()[5..6].to_vec());
+    d.fails.insert("decision.get", "No database.");
+    let mut r = rig(cx, d);
+    for _ in 0..3 {
+        r.chat.update(r.cx, |_, cx| cx.notify());
+        r.settle();
+    }
+    assert_eq!(r.asked("decision.get").len(), 1);
+    let core = r.core.clone();
+    let verdicts = r.cx.update(|_, cx| crate::verdicts::shared(&core, cx));
+    verdicts.read_with(r.cx, |v, _| assert!(v.missing(3).is_some()));
+    r.fake.data.fails.clear();
+    // The core has no decision 3 any more.
+    r.fake
+        .data
+        .answers
+        .insert("decision.get", json!({"decisions": []}));
+    verdicts.update(r.cx, |v, cx| v.retry(3, cx));
+    r.settle();
+    assert_eq!(r.asked("decision.get").len(), 1);
+    verdicts.read_with(r.cx, |v, _| {
+        assert!(v.missing(3).unwrap().contains("not in the project"))
+    });
+}
+
+#[gpui::test]
+fn what_the_owner_wrote_is_never_lost(cx: &mut TestAppContext) {
+    let mut d = data(vec![said(1, "Hello.")]);
+    d.threads[0]["state"] = json!("working");
+    d.queue = vec![json!({"id": 7, "text": "Add a test", "at": AT})];
+    d.answers.insert(
+        "threads.send",
+        json!({"seq": null, "queued": 8, "opened": []}),
+    );
+    let mut r = rig(cx, d);
+    // A button of a card adds to the message, and does not take its place.
+    r.write("Half a thought");
+    r.act(|c, window, cx| c.write("Fix the checks".into(), window, cx));
+    assert_eq!(r.typed(), "Half a thought\n\nFix the checks");
+    // The message goes to the agent while the owner changes it.
+    let composer = r.chat.read_with(r.cx, |c, _| c.composer.clone());
+    composer.update_in(r.cx, |c, window, cx| {
+        c.edit(7, window, cx);
+        c.set_edit("Add two tests", window, cx);
+    });
+    r.settle();
+    r.event(
+        "threads.queue",
+        json!({"product": "lumen", "thread": "c1", "queue": []}),
+    );
+    composer.update(r.cx, |c, cx| c.save_edit(cx));
+    r.settle();
+    assert_eq!(r.asked("threads.send")[0]["text"], "Add two tests");
+}
+
+/// A login that ended stops a message before the core stores it.
+#[gpui::test]
+fn try_again_after_a_login_sends_what_the_owner_wrote_and_no_old_message(cx: &mut TestAppContext) {
+    let mut d = data(vec![owner(1, "Old question"), said(2, "Old answer")]);
+    d.threads[0]["state"] = json!("auth");
+    d.answers.insert(
+        "threads.send",
+        json!({"seq": 3, "queued": null, "opened": []}),
+    );
+    let mut r = rig(cx, d);
+    r.act(|c, window, cx| c.go_on(window, cx));
+    assert!(r.asked("threads.send").is_empty());
+    r.write("New question");
+    r.act(|c, window, cx| c.go_on(window, cx));
+    assert_eq!(r.asked("threads.send")[0]["text"], "New question");
 }

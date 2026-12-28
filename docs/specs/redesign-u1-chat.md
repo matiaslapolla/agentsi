@@ -44,7 +44,7 @@ The chat is the center of the app. The owner writes, sees what an agent does, sa
 ### The components
 
 - `show` is one MCP tool with one argument, `view`. It offers 12: question, plan, changes, checks, decisions, story, tickets, table, chart, file, and two that the app makes itself, the permission and the meeting card.
-- `View::read` also reads what the old `show_*` tools stored: priorities, diff, checklist and page. An old page shows its source as text.
+- `ThreadItem::read` also reads what the old `show_*` tools stored: priorities, diff, checklist and page. An old page shows its source as text.
 - Data that does not fit a component becomes text, and the tool tells the agent why.
 - The components are parts of the app. Nothing in them runs code. An image in the text of an agent does not load, and only a web or mail link opens. A `file` shows only from inside the project.
 - Highlighting uses the tree-sitter grammars of `gpui-component`. `syntect` was the other choice; it brings a crate with no maintainer, which `deny.toml` refuses.

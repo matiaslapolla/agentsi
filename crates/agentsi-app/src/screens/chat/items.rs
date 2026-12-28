@@ -250,7 +250,7 @@ impl ChatScreen {
                 let chips: Vec<AnyElement> = chips.collect();
                 let mut message = Message::owner(id, state).time(time).copy_text(text.clone());
                 // The message of an `@all` plays its answers and its card.
-                if !self.spoken(seq).is_empty() {
+                if self.meets(seq, e.turn) {
                     message = message.on_play(
                         self.plays_turn(seq, cx),
                         self.press(cx, move |this, _, cx| this.play(seq, cx)),

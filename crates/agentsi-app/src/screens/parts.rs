@@ -16,7 +16,7 @@ use super::chat::ChatScreen;
 use super::minute::MinuteScreen;
 
 /// Set when the first screen of the app has its data (or its error). The start bench
-/// counts the first paint of the front desk from this moment.
+/// counts the first paint of a chat from this moment.
 pub static FIRST_SCREEN_READY: AtomicBool = AtomicBool::new(false);
 
 pub fn first_screen_ready() {

@@ -29,8 +29,10 @@ enum Step {
 pub struct Verdicts {
     core: Entity<CoreState>,
     known: HashMap<i64, (String, DecisionInfo)>,
-    /// The decisions that a read asks for, so one draw does not ask again.
+    /// The decisions that a read asked for, so one draw does not ask again.
     asked: HashSet<i64>,
+    /// Why a decision did not come.
+    missing: HashMap<i64, SharedString>,
     steps: HashMap<i64, Step>,
     _notices: Subscription,
 }
@@ -54,6 +56,7 @@ pub fn shared(core: &Entity<CoreState>, cx: &mut App) -> Entity<Verdicts> {
         core,
         known: HashMap::new(),
         asked: HashSet::new(),
+        missing: HashMap::new(),
         steps: HashMap::new(),
     });
     cx.set_global(Shared(made.clone()));
@@ -75,7 +78,17 @@ impl Verdicts {
         {
             return;
         }
-        let product = n.params.get("product").and_then(|p| p.as_str());
+        self.reread(n.params.get("product").and_then(|p| p.as_str()), cx);
+    }
+
+    /// Reads the decisions of `product` again, or all of them: after a change, or after a new
+    /// connection.
+    pub fn reread(&mut self, product: Option<&str>, cx: &mut Context<Self>) {
+        // The views ask for these at their next draw.
+        for id in std::mem::take(&mut self.missing).into_keys() {
+            self.asked.remove(&id);
+        }
+        cx.notify();
         let mut ids: HashMap<String, Vec<i64>> = HashMap::new();
         for (id, (of, _)) in &self.known {
             if product.is_none_or(|p| p == of) {
@@ -95,6 +108,18 @@ impl Verdicts {
         self.known.get(&id).map(|(_, d)| d)
     }
 
+    /// Why the decision `id` did not come.
+    pub fn missing(&self, id: i64) -> Option<&SharedString> {
+        self.missing.get(&id)
+    }
+
+    /// Asks for the decision `id` again, after a failure.
+    pub fn retry(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.missing.remove(&id);
+        self.asked.remove(&id);
+        cx.notify();
+    }
+
     fn read(&mut self, product: String, ids: Vec<i64>, cx: &mut Context<Self>) {
         let call = self
             .core
@@ -109,6 +134,13 @@ impl Verdicts {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(r) => {
+                        for id in &ids {
+                            if !r.decisions.iter().any(|d| d.id == *id) {
+                                this.known.remove(id);
+                                let why = "It is not in the project any more.";
+                                this.missing.insert(*id, why.into());
+                            }
+                        }
                         for d in r.decisions {
                             // The core has the verdict now, so the data says where it is.
                             if d.waiting.is_some() || d.status.as_deref() != Some("pending") {
@@ -117,10 +149,12 @@ impl Verdicts {
                             this.known.insert(d.id, (product.clone(), d));
                         }
                     }
-                    // The next draw asks again.
-                    Err(_) => ids.iter().for_each(|id| {
-                        this.asked.remove(id);
-                    }),
+                    // A draw must not ask again by itself: with no core it would never end.
+                    Err(e) => {
+                        for id in ids.iter().filter(|id| !this.known.contains_key(id)) {
+                            this.missing.insert(*id, e.to_string().into());
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -198,7 +232,8 @@ impl Verdicts {
         }
         match known.and_then(|d| d.status.as_deref()).unwrap_or(status) {
             "approved" => Decision::Approved,
-            "rejected" | "stale" => Decision::Rejected,
+            "rejected" => Decision::Rejected,
+            "stale" => Decision::Stale,
             _ => Decision::Pending,
         }
     }

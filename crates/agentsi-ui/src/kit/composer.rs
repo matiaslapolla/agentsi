@@ -72,6 +72,8 @@ pub struct Composer {
     attached: Vec<AnyElement>,
     list: Option<Suggestions>,
     on_send: Send,
+    /// The agent works, also while `now` says something else.
+    works: bool,
     on_stop: Option<Handler>,
     on_escape: Option<Handler>,
     on_paste: Option<Paste>,
@@ -88,6 +90,7 @@ impl Composer {
             id: id.into(),
             text: text.clone(),
             now,
+            works: false,
             controls: Vec::new(),
             attached: Vec::new(),
             list: None,
@@ -96,6 +99,11 @@ impl Composer {
             on_escape: None,
             on_paste: None,
         }
+    }
+    /// The agent works, so Stop shows also beside an error.
+    pub fn works(mut self, works: bool) -> Composer {
+        self.works = works;
+        self
     }
     pub fn on_stop(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Composer {
         self.on_stop = Some(handler(f));
@@ -152,14 +160,12 @@ impl RenderOnce for Composer {
                 }
             })
         };
-        let stop = self.on_stop.filter(|_| running);
+        let stop = self.on_stop.filter(|_| running || self.works);
         let line = match &self.now {
             Composing::Ready | Composing::Running => None,
             Composing::Sending => Some(Status::word(Work::Running).text("Sending")),
             Composing::Blocked(why) => Some(Status::word(Work::NeedsYou).text(why.clone())),
-            Composing::Failed(why) => {
-                Some(Status::word(Work::Failed).text(format!("Not sent: {why}")))
-            }
+            Composing::Failed(why) => Some(Status::word(Work::Failed).text(why.clone())),
         };
         let failed = matches!(self.now, Composing::Failed(_));
         let (enter, area) = (send.clone(), self.text.clone());

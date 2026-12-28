@@ -54,7 +54,7 @@ pub use field::{Area, Field, Line, area, line, message_area, secret};
 pub use frame::{Frame, WidthDrag};
 pub use header::Header;
 pub use icon::{Assets, Icon};
-pub use message::{Body, CopyButton, Message, Reply, mark_sentence};
+pub use message::{Body, CopyButton, Message, Reply, agent_text, mark_sentence};
 pub use notice::Notice;
 pub use object::{Object, ObjectBlock};
 pub use overlay::{Dialog, Menu, MenuItem, Popover};

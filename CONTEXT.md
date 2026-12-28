@@ -195,7 +195,7 @@ The audio of a call script, from before 0.3.0. The files of old calls stay on th
 _Avoid_: Recording, podcast, meeting
 
 **Meetings page**:
-The page of kind `Minutes` for one product, titled "Meetings". It shows the running meeting, a start row for a new meeting and the minutes. A row opens its Meeting, Minute or Call screen in the dock. `Ctrl+Shift+G` opens it for the active product, or focuses it when it is open.
+The page of kind `Minutes` for one product, titled "Meetings". It shows the running meeting, a start row for a new meeting and the minutes. A row opens its Meeting or Minute screen. `Ctrl+Shift+G` opens it for the active product, or focuses it when it is open.
 _Avoid_: Meetings pane, meetings sidebar, minutes pane
 
 **Role card**:

@@ -762,7 +762,12 @@ fn conversation(l: &mut List) {
         composer(ask, Composing::Blocked(why), window, cx)
     });
     l.add("composer", "error", move |window, cx| {
-        composer(ask, Composing::Failed(t("the core stopped.")), window, cx)
+        composer(
+            ask,
+            Composing::Failed(t("Not sent: the core stopped.")),
+            window,
+            cx,
+        )
     });
 
     l.add("composer", "list", move |window, cx| {
@@ -884,6 +889,9 @@ fn conversation(l: &mut List) {
     });
     l.add("decision", "rejected", move |_, _| {
         decision(Decision::Rejected)
+    });
+    l.add("decision", "out of date", move |_, _| {
+        decision(Decision::Stale)
     });
     l.add("decision", "error", move |_, _| {
         decision(Decision::Failed(

@@ -903,7 +903,7 @@ mod tests {
                 name: "agentsi".into(),
                 command: "/opt/agentsi".into(),
                 args: vec!["mcp".into()],
-                env: vec![("AGENTSI_CLAUDE_SESSION".into(), "s1".into())],
+                env: vec![("AGENTSI_DESK_SESSION".into(), "s1".into())],
                 tools: vec!["search".into()],
             }),
             schema: None,
