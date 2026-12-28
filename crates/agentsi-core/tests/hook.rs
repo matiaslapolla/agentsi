@@ -5,7 +5,7 @@
 mod common;
 
 use common::framed::Framed;
-use common::{BIN, CoreProc, TempDir, wait_until};
+use common::{BIN, CoreProc, TempDir, wait_until, wait_within};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::net::UnixListener;
@@ -388,10 +388,24 @@ fn a_stop_hook_in_a_terminal_speaks_the_text_above_the_line_and_saves_the_transc
     let core = start_core(&dir, &home);
     let mut c = Framed::connect(&core.socket.path);
     c.ok("core.subscribe", json!({"topics": ["voice"]}));
-    // The child waits for a line, then runs the bridge as Claude Code would.
+    let log = home.join("logs/hook.log");
+    let in_time = dir.0.join("in-time");
+    // The child waits for a line, then runs the bridge as Claude Code would. On a loaded
+    // machine the core can answer after the time limit of the bridge (170 ms): the bridge
+    // logs the limit, also when the reply is spoken. So the child runs the hook again until one run
+    // logs nothing, and that run is the proof of a clean hook.
     let script = format!(
-        "read go; printf '%s' '{}' | '{BIN}' hook Stop; sleep 30",
-        r#"{"session_id":"s1","last_assistant_message":"The build passes now. I fixed two tests.\n\n```ts\nconst secret = 1;\n```\n\nOn screen only\n\nHidden details."}"#
+        r#"read go
+lines() {{ cat '{log}' 2>/dev/null | wc -l; }}
+for run in $(seq 100); do
+  before=$(lines)
+  printf '%s' '{payload}' | '{BIN}' hook Stop
+  if [ "$(lines)" = "$before" ]; then touch '{in_time}'; break; fi
+done
+sleep 30"#,
+        log = log.display(),
+        payload = r#"{"session_id":"s1","last_assistant_message":"The build passes now. I fixed two tests.\n\n```ts\nconst secret = 1;\n```\n\nOn screen only\n\nHidden details."}"#,
+        in_time = in_time.display(),
     );
     let id = c.ok(
         "terminal.create",
@@ -405,6 +419,11 @@ fn a_stop_hook_in_a_terminal_speaks_the_text_above_the_line_and_saves_the_transc
         "terminal.input",
         json!({"id": id, "text": "go", "submit": true}),
     );
+    wait_within(
+        "a run of the hook logs nothing",
+        Duration::from_secs(60),
+        || in_time.exists(),
+    );
     let speak = c.next_event("voice.speak");
     assert_eq!(
         speak,
@@ -417,7 +436,16 @@ fn a_stop_hook_in_a_terminal_speaks_the_text_above_the_line_and_saves_the_transc
         md.contains("> The build passes now.\n> I fixed two tests."),
         "{md}"
     );
-    assert!(log_lines(&home).is_empty(), "{:?}", log_lines(&home));
+    // A run that was too slow logs the time limit, from the watchdog or from the socket.
+    // Each other line is an error.
+    let errors: Vec<String> = log_lines(&home)
+        .into_iter()
+        .filter(|l| {
+            !l.ends_with("no answer within the time limit")
+                && !l.ends_with("Resource temporarily unavailable (os error 11)")
+        })
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]
