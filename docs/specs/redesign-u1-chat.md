@@ -114,16 +114,29 @@ The tests are in `crates/agentsi-app/src/screens/chat/tests.rs` when no other fi
 
 ## Speed
 
-Measured on 2026-12-28 with a release build, on a cloud machine with no screen: Intel Xeon 2.30 GHz, 4 threads, Xvfb at 1920x1200, and the CPU as the GPU (llvmpipe). Each bench ran once, with `--unfocused`.
+The line of the project is a frame p95 of 16 ms in `stream`. All the numbers are from release builds on 2026-12-28.
+
+**Before the parts of a reply**, main at `7e5f7e3a`, on an AMD Ryzen 5 5600G with an NVIDIA RTX 3050, in a headless sway of 1440x900:
 
 | Bench | Frame p95 | Render and layout p95 |
 |---|---|---|
-| `stream --items 0` | 20.0 ms | 13.8 ms |
-| `stream` (2,000 items) | 18.8 ms | 12.8 ms |
-| `stream --wheel` (2,000 items, the wheel turns) | 6.7 ms, one frame of 57 ms | 2.1 ms |
-| `idle --screen desk` | 0 frames in 10 s | |
+| `stream` (2,000 items), 4 runs | 26 to 39 ms | 22 to 33 ms |
+| `stream --items 0` | 26 ms | |
+| `stream --wheel` | 5.9 ms | |
 
-The length of the conversation costs nothing that shows. N1 measured 38 ms for the old desk on a similar machine. The line of the bench is 16 ms on a real GPU, and nobody measured one.
+**Before and after**, on a cloud machine: Intel Xeon 2.30 GHz, 4 threads, a headless sway of 1440x900, and the CPU as the GPU (llvmpipe, Mesa 25.2.8). Old is `7e5f7e3a`. The two builds took turns, with `--seconds 10 --unfocused`. Each number is the median of its runs.
+
+| Bench | Runs of each | Frame p95, old and new | Render and layout p50, old and new | Render and layout p95, old and new | Ratio of the p95 |
+|---|---|---|---|---|---|
+| `stream` (2,000 items) | 3 | 35.9 and 14.1 ms | 12.8 and 3.3 ms | 24.4 and 4.8 ms | 5.1 |
+| `stream --items 0` | 3 | 35.1 and 13.6 ms | 14.3 and 3.2 ms | 24.3 and 4.7 ms | 5.2 |
+| `stream --wheel` | 2 | 10.6 and 9.7 ms | 2.2 and 2.1 ms | 3.2 and 2.9 ms | 1.1 |
+
+`--bench keys --panes 20 --seconds 36`, one run of each: the p95 from a key to its echo is 18.7 ms old and 18.8 ms new. The bench calls both runs not valid, because the output is headless. Compare them only with each other.
+
+A profile of the old build showed the cause. Each frame built, laid out and painted all the blocks of the reply, also those out of view. The Markdown was not the cause: the renderer parses only the last block again and keeps the shapes of the lines, and the colors of the code took about 3% of the time.
+
+The slowest frame of each run with no wheel still has 27 to 36 ms of render and layout. It was 32 to 47 ms in the old build. Its cause is not known. Nobody measured the new build on a real GPU.
 
 ## Limits
 
