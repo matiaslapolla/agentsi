@@ -1,5 +1,4 @@
-//! The files in `packaging/` and the hooks of the plugin. The install script runs in a container
-//! (`packaging/test-install-container.sh`), not here.
+//! The files in `packaging/` and the hooks of the plugin. `install.rs` runs the installer.
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -90,19 +89,18 @@ fn the_front_desk_skill_tells_claude_to_run_archive_and_restore() {
 #[test]
 fn the_unit_and_the_agent_start_the_core_in_the_foreground() {
     let unit = packaging("systemd/agentsi-core.service");
-    assert!(unit.contains("ExecStart=\"@BINDIR@/agentsi-core\" serve\n"));
+    assert!(unit.contains("ExecStart=\"%h/.local/bin/agentsi-core\" serve\n"));
     assert!(!unit.contains("--detach"));
     assert!(unit.contains("WantedBy=default.target"));
     let plist = packaging("launchd/dev.agentsi.core.plist");
-    assert!(plist.contains("<string>@BINDIR@/agentsi-core</string>"));
-    assert!(plist.contains("<string>serve</string>"));
+    assert!(plist.contains("exec \"$HOME/.local/bin/agentsi-core\" serve "));
     assert!(!plist.contains("--detach"));
 }
 
 #[test]
 fn the_pill_unit_starts_the_pill_with_the_graphical_session_after_the_core() {
     let unit = packaging("systemd/agentsi-pill.service");
-    assert!(unit.contains("ExecStart=\"@BINDIR@/agentsi-pill\"\n"));
+    assert!(unit.contains("ExecStart=\"%h/.local/bin/agentsi-pill\"\n"));
     assert!(unit.contains("WantedBy=graphical-session.target\n"));
     assert!(unit.contains("PartOf=graphical-session.target\n"));
     assert!(unit.contains("Wants=agentsi-core.service\n"));
@@ -110,7 +108,7 @@ fn the_pill_unit_starts_the_pill_with_the_graphical_session_after_the_core() {
     assert!(unit.contains("Restart=on-failure\n"));
     let script = packaging("install.sh");
     assert!(script.contains("systemd/agentsi-pill.service"));
-    assert!(script.contains("enable --now agentsi-pill.service"));
+    assert!(script.contains("service agentsi-pill.service"));
 }
 
 #[test]

@@ -42,7 +42,7 @@ fmt: ## Format the Rust code
 ci: ## Run the full commit gate (format, clippy, tests)
 	$(if $(JOBS),CARGO_BUILD_JOBS=$(JOBS)) $(DEVFLOW) check --timeout 1500
 
-dist: release ## Pack the programs into dist/agentsi-<commit>-linux-<arch>.tar.gz (glibc of this machine)
+dist: release ## Pack the programs into dist/agentsi-v<version>-linux-<arch>.tar.gz (glibc of this machine)
 	scripts/dist.sh
 
 dist-portable: ## Build in an ubuntu:24.04 container, then pack (runs on glibc 2.39 or newer)
@@ -52,8 +52,8 @@ dist-clean: ## Delete dist/ and the Docker volumes of dist-portable
 	rm -rf dist
 	-docker volume rm agentsi-dist-cargo agentsi-dist-target agentsi-dist-cache
 
-install: release ## Install the programs in ~/.local/bin (add ENABLE=1 to start the services)
-	packaging/install.sh $(if $(ENABLE),--enable)
+install: release ## Install this build for your user. It asks first. YES=1 does not ask.
+	packaging/install.sh $(if $(YES),--yes)
 
 guide: ## Open the usage guide (docs/guide/README.md) with the default program
 	xdg-open docs/guide/README.md >/dev/null 2>&1 || true

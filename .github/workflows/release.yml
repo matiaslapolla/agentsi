@@ -1,0 +1,103 @@
+name: Release
+
+# A tag v<version> builds, tests and publishes the Linux package of that version. A manual run with
+# dry-run does all of it but the publication, and keeps the files as an artifact of the run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and test, and publish nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+# The actions are pinned to a commit. Cargo.lock pins the crates, and prebuilt.sha256 pins libghostty-vt.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: One version in the tag, Cargo.toml, plugin.json and CHANGELOG.md
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+          else
+            tag=v$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          fi
+          version=$(scripts/changelog.sh tag "$tag")
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake bubblewrap desktop-file-utils \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+            libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev
+          # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor, and bwrap needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Prebuilt libghostty-vt
+        run: |
+          commit=$(sed -n 's/^commit = //p' crates/agentsi-vt/ghostty.lock)
+          file=libghostty-vt-x86_64-linux.a
+          dir="$RUNNER_TEMP/ghostty-vt"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/$file" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/ghostty-vt-$commit/$file"
+          (cd "$dir" && sha256sum --check --strict "$GITHUB_WORKSPACE/crates/agentsi-vt/prebuilt.sha256")
+          mv "$dir/$file" "$dir/libghostty-vt.a"
+          echo "AGENTSI_GHOSTTY_VT_LIB=$dir/libghostty-vt.a" >> "$GITHUB_ENV"
+      - name: Tests
+        run: |
+          cargo install cargo-nextest --version 0.9.152 --locked
+          cargo nextest run --workspace --locked --no-fail-fast
+          cargo test --doc --workspace --locked
+      - name: Package, SHA-256 and notes
+        run: |
+          cargo build --release --locked -p agentsi-cli -p agentsi-core -p agentsi-app -p agentsi-pill
+          scripts/dist.sh --tag "$TAG"
+          sed "s/^  version=@VERSION@$/  version=$VERSION/" packaging/get-agentsi.sh > dist/get-agentsi.sh
+          grep -qx "  version=$VERSION" dist/get-agentsi.sh
+          (cd dist && sha256sum get-agentsi.sh > get-agentsi.sh.sha256)
+          (cd dist && sha256sum --check --strict ./*.sha256)
+          scripts/changelog.sh notes "$VERSION" > notes.md
+          cp notes.md dist/notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry-run != true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: dist
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv dist/notes.md notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "AgentSI ${GITHUB_REF_NAME#v}" --notes-file notes.md

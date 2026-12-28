@@ -503,7 +503,7 @@ The program of the desktop that lists the installed apps and starts them, for ex
 _Avoid_: App launcher, start menu
 
 **Desktop entry**:
-The file `agentsi.desktop` that `install.sh` writes to `${XDG_DATA_HOME:-~/.local/share}/applications/`. It makes the launcher list the app.
+The file `agentsi.desktop` that `install.sh` puts in `${XDG_DATA_HOME:-~/.local/share}/applications/`. It makes the launcher list the app.
 _Avoid_: Launcher entry, shortcut, .desktop file
 
 **App icon**:
