@@ -118,15 +118,20 @@ const SOCKET_WATCH: std::time::Duration = std::time::Duration::from_secs(1);
 /// wake to look for it.
 fn watch_socket(path: &Path, gone: Arc<tokio::sync::Notify>) -> Option<RecommendedWatcher> {
     let socket = path.to_path_buf();
-    let mut watcher = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
+    let look = move || {
         if !socket.exists() {
             gone.notify_one();
         }
-    })
-    .ok()?;
+    };
+    let on_event = look.clone();
+    let mut watcher =
+        notify::recommended_watcher(move |_: notify::Result<notify::Event>| on_event()).ok()?;
     watcher
         .watch(path.parent()?, RecursiveMode::NonRecursive)
         .ok()?;
+    // A delete before the watch gives no event: the thread that opens the data can have made the
+    // folder again, and then the watch is on the new one.
+    look();
     Some(watcher)
 }
 
@@ -588,6 +593,24 @@ mod tests {
         assert!(matches!(bind(&socket), Err(BindError::AlreadyRunning)));
         drop(held);
         assert!(bind(&socket).is_ok());
+    }
+
+    /// The storage makes its folders when the core starts, so it can make the folder of the socket
+    /// again after a delete. The watch is then on a folder in which nothing happens.
+    #[tokio::test]
+    async fn a_core_stops_when_its_folder_was_replaced_before_the_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("agentsi");
+        let socket = SocketPath {
+            path: folder.join("core.sock"),
+            default: false,
+        };
+        let bound = bind(&socket).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let served = bound.serve(Core::new(), euid(), std::future::pending());
+        let ended = tokio::time::timeout(Duration::from_secs(5), served).await;
+        assert!(ended.expect("the core stops").is_ok());
     }
 
     /// A child that another thread forks holds a copy of the lock descriptor
