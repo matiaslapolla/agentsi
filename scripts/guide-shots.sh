@@ -30,7 +30,7 @@ only=""
 keep=0
 
 # The shots in page order. Each name is the file name of an image in docs/guide/README.md.
-SHOTS="window-tree palette front-desk minutes-list minute priorities call meeting stories story memory roles git settings settings-voice settings-keys settings-dictation settings-data tickets ticket front-desk-new setup meeting-roles story-forms settings-health settings-alerts settings-appearance alert-toast-glow alert-log desk-conversation tickets-light ticket-light front-desk-light settings-appearance-light desk-conversation-light agent-cards agent-cards-light"
+SHOTS="window-tree palette front-desk minutes-list minute call meeting stories story memory roles git settings settings-voice settings-keys settings-dictation settings-data tickets ticket front-desk-new setup meeting-roles story-forms settings-health settings-alerts settings-appearance alert-toast-glow alert-log desk-conversation tickets-light ticket-light front-desk-light settings-appearance-light desk-conversation-light agent-cards agent-cards-light"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -367,8 +367,6 @@ shot minutes-list
 # The list is newest first: the second row is lumen-001, which has the call.
 key Down; key Return; sleep 2
 shot minute
-key c; sleep 1                   # mark the first priority as changed
-shot priorities
 key ctrl+shift+p; sleep 2
 # The null audio device plays at once: the shot comes while the first role still speaks.
 nested wtype " "; sleep 0.3

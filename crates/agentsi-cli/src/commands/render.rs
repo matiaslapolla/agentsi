@@ -1,7 +1,7 @@
 //! `agentsi render <minutes-id>`: renders the audio of a meeting. The core speaks the
 //! script with Kokoro and writes the call into the data root. The progress goes to
 //! stderr, from the events of a second connection, because the first one waits for the
-//! reply. `meet --audio` uses `render_call` too.
+//! reply.
 
 use super::{Fail, interrupt};
 use crate::core::Core;
@@ -60,7 +60,7 @@ fn follow(name: String) -> Result<JoinHandle<()>, String> {
 
 /// Renders the call of `minutes_id` in `product` and gives the folder that holds it.
 /// `Ctrl+C` during the render cancels it in the core.
-pub fn render_call(core: &mut Core, product: &str, minutes_id: &str) -> Result<String, String> {
+fn render_call(core: &mut Core, product: &str, minutes_id: &str) -> Result<String, String> {
     let name = interrupt::name();
     let follower = follow(name.clone())?;
     interrupt::cancel_on_signal(&name);

@@ -8,12 +8,12 @@
 use super::actor::{self, Cmd, Commands, Delivery};
 use super::items::{self, Put, new_item};
 use super::{
-    Inner, Launched, Limits, Running, auth, changed, chosen, compose, gone, new_id, open_store,
-    places, registry, resolve, row, rpc_store, sync, unknown_product, work,
+    Inner, Launched, Limits, Running, auth, changed, chosen, compose, gone, meeting, new_id,
+    open_store, places, registry, resolve, row, rpc_store, sync, unknown_product, work,
 };
 use crate::state::{Core, lock};
 use agentsi_agency::agents::{Agent, LEAD};
-use agentsi_agency::compose::mention::{Mention, mentions};
+use agentsi_agency::compose::mention::Mention;
 use agentsi_agency::desk::args::{DeskContext, mcp_server, owner_text, system_prompt};
 use agentsi_agency::prompt_inputs::brief_xml;
 use agentsi_agency::provider::{CODEX_TURN_TOKENS, Limit, Spec};
@@ -46,7 +46,7 @@ fn busy(text: &str, hint: &str) -> RpcError {
     RpcError::new(ErrorKind::Busy, text, hint)
 }
 
-fn stops() -> RpcError {
+pub(super) fn stops() -> RpcError {
     RpcError::new(
         ErrorKind::Unavailable,
         "The core stops.",
@@ -55,7 +55,7 @@ fn stops() -> RpcError {
 }
 
 /// The conversation, which must not be in the archive.
-fn live_row(store: &Store, id: &str) -> Result<Thread, RpcError> {
+pub(super) fn live_row(store: &Store, id: &str) -> Result<Thread, RpcError> {
     let row = row(store, id)?;
     if row.archived_at.is_some() {
         return Err(RpcError::new(
@@ -89,7 +89,11 @@ pub(super) fn queue_of(c: &Connection, id: &str) -> agentsi_store::Result<Vec<Qu
 }
 
 /// Sends the queue to the clients, and gives it.
-fn publish_queue(core: &Core, inner: &Inner, row: &Thread) -> Result<Vec<QueuedMessage>, RpcError> {
+pub(super) fn publish_queue(
+    core: &Core,
+    inner: &Inner,
+    row: &Thread,
+) -> Result<Vec<QueuedMessage>, RpcError> {
     let queue = open_store(core)?
         .read(|c| queue_of(c, &row.id))
         .map_err(rpc_store)?;
@@ -103,7 +107,7 @@ fn publish_queue(core: &Core, inner: &Inner, row: &Thread) -> Result<Vec<QueuedM
 }
 
 /// Puts a message into the queue: at its end, or at its start for one that found no place.
-fn enqueue(
+pub(super) fn enqueue(
     core: &Core,
     inner: &Inner,
     row: &Thread,
@@ -260,14 +264,36 @@ fn claim(
     }
 }
 
+/// Claims a conversation at rest for a caller that has no message. `busy` during a run.
+pub(super) fn claim_free(core: &Core, row: &Thread) -> Result<(), RpcError> {
+    claim(core, row, None).map(drop)
+}
+
+/// Gives a claim back that led to nothing.
+pub(super) fn release(core: &Arc<Core>, mut inner: MutexGuard<Inner>, id: &str) {
+    if let Some(slot) = inner.slots.get_mut(id) {
+        slot.sending = false;
+        if slot.state == ThreadState::Waiting {
+            slot.set(ThreadState::Idle, None);
+        }
+        if slot.deleted && slot.actors == 0 {
+            inner.slots.remove(id);
+        }
+    }
+    sync(core, &mut inner, id);
+    drop(inner);
+    // This one took a turn and no place, so the next one that waits can have it.
+    next_waiting(core);
+}
+
 /// What a claimed slot sends.
-enum Next {
+pub(super) enum Next {
     New(Message, Source),
     /// The first message of the queue.
     Queue,
 }
 
-enum Ran {
+pub(super) enum Ran {
     Sent(i64),
     /// There was no place, or the owner stopped it. The message is in the queue.
     Parked(i64),
@@ -286,24 +312,16 @@ fn run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
         }
         let mut inner = lock(&core.threads.inner);
         let has_more = matches!(result, Ok(Ran::Nothing)) && has_queue(core, id);
-        if let Some(slot) = inner.slots.get_mut(id) {
-            if has_more && !slot.stop_asked && !slot.deleted {
-                // A message came after the look into the empty queue.
-                next = Next::Queue;
-                continue;
-            }
-            slot.sending = false;
-            if slot.state == ThreadState::Waiting {
-                slot.set(ThreadState::Idle, None);
-            }
-            if slot.deleted && slot.actors == 0 {
-                inner.slots.remove(id);
-            }
+        if let Some(slot) = inner.slots.get_mut(id)
+            && has_more
+            && !slot.stop_asked
+            && !slot.deleted
+        {
+            // A message came after the look into the empty queue.
+            next = Next::Queue;
+            continue;
         }
-        sync(core, &mut inner, id);
-        drop(inner);
-        // This one took a turn and no place, so the next one that waits can have it.
-        next_waiting(core);
+        release(core, inner, id);
         return result;
     }
 }
@@ -320,6 +338,9 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
     let store = open_store(core)?;
     loop {
         let row = live_row(&store, id)?;
+        if let Some(ran) = meeting::first(core, &store, &row, &next)? {
+            return Ok(ran);
+        }
         // The first message gives the title, and the branch of a work copy has it.
         let titled = Thread {
             title: row.title.clone().or_else(|| match &next {
@@ -642,6 +663,7 @@ impl Work<'_> {
         slot.commands = Some(commands);
         slot.launched = Some(self.plan.wanted.clone());
         slot.live = None;
+        slot.meeting = false;
         slot.actors += 1;
         slot.set(ThreadState::Starting, None);
         let spec = Spec {
@@ -991,36 +1013,21 @@ pub(super) fn next_waiting(core: &Arc<Core>) {
 
 /// The other agents that a message names, with their names.
 fn named(store: &Store, row: &Thread, message: &Message) -> Result<Vec<Agent>, RpcError> {
-    if !message.text.contains('@') {
+    let (agents, mentioned) = meeting::mentioned(store, row, message)?;
+    // A meeting has each agent already, in this conversation.
+    if mentioned.contains(&Mention::All) {
+        // Before the queue, so no message there can stop it.
+        meeting::question(message)?;
         return Ok(Vec::new());
     }
-    let agents = store
-        .read(|c| Ok(compose::agents_of(c, &row.product)?))
-        .map_err(rpc_store)?;
-    let names: Vec<(String, String)> = agents
-        .iter()
-        .map(|a| (a.id.clone(), a.content.name.clone()))
-        .collect();
-    let attached: Vec<&str> = message
-        .attachments
-        .iter()
-        .filter_map(|a| match a {
-            Attachment::File { path } => Some(path.as_str()),
-            Attachment::Ticket { id } => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
     let mut found = Vec::new();
-    for who in mentions(&message.text, &names, &attached) {
+    for who in mentioned {
         match who {
             Mention::Agent(id) if id != row.agent => {
                 found.extend(agents.iter().find(|a| a.id == id).cloned());
             }
             // The agent in charge answers here.
-            Mention::Agent(_) => {}
-            // Unit M1: a meeting in this conversation. `thread_agents` takes each agent, and an
-            // item says who wrote it. Until then, the words go to the agent in charge.
-            Mention::All => {}
+            Mention::Agent(_) | Mention::All => {}
         }
     }
     Ok(found)

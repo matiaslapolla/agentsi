@@ -4,6 +4,7 @@ exit: 1
 Minutes: <STAMP>-gitrepo-is-it-ready
 Status: invalid (repaired)
   check failure: No priority cites a north star declared in the brief (docs/missing.md).
+Summary: El equipo sigue con el orden de hoy.
 Top priorities:
   1. Publicar (dev)
 Cost: $0.0400 in <SECONDS>s
@@ -40,7 +41,7 @@ exit: 0
   "decisions": [],
   "documents": [
     {
-      "body": "# Minutes <STAMP>-gitrepo-is-it-ready\n\n- Product: beta\n- Date: <NOW>\n- Question: gitrepo-is-it-ready\n- Status: invalid (repaired)\n\n## Priorities\n\n- #0 [ ] **Publicar** (dev) [b1]\n   - Why: Está listo.\n   - Source: commit `<HASH>`\n   - Source: path `docs/specs/api.md`\n\n## Decisions to confirm\n\n_None._\n\n## Roles\n\n### pm (claude-sonnet-fake)\n\nBeta sigue.\n\n### dev (claude-sonnet-fake)\n\nListo.\n\n## Repaired failures\n\n- No priority cites a north star declared in the brief (docs/missing.md).\n\n## Check failures\n\n- No priority cites a north star declared in the brief (docs/missing.md).\n",
+      "body": "# Minutes <STAMP>-gitrepo-is-it-ready\n\n- Product: beta\n- Date: <NOW>\n- Question: gitrepo-is-it-ready\n- Status: invalid (repaired)\n\n## Summary\n\nEl equipo sigue con el orden de hoy.\n\n## Priorities\n\n- #0 **Publicar** (dev) [b1]\n   - Why: Está listo.\n   - Source: commit `<HASH>`\n   - Source: path `docs/specs/api.md`\n\n## Decisions to confirm\n\n_None._\n\n## Roles\n\n### pm (claude-sonnet-fake)\n\nBeta sigue.\n\n### dev (claude-sonnet-fake)\n\nListo.\n\n## Repaired failures\n\n- No priority cites a north star declared in the brief (docs/missing.md).\n\n## Check failures\n\n- No priority cites a north star declared in the brief (docs/missing.md).\n",
       "kind": "minutes",
       "ref": "<STAMP>-gitrepo-is-it-ready",
       "title": "gitrepo-is-it-ready"
@@ -127,10 +128,9 @@ exit: 0
         "decisions": [],
         "disagreements": [],
         "id": "<STAMP>-gitrepo-is-it-ready",
+        "missing": [],
         "priorities": [
           {
-            "is_new": false,
-            "mark": null,
             "objective": "b1",
             "owner_role": "dev",
             "sources": [
@@ -181,13 +181,8 @@ exit: 0
           }
         },
         "scope": null,
-        "script": [
-          {
-            "role": "pm",
-            "text": "Beta está lista."
-          }
-        ],
-        "status": "invalid"
+        "status": "invalid",
+        "summary": "El equipo sigue con el orden de hoy."
       },
       "id": "<STAMP>-gitrepo-is-it-ready",
       "product": "beta",
@@ -262,7 +257,7 @@ exit: 0
   ],
   "snapshots": [
     {
-      "body": "# Snapshot: Beta\n\n- Product: beta (planned)\n- Active roles: pm, dev, scout\n- Paths: <WORK>/repos/beta\n\n## North star and guidelines\n\n### CLAUDE.md\n\n# Beta guidelines\n\n- Keep each change small.\n- Write the test first.\n\n### README.md\n\n# Beta\n\nA second made-up product. It has one git repo and a few docs.\n\n## Stories\n\n- S001 Filter mail — not_implemented, approval approved, session ready\n- S002 Star mail — not_implemented, approval pending, session none\n- T003 Drop the old cache — not_implemented, approval approved, session none\n- S004 Mark mail as read — not_implemented, approval approved, session none\n- S005 Pin mail — not_implemented, approval approved, session failed\n- S006 Snooze mail — not_implemented, approval approved, session work\n- S007 Archive mail — not_implemented, approval changes_requested, session none\n\nImplemented: 1. Discarded: 0.\n\n## Open issues\n\n- #9 Fix the typo in the README\n- #7 Add a health route\n\n## Last minutes, priorities and marks\n\n### beta-001 — Is Beta ready?\n\n- #0 [x] Write the docs\n\n## Pending decisions\n\n- [8] Publish the docs → Push the docs\n\n## Commits, last 14 days\n\n2 commits\n\n- b043daa 2099-01-01 docs: write the launch plan\n- 2b8244c 2099-01-01 feat: first route\n\n## Journal tail\n\n# Journal\n\n- Session 1: wrote the API spec.\n- Session 2: wrote the launch plan.\n\n## Docs index\n\n- docs/ideas/widget.md — A widget idea\n- docs/specs/api.md — The API spec\n- docs/plans/launch.md — Launch plan\n- CLAUDE.md — Beta guidelines\n- README.md — Beta\n",
+      "body": "# Snapshot: Beta\n\n- Product: beta (planned)\n- Active roles: pm, dev, scout\n- Paths: <WORK>/repos/beta\n\n## North star and guidelines\n\n### CLAUDE.md\n\n# Beta guidelines\n\n- Keep each change small.\n- Write the test first.\n\n### README.md\n\n# Beta\n\nA second made-up product. It has one git repo and a few docs.\n\n## Stories\n\n- S001 Filter mail — not_implemented, approval approved, session ready\n- S002 Star mail — not_implemented, approval pending, session none\n- T003 Drop the old cache — not_implemented, approval approved, session none\n- S004 Mark mail as read — not_implemented, approval approved, session none\n- S005 Pin mail — not_implemented, approval approved, session failed\n- S006 Snooze mail — not_implemented, approval approved, session work\n- S007 Archive mail — not_implemented, approval changes_requested, session none\n\nImplemented: 1. Discarded: 0.\n\n## Open issues\n\n- #9 Fix the typo in the README\n- #7 Add a health route\n\n## Last minutes and priorities\n\n### beta-001 — Is Beta ready?\n\n- #0 Write the docs\n\n## Pending decisions\n\n- [8] Publish the docs → Push the docs\n\n## Commits, last 14 days\n\n2 commits\n\n- b043daa 2099-01-01 docs: write the launch plan\n- 2b8244c 2099-01-01 feat: first route\n\n## Journal tail\n\n# Journal\n\n- Session 1: wrote the API spec.\n- Session 2: wrote the launch plan.\n\n## Docs index\n\n- docs/ideas/widget.md — A widget idea\n- docs/specs/api.md — The API spec\n- docs/plans/launch.md — Launch plan\n- CLAUDE.md — Beta guidelines\n- README.md — Beta\n",
       "minutes_id": "<STAMP>-gitrepo-is-it-ready",
       "product": "beta"
     }
@@ -400,11 +395,11 @@ Implemented: 1. Discarded: 0.
 - #9 Fix the typo in the README
 - #7 Add a health route
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### beta-001 — Is Beta ready?
 
-- #0 [x] Write the docs
+- #0 Write the docs
 
 ## Pending decisions
 
@@ -446,7 +441,7 @@ gitrepo-is-it-ready
 - You only give opinions. Each change you propose is a decision Ada must approve. One priority you can defend beats five vague ones.
 - Give at most 3 priorities. Each cites at least one source of type commit (hash from the snapshot), issue (number), path (a file that exists), url (full http(s) URL) or story (an id from the Stories section of the snapshot). Cite file paths relative to the working directory.
 - Cite the north stars declared in the <brief> (<north_stars>) where they support a priority. Keep everything under <out_of_scope> out of your priorities.
-- "answer" is your view in at most 150 words. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
+- "answer" is your view in at most 150 words, in short sentences with one topic each: Ada can listen to it. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
 === pm
 DISABLE_PROMPT_CACHING=
 cwd=<WORK>/repos/beta
@@ -529,11 +524,11 @@ Implemented: 1. Discarded: 0.
 - #9 Fix the typo in the README
 - #7 Add a health route
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### beta-001 — Is Beta ready?
 
-- #0 [x] Write the docs
+- #0 Write the docs
 
 ## Pending decisions
 
@@ -575,7 +570,7 @@ gitrepo-is-it-ready
 - You only give opinions. Each change you propose is a decision Ada must approve. One priority you can defend beats five vague ones.
 - Give at most 3 priorities. Each cites at least one source of type commit (hash from the snapshot), issue (number), path (a file that exists), url (full http(s) URL) or story (an id from the Stories section of the snapshot). Cite file paths relative to the working directory.
 - Cite the north stars declared in the <brief> (<north_stars>) where they support a priority. Keep everything under <out_of_scope> out of your priorities.
-- "answer" is your view in at most 150 words. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
+- "answer" is your view in at most 150 words, in short sentences with one topic each: Ada can listen to it. "concerns": at most 3 risks you see. "memory_notes": only facts about this product still true next week (a goal, a constraint, a decision, a recurring risk), not opinions about today; usually empty.
 === synthesis-repair
 DISABLE_PROMPT_CACHING=1
 cwd=<WORK>/repos/beta
@@ -601,7 +596,7 @@ arg: --tools=
 arg: --effort
 arg: high
 arg: --json-schema
-arg: {"type":"object","properties":{"priorities":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"owner_role":{"type":"string"},"objective":{"type":"string","enum":["b1"]}},"required":["title","why","sources","owner_role","objective"]}},"disagreements":{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"positions":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"view":{"type":"string"}},"required":["role","view"]}}},"required":["topic","positions"]}},"decisions":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"action":{"type":"string"},"priorities":{"type":"array","items":{"type":"integer"}}},"required":["text","why"]}},"script":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"text":{"type":"string"}},"required":["role","text"]}}},"required":["priorities","disagreements","decisions","script"]}
+arg: {"type":"object","properties":{"summary":{"type":"string"},"priorities":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"owner_role":{"type":"string"},"objective":{"type":"string","enum":["b1"]}},"required":["title","why","sources","owner_role","objective"]}},"disagreements":{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"positions":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"view":{"type":"string"}},"required":["role","view"]}}},"required":["topic","positions"]}},"decisions":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"action":{"type":"string"},"agent":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"priorities":{"type":"array","items":{"type":"integer"}}},"required":["text","why","agent","sources"]}}},"required":["summary","priorities","disagreements","decisions"]}
 stdin:
 # Question
 gitrepo-is-it-ready
@@ -668,11 +663,11 @@ A second made-up product. It has one git repo and a few docs.
 Implemented: 1. Discarded: 0.
 
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### beta-001 — Is Beta ready?
 
-- #0 [x] Write the docs
+- #0 Write the docs
 
 
 ## Pending decisions
@@ -698,14 +693,14 @@ Implemented: 1. Discarded: 0.
 
 
 # Instructions
+- "summary": what the meeting says, in 2 to 4 short sentences with one topic each. Ada can listen to it: no lists, no paths, no hashes. Name a story by its title.
 - Rank at most 5 priorities. Each cites at least one source, copied verbatim (type and ref) from the agent answers or the snapshot. Never invent a source.
 - "objective" is the id of the brief objective the priority serves: one of b1.
 - At least one priority cites a declared north star as a path source (docs/missing.md). Cite only those as north stars.
 - Keep everything under <out_of_scope> out of the priorities.
 - "owner_role" is the id of the agent that proposed the priority most strongly, exactly as it heads its answer.
 - "disagreements": only real conflicts between agents; an empty array when there are none. Each position's "role" is an agent id.
-- "decisions": things that need the approval of Ada before anything changes. Each with its reason and an "action": what an agent would do after the approval, in one sentence. Each also lists in "priorities" the indexes (starting at 0, in the order of your "priorities") of the priorities it covers; an empty array when it covers none. Approving the decision marks those priorities accepted.
-- "script": a team call in Spanish, written to be spoken, in ASD-STE100 Simplified Technical English style applied to Spanish: one topic in each sentence, at most 20 words in a sentence, the active voice with a named agent, simple verb forms, the condition first, one name for each thing. No slogans, metaphors, filler or fragments for effect. The pm opens by stating the question. Each agent that answered speaks its own view in 2 to 4 sentences, in first person. Refer to commits and files by what they are, never read hashes or paths aloud. Name a story by its title, never by its id. Add a short back-and-forth where agents disagree. The pm closes with the ranked priorities and the decisions Ada must take. Total about 2 to 4 minutes of speech. No markdown, no emojis. The "role" of each segment is the id of one of the agents that answered, or pm.
+- "decisions": things that need the approval of Ada before anything changes, the most important first. Give at most 3. Give more only when each one is needed now and none of them can be a part of another one. Each with its reason and an "action": what an agent would do after the approval, in one sentence. "agent" is the id of the agent that proposed it, exactly as it heads its answer. "sources" has at least one source, copied verbatim under the same rule as the priorities. "priorities" lists the indexes (starting at 0, in the order of your "priorities") of the priorities it covers; an empty array when it covers none.
 - Everything in Spanish except identifiers, paths and code.
 
 # Repair
@@ -715,7 +710,7 @@ Failures:
 - No priority cites a north star declared in the brief (docs/missing.md).
 
 Previous output:
-{"priorities":[{"title":"Publicar","why":"Está listo.","sources":[{"type":"commit","ref":"318c346d466e736d9350b89aab7083870bec86de"},{"type":"path","ref":"docs/specs/api.md"}],"owner_role":"dev","objective":"b1"}],"disagreements":[],"decisions":[],"script":[{"role":"pm","text":"Beta está lista."}]}
+{"summary":"El equipo sigue con el orden de hoy.","priorities":[{"title":"Publicar","why":"Está listo.","sources":[{"type":"commit","ref":"318c346d466e736d9350b89aab7083870bec86de"},{"type":"path","ref":"docs/specs/api.md"}],"owner_role":"dev","objective":"b1"}],"disagreements":[],"decisions":[]}
 === synthesis
 DISABLE_PROMPT_CACHING=1
 cwd=<WORK>/repos/beta
@@ -741,7 +736,7 @@ arg: --tools=
 arg: --effort
 arg: high
 arg: --json-schema
-arg: {"type":"object","properties":{"priorities":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"owner_role":{"type":"string"},"objective":{"type":"string","enum":["b1"]}},"required":["title","why","sources","owner_role","objective"]}},"disagreements":{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"positions":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"view":{"type":"string"}},"required":["role","view"]}}},"required":["topic","positions"]}},"decisions":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"action":{"type":"string"},"priorities":{"type":"array","items":{"type":"integer"}}},"required":["text","why"]}},"script":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"text":{"type":"string"}},"required":["role","text"]}}},"required":["priorities","disagreements","decisions","script"]}
+arg: {"type":"object","properties":{"summary":{"type":"string"},"priorities":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"owner_role":{"type":"string"},"objective":{"type":"string","enum":["b1"]}},"required":["title","why","sources","owner_role","objective"]}},"disagreements":{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"positions":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"view":{"type":"string"}},"required":["role","view"]}}},"required":["topic","positions"]}},"decisions":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"action":{"type":"string"},"agent":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["commit","issue","path","url","story"]},"ref":{"type":"string"}},"required":["type","ref"]}},"priorities":{"type":"array","items":{"type":"integer"}}},"required":["text","why","agent","sources"]}}},"required":["summary","priorities","disagreements","decisions"]}
 stdin:
 # Question
 gitrepo-is-it-ready
@@ -808,11 +803,11 @@ A second made-up product. It has one git repo and a few docs.
 Implemented: 1. Discarded: 0.
 
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### beta-001 — Is Beta ready?
 
-- #0 [x] Write the docs
+- #0 Write the docs
 
 
 ## Pending decisions
@@ -838,14 +833,14 @@ Implemented: 1. Discarded: 0.
 
 
 # Instructions
+- "summary": what the meeting says, in 2 to 4 short sentences with one topic each. Ada can listen to it: no lists, no paths, no hashes. Name a story by its title.
 - Rank at most 5 priorities. Each cites at least one source, copied verbatim (type and ref) from the agent answers or the snapshot. Never invent a source.
 - "objective" is the id of the brief objective the priority serves: one of b1.
 - At least one priority cites a declared north star as a path source (docs/missing.md). Cite only those as north stars.
 - Keep everything under <out_of_scope> out of the priorities.
 - "owner_role" is the id of the agent that proposed the priority most strongly, exactly as it heads its answer.
 - "disagreements": only real conflicts between agents; an empty array when there are none. Each position's "role" is an agent id.
-- "decisions": things that need the approval of Ada before anything changes. Each with its reason and an "action": what an agent would do after the approval, in one sentence. Each also lists in "priorities" the indexes (starting at 0, in the order of your "priorities") of the priorities it covers; an empty array when it covers none. Approving the decision marks those priorities accepted.
-- "script": a team call in Spanish, written to be spoken, in ASD-STE100 Simplified Technical English style applied to Spanish: one topic in each sentence, at most 20 words in a sentence, the active voice with a named agent, simple verb forms, the condition first, one name for each thing. No slogans, metaphors, filler or fragments for effect. The pm opens by stating the question. Each agent that answered speaks its own view in 2 to 4 sentences, in first person. Refer to commits and files by what they are, never read hashes or paths aloud. Name a story by its title, never by its id. Add a short back-and-forth where agents disagree. The pm closes with the ranked priorities and the decisions Ada must take. Total about 2 to 4 minutes of speech. No markdown, no emojis. The "role" of each segment is the id of one of the agents that answered, or pm.
+- "decisions": things that need the approval of Ada before anything changes, the most important first. Give at most 3. Give more only when each one is needed now and none of them can be a part of another one. Each with its reason and an "action": what an agent would do after the approval, in one sentence. "agent" is the id of the agent that proposed it, exactly as it heads its answer. "sources" has at least one source, copied verbatim under the same rule as the priorities. "priorities" lists the indexes (starting at 0, in the order of your "priorities") of the priorities it covers; an empty array when it covers none.
 - Everything in Spanish except identifiers, paths and code.
 
 --- stderr

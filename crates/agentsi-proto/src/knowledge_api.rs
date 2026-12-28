@@ -154,10 +154,11 @@ pub struct KbRecentMinutesParams {
     pub include_archived: bool,
 }
 
-/// How many priorities of one minutes have a mark. A priority with no mark has the mark `unmarked`.
+/// How many decisions of one minutes have a status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct KbMarkCount {
-    pub mark: String,
+pub struct KbDecisionCount {
+    /// `approved`, `pending`, `rejected` or `stale`.
+    pub status: String,
     pub count: u64,
 }
 
@@ -168,8 +169,8 @@ pub struct KbRecentMinutes {
     /// ISO 8601 UTC.
     pub created_at: Option<String>,
     pub question: Option<String>,
-    /// In the order of `agentsi status`: shorter mark names first, then by bytes.
-    pub marks: Vec<KbMarkCount>,
+    /// By the name of the status.
+    pub decisions: Vec<KbDecisionCount>,
     pub archived: bool,
 }
 
@@ -181,7 +182,7 @@ pub struct KbRecentMinutesResult {
 
 impl Method for KnowledgeRecentMinutes {
     const NAME: &'static str = "knowledge.recent_minutes";
-    const DESCRIPTION: &'static str = "Lists the newest minutes of a product with their marks. \
+    const DESCRIPTION: &'static str = "Lists the newest minutes of a product with the counts of their decisions. \
         Archived minutes are left out unless include_archived is true.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = KbRecentMinutesParams;

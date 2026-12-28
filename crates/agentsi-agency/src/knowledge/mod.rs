@@ -12,4 +12,4 @@ pub mod minutes_md;
 pub mod query;
 pub mod repos;
 
-pub use index::index_product;
+pub use index::{index_product, index_workspace};

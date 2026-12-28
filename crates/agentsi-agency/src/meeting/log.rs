@@ -62,6 +62,7 @@ pub fn invented_sources(m: &Value, snapshot: &str) -> Vec<Value> {
     let mut invented: Vec<Value> = Vec::new();
     for s in array(m, "priorities")
         .iter()
+        .chain(array(m, "decisions"))
         .flat_map(|p| array(p, "sources"))
     {
         let reference = s.get("ref").and_then(Value::as_str).unwrap_or("");

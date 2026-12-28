@@ -16,13 +16,12 @@ Usage: agentsi <command> [options]
   triggers    Agents that start by themselves, read only: turn on and off, try and the last runs
   snapshot    Markdown context for a meeting
   check       Run the pass/fail check on a minutes file
-  audit       Health of the product's config, meetings, marks and memory (deterministic)
+  audit       Health of the product's config, meetings, decisions and memory (deterministic)
   meet        Run a meeting
   ask         Ask one agent one question
   decide      Approve or reject a pending decision
-  decision    Record a pending decision outside a meeting
+  decision    List the decisions that wait, or record one outside a meeting
   story       Stories mode: propose, approve, run and review stories
-  mark        Mark priorities of a minutes file, or walk through everything pending
   archive     Hide a minutes file, a pending decision or a story from the lists and counts; nothing is deleted
   restore     Bring an archived minutes file, decision or story back to the lists
   agents      List, make, change, draft and try the agents of the product

@@ -32,15 +32,6 @@ fn items<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-fn mark_box(mark: Option<&Value>) -> &'static str {
-    match mark.and_then(Value::as_str) {
-        Some("accepted") => "[x]",
-        Some("changed") => "[~]",
-        Some("rejected") => "[-]",
-        _ => "[ ]",
-    }
-}
-
 pub fn render(m: &Value) -> String {
     let mut out: Vec<String> = Vec::new();
     let check = m.get("check").unwrap_or(&Value::Null);
@@ -62,6 +53,15 @@ pub fn render(m: &Value) -> String {
     ));
     out.push(String::new());
 
+    if truthy(m.get("summary")) {
+        out.extend([
+            "## Summary".into(),
+            String::new(),
+            field(m, "summary"),
+            String::new(),
+        ]);
+    }
+
     out.push("## Priorities".into());
     out.push(String::new());
     let priorities = items(m, "priorities");
@@ -70,19 +70,13 @@ pub fn render(m: &Value) -> String {
         out.push(String::new());
     }
     for (i, p) in priorities.iter().enumerate() {
-        let new = if truthy(p.get("is_new")) {
-            " `new`"
-        } else {
-            ""
-        };
         let objective = if truthy(p.get("objective")) {
             format!(" [{}]", field(p, "objective"))
         } else {
             String::new()
         };
         out.push(format!(
-            "- #{i} {} **{}**{new} ({}){objective}",
-            mark_box(p.get("mark")),
+            "- #{i} **{}** ({}){objective}",
             field(p, "title"),
             field(p, "owner_role")
         ));
@@ -142,11 +136,33 @@ pub fn render(m: &Value) -> String {
         } else {
             format!(" (priorities: {})", priorities.join(", "))
         };
+        let agent = if truthy(d.get("agent")) {
+            format!(" (proposed by {})", field(d, "agent"))
+        } else {
+            String::new()
+        };
+        let reason = if truthy(d.get("reason")) {
+            format!(". Reason of the owner: {}", field(d, "reason"))
+        } else {
+            String::new()
+        };
         out.push(format!(
-            "- [{status}] {} — {}{action}{linked}",
+            "- [{status}] {} — {}{action}{linked}{agent}{reason}",
             field(d, "text"),
             field(d, "why")
         ));
+        for s in items(d, "sources") {
+            let missing = if s.get("valid") == Some(&Value::Bool(false)) {
+                " (not found)"
+            } else {
+                ""
+            };
+            out.push(format!(
+                "   - Source: {} `{}`{missing}",
+                field(s, "type"),
+                field(s, "ref")
+            ));
+        }
     }
     out.push(String::new());
 
@@ -210,7 +226,7 @@ mod tests {
         });
         let want = "# Minutes m-1\n\n- Product: alpha\n- Date: 2026-10-01T09:00:00.000Z\n\
 - Question: What first?\n- Status: valid (repaired)\n\n## Priorities\n\n\
-- #0 [x] **Ship it** `new` (pm) [o1]\n   - Why: It is ready\n   - Source: commit `abc1234`\n\n\
+- #0 **Ship it** (pm) [o1]\n   - Why: It is ready\n   - Source: commit `abc1234`\n\n\
 ## Disagreements\n\n- **Timing**\n  - dev: later\n\n\
 ## Decisions to confirm\n\n- [pending] Go — Ready → Tag it (priorities: 0)\n\n\
 ## Roles\n\n### pm (opus)\n\nShip.\n\n- Concern: risk\n\n\

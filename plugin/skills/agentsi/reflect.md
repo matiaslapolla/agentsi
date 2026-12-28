@@ -2,7 +2,7 @@
 
 Let the agents learn from what happened. Run `agentsi reflect`, then walk the owner through the result. Talk in the owner's language, direct: the `owner.language` field that `agentsi whoami` prints.
 
-Reflect only learns from **grounded signals**: failed checks, unresolved or invented sources, answers with no data, timeouts, the owner's marks, rejected decisions, reverted reflections. If there are no signals, there is nothing to learn. Never ask an agent, or yourself, to critique its work without signals. That rule is ADR 0001.
+Reflect only learns from **grounded signals**: failed checks, unresolved or invented sources, answers with no data, timeouts, the owner's verdicts on decisions, reverted reflections. If there are no signals, there is nothing to learn. Never ask an agent, or yourself, to critique its work without signals. That rule is ADR 0001.
 
 ## 1. Check the evidence
 
@@ -23,18 +23,18 @@ It takes a few minutes. Run it with Bash in the background (`run_in_background: 
 
 Say it in plain words, short sentences, one topic each.
 
-**Signals.** Which meetings and marks it looked at, grouped by agent. Example: "QA cited three paths that do not exist, in two meetings."
+**Signals.** Which meetings and verdicts it looked at, grouped by agent. Example: "QA cited three paths that do not exist, in two meetings."
 
 **Memory changes.** Per agent:
 - items added, with the evidence (the minutes id) and whether each is a `fact` or a `lesson`;
 - items retired, with the reason;
 - items marked helpful or harmful.
 
-A **lesson** comes from a failure or a mark, not from the repo. Show the diff of the rendered items. Say that every change cites a signal, and that changes without a signal were dropped.
+A **lesson** comes from a failure or a verdict, not from the repo. Show the diff of the rendered items. Say that every change cites a signal, and that changes without a signal were dropped.
 
 Memory changes are already applied. The owner can undo them (section 6).
 
-**Prompt proposal.** Only agents whose evidence crossed a threshold get one: the same failure class in 3 meetings, or 3 rejected priorities. An agent's evidence counts from its last proposal. One reflection proposes for one agent, the one with the strongest evidence. The output lists every agent past the threshold with one of these outcomes:
+**Prompt proposal.** Only agents whose evidence crossed a threshold get one: the same failure class in 3 meetings, or 3 rejected decisions that it proposed. An agent whose learning is off gets nothing. An agent's evidence counts from its last proposal. One reflection proposes for one agent, the one with the strongest evidence. The output lists every agent past the threshold with one of these outcomes:
 - "evidencia insuficiente para proponer": below 4 replay cases, or fewer than 2 of them held out. No proposal; the evidence waits.
 - "queda para la próxima reflexión": another agent got this reflection's proposal. Its evidence waits for the next run.
 - "la propuesta falló": the call failed. Show the error.

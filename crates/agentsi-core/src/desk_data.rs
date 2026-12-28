@@ -4,13 +4,13 @@
 //!
 //! The rules copy `agentsi status` (`packages/core/src/status.ts`) and the web
 //! pages `/p/[product]` and `/p/[product]/m/[id]`: archived minutes and decisions
-//! are left out, and the marks and the decision status come from the tables.
+//! are left out, and the decision status comes from the tables.
 
 use agentsi_agency::registry::Registry;
 use agentsi_proto::desk_api::{
-    DeskResult, Disagreement, IndexSummary, LastCommit, MarkCounts, MinutesCheck, MinutesDecision,
-    MinutesDetail, MinutesRow, Objective, PendingDecision, Position, PriorityInfo, ProductInfo,
-    RoleAnswerInfo, SourceRef, UsageInfo, UsageTotals,
+    DecisionCounts, DeskResult, Disagreement, IndexSummary, LastCommit, MinutesCheck,
+    MinutesDecision, MinutesDetail, MinutesRow, Objective, PendingDecision, Position, PriorityInfo,
+    ProductInfo, RoleAnswerInfo, SourceRef, UsageInfo, UsageTotals,
 };
 use agentsi_store::Result;
 use agentsi_store::read::{self, Product};
@@ -72,38 +72,29 @@ fn archived(c: &Connection, product: &str, kind: &str) -> Result<BTreeSet<String
         .collect())
 }
 
-/// The marks of the given minutes, from the `priorities` table.
-fn marks_of(c: &Connection, product: &str, ids: &[&str]) -> Result<HashMap<String, MarkCounts>> {
-    // The front desk asks for 3 minutes of a product that can have 1,000.
-    let one = ids.len() <= 8;
-    let mut stmt = c.prepare_cached(if one {
-        "select minutes_id, coalesce(mark, 'unmarked'), count(*) from priorities
-         where minutes_id = ?1 group by 1, 2"
-    } else {
-        "select p.minutes_id, coalesce(p.mark, 'unmarked'), count(*)
-         from priorities p join minutes m on m.id = p.minutes_id
-         where m.product = ?1 group by 1, 2"
-    })?;
-    let mut out: HashMap<String, MarkCounts> = HashMap::new();
-    let mut add = |rows: &mut rusqlite::Rows| -> Result<()> {
-        while let Some(r) = rows.next()? {
-            let (id, mark, n): (String, String, u32) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            let m = out.entry(id).or_default();
-            match mark.as_str() {
-                "accepted" => m.accepted = n,
-                "changed" => m.changed = n,
-                "rejected" => m.rejected = n,
-                _ => m.unmarked += n,
-            }
+/// The counts of the decisions of the given minutes.
+fn decisions_of(
+    c: &Connection,
+    product: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, DecisionCounts>> {
+    let mut stmt = c.prepare_cached(
+        "select minutes_id, coalesce(status, 'pending'), count(*) from decisions
+         where product = ?1 and minutes_id is not null group by 1, 2",
+    )?;
+    let mut rows = stmt.query([product])?;
+    let mut out: HashMap<String, DecisionCounts> = HashMap::new();
+    while let Some(r) = rows.next()? {
+        let (id, status, n): (String, String, u32) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        if !ids.contains(&id.as_str()) {
+            continue;
         }
-        Ok(())
-    };
-    if one {
-        for id in ids {
-            add(&mut stmt.query([id])?)?;
+        let counts = out.entry(id).or_default();
+        match status.as_str() {
+            "approved" => counts.approved = n,
+            "rejected" => counts.rejected = n,
+            _ => counts.pending += n,
         }
-    } else {
-        add(&mut stmt.query([product])?)?;
     }
     Ok(out)
 }
@@ -119,7 +110,7 @@ fn minutes_page(c: &Connection, product: &str, limit: usize) -> Result<(usize, V
     let total = kept.len();
     kept.truncate(limit);
     let ids: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
-    let marks = marks_of(c, product, &ids)?;
+    let decisions = decisions_of(c, product, &ids)?;
     let heard: BTreeSet<String> = read::listens(c, product)?
         .into_iter()
         .map(|l| l.minutes_id)
@@ -127,7 +118,8 @@ fn minutes_page(c: &Connection, product: &str, limit: usize) -> Result<(usize, V
     let rows = kept
         .into_iter()
         .map(|m| MinutesRow {
-            marks: marks.get(&m.id).copied().unwrap_or_default(),
+            decisions: decisions.get(&m.id).copied().unwrap_or_default(),
+            thread: m.thread,
             heard: heard.contains(&m.id),
             question: m.question.unwrap_or_default(),
             status: m.status,
@@ -236,11 +228,12 @@ fn pending_decisions(c: &Connection, product: &str) -> Result<Vec<PendingDecisio
             text: d.text.unwrap_or_default(),
             why: d.why,
             action: d.action,
+            agent: d.agent,
         })
         .collect())
 }
 
-/// The unmarked priorities that a decision links in its minutes. Old minutes
+/// The priorities that a decision links in its minutes. Old minutes
 /// and decisions of a product link none, as `pendingItems` does.
 fn linked_priorities(valid: &[(String, Value)], d: &read::Decision) -> Vec<u32> {
     let Some((_, minutes)) = valid
@@ -262,12 +255,7 @@ fn linked_priorities(valid: &[(String, Value)], d: &read::Decision) -> Vec<u32> 
         let Some(i) = n.as_u64().filter(|i| (*i as usize) < priorities.len()) else {
             continue;
         };
-        // `!mark` in TypeScript: an empty text is no mark.
-        let marked = priorities[i as usize]
-            .get("mark")
-            .and_then(Value::as_str)
-            .is_some_and(|m| !m.is_empty());
-        if !marked && !out.contains(&(i as u32)) {
+        if !out.contains(&(i as u32)) {
             out.push(i as u32);
         }
     }
@@ -343,35 +331,23 @@ fn role_rank(role: &str) -> usize {
         .unwrap_or(ROLE_ORDER.len())
 }
 
-fn priority_infos(data: &Value, stored: &[read::Priority]) -> Vec<PriorityInfo> {
+fn priority_infos(data: &Value) -> Vec<PriorityInfo> {
     items(data, "priorities")
         .iter()
         .enumerate()
-        .map(|(i, p)| {
-            // The table wins over the minutes file, as `applyMarks` does in the web app.
-            let row = stored.iter().find(|s| s.idx == i as i64);
-            PriorityInfo {
-                idx: i as u32,
-                title: text(p, "title").unwrap_or_default(),
-                why: text(p, "why").unwrap_or_default(),
-                owner_role: text(p, "owner_role"),
-                objective: text(p, "objective"),
-                mark: match row {
-                    Some(r) => r.mark.clone(),
-                    None => text(p, "mark"),
-                },
-                is_new: match row {
-                    Some(r) => r.is_new.unwrap_or(false),
-                    None => p.get("is_new").and_then(Value::as_bool).unwrap_or(false),
-                },
-                sources: items(p, "sources")
-                    .iter()
-                    .map(|s| SourceRef {
-                        kind: text(s, "type").unwrap_or_default(),
-                        reference: text(s, "ref").unwrap_or_default(),
-                    })
-                    .collect(),
-            }
+        .map(|(i, p)| PriorityInfo {
+            idx: i as u32,
+            title: text(p, "title").unwrap_or_default(),
+            why: text(p, "why").unwrap_or_default(),
+            owner_role: text(p, "owner_role"),
+            objective: text(p, "objective"),
+            sources: items(p, "sources")
+                .iter()
+                .map(|s| SourceRef {
+                    kind: text(s, "type").unwrap_or_default(),
+                    reference: text(s, "ref").unwrap_or_default(),
+                })
+                .collect(),
         })
         .collect()
 }
@@ -399,6 +375,8 @@ fn decision_infos(data: &Value, rows: &[read::Decision]) -> Vec<MinutesDecision>
                     .and_then(|r| r.status.clone())
                     .or_else(|| text(d, "status"))
                     .unwrap_or_else(|| "pending".into()),
+                agent: row.and_then(|r| r.agent.clone()),
+                reason: row.and_then(|r| r.reason.clone()),
                 text: text_of,
             }
         })
@@ -464,13 +442,17 @@ pub fn minutes(c: &Connection, id: &str) -> Result<Option<MinutesDetail>> {
             failures: texts(k, "failures"),
         });
     let usage = usage_infos(read::minutes_usage(c, id)?);
+    let link = agentsi_store::meeting::thread_of(c, id)?;
+    let (thread, turn) = link.unzip();
     Ok(Some(MinutesDetail {
+        thread,
+        turn,
         archived: archived(c, &product, "minutes")?.contains(id),
         heard: read::listens(c, &product)?
             .iter()
             .any(|l| l.minutes_id == id),
         check,
-        priorities: priority_infos(&data, &read::priorities(c, id)?),
+        priorities: priority_infos(&data),
         disagreements: items(&data, "disagreements")
             .iter()
             .map(|d| Disagreement {
@@ -531,14 +513,14 @@ mod tests {
               ('m3', 'demo', 'Third?', 'invalid', '2026-11-03T10:00:00.000Z', '{{}}'),
               ('m4', 'demo', 'Fourth?', 'valid', '2026-11-04T10:00:00.000Z', '{{}}'),
               ('x1', 'other', 'Not mine?', 'valid', '2026-11-05T10:00:00.000Z', '{{}}');
-            insert into priorities (minutes_id, idx, title, mark) values
-              ('m4', 0, 'a', 'accepted'), ('m4', 1, 'b', null), ('m4', 2, 'c', null);
             insert into decisions (id, product, minutes_id, text, why, status, kind) values
               (1, 'demo', 'm1', 'Ship it', 'because', 'pending', 'minutes'),
               (2, 'demo', 'm1', 'Archived one', null, 'pending', 'minutes'),
               (3, 'demo', null, 'Decided one', null, 'approved', 'product'),
               (4, 'demo', null, 'A product decision', null, 'pending', 'product'),
-              (5, 'other', null, 'Of another product', null, 'pending', 'product');
+              (5, 'other', null, 'Of another product', null, 'pending', 'product'),
+              (6, 'demo', 'm4', 'Yes', null, 'approved', 'minutes'),
+              (7, 'demo', 'm4', 'No', null, 'rejected', 'minutes');
             insert into archive_records (product, kind, ref) values
               ('demo', 'decision', '2'), ('demo', 'minutes', 'm1');
             insert into listens (product, minutes_id, at) values ('demo', 'm4', '2026-11-04T11:00:00.000Z');
@@ -570,11 +552,11 @@ mod tests {
         let last: Vec<&str> = d.last_minutes.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(last, ["m4", "m3", "m2"]);
         assert_eq!(
-            d.last_minutes[0].marks,
-            MarkCounts {
-                accepted: 1,
-                unmarked: 2,
-                ..Default::default()
+            d.last_minutes[0].decisions,
+            DecisionCounts {
+                pending: 0,
+                approved: 1,
+                rejected: 1,
             }
         );
         assert!(d.last_minutes[0].heard && !d.last_minutes[1].heard);
@@ -615,9 +597,9 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_links_the_unmarked_priorities_of_its_minutes() {
+    fn a_decision_links_the_priorities_of_its_minutes() {
         let data = r#"{"status":"valid",
-            "priorities":[{"mark":null},{"mark":"accepted"},{"mark":""},{"mark":null}],
+            "priorities":[{},{},{},{}],
             "decisions":[{"text":"link","priorities":[0,1,2,2,3,9]}]}"#;
         let (_d, c) = db(&format!(
             "{PRODUCT}
@@ -627,12 +609,12 @@ mod tests {
             data.replace('\n', " ")
         ));
         let d = desk(&c, "demo").unwrap().unwrap();
-        // The accepted priority and the index out of range are left out. An empty mark is no mark.
-        assert_eq!(d.pending_decisions[0].priorities, [0, 2, 3]);
+        // The index out of range is left out.
+        assert_eq!(d.pending_decisions[0].priorities, [0, 1, 2, 3]);
     }
 
     #[test]
-    fn a_long_list_has_the_same_marks_as_a_short_one() {
+    fn a_long_list_has_the_same_counts_as_a_short_one() {
         let mut sql = String::from(PRODUCT);
         for i in 0..12 {
             sql += &format!(
@@ -640,29 +622,28 @@ mod tests {
                 i + 1
             );
         }
-        sql += "insert into priorities (minutes_id, idx, title, mark) values
-                ('m11', 0, 'a', 'rejected'), ('m11', 1, 'b', 'changed'), ('m11', 2, 'c', null),
-                ('m03', 0, 'a', 'accepted');";
+        sql += "insert into decisions (product, minutes_id, text, status) values
+                ('demo', 'm11', 'a', 'rejected'), ('demo', 'm11', 'b', 'pending'),
+                ('demo', 'm11', 'c', null), ('demo', 'm03', 'a', 'approved');";
         let (_d, c) = db(&sql);
         let all = minutes_rows(&c, "demo").unwrap();
         assert_eq!(all.len(), 12);
         assert_eq!(all[0].id, "m11");
-        let marks = |id: &str| all.iter().find(|m| m.id == id).unwrap().marks;
+        let counts = |id: &str| all.iter().find(|m| m.id == id).unwrap().decisions;
         assert_eq!(
-            marks("m11"),
-            MarkCounts {
-                changed: 1,
+            counts("m11"),
+            DecisionCounts {
+                pending: 2,
+                approved: 0,
                 rejected: 1,
-                unmarked: 1,
-                accepted: 0
             }
         );
-        assert_eq!(marks("m03").accepted, 1);
-        assert_eq!(marks("m00"), MarkCounts::default());
-        // The desk takes 3 rows with the same marks.
+        assert_eq!(counts("m03").approved, 1);
+        assert_eq!(counts("m00"), DecisionCounts::default());
+        // The desk takes 3 rows with the same counts.
         let d = desk(&c, "demo").unwrap().unwrap();
         assert_eq!(d.minutes_total, 12);
-        assert_eq!(d.last_minutes[0].marks, marks("m11"));
+        assert_eq!(d.last_minutes[0].decisions, counts("m11"));
     }
 
     #[test]
@@ -702,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn one_minutes_takes_marks_and_decision_status_from_the_tables() {
+    fn one_minutes_takes_the_decision_status_from_the_tables() {
         let body = json!({
             "id": "m1", "product": "demo", "scope": "app", "question": "What now?",
             "created_at": "2026-11-02T10:00:00.000Z", "status": "valid",
@@ -712,9 +693,9 @@ mod tests {
                 "dev.backend": {"answer": "Fix the api"}
             },
             "priorities": [
-                {"title": "P0", "why": "w0", "owner_role": "pm", "objective": "o1", "mark": "accepted",
+                {"title": "P0", "why": "w0", "owner_role": "pm", "objective": "o1",
                  "sources": [{"type": "commit", "ref": "abc"}, {"type": "url", "ref": "https://x"}]},
-                {"title": "P1", "why": "w1", "owner_role": "dev", "mark": null, "is_new": true, "sources": []}
+                {"title": "P1", "why": "w1", "owner_role": "dev", "sources": []}
             ],
             "disagreements": [{"topic": "T", "positions": [{"role": "pm", "view": "yes"}, {"role": "dev", "view": "no"}]}],
             "decisions": [
@@ -730,10 +711,9 @@ mod tests {
               ('m1', 'demo', 'What now?', 'valid', '2026-11-02T10:00:00.000Z', '{}',
                '[{{\"role\":\"pm\",\"model\":\"opus\",\"input_tokens\":100,\"output_tokens\":50,\"cache_read\":7,\"cache_write\":3,\"cost_usd\":0.5}},
                  {{\"role\":\"dev\",\"model\":\"sonnet\",\"input_tokens\":10,\"output_tokens\":5,\"cache_read\":0,\"cache_write\":0,\"cost_usd\":0.25}}]');
-            insert into priorities (minutes_id, idx, title, mark, is_new) values
-              ('m1', 0, 'P0', 'changed', 0), ('m1', 1, 'P1', 'rejected', 1);
-            insert into decisions (id, product, minutes_id, text, status, kind) values
-              (7, 'demo', 'm1', 'Ship it', 'approved', 'minutes');
+            insert into decisions (id, product, minutes_id, text, status, kind, agent) values
+              (7, 'demo', 'm1', 'Ship it', 'approved', 'minutes', 'dev');
+            update minutes set thread = 't1', turn = 4 where id = 'm1';
             insert into archive_records (product, kind, ref) values ('demo', 'minutes', 'm1');",
             body.to_string().replace('\'', "''")
         ));
@@ -746,12 +726,9 @@ mod tests {
         let check = m.check.unwrap();
         assert!(!check.passed && check.repaired);
         assert_eq!(check.failures, ["f1"]);
-        assert_eq!(m.priorities[0].mark.as_deref(), Some("changed"));
         assert_eq!(m.priorities[0].sources.len(), 2);
         assert_eq!(m.priorities[0].sources[1].kind, "url");
         assert_eq!(m.priorities[0].objective.as_deref(), Some("o1"));
-        assert_eq!(m.priorities[1].mark.as_deref(), Some("rejected"));
-        assert!(m.priorities[1].is_new);
         let decisions: Vec<(Option<i64>, &str)> = m
             .decisions
             .iter()
@@ -761,6 +738,8 @@ mod tests {
             decisions,
             [(Some(7), "approved"), (None, "rejected"), (None, "pending")]
         );
+        assert_eq!(m.decisions[0].agent.as_deref(), Some("dev"));
+        assert_eq!((m.thread.as_deref(), m.turn), (Some("t1"), Some(4)));
         assert_eq!(m.disagreements[0].positions.len(), 2);
         let roles: Vec<&str> = m.roles.iter().map(|r| r.role.as_str()).collect();
         assert_eq!(roles, ["pm", "dev.backend", "scout"]);

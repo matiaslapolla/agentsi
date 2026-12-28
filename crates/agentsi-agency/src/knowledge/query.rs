@@ -2,12 +2,13 @@
 //! `pending_decisions` and `role_memory`. The rules copy `search.ts`,
 //! `packages/mcp/src/list-minutes.ts` and `pending-decisions.ts`.
 
-use super::memory_text::{MEMORY_MAX_CHARS, render_for_prompt};
 use crate::error::{Error, Result};
-use crate::status::marks;
+use crate::prompt_inputs::memory_for_prompt;
+use crate::status::decision_counts;
 use agentsi_proto::knowledge_api::{
-    KbDoc, KbMarkCount, KbPendingResult, KbPendingRow, KbRecentMinutes, KbSearchHit,
+    KbDecisionCount, KbDoc, KbPendingResult, KbPendingRow, KbRecentMinutes, KbSearchHit,
 };
+use agentsi_store::learning;
 use agentsi_store::read;
 use agentsi_store::search::{self, SearchOptions};
 use rusqlite::Connection;
@@ -32,7 +33,13 @@ pub fn search_with_fallback(
         opts.any_term = true;
         hits = search::search(c, product, query, &opts)?;
     }
-    let hits = hits
+    let mut shown = Vec::new();
+    for h in hits {
+        if readable(c, product, &h.kind, &h.reference)? {
+            shown.push(h);
+        }
+    }
+    let hits = shown
         .into_iter()
         .map(|h| KbSearchHit {
             kind: h.kind,
@@ -46,8 +53,19 @@ pub fn search_with_fallback(
     Ok((hits, any_term))
 }
 
+/// The search is a tool of the agents. So the memory of an agent whose learning is off is not
+/// in it, also before the next index.
+fn readable(c: &Connection, product: &str, kind: &str, reference: &str) -> Result<bool> {
+    Ok(kind != "memory" || !learning::is_off(c, product, reference)?)
+}
+
 pub fn get_doc(c: &Connection, product: &str, kind: &str, reference: &str) -> Result<KbDoc> {
-    search::get_doc(c, product, kind, reference)?
+    let found = if readable(c, product, kind, reference)? {
+        search::get_doc(c, product, kind, reference)?
+    } else {
+        None
+    };
+    found
         .map(|d| KbDoc {
             product: d.product,
             scope: d.scope,
@@ -90,10 +108,10 @@ pub fn recent_minutes(
             break;
         }
         shown.push(KbRecentMinutes {
-            marks: marks(c, &m.id)?
+            decisions: decision_counts(c, &m.id)?
                 .into_iter()
-                .map(|(mark, n)| KbMarkCount {
-                    mark,
+                .map(|(status, n)| KbDecisionCount {
+                    status,
                     count: n.max(0) as u64,
                 })
                 .collect(),
@@ -140,10 +158,8 @@ pub fn pending_decisions(c: &Connection, product: &str, limit: u32) -> Result<Kb
     })
 }
 
-/// What one role learned about the product, as the meeting prompt shows it.
+/// What one role learned about the product, as the meeting prompt shows it. Empty when its
+/// learning is off.
 pub fn role_memory(c: &Connection, product: &str, role: &str) -> Result<String> {
-    Ok(render_for_prompt(
-        &read::memory(c, product, role)?,
-        Some(MEMORY_MAX_CHARS),
-    ))
+    Ok(memory_for_prompt(c, product, role)?)
 }

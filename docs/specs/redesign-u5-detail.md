@@ -14,7 +14,7 @@ The five screens use the kit, work from 280 px to the full center, and take a ve
 
 - The Detail panel and the new shell (unit N1).
 - The chat, the meeting, the call, the desk, the roles, setup and settings screens. The desk still draws the old ticket rows, so `ticket_rows.rs` stays off the kit until the desk moves.
-- The marks. `screens/marks.rs` holds them as they were, and unit M1 deletes it.
+- The marks. Unit M1 removed them (`redesign-m1-meetings.md`).
 
 ## Design
 
@@ -202,7 +202,7 @@ Each state gives `<state>-<width>-<light|dark>.png`, or `…-light-200.png`. No 
 
 ### Minutes
 
-- "Accept, Change, Reject, New" of a priority are marks. They keep their words and the old controls in `screens/marks.rs` until unit M1. The same file draws the frame of a priority with the cursor line.
+- "Accept, Change, Reject, New" of a priority were marks. Unit M1 removed them, with the cursor of the priorities.
 - A decision that the store does not have says "not recorded". One in another state (for example `stale`) shows that state and no buttons.
 - "Archive these minutes" and "Restore these minutes" read "Archive" and "Restore", so that they fit at 280 px with 200% text.
 - The Meetings page shows the count of the meetings below "Start", not in the header.

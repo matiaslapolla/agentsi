@@ -109,11 +109,13 @@ pub fn catalog() -> Catalog {
     crate::desk_api::register(&mut c);
     crate::desk_session_api::register(&mut c);
     crate::threads_api::register(&mut c);
+    crate::show_api::register(&mut c);
     crate::permission_api::register(&mut c);
     crate::work_api::register(&mut c);
     crate::sessions_api::register(&mut c);
     crate::agency_api::register(&mut c);
     crate::marks_api::register(&mut c);
+    crate::learning_api::register(&mut c);
     crate::knowledge_api::register(&mut c);
     crate::roles_api::register(&mut c);
     crate::agents_api::register(&mut c);

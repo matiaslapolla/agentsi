@@ -68,19 +68,15 @@ reset-usage	alpha	reset
 reset-usage-both	alpha	reset qa --all
 reset-extra	alpha	reset qa dev
 reset-outside	outside	reset qa
-mark-pending-alpha	alpha	mark --pending
-mark-pending-json-alpha	alpha	mark --pending --json
-mark-pending-beta	beta	mark --pending
-mark-pending-none	outside	mark --pending --product gamma
-mark-pending-outside	outside	mark --pending
-mark-no-terminal	alpha	mark
-mark-json-alone	alpha	mark --json
-mark-set-bad-spec	alpha	mark --set alpha-002:0:maybe
-mark-bad-index	alpha	mark alpha-002 x accepted
 decide-usage	alpha	decide x approve
 decide-usage-verdict	alpha	decide 2 maybe
 decision-usage	alpha	decision add --text only
 decision-usage-sub	alpha	decision remove
+decision-pending-alpha	alpha	decision pending
+decision-pending-json-alpha	alpha	decision pending --json
+decision-pending-none	outside	decision pending --product gamma
+decision-pending-outside	outside	decision pending
+decide-usage-undo	alpha	decide 2 undo --reason no
 archive-usage	alpha	archive a b
 archive-outside	outside	archive
 index-beta	beta	index
@@ -104,23 +100,13 @@ reset-all-memory-yes	alpha	reset --all --memory --yes ;; audit --json ;; @regist
 reset-memory-yes	alpha	reset pm --memory --yes ;; audit --json ;; @commits	fresh
 reset-dev-overlay	alpha	roles apply {WORK}/stages/alpha-dev-overlay --yes ;; roles dev --json ;; reset dev --yes ;; roles dev --json ;; @registry ;; @commits	fresh
 reset-specialist	alpha	roles apply {WORK}/stages/alpha-ok --yes ;; reset dev.api --yes ;; roles ;; @registry ;; @commits	fresh
-mark-single	alpha	mark alpha-002 0 accepted	fresh	rows
-mark-single-new	alpha	mark alpha-002 1 changed --new	fresh	rows
-mark-overwrite	alpha	mark alpha-001 0 rejected	fresh	rows
-mark-set-two	alpha	mark --set alpha-002:0:accepted --set alpha-002:1:rejected:new	fresh	rows
-mark-set-one	alpha	mark --set alpha-002:1:changed	fresh	rows
-mark-set-same-again	alpha	mark --set alpha-001:0:accepted	fresh	rows
-mark-set-conflict	alpha	mark --set alpha-001:0:rejected	fresh	rows
-mark-set-half-bad	alpha	mark --set alpha-002:0:accepted --set alpha-002:9:accepted	fresh	rows
-mark-set-repeat	alpha	mark --set alpha-002:0:accepted --set alpha-002:0:rejected	fresh	rows
-mark-unknown-minutes	alpha	mark nope 0 accepted	fresh	rows
-mark-no-such-priority	alpha	mark alpha-002 5 accepted	fresh	rows
 decide-approve	alpha	decide 2 approve	fresh	rows
 decide-reject	alpha	decide 3 reject	fresh	rows
 decide-product	alpha	decide 4 approve	fresh	rows
 decide-minutes-without-json-decision	alpha	decide 5 reject	fresh	rows
 decide-again	alpha	decide 1 reject	fresh	rows
 decide-archived	alpha	decide 6 approve	fresh	rows
+decide-reason-undo	alpha	decide 2 reject --reason "Too early" ;; decision pending ;; decide 2 undo ;; decide 2 undo	fresh	rows
 decide-unknown	alpha	decide 99 approve	fresh	rows
 decision-add	alpha	decision add --text "Rename the CLI" --why "The name is taken" --action "Run the rename script"	fresh	rows
 decision-add-flag	outside	decision add --text "  Pick a date  " --why "The launch is near" --product beta	fresh	rows

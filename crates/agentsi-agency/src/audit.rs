@@ -4,13 +4,15 @@
 
 use crate::clock;
 use crate::error::Result;
+use crate::marks::decide;
 use crate::registry::Product;
 use crate::roster;
 use agentsi_proto::agency_api::{
-    AgentMeetingStats, AgentMemoryStats, AuditConfig, AuditMarks, AuditReport, LastReflection,
-    LastRepair, MeetingStats, Ordered, OverdueObjective, ReadyAgent, ReflectionStats,
-    RepairComparison, RepairGroup,
+    AgentMeetingStats, AgentMemoryStats, AuditConfig, AuditReport, LastReflection, LastRepair,
+    MeetingStats, Ordered, OverdueObjective, ReadyAgent, ReflectionStats, RepairComparison,
+    RepairGroup,
 };
+use agentsi_proto::marks_api::DecisionShare;
 use agentsi_store::read::{self, MemoryItem};
 use regex::Regex;
 use rusqlite::Connection;
@@ -23,8 +25,8 @@ use std::sync::LazyLock;
 pub const AUDIT_WINDOW: usize = 20;
 /// Reflect proposes a prompt change when one agent shows the same failure class in this many meetings...
 pub const READY_FAILURE_MEETINGS: u64 = 3;
-/// ...or when this many of the priorities it owns were rejected.
-pub const READY_REJECTED_PRIORITIES: u64 = 3;
+/// ...or when the owner rejected this many of the decisions that it proposed.
+pub const READY_REJECTED_DECISIONS: u64 = 3;
 /// `sin datos` in one meeting counts as a failure from this many occurrences.
 pub const SIN_DATOS_FAILURE: u64 = 2;
 /// An active item never marked helpful after this many meetings is reported.
@@ -108,10 +110,11 @@ struct LogEntry {
     total_cost_usd: f64,
 }
 
-struct MarkedMinutes {
+struct DecidedMinutes {
     id: String,
     created_at: String,
-    priorities: Vec<(String, Option<String>)>,
+    /// The agent of each decision that the owner rejected.
+    rejected: Vec<String>,
     /// `check.repaired`, when the minutes has a `check`.
     repaired: Option<bool>,
 }
@@ -206,7 +209,7 @@ struct Ready {
 
 fn ready_to_reflect(
     log: &[LogEntry],
-    minutes: &[MarkedMinutes],
+    minutes: &[DecidedMinutes],
     consumed: &Consumed,
 ) -> Vec<Ready> {
     let mut ready = Vec::new();
@@ -258,10 +261,7 @@ fn ready_to_reflect(
         .iter()
         .filter(|m| !is_consumed(consumed, &m.id, &m.created_at))
     {
-        for (role, mark) in &m.priorities {
-            if mark.as_deref() != Some("rejected") {
-                continue;
-            }
+        for role in &m.rejected {
             match rejected.iter_mut().find(|(r, _)| r == role) {
                 Some((_, n)) => *n += 1,
                 None => rejected.push((role.clone(), 1)),
@@ -269,10 +269,10 @@ fn ready_to_reflect(
         }
     }
     for (agent, count) in rejected {
-        if count >= READY_REJECTED_PRIORITIES {
+        if count >= READY_REJECTED_DECISIONS {
             ready.push(Ready {
                 agent,
-                reason: "rejected_priorities",
+                reason: "rejected_decisions",
                 failure_class: None,
                 count,
             });
@@ -287,7 +287,7 @@ fn ready_to_reflect(
 /// An agent's evidence excludes what the reflections up to its last proposal consumed.
 fn ready_for_proposal(
     log: &[LogEntry],
-    minutes: &[MarkedMinutes],
+    minutes: &[DecidedMinutes],
     reflections: &[Value],
 ) -> Vec<Ready> {
     let consumed = |agent: &str| {
@@ -352,11 +352,11 @@ fn agent_stats(window: &[&LogEntry], agent: &str) -> AgentMeetingStats {
 }
 
 /// Repairs from the minutes, which exist for every meeting.
-fn repair_baseline(minutes: &[MarkedMinutes]) -> RepairComparison {
-    let mut checked: Vec<&MarkedMinutes> =
+fn repair_baseline(minutes: &[DecidedMinutes]) -> RepairComparison {
+    let mut checked: Vec<&DecidedMinutes> =
         minutes.iter().filter(|m| m.repaired.is_some()).collect();
     checked.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-    let group = |ms: &[&MarkedMinutes]| {
+    let group = |ms: &[&DecidedMinutes]| {
         let repaired = ms.iter().filter(|m| m.repaired == Some(true)).count();
         RepairGroup {
             minutes: ms.iter().map(|m| m.id.clone()).collect(),
@@ -369,26 +369,6 @@ fn repair_baseline(minutes: &[MarkedMinutes]) -> RepairComparison {
         baseline: group(&checked[..split]),
         since: group(&checked[split..]),
     }
-}
-
-fn mark_counts(minutes: &[MarkedMinutes]) -> Ordered<AuditMarks> {
-    let mut out: Vec<(String, AuditMarks)> = Vec::new();
-    for m in minutes {
-        for (role, mark) in &m.priorities {
-            let i = out.iter().position(|(r, _)| r == role).unwrap_or_else(|| {
-                out.push((role.clone(), AuditMarks::default()));
-                out.len() - 1
-            });
-            let c = &mut out[i].1;
-            match mark.as_deref() {
-                Some("accepted") => c.accepted += 1,
-                Some("changed") => c.changed += 1,
-                Some("rejected") => c.rejected += 1,
-                _ => c.unmarked += 1,
-            }
-        }
-    }
-    Ordered(out)
 }
 
 /// The length that `renderForPrompt(items, Infinity)` has in JavaScript string units.
@@ -422,9 +402,10 @@ struct Input<'a> {
     roster_failures: Vec<String>,
     brief: Option<&'a Value>,
     log: Vec<LogEntry>,
-    minutes: Vec<MarkedMinutes>,
+    minutes: Vec<DecidedMinutes>,
     memory: BTreeMap<String, Vec<MemoryItem>>,
     reflections: Vec<Value>,
+    decisions: Vec<DecisionShare>,
     now_ms: i64,
 }
 
@@ -522,7 +503,7 @@ fn build(input: Input) -> AuditReport {
                 })
                 .collect()
         }),
-        marks: mark_counts(minutes),
+        decisions: input.decisions.clone(),
         memory: memory_agents
             .iter()
             .map(|a| memory_stats(a, input.memory.get(*a).map_or(&[][..], Vec::as_slice), log))
@@ -556,7 +537,7 @@ fn build(input: Input) -> AuditReport {
     }
 }
 
-fn read_minutes(c: &Connection, product: &str) -> Result<Vec<MarkedMinutes>> {
+fn read_minutes(c: &Connection, product: &str) -> Result<Vec<DecidedMinutes>> {
     let mut stmt = c.prepare_cached(
         "select data from minutes where product = ?1 and data is not null order by id",
     )?;
@@ -566,20 +547,16 @@ fn read_minutes(c: &Connection, product: &str) -> Result<Vec<MarkedMinutes>> {
     Ok(rows
         .iter()
         .filter_map(|text| serde_json::from_str::<Value>(text).ok())
-        .map(|m| MarkedMinutes {
+        .map(|m| DecidedMinutes {
             id: text(&m, "id").unwrap_or_default().into(),
             created_at: text(&m, "created_at").unwrap_or_default().into(),
-            priorities: m
-                .get("priorities")
+            rejected: m
+                .get("decisions")
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice)
                 .iter()
-                .map(|p| {
-                    (
-                        text(p, "owner_role").unwrap_or_default().into(),
-                        text(p, "mark").map(String::from),
-                    )
-                })
+                .filter(|d| text(d, "status") == Some("rejected"))
+                .filter_map(|d| text(d, "agent").map(String::from))
                 .collect(),
             repaired: m
                 .get("check")
@@ -621,6 +598,7 @@ pub fn audit(c: &Connection, product: &Product, now_ms: i64) -> Result<AuditRepo
         minutes: read_minutes(c, &product.id)?,
         memory,
         reflections: read::reflections(c, &product.id)?,
+        decisions: decide::shares(c, &product.id)?,
         now_ms,
     }))
 }
@@ -643,15 +621,12 @@ mod tests {
         id: &str,
         created: &str,
         repaired: Option<bool>,
-        marks: &[(&str, Option<&str>)],
-    ) -> MarkedMinutes {
-        MarkedMinutes {
+        rejected: &[&str],
+    ) -> DecidedMinutes {
+        DecidedMinutes {
             id: id.into(),
             created_at: created.into(),
-            priorities: marks
-                .iter()
-                .map(|(r, m)| ((*r).into(), m.map(String::from)))
-                .collect(),
+            rejected: rejected.iter().map(|r| (*r).into()).collect(),
             repaired,
         }
     }
@@ -691,22 +666,15 @@ mod tests {
     }
 
     #[test]
-    fn three_rejected_priorities_of_one_role_make_it_ready() {
+    fn three_rejected_decisions_of_one_agent_make_it_ready() {
         let ms = vec![
-            minutes(
-                "a",
-                "1",
-                None,
-                &[("dev", Some("rejected")), ("dev", Some("rejected"))],
-            ),
-            minutes("b", "2", None, &[("dev", Some("rejected")), ("pm", None)]),
+            minutes("a", "1", None, &["dev", "dev"]),
+            minutes("b", "2", None, &["dev", "pm"]),
         ];
         let ready = ready_to_reflect(&[], &ms, &Consumed::default());
         assert_eq!(ready.len(), 1);
-        assert_eq!(ready[0].reason, "rejected_priorities");
-        let marks = mark_counts(&ms);
-        assert_eq!(marks.0[0].0, "dev");
-        assert_eq!(marks.0[1].1.unmarked, 1);
+        assert_eq!(ready[0].agent, "dev");
+        assert_eq!(ready[0].reason, "rejected_decisions");
     }
 
     #[test]
@@ -741,6 +709,7 @@ mod tests {
             log: vec![],
             minutes: vec![],
             memory: BTreeMap::new(),
+            decisions: Vec::new(),
             reflections: vec![],
             now_ms: 0,
         });

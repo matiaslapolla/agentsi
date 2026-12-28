@@ -338,6 +338,8 @@ fn run_case(
         brief: i.brief,
         owner: i.owner,
         code_graph: &[],
+        // As in the meetings that it compares with.
+        learns: true,
     };
 
     let (answer, cost) = match i.budget.run(i.call, &role_call(def, &role_context, true)) {
@@ -384,7 +386,7 @@ fn run_case(
         question: question.into(),
         created_at: text(&c.minutes, "created_at").into(),
     };
-    let m = build_minutes(&meta, &roles, synthesis.as_ref(), false, &[]);
+    let m = build_minutes(&meta, &roles, &[], synthesis.as_ref(), false, &[]);
     let attending: Vec<String> = c
         .log
         .get("agents")

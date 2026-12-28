@@ -18,9 +18,9 @@ exit: 0
 
 ## Last minutes
 
-- alpha-003 — Should Alpha split the module? — invalid — no priorities
-- alpha-002 — What blocks the beta? — valid — 2 unmarked
-- alpha-001 — What should Alpha do first? — valid — 1 changed, 1 accepted, 1 rejected
+- alpha-003 — Should Alpha split the module? — invalid — 1 pending
+- alpha-002 — What blocks the beta? — valid — 3 pending
+- alpha-001 — What should Alpha do first? — valid — 1 approved
 
 --- stderr
 
