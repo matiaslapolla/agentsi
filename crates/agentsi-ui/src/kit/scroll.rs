@@ -12,6 +12,7 @@ pub(super) struct ScrollArea {
     name: SharedString,
     content: Div,
     fill: bool,
+    most: Option<Pixels>,
 }
 
 impl ScrollArea {
@@ -21,7 +22,20 @@ impl ScrollArea {
             name,
             content,
             fill: false,
+            most: None,
         }
+    }
+
+    /// With no ground of its own, and at most `most` high.
+    pub(super) fn plain(
+        id: impl Into<ElementId>,
+        name: SharedString,
+        content: Div,
+        most: Pixels,
+    ) -> ScrollArea {
+        let mut area = ScrollArea::new(id, name, content);
+        area.most = Some(most);
+        area
     }
 }
 
@@ -70,6 +84,8 @@ impl RenderOnce for ScrollArea {
             .map(|el| {
                 if self.fill {
                     el.size_full().min_h_0()
+                } else if let Some(most) = self.most {
+                    el.max_h(most)
                 } else {
                     el.max_h(measure::LIST_MAX_HEIGHT)
                         .rounded(radius::CONTROL)

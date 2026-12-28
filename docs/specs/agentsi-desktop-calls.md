@@ -1,6 +1,6 @@
 # AgentSI desktop: calls
 
-**Status:** built in U26 · **Source:** `docs/specs/agentsi-desktop-parity.md` (the row `render`, the route of the call, "Unknown: the audio format of calls"), `packages/voice/src/agentsi_voice/render.py`, `packages/cli/src/commands/render.ts`, `apps/web/components/call-player.tsx`, `apps/web/lib/inbox-data.ts`
+**Status:** built in U26 · **Source:** `docs/specs/agentsi-desktop-parity.md` (the row `render`, the route of the call, "Unknown: the audio format of calls"), `packages/voice/src/agentsi_voice/render.py`, `packages/cli/src/commands/render.ts`, `apps/web/components/call-player.tsx`, `apps/web/lib/inbox-data.ts` · **Removed in 0.3.0:** nothing renders or plays a call. The files and the listened marks of old calls stay. `voice.play` reads a message aloud: `redesign-v1-voice.md`
 
 ## Problem
 

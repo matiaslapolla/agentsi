@@ -12,7 +12,22 @@ rust-version = "1.101"
 gpui = "=0.3.0"
 # Without the `wayland` feature the program has no window and prints nothing.
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
-gpui-kit = "=1.1.0"
+# The languages that have colors in the code of a conversation. JSON comes with each of them.
+gpui-kit = { version = "=1.1.0", features = [
+  "tree-sitter-bash",
+  "tree-sitter-css",
+  "tree-sitter-diff",
+  "tree-sitter-go",
+  "tree-sitter-html",
+  "tree-sitter-javascript",
+  "tree-sitter-python",
+  "tree-sitter-rust",
+  "tree-sitter-sql",
+  "tree-sitter-toml",
+  "tree-sitter-tsx",
+  "tree-sitter-typescript",
+  "tree-sitter-yaml",
+] }
 # The text system of the headless renderer, for images with no display.
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["font-kit", "test-support"] }
 agentsi-agency = { path = "crates/agentsi-agency" }
@@ -26,12 +41,6 @@ agentsi-ui = { path = "crates/agentsi-ui" }
 cpal = "0.18"
 futures = "0.3"
 libc = "0.2"
-# The container of the old `call.webm` files, which the Python package wrote with ffmpeg.
-matroska-demuxer = "=0.8.1"
-# The container of the new `call.opus` files.
-ogg = "=0.9.2"
-# libopus, built from its bundled source (needs cmake). It encodes new calls and decodes old and new ones.
-opusic-sys = "=0.7.7"
 # ONNX Runtime 1.31. `download-binaries` fetches the prebuilt MIT library at build time, so a fresh clone builds with no other step.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls"] }
 # The Secret Service client, for the ElevenLabs key. The version and the features are the ones of

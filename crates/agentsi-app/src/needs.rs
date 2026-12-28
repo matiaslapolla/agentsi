@@ -87,8 +87,14 @@ impl Need {
 }
 
 /// Each source of the list.
-const SOURCES: &[fn(&CoreState) -> Vec<Need>] =
-    &[terminals, conversations, decisions, stories, runs];
+const SOURCES: &[fn(&CoreState) -> Vec<Need>] = &[
+    permissions,
+    terminals,
+    conversations,
+    decisions,
+    stories,
+    runs,
+];
 
 /// The items that the owner put aside in this run.
 #[derive(Default)]
@@ -117,6 +123,20 @@ pub fn list(core: &CoreState, dismissed: &Dismissed) -> Vec<Need> {
     let place = |p: &Option<String>| core.products.iter().position(|x| Some(&x.id) == p.as_ref());
     all.sort_by_key(|n| (n.why, place(&n.product)));
     all
+}
+
+/// A question of an agent. Its run waits for the answer.
+fn permissions(core: &CoreState) -> Vec<Need> {
+    core.permissions
+        .values()
+        .map(|p| Need {
+            id: format!("permission:{}", p.id),
+            why: Why::Blocked,
+            title: format!("{}: {}", p.agent_name, p.title),
+            product: Some(p.product.clone()),
+            go: Go::Screen(ScreenSpec::chat(&p.product, &p.thread)),
+        })
+        .collect()
 }
 
 /// A terminal whose program asks for the owner, or that reported an error.
@@ -179,7 +199,7 @@ fn decisions(core: &CoreState) -> Vec<Need> {
                 why: Why::Decision,
                 title: d.text.clone(),
                 product: Some(product.clone()),
-                go: Go::Screen(ScreenSpec::desk(product)),
+                go: Go::Screen(ScreenSpec::decisions(product)),
             })
             .collect::<Vec<_>>()
     };
@@ -313,6 +333,28 @@ mod tests {
         s.sessions.insert("a".into(), vec![story("work")]);
         s.chats.put(thread("c1", "b", "idle", Some("Plan")));
         assert!(list(&s, &none).is_empty());
+    }
+
+    #[test]
+    fn a_question_of_an_agent_waits_until_it_has_an_answer() {
+        let mut s = core();
+        let ask = |state: &str| {
+            serde_json::from_value(json!({"id": "q1", "product": "a", "thread": "c1",
+                "agent": "dev", "agent_name": "Dev", "at": "", "kind": "command",
+                "title": "Run a command", "detail": "cargo test", "state": state}))
+            .unwrap()
+        };
+        assert!(s.put_permission(ask("waiting")));
+        let need = list(&s, &Dismissed::default()).remove(0);
+        assert_eq!(
+            (need.why, need.title.as_str()),
+            (Why::Blocked, "Dev: Run a command")
+        );
+        assert_eq!(need.go, Go::Screen(ScreenSpec::chat("a", "c1")));
+        assert!(!need.can_dismiss());
+        assert!(s.put_permission(ask("allowed")));
+        assert!(list(&s, &Dismissed::default()).is_empty());
+        assert!(!s.put_permission(ask("ended")));
     }
 
     #[test]

@@ -923,3 +923,41 @@ fn a_click_on_a_row_moves_the_cursor(cx: &mut TestAppContext) {
     press(cx, "down enter");
     assert_eq!(log.take(), ["c", "d"]);
 }
+
+/// The messages and the composer under them are one column in the middle of a wide area.
+#[gpui::test]
+fn the_messages_stand_in_the_middle_over_the_composer(cx: &mut TestAppContext) {
+    cx.update(agentsi_ui::init);
+    let place = Rc::new(RefCell::new(None));
+    let build: Build = Rc::new(move |_, _| {
+        let mut place = place.borrow_mut();
+        let place = place.get_or_insert_with(|| {
+            let p = Place::new(|_, _| {});
+            p.splice(0..0, 1);
+            p
+        });
+        let row = |_, _: &mut Window, _: &mut App| {
+            div()
+                .debug_selector(|| "message".into())
+                .w_full()
+                .child("Hello")
+                .into_any_element()
+        };
+        let foot = div().debug_selector(|| "composer".into()).w_full();
+        div()
+            .h(px(400.))
+            .flex()
+            .flex_col()
+            .child(layout::rest().child(Transcript::new("t", "Messages", place, row)))
+            .child(layout::foot().child(foot.child("Write")))
+            .into_any_element()
+    });
+    let cx = host(cx, 880., build);
+    let (message, composer) = (
+        cx.debug_bounds("message").unwrap(),
+        cx.debug_bounds("composer").unwrap(),
+    );
+    assert_eq!(message.left(), composer.left());
+    assert_eq!(message.right(), composer.right());
+    assert!(message.left() > px(100.), "{message:?}");
+}

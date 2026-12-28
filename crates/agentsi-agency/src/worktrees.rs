@@ -120,7 +120,12 @@ impl Out {
 
 /// What a git call of this module never does: run a hook or a monitor, open a pager or an
 /// editor, or touch a submodule.
-const SAFE: [&str; 14] = [
+const SAFE: [&str; 18] = [
+    // The names in a diff are the same for each owner.
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
     "-c",
     "core.quotePath=false",
     "-c",

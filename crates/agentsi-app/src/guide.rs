@@ -26,13 +26,10 @@ macro_rules! images {
     };
 }
 
-const IMAGES: [(&str, &[u8]); 14] = images![
-    "call",
-    "front-desk",
+const IMAGES: [(&str, &[u8]); 11] = images![
     "git",
     "meeting",
     "minute",
-    "minutes-list",
     "palette",
     "settings-data",
     "settings-dictation",
@@ -255,6 +252,9 @@ mod tests {
             (2, "The window", "the-window"),
             (3, "The sidebar", "the-sidebar"),
             (3, "Chats", "chats"),
+            (3, "Write in a chat", "write-in-a-chat"),
+            (3, "What an agent may do", "what-an-agent-may-do"),
+            (3, "What an agent shows", "what-an-agent-shows"),
             (3, "Terminals", "terminals"),
             (3, "The detail", "the-detail"),
             (3, "The connection", "the-connection"),
@@ -281,9 +281,9 @@ mod tests {
             (3, "Start a meeting", "start-a-meeting"),
             (3, "The Meetings page", "the-meetings-page"),
             (3, "Read the minutes", "read-the-minutes"),
-            (3, "Listen to the call", "listen-to-the-call"),
+            (3, "Listen", "listen"),
             (2, "Decisions and priorities", "decisions-and-priorities"),
-            (3, "The desk", "the-desk"),
+            (3, "Decide", "decide"),
             (3, "Read the priorities", "read-the-priorities"),
             (3, "From the terminal", "from-the-terminal"),
             (3, "Archive", "archive"),
@@ -342,7 +342,7 @@ mod tests {
             .into_iter()
             .filter(|(_, target)| target.starts_with("img/"))
             .collect();
-        assert_eq!(images.len(), 14);
+        assert_eq!(images.len(), 11);
         let mut seen = std::collections::BTreeSet::new();
         for (alt, target) in &images {
             assert!(seen.insert(target.clone()), "{target} is twice in the page");

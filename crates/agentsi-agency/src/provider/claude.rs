@@ -9,7 +9,7 @@ use super::{
     StepStatus, TurnEnd, Usage, Waker, Watch, dotted, version,
 };
 use crate::desk::args::{READ_TOOLS, user_line};
-use crate::desk::auth::{AUTH_TIMEOUT, check};
+use crate::desk::auth::{AUTH_TIMEOUT, AuthState, check};
 use crate::desk::process::{DeskProcess, ProcEvent, first_line};
 use crate::desk::stream::{is_auth_error, is_show_tool, saved_total, tool_line};
 use crate::desk::{new_session_id, session_lost};
@@ -18,7 +18,7 @@ use crate::reflect::diff::unified_diff;
 use crate::story::claude::{
     Call, SessionCall, SessionResult, error_text, run_call, run_session, sandbox_settings,
 };
-use agentsi_proto::desk_session_api::{AuthState, DESK_EFFORTS, DESK_MODELS};
+use agentsi_proto::agents_api::{CLAUDE_EFFORTS, CLAUDE_MODELS};
 use agentsi_proto::doctor::{CLAUDE_FRESH_PROMPT, claude_version, run_tool};
 use agentsi_proto::path;
 use serde_json::{Value, json};
@@ -101,13 +101,13 @@ impl Provider for Claude {
 
     /// Claude Code has no command that lists its models, so these are the names it accepts.
     fn models(&self) -> Result<Vec<Model>, Fault> {
-        Ok(DESK_MODELS
+        Ok(CLAUDE_MODELS
             .iter()
             .map(|(id, name)| Model {
                 id: id.to_string(),
                 name: name.to_string(),
                 description: String::new(),
-                efforts: DESK_EFFORTS.map(String::from).to_vec(),
+                efforts: CLAUDE_EFFORTS.map(String::from).to_vec(),
                 default: false,
             })
             .collect())

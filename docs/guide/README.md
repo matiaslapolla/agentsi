@@ -61,7 +61,7 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
 | git, with `user.name` and `user.email` | stories and the knowledge base |
 | `bwrap` | story sessions, and conversations in the modes Ask and Auto-edit |
 | `socat` | the same, when the agent runs on Claude |
-| `espeak-ng` | the voice and calls (optional) |
+| `espeak-ng` | the voice (optional) |
 | `gh` | open issues in the knowledge base (optional) |
 
 ### Steps
@@ -107,6 +107,39 @@ The keyboard is enough: `Up` and `Down` move, `Enter` opens, `Left` and `Right` 
 ### Chats
 
 A project has as many chats as you want. "New chat" is the plus of the project and an entry of its menu. The menu of a chat has Rename, Archive and Delete. An archived chat leaves the list and stays under "Archived chats", where its menu has Restore. Delete removes the messages for good, and asks first.
+
+### Write in a chat
+
+Write to the agent of the chat, and press `Enter`. `Shift+Enter` makes a new line. A draft stays in its chat until you send it, also after a restart.
+
+- `@` lists the agents, the files and the tickets of the project. `@all` starts a meeting: each agent answers.
+- `/` lists the skills.
+- Paste an image, or add images and files with the plus.
+- `Up` and `Down` move in a list, `Enter` or `Tab` takes the entry, and `Escape` closes the list.
+
+You can write while the agent works. The message waits in a list above the field, where you can edit it, remove it or send it now. "Stop" ends the work. It keeps the text so far, and the next message goes on in the same session.
+
+The menus under the field choose the model and the effort of this chat. A pick applies to the next message.
+
+### What an agent may do
+
+The menu "Mode" of a chat says what its agent may do:
+
+- **Read**: it reads files and changes nothing.
+- **Ask**: it asks you before each change and each command.
+- **Auto-edit**: it edits files by itself, and asks before a command.
+
+When a mode is not there, the chat says why. In a git repo, an agent works in its own copy of the project, so your files do not change while it works.
+
+When an agent asks, a card shows the exact command or the change, the warnings of AgentSI, and the words of the agent as a quote. "Allow" says yes once. "Allow in this chat" says yes to the same thing each time, and shows only where that is safe. "Changes" lists what you allowed, and takes it back. "Deny" says no.
+
+"Changes" in the head of the chat shows the diff of its copy. "Apply" merges it into the branch of your project, and "Discard" deletes it. Both ask first. Nothing is pushed.
+
+### What an agent shows
+
+The steps of an agent fold into one line, for example "40 steps, 3 min, 2 files". Click it to see each step. While the agent works, the last 3 steps show. An error always shows.
+
+An agent can show a question, a plan, a table, a chart, a change, a set of checks and more. They are drawn by the app: nothing in them runs code or loads from the internet. Code has a button to copy it.
 
 ### Terminals
 
@@ -179,7 +212,9 @@ Press `Ctrl+Shift+P`. The palette lists every action of the app. Type a few lett
 | Tickets | Detail | Each ticket of the project, with filters, and the Planning section |
 | Stories | Detail | The stories of the project and their review |
 | Meetings | Detail | The running meeting, the start row and the list of minutes |
-| Minutes, Meeting, Call | Detail | One minutes, a live meeting, and the player of a meeting call |
+| Minutes, Meeting | Detail | One minutes, and a live meeting |
+| Decisions | Detail | The decisions that wait, a new one, and the archive |
+| Changes | Detail | What a chat changed in its copy of the project, with Apply and Discard |
 | Running agents | Detail | The agents that the terminals of the project started |
 | Memory | Detail | What each agent learned, and the reflections |
 | Agents | Detail | The agents of the project, and what is special to each |
@@ -283,10 +318,6 @@ To change a product later, open the product menu and click "Update the brief". Y
 
 You can also add the product in Claude Code: open a session in the repo and run `/agentsi setup`. The PM interviews you and writes the brief and the roster. Then run `agentsi whoami` in the repo to check the match.
 
-![The front desk of the product Lumen. It shows the pending decisions, the number of minutes, the index and the cost, with Approve and Reject buttons.](img/front-desk.png)
-
-*The front desk of a product. It shows the state, the pending decisions and the last minutes.*
-
 ### What AgentSI touches in your repo
 
 The index reads the docs, the journal, the git log of 90 days and the open issues. It stores their text in the SQLite file, outside your repo.
@@ -311,9 +342,10 @@ In a meeting, the PM asks each agent of the roster one question. Each agent answ
 
 ### Start a meeting
 
-Use any of these three ways:
+Use any of these four ways:
 
-- In the app, write the question in the start row of the Meetings page (`Ctrl+Shift+G`) and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
+- In a chat, write `@all` and the question. The chat shows the state of each agent and the answers one by one, and then a card.
+- In the app, write the question in the start row of the Meetings page and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
 - In a terminal, run `agentsi meet --question "What should we focus on this week?"` in the product repo.
 - In Claude Code, run `/agentsi` and ask for a meeting.
 
@@ -324,6 +356,10 @@ The Meeting screen shows one role card for each role and one for the synthesis. 
 ![The Meeting screen with a meeting in progress. The role cards of the roles pm, dev and qa show their tool lines and answers, and each role card is marked running.](img/meeting.png)
 
 *A meeting in progress. Each role answers in its own role card.*
+
+The card of a meeting in a chat has the summary, up to 3 decisions with Approve and Reject, what the agents do not agree on, and the agents that did not answer. When there are more than 3 decisions, the card says so, and "See all of them" shows the rest.
+
+Before the first meeting of a project, the chat asks for a short brief, with one field for each question. "Skip" starts the meeting without it.
 
 The steps of a meeting:
 
@@ -340,65 +376,45 @@ After step 6, you decide.
 
 ### The Meetings page
 
-The Meetings page shows the meetings of one product. `Ctrl+Shift+G` opens it for the active product, or shows it when it is open.
+The Meetings page shows the meetings of one product. "Details", "Meetings" opens it.
 
 From the top, the page shows:
 
 1. The live row, while a meeting of the product runs. It shows the question and the phase. Click it to open the Meeting screen.
 2. The start row: a question field and the button "Start". "Start" runs a meeting with the roster of the product. It costs money. While a meeting of the product runs, "Start" is disabled.
-3. The minutes of the product, newest first. Click a row to open its minutes. Click its play mark to open its call.
+3. The minutes of the product, newest first. Click a row to open its minutes.
 
 ### Read the minutes
 
-Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the counts of its decisions and the status. Press `Enter` or click to open one minutes.
+Open the Meetings page. Each row of the minutes shows the question, the id, the date, the counts of its decisions and the status. Press `Enter` or click to open one minutes.
 
 One minutes has five views: Priorities, Disagreements, Decisions, Agents and Usage. The header shows the check result and the cost.
 
 On the view Decisions, a decision that waits has Approve and Reject. One press decides: the app waits 5 seconds, and Undo takes the decision back in that time. If you close the app in those seconds, the decision applies. An approved decision with an action has "Run in Claude".
 
-![One minutes with its question, the buttons Listen and Archive, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage.](img/minute.png)
+![One minutes with its question, two buttons, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage.](img/minute.png)
 
-*One minutes. The buttons "Listen" and "Archive" sit with the question.*
+*One minutes. This shot is from an older version: "Play" is where "Listen" was.*
 
-### Listen to the call
+### Listen
 
-A call is the audio of an old meeting. A new meeting has no call: a later part of 0.3.0 reads each answer aloud. Each role speaks its part with its own voice. The Call screen plays it and lights the role that speaks.
+Each message of an agent, each card and each minutes has a play button. Each agent speaks with its own voice. On a meeting, the button plays the answers one after the other, and then the summary.
 
-You reach the call in three places:
+The sentence that plays has a mark. A bar over the message field has Stop, Skip and the speed, from 0.75x to 2x. The speed stays for the next time. `Escape` stops.
 
-- On the Meetings page, a play mark shows on each row that has a call. Click the mark to open the Call screen.
-- On one minutes, the button "Listen" opens the Call screen. Old minutes with a script and no call show "Make the call" in its place.
-- On the Meeting screen, "Listen" shows after the minutes of the meeting have a call.
-
-![The Minutes screen of Lumen. Three meetings are listed, and a play mark shows on the row that has a call.](img/minutes-list.png)
-
-*The Minutes screen. A play mark shows on each row that has a call.*
-
-"Make the call" renders the call with the voices of the core. It takes minutes. The button shows the progress, segment by segment. You need the Kokoro model (see [Voice](#voice)) and `espeak-ng`.
-
-You can also run `agentsi render <minutes-id>`.
-
-On the Call screen, `Space` plays or pauses. `Left` and `Right` move between segments. `L` marks the call as listened. A call that plays to its end gets the mark. A click on a segment plays from its start. `Ctrl+Shift+P` opens the call of the open minutes.
-
-![The Call screen. The circle P of the role PM is lit while the call plays, with the controls Pause, Previous, Next and Speed above the transcript.](img/call.png)
-
-*The Call screen. The circle of the speaking role is lit.*
+You need the local voice, Kokoro, and `espeak-ng`. When it is not there, the chat offers the download. See [Voice](#voice). A meeting of an earlier version plays the same way, from its text.
 
 ## Decisions and priorities
 
 The minutes hold priorities and decisions. A priority says what matters and why. A decision waits for your approval.
 
-### The desk
+### Decide
 
-The front desk lists the decisions of the product that wait. A decision shows its text, its reason and its action. Use the buttons Approve, Reject and Archive. On the keyboard, `A` approves, `R` rejects and `X` archives the decision under the cursor. `Enter` opens the minutes of the decision.
+A decision of a meeting shows on its card in the chat, in its minutes and on the screen "Decisions". Press Approve or Reject once. The app waits 5 seconds, and Undo takes the decision back in that time. If you close the app in those seconds, the decision applies.
 
-The desk has three more buttons. "Update the index" reads the repos of the product again. "New decision" opens a form with the text, the reason and an optional action. "Show archived" lists the archived decisions, each with Restore.
+The screen "Decisions" lists each decision of the project that waits, with its reason and its next step. "New decision" opens a form. "Show the archive" lists the archived decisions, each with Restore. "Needs you" in the sidebar opens this screen.
 
-After you approve a decision that has an action, the button "Run in Claude" opens a Claude pane in the folder of the product with that action. Nothing runs before you click it.
-
-The conversation at the right of the desk has two selects, "Model" and "Effort". Each lists "Role default", then Fable, Opus, Sonnet and Haiku, or low, medium, high, xhigh and max. "Role default" uses the model or the effort of the `pm` role. The desk model and the desk effort are for this conversation, and they stay after a restart. "New conversation" takes them along, and keeps the old conversation in the product. "Stop" ends the reply and keeps its text. A pick applies to the next message. A pick while a reply runs does not end the reply: the reply finishes with its model, a note says which model the next message uses, and the next message uses the new model. The palette entries "Desk: Choose model…" and "Desk: Choose effort…" make the same pick. The pick changes the desk conversation only, and meetings keep the model of their roles.
-
-An approved decision can carry an action. The action says what an agent does after your approval. A decision that AgentSI could not apply shows the reason.
+An approved decision can carry an action. The action says what an agent does after your approval. After you approve it, "Run in Claude" opens Claude Code in the folder of the project with that action. Nothing runs before you click it. A decision that AgentSI could not apply shows the reason.
 
 ### Read the priorities
 
@@ -415,7 +431,7 @@ agentsi decide <decision-id> undo                 # it waits again
 
 ### Archive
 
-Archive hides a minutes, a decision, a story or a product from the lists and counts. It deletes nothing. Bring an item back with Restore: on the desk for a decision, on the story screen for a story, and in the sidebar for a product ("Show archived products"). In a terminal, run `agentsi restore`. To delete data, see [Data](#data).
+Archive hides a minutes, a decision, a story or a product from the lists and counts. It deletes nothing. Bring an item back with Restore: on the screen "Decisions" for a decision, on the story screen for a story, and in the sidebar for a product ("Show archived products"). In a terminal, run `agentsi restore`. To delete data, see [Data](#data).
 
 ## Stories
 
@@ -435,7 +451,7 @@ The story sessions run the `test` and `gate` commands through `sh -c`. Write onl
 4. Review. The Stories screen shows the diff, the checks and the session log.
 5. Accept or reject. "Accept and merge" merges the branch into the main branch of the project, locally. "Reject the session" removes its worktree and its branch.
 
-The Stories screen opens with `Ctrl+Shift+S`. A merge, a delete and an action that costs money show what they will do first, and run after you press Confirm.
+"Details", "Stories" opens the Stories screen. A merge, a delete and an action that costs money show what they will do first, and run after you press Confirm.
 
 The story screen has more buttons. "Request changes" opens a form with a note and the box "The PM rewrites the story". "Record a merge" takes the commit hash and the choice "merged unchanged" or "merged with changes", for a merge that happened outside the app. "Archive" hides the story, and "Restore" brings it back. Archive is off while a session runs.
 
@@ -546,7 +562,7 @@ You can dictate into a terminal pane, talk to a Claude session with no hands, an
 Open Settings, section "Voice". The part "Downloads" lists each model with its size, its license and its state. Press Download, and a bar shows the progress. Each file has a pinned SHA-256 hash, and a wrong file is deleted.
 
 - Speech in: Parakeet TDT v3. It turns your voice into text on your machine.
-- Speech out: Kokoro. It speaks the replies and renders the calls. It needs `espeak-ng`.
+- Speech out: Kokoro. It speaks the messages. It needs `espeak-ng`.
 - Voice detector: Silero VAD. It finds the end of a turn.
 
 ![The Settings screen scrolled to the voice models, with a Download button on each model, and to the vocabulary list.](img/settings-voice.png)
@@ -757,7 +773,6 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi agents` | Show, make, edit, copy, archive and try agents, and bring back a version. `agentsi roles` is the old name |
 | `agentsi reset` | Return agents to the ones for all products |
 | `agentsi audit` | Checks the health of a product, with no model call |
-| `agentsi render` | Renders the call of a meeting |
 | `agentsi archive`, `agentsi restore` | Hide an item from the lists, bring it back |
 | `agentsi settings` | Lists, reads and changes the settings |
 | `agentsi backup`, `agentsi clear` | Back up the data, delete data |

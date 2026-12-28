@@ -16,10 +16,6 @@ use std::process::{Child, Command, Stdio};
 /// The marks that stay in the phonemes. Kokoro has a token for most of them.
 const MARKS: &str = ";:,.!?¡¿—…\"«»“”(){}[]";
 
-/// The variable that names another phonemizer program, for tests and odd installs.
-pub const PROGRAM_VAR: &str = "AGENTSI_ESPEAK";
-const PROGRAM: &str = "espeak-ng";
-
 /// Turns pieces of text, with no punctuation run, into IPA.
 pub trait G2p {
     fn ipa(&self, piece: &str) -> Result<String, String>;
@@ -54,13 +50,9 @@ const PRIMARY: char = 'ˈ';
 const BATCH: usize = 16;
 
 impl Espeak {
-    /// `$AGENTSI_ESPEAK`, else `espeak-ng` on the `PATH`. `None` when neither exists.
+    /// The program of [`crate::espeak`]. `None` when there is none.
     pub fn find(voice: &str) -> Option<Espeak> {
-        let program = match std::env::var_os(PROGRAM_VAR).filter(|v| !v.is_empty()) {
-            Some(p) => PathBuf::from(p),
-            None => agentsi_proto::path::which(PROGRAM)?,
-        };
-        Some(Espeak::with_program(program, voice))
+        Some(Espeak::with_program(crate::espeak()?, voice))
     }
 
     pub fn with_program(program: impl Into<PathBuf>, voice: &str) -> Espeak {

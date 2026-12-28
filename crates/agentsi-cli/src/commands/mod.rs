@@ -19,7 +19,6 @@ mod interrupt;
 mod meet;
 mod migrate;
 mod reflect;
-mod render;
 mod reset;
 mod roles;
 mod settings;
@@ -224,12 +223,6 @@ pub const COMMANDS: &[Command] = &[
         "Curate each agent's memory, then propose one prompt change gated by replay (revert: undo one)",
         reflect::USAGE,
         reflect::run,
-    ),
-    command(
-        "render",
-        "Render the audio of a meeting",
-        render::USAGE,
-        render::run,
     ),
     command(
         "settings",

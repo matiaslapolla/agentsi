@@ -1,6 +1,6 @@
 # AgentSI desktop: the views of the conversational desk
 
-**Status:** draft · **Source:** `docs/research/conversational-ui.md` (Design F, sections 5.4 to 5.6 and "10. Owner decisions") and the owner decisions of 2026-11-09
+**Status:** draft · **Source:** `docs/research/conversational-ui.md` (Design F, sections 5.4 to 5.6 and "10. Owner decisions") and the owner decisions of 2026-11-09 · **Replaced in 0.3.0:** the views and the `show_*` tools, by the components of the one tool `show` (`crates/agentsi-proto/src/show_api.rs`)
 
 ## Problem
 

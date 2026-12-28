@@ -3,23 +3,20 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use agentsi_proto::marks_api::{DecideResult, Outcome};
-use agentsi_ui::components::{neutral_tag, status_tag};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
-    Status, WorkState, control, font, radius, shadow, size, space, status, surface, text, weight,
+    Status, WorkState, control, font, radius, size, space, status, text, weight,
 };
-use gpui_kit::component::tag::Tag;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::minutes_list::MinutesList;
 
-use super::desk::DeskScreen;
+use super::chat::ChatScreen;
 use super::minute::MinuteScreen;
 
 /// Set when the first screen of the app has its data (or its error). The start bench
-/// counts the first paint of the front desk from this moment.
+/// counts the first paint of a chat from this moment.
 pub static FIRST_SCREEN_READY: AtomicBool = AtomicBool::new(false);
 
 pub fn first_screen_ready() {
@@ -45,38 +42,6 @@ impl<T> Load<T> {
     }
 }
 
-/// What a screen knows about the call of one minutes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CallInfo {
-    /// An audio file exists, so the owner can listen.
-    pub audio: bool,
-    /// A render runs: segments done and segments of the script.
-    pub render: Option<(u32, u32)>,
-    /// The minutes have no script, so a render can only fail.
-    pub no_script: bool,
-}
-
-impl From<&agentsi_proto::call_api::CallGetResult> for CallInfo {
-    fn from(c: &agentsi_proto::call_api::CallGetResult) -> Self {
-        CallInfo {
-            audio: c.audio.is_some(),
-            render: c.render.as_ref().map(|r| (r.done, r.of)),
-            no_script: c.segments.is_empty(),
-        }
-    }
-}
-
-static NEXT_RENDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// A name for the events of a render that this app starts. The core tells it from a render of the CLI.
-pub fn render_name() -> String {
-    format!(
-        "app-{}-{}",
-        std::process::id(),
-        NEXT_RENDER.fetch_add(1, Ordering::Relaxed)
-    )
-}
-
 /// A centered line of text: the loading state, an empty list or an error.
 pub fn notice(message: impl Into<SharedString>, hint: Option<String>) -> Div {
     div()
@@ -97,14 +62,6 @@ pub fn notice(message: impl Into<SharedString>, hint: Option<String>) -> Div {
                     .child(h),
             )
         })
-}
-
-/// The line under a screen that did not load: how to read it again.
-pub fn reload_hint(cx: &App) -> String {
-    format!(
-        "Reload the screens from the command palette ({}).",
-        crate::keys::text(cx, crate::keys::PALETTE)
-    )
 }
 
 /// A section title with a count: `Pending decisions  3`.
@@ -130,42 +87,6 @@ pub fn section(title: &str, count: Option<usize>) -> Div {
         })
 }
 
-/// A small label above a value, for a row of figures.
-pub fn stat(label: &str, value: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(1))
-        .child(
-            div()
-                .text_size(size::xs())
-                .font_weight(weight::MEDIUM)
-                .text_color(text::tertiary())
-                .child(label.to_string()),
-        )
-        .child(
-            div()
-                .text_size(size::lg())
-                .font_weight(weight::SEMIBOLD)
-                .text_color(text::primary())
-                .child(value.into()),
-        )
-}
-
-/// A row of figures in one bordered block.
-pub fn stats(items: Vec<Div>) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .gap_x(space(8))
-        .gap_y(space(3))
-        .p(space(4))
-        .rounded(radius::lg())
-        .shadow(shadow::sm())
-        .bg(surface::raised())
-        .children(items)
-}
-
 /// Text in the mono font, for ids and commands.
 pub fn mono(s: impl Into<SharedString>) -> Div {
     div()
@@ -173,29 +94,6 @@ pub fn mono(s: impl Into<SharedString>) -> Div {
         .text_size(size::xs())
         .text_color(text::tertiary())
         .child(s.into())
-}
-
-/// The tag of a minutes status.
-pub fn minutes_status(status: Option<&str>) -> Tag {
-    match status {
-        Some("valid") => status_tag("valid", Status::Ok),
-        Some("invalid") => status_tag("invalid", Status::Danger),
-        Some(other) => neutral_tag(other.to_string()),
-        None => neutral_tag("no status"),
-    }
-}
-
-/// The tag of a decision status. A decision with no row in the store is "not recorded".
-pub fn decision_tag(status: &str, recorded: bool) -> Tag {
-    if !recorded && status == "pending" {
-        return neutral_tag("not recorded");
-    }
-    match status {
-        "approved" => status_tag("approved", Status::Ok),
-        "rejected" => status_tag("rejected", Status::Danger),
-        "pending" => status_tag("pending", Status::Warn),
-        other => neutral_tag(other.to_string()),
-    }
 }
 
 /// The meta line of a minutes row: id, date, `decisions: 1 waiting, 2 approved` and `heard`.
@@ -248,20 +146,6 @@ pub fn role_label(role: &str) -> String {
 pub enum Flash {
     Done(String),
     Failed(String),
-}
-
-/// The line of a write on a decision. A proposal whose target changed applies nothing.
-pub fn decision_flash(id: i64, reply: &DecideResult) -> Flash {
-    if let Some(reason) = &reply.refused {
-        return Flash::Failed(reason.clone());
-    }
-    match reply.status {
-        Outcome::Approved => Flash::Done(format!("Decision {id} approved.")),
-        Outcome::Rejected => Flash::Done(format!("Decision {id} rejected.")),
-        Outcome::Stale => Flash::Failed(format!(
-            "Decision {id} not applied: the target changed since the proposal, so it is now stale."
-        )),
-    }
 }
 
 /// The line that tells the owner what the last write did.
@@ -344,7 +228,7 @@ pub fn write_through_with<T: Writes, R: 'static>(
 /// the owner used last. A hidden tab is no target.
 #[derive(Default)]
 pub struct Live {
-    desks: Vec<WeakEntity<DeskScreen>>,
+    chats: Vec<WeakEntity<ChatScreen>>,
     minutes: Vec<WeakEntity<MinuteScreen>>,
     lists: Vec<WeakEntity<MinutesList>>,
     clock: u64,
@@ -360,10 +244,10 @@ impl Live {
         live.clock
     }
 
-    pub fn add_desk(cx: &mut App, screen: WeakEntity<DeskScreen>) {
+    pub fn add_chat(cx: &mut App, screen: WeakEntity<ChatScreen>) {
         let live = cx.default_global::<Live>();
-        live.desks.retain(|w| w.upgrade().is_some());
-        live.desks.push(screen);
+        live.chats.retain(|w| w.upgrade().is_some());
+        live.chats.push(screen);
     }
 
     pub fn add_minute(cx: &mut App, screen: WeakEntity<MinuteScreen>) {
@@ -378,10 +262,10 @@ impl Live {
         live.lists.push(list);
     }
 
-    /// The front desk on screen that the owner used last.
-    pub fn desk(cx: &App) -> Option<Entity<DeskScreen>> {
+    /// The chat on screen that the owner used last.
+    pub fn chat(cx: &App) -> Option<Entity<ChatScreen>> {
         let live = cx.try_global::<Live>()?;
-        live.desks
+        live.chats
             .iter()
             .filter_map(WeakEntity::upgrade)
             .filter(|d| d.read(cx).shown())
@@ -403,16 +287,12 @@ impl Live {
         let Some(live) = cx.try_global::<Live>() else {
             return;
         };
-        let desks: Vec<_> = live.desks.iter().filter_map(WeakEntity::upgrade).collect();
         let minutes: Vec<_> = live
             .minutes
             .iter()
             .filter_map(WeakEntity::upgrade)
             .collect();
         let lists: Vec<_> = live.lists.iter().filter_map(WeakEntity::upgrade).collect();
-        for d in desks {
-            d.update(cx, |s, cx| s.reload(cx));
-        }
         for m in minutes {
             m.update(cx, |s, cx| s.reload(cx));
         }
@@ -475,47 +355,5 @@ mod tests {
         assert!(matches!(l, Load::Ready(1)));
         l.settle(Err("no".into()));
         assert!(matches!(l, Load::Failed(ref e) if e == "no"));
-    }
-}
-
-#[cfg(test)]
-mod decision_tests {
-    use agentsi_proto::marks_api::{DecideResult, Outcome};
-
-    use super::{Flash, decision_flash};
-
-    #[test]
-    fn a_stale_decision_says_that_nothing_was_applied() {
-        let reply = |status| DecideResult {
-            product: "demo".into(),
-            minutes_id: None,
-            status,
-            action: None,
-            refused: None,
-            applies_at: None,
-        };
-        let refused = DecideResult {
-            refused: Some("Decision 9 rejected: no proposal.".into()),
-            ..reply(Outcome::Rejected)
-        };
-        assert_eq!(
-            decision_flash(9, &refused),
-            Flash::Failed("Decision 9 rejected: no proposal.".into())
-        );
-        assert_eq!(
-            decision_flash(9, &reply(Outcome::Stale)),
-            Flash::Failed(
-                "Decision 9 not applied: the target changed since the proposal, so it is now stale."
-                    .into()
-            )
-        );
-        assert_eq!(
-            decision_flash(9, &reply(Outcome::Approved)),
-            Flash::Done("Decision 9 approved.".into())
-        );
-        assert_eq!(
-            decision_flash(9, &reply(Outcome::Rejected)),
-            Flash::Done("Decision 9 rejected.".into())
-        );
     }
 }

@@ -1115,3 +1115,38 @@ fn no_file_of_the_app_defers_an_element_by_hand() {
     }
     assert!(found.is_empty(), "draw order set by hand: {found:?}");
 }
+
+/// The progress of a download draws nothing here, and its end reaches the voice.
+#[gpui::test]
+fn the_end_of_a_download_reaches_the_voice(cx: &mut TestAppContext) {
+    let mut d = two();
+    d.answers.insert(
+        "voice.status",
+        json!({"pill": true, "local_voice": false, "espeak": true, "language": "en",
+            "engine": "local", "speed": 1.0, "now": null}),
+    );
+    d.answers
+        .insert("models.download", json!({"id": "kokoro", "started": true}));
+    d.answers
+        .insert("voice.play", json!({"play": "p1", "sentences": [1]}));
+    let mut r = rig(cx, d);
+    let core = r.core.clone();
+    let v = r.cx.update(|_, cx| crate::voice::shared(&core, cx));
+    r.settle();
+    let part = crate::voice::Part {
+        thread: "c1".into(),
+        seq: 1,
+        agent: "pm".into(),
+        text: "Hello.".into(),
+    };
+    v.update(r.cx, |v, cx| {
+        v.play(vec![part], cx);
+        v.download(cx);
+    });
+    r.settle();
+    r.fake.asked.clear();
+    r.fake.data.answers.get_mut("voice.status").unwrap()["local_voice"] = json!(true);
+    r.fake.send("models.done", json!({"id": "kokoro"}));
+    r.settle();
+    assert!(r.fake.asked.iter().any(|a| a["method"] == "voice.play"));
+}

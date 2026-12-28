@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use agentsi_proto::knowledge_api::{KbIndexParams, KnowledgeIndex};
 use agentsi_ui::bench::{Bench, BenchKind};
 use agentsi_ui::kit;
 use agentsi_ui::layer::{Layer, layer};
@@ -40,11 +41,12 @@ use crate::needs::Go;
 use crate::palette::{Palette, PaletteStep, Recent};
 use crate::pane::{QUITTING, TerminalPanel};
 use crate::prompt::{Prompt, PromptEvent};
+use crate::screens::decisions::DecisionsScreen;
 use crate::screens::git::{GitScreen, Tab as GitTab};
 use crate::screens::meeting;
-use crate::screens::parts::{FIRST_SCREEN_READY, first_screen_ready};
+use crate::screens::parts::{FIRST_SCREEN_READY, Live, first_screen_ready};
 use crate::screens::settings::{OpenedSection, Section, SettingsFeed, SettingsFeedGlobal};
-use crate::screens::{ScreenPanel, ScreenSpec};
+use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec};
 use crate::shelf::{Doc, Shelf};
 use crate::sidebar::{Arranged, Pick, Sidebar, arranged};
 
@@ -52,7 +54,7 @@ mod alert_actions;
 mod centre;
 mod detail;
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 mod link;
 mod menu_actions;
 mod palette_actions;
@@ -106,9 +108,9 @@ pub enum Ask {
     /// The branch that the worktree of this product switches to.
     SwitchBranch(ProductRef),
     /// The model of the conversation on screen.
-    DeskModel,
+    ChatModel,
     /// The effort of the conversation on screen.
-    DeskEffort,
+    ChatEffort,
 }
 
 pub(crate) struct Asking {
@@ -123,6 +125,8 @@ pub(crate) struct Asking {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmed {
     Menu(Target, Cmd),
+    /// Deletes a conversation and the changes of its work copy, which the version names.
+    DeleteChanges(ProductRef, String, String),
     RestartCore,
 }
 
@@ -779,28 +783,54 @@ impl Shell {
         }
     }
 
-    /// Opens the call of the minutes that the owner used last, or of the last meeting.
-    fn open_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from_minutes = self
-            .open_screens()
-            .into_iter()
-            .filter_map(|p| {
-                let p = p.read(cx);
-                let stamp = p.minute_stamp(cx)?;
-                let spec = ScreenSpec::call(&p.product, p.arg.as_deref()?);
-                Some((stamp, spec))
-            })
-            .max_by_key(|(stamp, _)| *stamp)
-            .map(|(_, spec)| spec);
-        let spec = from_minutes.or_else(|| {
-            let p = self.core.read(cx).active.clone()?;
-            let core = &self.core;
-            let id = meeting::minutes_of(&p.id, core, cx)?;
-            Some(ScreenSpec::call(&p.id, &id))
-        });
-        if let Some(spec) = spec {
-            self.show_screen(spec, window, cx);
+    /// The project and the id of the conversation in the centre.
+    fn chat_in_view(&self, cx: &App) -> Option<(String, String)> {
+        let Centre::Screen(p) = &self.centre else {
+            return None;
+        };
+        let p = p.read(cx);
+        let id = p.arg.clone().filter(|_| p.kind == ScreenKind::Desk)?;
+        Some((p.product.clone(), id))
+    }
+
+    /// Opens the decisions of the active project and runs `act` on them.
+    fn on_decisions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut DecisionsScreen, &mut Window, &mut Context<DecisionsScreen>),
+    ) {
+        self.show_active(ScreenSpec::decisions, window, cx);
+        let screen = self.detail_screen().and_then(|p| p.read(cx).decisions());
+        if let Some(screen) = screen {
+            screen.update(cx, |s, cx| act(s, window, cx));
         }
+    }
+
+    /// Reads the documents and the commits of the active project again, for the agents.
+    fn update_index(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.core.read(cx).active.clone() else {
+            return self.notice(NO_PROJECT, cx);
+        };
+        let call = self
+            .core
+            .read(cx)
+            .link
+            .call::<KnowledgeIndex>(&KbIndexParams {
+                product: p.id,
+                force: false,
+            });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(r) => {
+                    let took = r.ms as f64 / 1000.0;
+                    this.notice(&format!("The index is new. It took {took:.1} s."), cx)
+                }
+                Err(e) => this.failed("The index was not updated", &e.to_string(), cx),
+            });
+        })
+        .detach();
     }
 
     /// Starts the meeting in the question field of the open meeting screen of `product`.
@@ -948,6 +978,9 @@ impl Shell {
         }
         match what {
             Confirmed::Menu(target, cmd) => self.perform(target, cmd, window, cx),
+            Confirmed::DeleteChanges(p, id, version) => {
+                self.delete_chat(p, id, Some(version), window, cx)
+            }
             Confirmed::RestartCore => self.restart_core(cx),
         }
     }
@@ -1159,13 +1192,13 @@ impl Render for Shell {
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &actions::DeskChooseModel, window, cx| {
-                    this.ask_desk_pick(Ask::DeskModel, window, cx)
+                cx.listener(|this, _: &actions::ChooseChatModel, window, cx| {
+                    this.ask_chat_pick(Ask::ChatModel, window, cx)
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &actions::DeskChooseEffort, window, cx| {
-                    this.ask_desk_pick(Ask::DeskEffort, window, cx)
+                cx.listener(|this, _: &actions::ChooseChatEffort, window, cx| {
+                    this.ask_chat_pick(Ask::ChatEffort, window, cx)
                 }),
             )
             .on_action(
@@ -1216,9 +1249,34 @@ impl Render for Shell {
                     }
                 }),
             )
+            .on_action(cx.listener(|this, _: &actions::OpenDecisions, window, cx| {
+                this.show_active(ScreenSpec::decisions, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::NewDecision, window, cx| {
+                this.on_decisions(window, cx, |s, window, cx| s.open_form(window, cx))
+            }))
             .on_action(
-                cx.listener(|this, _: &actions::OpenCall, window, cx| this.open_call(window, cx)),
+                cx.listener(|this, _: &actions::ShowArchivedDecisions, window, cx| {
+                    this.on_decisions(window, cx, |s, _, cx| s.toggle_archive(cx))
+                }),
             )
+            .on_action(cx.listener(|this, _: &actions::OpenChanges, window, cx| {
+                match this.chat_in_view(cx) {
+                    Some((p, id)) => this.show_screen(ScreenSpec::changes(&p, &id), window, cx),
+                    None => this.notice("Open a chat first.", cx),
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::WriteInChat, window, cx| {
+                match Live::chat(cx) {
+                    Some(chat) => chat.update(cx, |c, cx| c.ask(window, cx)),
+                    None => {
+                        if let Some(p) = this.core.read(cx).active.clone() {
+                            this.open_desk(&p, window, cx);
+                        }
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::UpdateIndex, _, cx| this.update_index(cx)))
             .on_action(
                 cx.listener(|this, _: &actions::ReloadScreens, _, cx| this.reload_screens(cx)),
             )

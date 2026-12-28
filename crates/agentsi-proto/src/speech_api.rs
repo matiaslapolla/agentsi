@@ -412,3 +412,52 @@ impl Event for VoiceSettings {
         applies the speed to the play that runs. A settings screen reads elevenlabs.get again.";
     type Params = VoiceSettingsParams;
 }
+
+/// Samples as the `pcm` text of `voice.synthesize`.
+pub fn encode_pcm(samples: &[i16]) -> String {
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    crate::base64::encode(&bytes)
+}
+
+/// The samples of a `pcm` text. `None` for text that is not valid base64 of whole samples.
+pub fn decode_pcm(text: &str) -> Option<Vec<i16>> {
+    let bytes = crate::base64::decode(text)?;
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    Some(
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pcm_text_round_trips_for_each_length_of_padding() {
+        for len in 0..9usize {
+            let samples: Vec<i16> = (0..len as i16).map(|i| i * 4001 - 9000).collect();
+            assert_eq!(decode_pcm(&encode_pcm(&samples)).unwrap(), samples, "{len}");
+        }
+    }
+
+    #[test]
+    fn pcm_text_is_standard_base64() {
+        // "AQID" is the bytes 1, 2, 3 and "BA==" is 4: two samples, 0x0201 and 0x0403.
+        assert_eq!(encode_pcm(&[0x0201, 0x0403]), "AQIDBA==");
+        assert_eq!(decode_pcm("AQIDBA==").unwrap(), vec![0x0201, 0x0403]);
+    }
+
+    #[test]
+    fn bad_pcm_text_is_refused() {
+        assert_eq!(decode_pcm("AQI"), None);
+        assert_eq!(decode_pcm("AQ!D"), None);
+        assert_eq!(decode_pcm("AQID"), None, "an odd number of bytes");
+    }
+}

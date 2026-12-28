@@ -7,7 +7,9 @@
 
 use agentsi_proto::files_api::NewKind;
 use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams};
+use agentsi_proto::permission_api::{ThreadsChanges, WorkLeft};
 use agentsi_proto::reflect_api::{ReflectRun, ReflectRunParams};
+use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::story_api::{StoryGet, StoryIdParams};
 use agentsi_proto::terminal_api::{Kill, TerminalId};
 use agentsi_proto::threads_api::{
@@ -435,6 +437,7 @@ impl Shell {
             Cmd::OpenMeetings => ScreenSpec::minutes(&p.id),
             Cmd::OpenRunning => ScreenSpec::agents(&p.id),
             Cmd::OpenAgents => ScreenSpec::agent_list(&p.id),
+            Cmd::OpenDecisions => ScreenSpec::decisions(&p.id),
             Cmd::UpdateBrief => ScreenSpec::setup(&p.id),
             _ => return self.product_action(p, cmd, window, cx),
         };
@@ -525,38 +528,88 @@ impl Shell {
             Cmd::RenameChat => self.ask(Ask::ChatTitle(id), window, cx),
             Cmd::ArchiveChat => {
                 let call = link.call::<ThreadsArchive>(&params);
-                // A work copy with changes stays on the disk, and the archive keeps the chat.
-                let call = async move { call.await.map(|r| ThreadResult { thread: r.thread }) };
+                let me = cx.weak_entity();
+                let call = {
+                    let mut cx = cx.to_async();
+                    async move {
+                        let r = call.await?;
+                        // The core keeps a work copy with changes, and says so.
+                        if let WorkLeft::Kept { message, .. } = &r.work {
+                            let _ = me.update(&mut cx, |this, cx| this.notice(message, cx));
+                        }
+                        Ok(ThreadResult { thread: r.thread })
+                    }
+                };
                 self.chat_changes("The chat was not archived", call, Some((p, id)), window, cx)
             }
             Cmd::RestoreChat => {
                 let call = link.call::<ThreadsRestore>(&params);
                 self.chat_changes("The chat was not restored", call, None, window, cx)
             }
-            Cmd::DeleteChat => {
-                // With no `discard`, a chat with changes in its work copy stays, and the core says
-                // why.
-                let call = link.call::<ThreadsDelete>(&ThreadsDeleteParams {
-                    thread: id.clone(),
-                    discard: None,
-                });
-                cx.spawn_in(window, async move |this, cx| {
-                    let result = call.await;
-                    let _ = this.update_in(cx, |this, window, cx| match result {
-                        Ok(_) => {
-                            this.core.update(cx, |s, cx| {
-                                s.chats.remove(&id);
-                                cx.notify();
-                            });
-                            this.leave_chat(&p, &id, window, cx);
-                        }
-                        Err(e) => this.failed("The chat was not deleted", &e.to_string(), cx),
-                    });
-                })
-                .detach();
-            }
+            Cmd::DeleteChat => self.delete_chat(p, id, None, window, cx),
             _ => {}
         }
+    }
+
+    /// Deletes a conversation. `discard` names the changes of its work copy that the owner agreed
+    /// to lose. Without it, a conversation with changes stays, and a second question names them.
+    pub(super) fn delete_chat(
+        &mut self,
+        p: ProductRef,
+        id: String,
+        discard: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const FAILED: &str = "The chat was not deleted";
+        let link = self.core.read(cx).link.clone();
+        let agreed = discard.is_some();
+        let call = link.call::<ThreadsDelete>(&ThreadsDeleteParams {
+            thread: id.clone(),
+            discard,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let error = match call.await {
+                Ok(done) => {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if let WorkLeft::Kept { message, .. } = &done.work {
+                            this.notice(message, cx);
+                        }
+                        this.core.update(cx, |s, cx| {
+                            s.chats.remove(&id);
+                            cx.notify();
+                        });
+                        this.leave_chat(&p, &id, window, cx);
+                    });
+                    return;
+                }
+                Err(e) => e,
+            };
+            let conflict = matches!(&error, CallError::Rpc(e) if e.kind() == ErrorKind::Conflict);
+            let changes = if conflict && !agreed {
+                let params = ThreadIdParams { thread: id.clone() };
+                link.call::<ThreadsChanges>(&params).await.ok()
+            } else {
+                None
+            };
+            let _ = this.update(cx, |this, cx| match changes {
+                Some(c) if !c.version.is_empty() => {
+                    let files = match c.files.len() {
+                        1 => "1 file".to_string(),
+                        n => format!("{n} files"),
+                    };
+                    let question = crate::menus::Question {
+                        title: format!("Delete the chat and its changes in {files}?"),
+                        text: "The changes are only in the work copy of this chat. Nothing brings them back. To keep them, open the chat and apply them first.".into(),
+                        yes: "Delete all",
+                        danger: true,
+                    };
+                    this.ask_yes(question, Confirmed::DeleteChanges(p, id, c.version), cx)
+                }
+                _ => this.failed(FAILED, &error.to_string(), cx),
+            });
+        })
+        .detach();
     }
 
     /// Takes the row that the core gives back after a change of a conversation. A conversation of

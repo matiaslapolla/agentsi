@@ -1,13 +1,17 @@
 //! Applies the tokens to the theme of `gpui-component`.
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use gpui_kit::App;
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeMode};
 
 use gpui_kit::base::motion::Easing;
+use serde_json::json;
 
 use crate::appearance::Appearance;
+use crate::palette::current_palette;
 use crate::tokens::{
     Color, accent, font, ink, line, motion, radius, size, state, status, surface, switch, text,
 };
@@ -20,6 +24,14 @@ const FONTS: [&[u8]; 5] = [
     include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../fonts/JetBrainsMono-Bold.ttf"),
 ];
+
+/// The hue of each kind of word of code, in `Palette::hues`.
+const HUE_WORD: usize = 5;
+const HUE_TEXT: usize = 2;
+const HUE_NUMBER: usize = 1;
+const HUE_CALL: usize = 4;
+const HUE_TYPE: usize = 3;
+const HUE_NAME: usize = 6;
 
 /// The toasts that show at once.
 pub const MAX_TOASTS: usize = 3;
@@ -49,11 +61,38 @@ pub(crate) fn apply_fonts(cx: &mut App) {
     });
 }
 
+/// The colors of code, from the palette: one hue for each kind of word. The hues of the palette are
+/// readable on its surfaces.
+fn code_colors(mode: ThemeMode) -> Arc<HighlightTheme> {
+    let p = current_palette();
+    let color = |c: Color| json!({ "color": c.hsla() });
+    let [words, texts, numbers, calls, types, names] =
+        [HUE_WORD, HUE_TEXT, HUE_NUMBER, HUE_CALL, HUE_TYPE, HUE_NAME].map(|i| color(p.hues[i]));
+    let quiet = color(p.text_3);
+    let plain = color(p.text);
+    let theme = json!({
+        "name": "AgentSI",
+        "appearance": mode,
+        "style": {"syntax": {
+            "keyword": words, "boolean": numbers, "constant": numbers, "number": numbers,
+            "string": texts, "string.escape": numbers, "string.regex": texts,
+            "string.special": texts, "string.special.symbol": texts,
+            "function": calls, "constructor": types, "type": types, "enum": types,
+            "variant": types, "attribute": names, "property": names, "label": names,
+            "tag": words, "preproc": words, "variable.special": words, "title": words,
+            "comment": quiet, "comment.doc": quiet, "comment_doc": quiet, "hint": quiet,
+            "variable": plain, "operator": plain, "punctuation": plain, "embedded": plain,
+        }}
+    });
+    Arc::new(serde_json::from_value(theme).expect("the colors of code"))
+}
+
 /// Sets the theme of `gpui-component` from the tokens in effect.
 pub(crate) fn apply(cx: &mut App, mode: ThemeMode) {
     Theme::change(mode, None, cx);
     Theme::update(cx, |t| {
         let c = |c: Color| c.hsla();
+        t.highlight_theme = code_colors(mode);
         t.font_family = font::ui();
         t.mono_font_family = font::mono();
         t.shadow = false;

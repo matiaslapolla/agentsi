@@ -27,7 +27,7 @@ pub struct Specimen {
 }
 
 /// The components of the kit, with the states that each one has.
-pub const STATES: [(&str, &[&str]); 22] = [
+pub const STATES: [(&str, &[&str]); 25] = [
     ("code", &["normal"]),
     ("text", &["normal"]),
     (
@@ -97,7 +97,7 @@ pub const STATES: [(&str, &[&str]); 22] = [
     (
         "composer",
         &[
-            "normal", "empty", "focus", "loading", "running", "blocked", "error",
+            "normal", "empty", "focus", "loading", "running", "blocked", "error", "list",
         ],
     ),
     (
@@ -107,14 +107,30 @@ pub const STATES: [(&str, &[&str]); 22] = [
         ],
     ),
     (
+        "permission",
+        &["normal", "diff", "sending", "allowed", "ended", "error"],
+    ),
+    ("chip", &["normal"]),
+    ("transcript", &["normal"]),
+    (
         "decision",
         &[
-            "normal", "hover", "pressed", "focus", "loading", "approved", "rejected", "error",
+            "normal",
+            "hover",
+            "pressed",
+            "focus",
+            "loading",
+            "approved",
+            "rejected",
+            "out of date",
+            "error",
         ],
     ),
     (
         "object",
-        &["normal", "hover", "pressed", "focus", "loading", "error"],
+        &[
+            "normal", "hover", "pressed", "focus", "loading", "error", "parts",
+        ],
     ),
 ];
 
@@ -754,7 +770,83 @@ fn conversation(l: &mut List) {
         composer(ask, Composing::Blocked(why), window, cx)
     });
     l.add("composer", "error", move |window, cx| {
-        composer(ask, Composing::Failed(t("the core stopped.")), window, cx)
+        composer(
+            ask,
+            Composing::Failed(t("Not sent: the core stopped.")),
+            window,
+            cx,
+        )
+    });
+
+    l.add("composer", "list", move |window, cx| {
+        let row = |id: &'static str, name: &str| Row::new(id, t(name)).icon(Icon::File);
+        let rows = vec![
+            row("a", "queue.ts").note(t("src")),
+            row("b", "queue.test.ts"),
+        ];
+        let list = Suggestions::new(rows, 0, |_, _, _| {}, |_, _, _| {}, nothing);
+        let text = text_area("text", "Look at @qu", window, cx);
+        // The list is over the composer, so it needs room there.
+        div().pt(px(160.)).child(
+            Composer::new("composer", &text, Composing::Ready, |_, _, _| {})
+                .suggest(Some(list))
+                .attached([Chip::new("c", Icon::Ticket, t("C014"))
+                    .on_remove(nothing)
+                    .into_any_element()]),
+        )
+    });
+
+    let ask = |now| {
+        PermissionBlock::new(
+            "p",
+            t("Run a command in the work copy"),
+            t("Command"),
+            t("cargo test -p core"),
+            now,
+            |_, _, _| {},
+        )
+        .warnings([t("The files of the tests can change later.")])
+        .quote(t("Dev"), t("I want to see the failure."))
+        .in_chat(t("Each run of exactly this command."))
+        .note(t("2 files with open changes are not in the work copy."))
+    };
+    l.add("permission", "normal", move |_, _| ask(Asked::Waiting));
+    l.add("permission", "diff", |_, _| {
+        PermissionBlock::new(
+            "p",
+            t("Change src/queue.ts"),
+            t("Change"),
+            t("@@ -1 +1 @@\n-send(job)\n+retry(job)"),
+            Asked::Waiting,
+            |_, _, _| {},
+        )
+        .diff()
+    });
+    l.add("permission", "sending", move |_, _| {
+        ask(Asked::Answering(Answer::Allow))
+    });
+    l.add("permission", "allowed", move |_, _| {
+        ask(Asked::Answered(Answer::AllowInChat))
+    });
+    l.add("permission", "ended", move |_, _| {
+        ask(Asked::Ended(t("The run ended, and nothing was done.")))
+    });
+    l.add("permission", "error", move |_, _| {
+        ask(Asked::Failed(t("It has an answer already.")))
+    });
+    l.add("chip", "normal", |_, _| {
+        line(Gap::Small)
+            .child(Chip::new("a", Icon::File, t("src/queue.ts")).on_remove(nothing))
+            .child(Chip::new("b", Icon::Ticket, t("C014")))
+    });
+    l.add("transcript", "normal", |_, _| {
+        let place = Place::new(nothing);
+        place.splice(0..0, 2);
+        div()
+            .h(px(200.))
+            .child(Transcript::new("t", "Messages", &place, |i, _, _| {
+                Message::owner(("m", i), t("What is next?")).into_any_element()
+            }))
     });
 
     let tool = || {
@@ -806,6 +898,9 @@ fn conversation(l: &mut List) {
     l.add("decision", "rejected", move |_, _| {
         decision(Decision::Rejected)
     });
+    l.add("decision", "out of date", move |_, _| {
+        decision(Decision::Stale)
+    });
     l.add("decision", "error", move |_, _| {
         decision(Decision::Failed(
             Verdict::Approve,
@@ -849,6 +944,22 @@ fn conversation(l: &mut List) {
             ))
     });
     l.touched("object", move |_, _| ticket());
+    l.add("object", "parts", |_, _| {
+        ObjectBlock::new(
+            "o",
+            t("Fix the retry"),
+            Object::Parts(vec![
+                (Work::Done, t("Write a failing test")),
+                (Work::Running, t("Add the wait")),
+            ]),
+        )
+        .copies("Fix the retry")
+        .child(
+            Button::secondary("x", t("Change it"))
+                .small()
+                .on_press(nothing),
+        )
+    });
     l.add("object", "loading", |_, _| {
         ObjectBlock::new("o", t("T-12"), Object::Loading)
     });

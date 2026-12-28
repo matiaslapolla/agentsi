@@ -15,15 +15,15 @@ use crate::needs::Go;
 use crate::palette::{Closed, Opened};
 use crate::prompt::{Choice, Prompt};
 use crate::screens::ScreenSpec;
-use crate::screens::desk_model::Field as DeskField;
+use crate::screens::chat::model::Field;
 use crate::screens::git::Tab as GitTab;
 use crate::screens::parts::Live;
 use crate::shelf::{Shelf, ShelfEvent};
 
-fn desk_field(what: &Ask) -> Option<DeskField> {
+fn chat_field(what: &Ask) -> Option<Field> {
     match what {
-        Ask::DeskModel => Some(DeskField::Model),
-        Ask::DeskEffort => Some(DeskField::Effort),
+        Ask::ChatModel => Some(Field::Model),
+        Ask::ChatEffort => Some(Field::Effort),
         _ => None,
     }
 }
@@ -149,18 +149,18 @@ impl Shell {
                 .detach();
                 Some(prompt)
             }
-            Ask::DeskModel | Ask::DeskEffort => {
-                let desk = Live::desk(cx)?;
-                let field = desk_field(what)?;
-                let (options, now) = desk.read(cx).conversation().read(cx).options(field);
+            Ask::ChatModel | Ask::ChatEffort => {
+                let chat = Live::chat(cx)?;
+                let field = chat_field(what)?;
+                let (options, now) = chat.read(cx).composer().read(cx).options(field, cx);
                 let at = options.iter().position(|o| o.value == now).unwrap_or(0);
                 let choices = options
                     .into_iter()
                     .map(|o| Choice::new(o.label, o.value))
                     .collect();
                 let title = match field {
-                    DeskField::Model => "Model of the chat",
-                    DeskField::Effort => "Effort of the chat",
+                    Field::Model => "Model of the chat",
+                    Field::Effort => "Effort of the chat",
                 };
                 Some(cx.new(|cx| {
                     Prompt::pick(title, choices, at, window, cx).with_hint(
@@ -189,11 +189,11 @@ impl Shell {
                     s.switch_to(name.clone(), cx);
                 });
             }
-            Ask::DeskModel | Ask::DeskEffort => {
-                if let (Some(desk), Some(field)) = (Live::desk(cx), desk_field(what)) {
-                    let conversation = desk.read(cx).conversation().clone();
+            Ask::ChatModel | Ask::ChatEffort => {
+                if let (Some(chat), Some(field)) = (Live::chat(cx), chat_field(what)) {
+                    let composer = chat.read(cx).composer().clone();
                     let value = answer.to_string();
-                    conversation.update(cx, |c, cx| c.pick(field, value, cx));
+                    composer.update(cx, |c, cx| c.choose(field, value, cx));
                 }
             }
             _ => return false,
@@ -201,10 +201,10 @@ impl Shell {
         true
     }
 
-    /// Asks for the model or the effort of the desk conversation on screen. With none open,
+    /// Asks for the model or the effort of the chat on screen. With none open,
     /// a notice says so.
-    pub(super) fn ask_desk_pick(&mut self, what: Ask, window: &mut Window, cx: &mut Context<Self>) {
-        if Live::desk(cx).is_none() {
+    pub(super) fn ask_chat_pick(&mut self, what: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        if Live::chat(cx).is_none() {
             self.notice("Open a chat first.", cx);
             return;
         }

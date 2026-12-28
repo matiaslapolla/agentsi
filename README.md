@@ -19,7 +19,7 @@ You approve every change.
   <img width="900" alt="The front desk of the product Lumen. The roles PM, Dev and QA show their state. On the right, a conversation with the front desk shows a pending decision with Approve and Reject, a cost table and an open ticket." src="docs/guide/img/desk-conversation.png">
 </picture>
 
-<sub>The front desk. You ask Claude about the product, and the answer shows decisions, tables and tickets that you act on.</sub>
+<sub>A conversation, in the version before the present one. You ask Claude about the product, and the answer shows decisions, tables and tickets that you act on.</sub>
 
 [Install](#install) · [Build](#build-from-source) · [Guide](docs/guide/README.md) · [Roadmap](ROADMAP.md)
 
@@ -45,11 +45,11 @@ You approve every change.
   </tr>
   <tr>
     <td><img alt="The front desk with a toast that says the build failed with 2 errors. In the sidebar, the rows docs and diff have a colored border." src="docs/guide/img/alert-toast-glow.png"></td>
-    <td><img alt="The Call screen. The circle of the PM is lit while the call plays, above the transcript." src="docs/guide/img/call.png"></td>
+    <td><img alt="The minutes of a meeting with its question, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage." src="docs/guide/img/minute.png"></td>
   </tr>
   <tr>
     <td><b>Alerts.</b> A blocked pane or a failed build gets a border in its state color, a toast, a tone and a system notification.</td>
-    <td><b>Calls.</b> A meeting plays as audio, with one voice for each role.</td>
+    <td><b>Minutes.</b> A meeting ends in priorities and decisions. Play reads it aloud, with one voice for each agent.</td>
   </tr>
   <tr>
     <td><img alt="One story, Send a reminder the day before, with the buttons Accept and merge and Reject the session, and its criteria." src="docs/guide/img/story.png"></td>
@@ -80,12 +80,13 @@ The desktop app:
 - One sidebar with what needs you in all projects, and with the chats and the terminals of each project.
 - One chat or up to four terminals in the middle, and one detail beside it: files, git, a ticket, a story or minutes.
 - The window opens with no core, and connects again by itself.
-- A front desk conversation. Claude reads the product, and the answer shows decisions, priorities, stories, diffs, tickets, tables and charts. You approve or reject a decision in place.
+- Chats with your agents. An agent reads the product, and the answer shows plans, decisions, stories, changes, tickets, tables and charts. You approve or reject a decision in place.
 - Tickets: notes, todos and questions, with filters. You promote a ticket to a story.
-- Agent cards on the meeting, call and desk screens. Each card shows the live state of its role.
+- Meetings in a chat: write `@all` and a question. The answers come one by one, and then a card with the decisions.
+- Play on each message, with one voice for each agent.
 - Alerts: a border in the state color, toasts, tones, the list "Needs you", and system notifications.
 - A setup screen that creates a product from a folder, with a dry run before it saves.
-- Actions that needed a command before: new decisions, marks, archive and restore, reflect, and "Run in Claude".
+- Actions that needed a command before: new decisions, archive and restore, reflect, and "Run in Claude".
 - Settings: owner, appearance (theme, text size, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
 - A git panel with a git config for each product, and context menus on projects, chats, terminals, stories and meetings.
 
@@ -97,7 +98,7 @@ Voice, on your device:
 
 The agency:
 
-- Meetings in which each role answers one question. The PM writes the minutes, and a call plays the meeting as audio.
+- Meetings in which each role answers one question. The PM writes the minutes, and Play reads the answers aloud.
 - Stories that run in sandboxed git worktrees. You review the diff before anything merges.
 - MCP tools for tickets, so a Claude Code session can add and update tickets.
 - The Claude Code plugin. Run `/agentsi` in the repo of a product to open the front desk.
@@ -143,12 +144,12 @@ You need these tools:
 On Ubuntu 24.04, install the system packages:
 
 ```sh
-sudo apt-get install -y build-essential pkg-config clang cmake curl xz-utils \
+sudo apt-get install -y build-essential pkg-config clang curl xz-utils \
   libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
   libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev
 ```
 
-On Arch, install `base-devel clang cmake wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`. At run time, the programs also need `espeak-ng` and `wl-clipboard`.
+On Arch, install `base-devel clang wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`. At run time, the programs also need `espeak-ng` and `wl-clipboard`.
 
 Then run these commands from the repo:
 

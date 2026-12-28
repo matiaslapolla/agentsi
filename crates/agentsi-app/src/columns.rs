@@ -19,16 +19,13 @@ pub enum ScreenColumn {
     GitList,
     /// The commit list and the files of a commit, in the Git history view.
     GitHistory,
-    /// The desk conversation of the front desk.
-    DeskConversation,
 }
 
 impl ScreenColumn {
-    pub const ALL: [ScreenColumn; 4] = [
+    pub const ALL: [ScreenColumn; 3] = [
         ScreenColumn::SettingsNav,
         ScreenColumn::GitList,
         ScreenColumn::GitHistory,
-        ScreenColumn::DeskConversation,
     ];
 
     /// The key in the field `columns` of the saved layout.
@@ -37,7 +34,6 @@ impl ScreenColumn {
             ScreenColumn::SettingsNav => "settings-nav",
             ScreenColumn::GitList => "git-list",
             ScreenColumn::GitHistory => "git-history",
-            ScreenColumn::DeskConversation => "desk-conversation",
         }
     }
 
@@ -50,15 +46,6 @@ impl ScreenColumn {
         match self {
             ScreenColumn::SettingsNav => control::SETTINGS_NAV_WIDTH,
             ScreenColumn::GitList | ScreenColumn::GitHistory => control::SIDEBAR_WIDTH,
-            ScreenColumn::DeskConversation => control::DESK_CONVERSATION_WIDTH,
-        }
-    }
-
-    /// The edge with the handle. A column at the left of its row has it on the right.
-    fn edge(self) -> HandleEdge {
-        match self {
-            ScreenColumn::DeskConversation => HandleEdge::Leading,
-            _ => HandleEdge::Trailing,
         }
     }
 }
@@ -172,7 +159,7 @@ pub fn screen_column<T: 'static>(
         ElementId::Name(format!("column-edge-{key}").into()),
         Axis::Horizontal,
     )
-    .inside(column.edge())
+    .inside(HandleEdge::Trailing)
     .debug_selector(move || format!("column-edge:{key}"))
     .on_drag(ColumnDrag { column, owner }, |d, _, _, cx| cx.new(|_| *d))
     .on_double_click(move |_, _, cx| change(cx, |c| c.reset(column)));
@@ -201,10 +188,7 @@ pub fn on_column_drag<E: InteractiveElement, T: 'static>(
             return;
         }
         let (x, row) = (e.event.position.x, e.bounds);
-        let w = match column.edge() {
-            HandleEdge::Trailing => x - row.left(),
-            HandleEdge::Leading => row.right() - x,
-        };
+        let w = x - row.left();
         let row = f32::from(row.size.width);
         change(cx, |c| c.set(column, f32::from(w), row));
     })
@@ -245,7 +229,7 @@ mod tests {
     #[test]
     fn columns_set_clamps_to_the_min_and_the_half_of_the_row() {
         let mut c = ScreenColumns::default();
-        let col = ScreenColumn::DeskConversation;
+        let col = ScreenColumn::GitList;
         assert!(c.set(col, 500., 1200.));
         assert_eq!(c.width(col), Pixels::from(500.));
         assert!(!c.set(col, 500., 1200.), "the same width changes nothing");
@@ -275,7 +259,7 @@ mod tests {
         let saved = BTreeMap::from([
             ("git-list".to_string(), 300.),
             ("git-history".to_string(), -2.),
-            ("desk-conversation".to_string(), f32::NAN),
+            ("settings-nav".to_string(), f32::NAN),
             ("nope".to_string(), 300.),
         ]);
         let c = ScreenColumns::load(&saved);
@@ -298,7 +282,6 @@ mod screen_tests {
     use super::ScreenColumn;
     use crate::link::Link;
     use crate::model::CoreState;
-    use crate::screens::desk::DeskScreen;
     use crate::screens::git::{GitScreen, Tab};
     use crate::screens::settings::SettingsScreen;
 
@@ -350,10 +333,7 @@ mod screen_tests {
         let from = edge(cx, column);
         let shown = bounds(cx, format!("screen-column:{}", column.key()));
         let wide = column.first_width() + Pixels::from(60.);
-        let x = match column {
-            ScreenColumn::DeskConversation => shown.right() - wide,
-            _ => shown.left() + wide,
-        };
+        let x = shown.left() + wide;
         let held = MouseButton::Left;
         cx.simulate_mouse_down(from, held, Modifiers::none());
         cx.simulate_mouse_move(
@@ -386,14 +366,6 @@ mod screen_tests {
         let core = core(cx);
         let (_, cx) = cx.add_window_view(|_, cx| SettingsScreen::new(core, cx));
         drag_and_reset(cx, ScreenColumn::SettingsNav);
-    }
-
-    #[gpui::test]
-    fn the_desk_conversation_resizes_and_resets(cx: &mut TestAppContext) {
-        let core = core(cx);
-        let (_, cx) =
-            cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), "t1".into(), core, cx));
-        drag_and_reset(cx, ScreenColumn::DeskConversation);
     }
 
     #[gpui::test]

@@ -133,7 +133,10 @@ pub(super) mod measure {
     /// The part of the line of a detail that takes the pointer.
     pub const GRIP: Pixels = px(8.);
     pub const CHART_LABEL: Pixels = px(120.);
+    /// The part of the window that the lines over a composer can take.
+    pub const NOTICES: f32 = 0.22;
     pub const CHART_BAR: Pixels = px(8.);
+    pub const CHART_HEIGHT: Pixels = px(200.);
     /// A line of a loading block.
     pub const SKELETON: Pixels = px(10.);
 }

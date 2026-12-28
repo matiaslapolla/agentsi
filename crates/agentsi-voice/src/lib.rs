@@ -22,6 +22,21 @@ pub mod vad;
 pub mod vocabulary;
 pub mod voices;
 
+/// The id of the local voice, Kokoro, in the catalog of models.
+pub const LOCAL_VOICE: &str = "kokoro";
+
+/// The variable that names another phonemizer program, for tests and odd installs.
+pub const ESPEAK_VAR: &str = "AGENTSI_ESPEAK";
+
+/// The program that makes the phonemes of the local voice: `$AGENTSI_ESPEAK`, else `espeak-ng`
+/// on the `PATH`. `None` when neither exists.
+pub fn espeak() -> Option<std::path::PathBuf> {
+    match std::env::var_os(ESPEAK_VAR).filter(|v| !v.is_empty()) {
+        Some(program) => Some(program.into()),
+        None => agentsi_proto::path::which("espeak-ng"),
+    }
+}
+
 /// Gives the free pages of the heap back to the system. Call it after a model drops: glibc
 /// keeps the freed pages of a large heap, so the resident memory would not fall.
 pub fn release_memory() {

@@ -1,7 +1,0 @@
-exit: 1
---- stdout
-
---- stderr
-Missing <minutes-id>
-Usage: agentsi render <minutes-id>
-
