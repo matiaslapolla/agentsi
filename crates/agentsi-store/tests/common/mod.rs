@@ -42,6 +42,8 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                 ("agent_versions", "author") => t("owner"),
                 ("agent_versions" | "thread_agents", "provider") => t("codex"),
                 ("threads", "model_for") => t("codex"),
+                ("threads", "mode") => t("ask"),
+                ("thread_permissions", "state") => t("waiting"),
                 ("agent_versions", "access") => t("read"),
                 _ => match c.kind {
                     Kind::Text => t(&format!("{}-{}", table.name, c.name)),
