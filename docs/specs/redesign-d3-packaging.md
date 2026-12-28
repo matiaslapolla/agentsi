@@ -16,7 +16,7 @@ An install takes a tarball, a script and two plugin commands. The units and the 
 
 - macOS (rel-7). The launchd agent holds no path any more, and no release has a macOS package.
 - An aarch64 package. The workflow builds x86_64, as R8-9 says.
-- The fixed data folder (datos-1, unit S1). D3 only writes the home file relative to the home folder.
+- The fixed data folder (datos-1, unit S1). D3 only writes a new home file relative to the home folder. The home file of an install of 0.2.0 stays, with its absolute path.
 - The "What's new" screen (rel-2).
 
 ## Design
@@ -25,6 +25,7 @@ An install takes a tarball, a script and two plugin commands. The units and the 
 - **Plan, then ask:** `install.sh` computes each change before the first one, lists them, and reads the answer from the terminal. With no terminal and no `--yes`, it changes nothing.
 - **Ownership:** `~/.config/agentsi/installed` holds the SHA-256 of each file that the script wrote. A file is of AgentSI when it matches that line, or is a program of AgentSI (an ELF file with its socket variable), or is a file of 0.1.0 or 0.2.0 with the folders put back as placeholders. Another program of the same name stops the install. Another unit, desktop entry or icon stays.
 - **Paths:** the units start `%h/.local/bin/…`, or `%h/<folder>` with `--bin-dir`. The desktop entry runs `agentsi-app` from the `PATH`. The launchd agent starts a shell that uses `$HOME`. The home file names the data root relative to the home folder.
+- **Updates:** without `--bin-dir`, an update and an uninstall use the folder of the install. Each file is recorded as soon as it is in place, so a run that stops half way can be run again. When Claude Code does not remove the plugin, the uninstall removes nothing.
 - **Plugin:** the marketplace `matiaslapolla/agentsi` at the tag of the package. A build from a checkout takes the `main` branch. Claude Code takes a new source only after the old one is gone, so the script checks GitHub first, and puts the old one back when the new one fails. A disabled plugin stays disabled. A marketplace `agentsi` from another repo stays.
 - **Running programs:** the script never restarts or stops the core, because its terminals would end. It says that the old version runs and what to do. The app offers the restart (rel-5). The pill restarts. With no Wayland session, the pill is only enabled, because it stops at once there.
 - **Services:** enabled and started by default. With no systemd user session, the script installs the files, says so and ends with an error.

@@ -36,7 +36,7 @@ from="$here/../target/release"
 : "${HOME:?HOME is not set}"
 # With a trailing /, the pattern "$HOME"/* of guard_home_path matches no path.
 [ "$HOME" = / ] || HOME=${HOME%/}
-bin_dir="$HOME/.local/bin"
+bin_dir=""
 data_root=""
 enable=1
 plugin=1
@@ -73,6 +73,12 @@ unit_dir="$config_home/systemd/user"
 entry="$data_home/applications/agentsi.desktop"
 icon="$data_home/icons/hicolor/scalable/apps/agentsi.svg"
 plist="$HOME/Library/LaunchAgents/dev.agentsi.core.plist"
+# Without --bin-dir, an update and an uninstall use the folder of the install.
+if [ -z "$bin_dir" ] && [ -f "$manifest" ]; then
+  found=$(sed -n 's|^[0-9a-f]*  \(.*\)/agentsi-uninstall$|\1|p' "$manifest" | head -n 1)
+  case "$found" in "") ;; /*) bin_dir=$found ;; *) bin_dir="$HOME/$found" ;; esac
+fi
+[ -n "$bin_dir" ] || bin_dir="$HOME/.local/bin"
 claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 repo=matiaslapolla/agentsi
 repo_url="https://github.com/$repo.git"
@@ -274,23 +280,21 @@ uninstall() {
   show_plan "AgentSI will be removed. This is what changes:"
   if [ "$dry" = 1 ]; then say "Nothing changed (--dry-run)."; return 0; fi
   confirm
-  failed=0
+  if [ "$plugin" = 1 ]; then
+    case "$mk_kind" in
+      github|folder) "$claude" plugin marketplace remove agentsi </dev/null || die "Claude Code did not remove the plugin, so nothing else was removed. Run this again, or with --no-plugin." ;;
+    esac
+  fi
   if [ "$sd" = 1 ]; then
     # The core is not stopped: its terminals would end.
     if grep -qxF "$unit_dir/agentsi-core.service" "$tmp/remove"; then systemctl --user disable agentsi-core.service >/dev/null 2>&1 || true; fi
     if grep -qxF "$unit_dir/agentsi-pill.service" "$tmp/remove"; then systemctl --user disable --now agentsi-pill.service >/dev/null 2>&1 || true; fi
-  fi
-  if [ "$plugin" = 1 ]; then
-    case "$mk_kind" in
-      github|folder) "$claude" plugin marketplace remove agentsi </dev/null || { say "warning: Claude Code did not remove the plugin."; failed=1; } ;;
-    esac
   fi
   while IFS= read -r f; do rm -f "$f"; say "removed $f"; done < "$tmp/remove"
   rm -f "$manifest"
   if [ "$sd" = 1 ]; then systemctl --user daemon-reload || true; fi
   say "Removed. Your data stays in $(data_place). Your settings stay in $config_home/agentsi, and the voice models in $data_home/agentsi."
   [ -z "$core_running" ] || say "To stop the core now (this ends its open terminals), log out or end the process agentsi-core."
-  return "$failed"
 }
 
 if [ "$mode" = uninstall ]; then uninstall; exit; fi
@@ -440,14 +444,14 @@ if [ "$plugin" = 1 ]; then
       github)
         if [ "$mk_ref" != "$tag" ]; then
           plugin_do=replace
-          change plugin "replace the Claude Code plugin of $repo${mk_ref:+#$mk_ref} with $plugin_source"
+          change plugin "replace the Claude Code plugin of $repo${mk_ref:+#$mk_ref} with $plugin_source (Claude Code removes the old one first)"
         elif [ -z "$tag" ] || [ -z "$plugin_state" ] || [ "$plugin_version" != "$version" ]; then
           plugin_do=update
           change plugin "update the Claude Code plugin from $plugin_source"
         fi ;;
       folder)
         plugin_do=replace
-        change plugin "replace the old Claude Code plugin from the local folder $mk_from with $plugin_source" ;;
+        change plugin "replace the old Claude Code plugin from the local folder $mk_from with $plugin_source (Claude Code removes the old one first)" ;;
       foreign) note "The Claude Code marketplace agentsi comes from $mk_from. AgentSI did not add it, so it stays." ;;
     esac
     if [ -z "$tag" ] && [ -n "$plugin_do" ]; then note "This is not a release package, so the plugin comes from the main branch of $repo."; fi
@@ -457,7 +461,7 @@ fi
 # What the programs need to run, and what some features need.
 if [ "$os" = Linux ] && command -v ldd >/dev/null 2>&1; then
   missing=$(for p in $programs; do [ -x "$from/$p" ] && ldd "$from/$p" 2>/dev/null; done | awk '/not found/ { print $1 }' | sort -u | tr '\n' ' ')
-  [ -z "$missing" ] || note "warning: these libraries are missing: $missing. INSTALL.md, step 1, has the command that installs them."
+  [ -z "$missing" ] || note "warning: these libraries are missing: $missing. Ubuntu: sudo apt-get install libasound2t64 libxkbcommon0 libxkbcommon-x11-0 libxcb1 libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers"
 fi
 if [ "$os" = Linux ]; then
   command -v bwrap >/dev/null 2>&1 || note "Story sessions need bwrap (Ubuntu: sudo apt-get install bubblewrap)."
@@ -480,9 +484,10 @@ confirm
 failed=0
 fail() { say "warning: $*"; failed=1; }
 
-# The manifest keeps the lines of files that this run does not install.
-: > "$tmp/manifest"
-if [ -f "$manifest" ]; then cp "$manifest" "$tmp/manifest"; fi
+# The manifest keeps the lines of files that this run does not install. Each file is recorded as
+# soon as it is in place, so a run that stops half way can be run again.
+mkdir -p "$config_home/agentsi"
+[ -f "$manifest" ] || : > "$manifest"
 while IFS="$tab" read -r what src dst file_mode; do
   [ "$what" != keep ] || continue
   if [ "$what" != same ]; then
@@ -495,12 +500,10 @@ while IFS="$tab" read -r what src dst file_mode; do
     case "$what" in install) say "installed $dst" ;; *) say "updated $dst" ;; esac
   fi
   rel=$(under_home "$dst")
-  awk -v p="$rel" 'substr($0, 67) != p' "$tmp/manifest" > "$tmp/manifest.new"
-  printf '%s  %s\n' "$(sum "$dst")" "$rel" >> "$tmp/manifest.new"
-  mv "$tmp/manifest.new" "$tmp/manifest"
+  REL=$rel awk 'substr($0, 67) != ENVIRON["REL"]' "$manifest" > "$tmp/manifest"
+  printf '%s  %s\n' "$(sum "$dst")" "$rel" >> "$tmp/manifest"
+  cp "$tmp/manifest" "$manifest"
 done < "$tmp/files"
-mkdir -p "$config_home/agentsi"
-cp "$tmp/manifest" "$manifest"
 
 if [ -n "$new_root" ]; then
   mkdir -p "$new_root"
@@ -563,7 +566,7 @@ case "$plugin_do" in
     fi ;;
   replace)
     # Claude Code takes a new source only after the old one is gone. Check the new one first.
-    if ! git ls-remote --exit-code "$repo_url" "${tag:+refs/tags/$tag}" >/dev/null 2>&1; then
+    if ! git ls-remote --exit-code "$repo_url" ${tag:+"refs/tags/$tag"} >/dev/null 2>&1; then
       fail "GitHub does not answer for $plugin_source, so the old plugin stays. Run this again later."
     elif ! cl marketplace remove agentsi; then
       fail "Claude Code did not remove the old plugin, so it stays."

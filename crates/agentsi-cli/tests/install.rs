@@ -31,6 +31,7 @@ cat "$HOME/.fake/pids-${*##* }" 2>/dev/null
 
 const GIT: &str = r#"#!/bin/sh
 echo "$*" >> "$HOME/.fake/git"
+for a in "$@"; do [ -n "$a" ] || exit 2; done
 [ ! -e "$HOME/.fake/offline" ]
 "#;
 
@@ -494,6 +495,27 @@ fn the_old_plugin_stays_when_the_new_one_cannot_be_had() {
         assert_eq!(m.market()["source"], "directory", "{failure}: {out}");
         assert_eq!(m.plugin()["id"], "agentsi@agentsi", "{failure}: {out}");
     }
+}
+
+#[test]
+fn a_build_from_a_checkout_replaces_the_old_plugin() {
+    let m = Machine::new();
+    m.with_0_2_0();
+    std::fs::remove_file(m.path("pkg/VERSION")).unwrap();
+    let out = m.installed();
+    assert_eq!(m.market()["source"], "github", "{out}");
+    assert_eq!(m.market()["ref"], Value::Null, "{out}");
+}
+
+#[test]
+fn an_update_stays_in_the_bin_folder_of_the_install() {
+    let m = Machine::new();
+    let bin = m.at("bin").display().to_string();
+    let (ok, out) = m.install(&["--yes", "--bin-dir", &bin]);
+    assert!(ok, "{out}");
+    let out = m.installed();
+    assert!(out.contains("Nothing to change"), "{out}");
+    assert!(!m.at(".local/bin/agentsi").exists());
 }
 
 #[test]
