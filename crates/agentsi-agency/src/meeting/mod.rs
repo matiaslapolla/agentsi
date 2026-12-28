@@ -13,10 +13,9 @@ mod run;
 pub mod running;
 
 pub use claude::Cancel;
-pub(crate) use run::product_cwd;
 pub use run::{
     Answered, AskOutcome, Env, InThread, MeetingOptions, MeetingOutcome, Sink, ask, ask_role,
-    run_meeting,
+    product_cwd, run_meeting,
 };
 
 use std::fmt;

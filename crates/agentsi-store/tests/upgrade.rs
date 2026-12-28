@@ -82,7 +82,7 @@ fn old_file(root: &Path, version: usize) -> PathBuf {
         .unwrap();
     }
     // The desk conversation is not in the newest schema.
-    if version >= 3 {
+    if (3..8).contains(&version) {
         conn.execute_batch(
             r#"insert into desk_sessions (product, session, created_at) values ('p', 'u', '2026-11-02T10:00:00.000Z');
                insert into desk_items values ('p', 1, 'owner', '{"kind":"owner","text":"Hi"}', 0, '2026-11-02T10:00:01.000Z');"#,
@@ -129,7 +129,7 @@ fn assert_sound(db: &Path) {
     assert_eq!(check, "ok");
 }
 
-/// The rows of a table with the columns that schema 8 has: schema 9 adds two at the end of the
+/// The rows of a table with the columns that schema 10 has: schema 11 adds two at the end of the
 /// minutes and of the decisions.
 fn old_columns(conn: &Connection, table: &Table) -> Vec<Vec<Value>> {
     let mut found = select_all(conn, table);
@@ -923,5 +923,54 @@ fn an_old_decision_gets_its_agent_only_where_the_minutes_say_it() {
     for (text, agent) in found {
         let want = (text == "one").then_some("dev");
         assert_eq!(agent.as_deref(), want, "{text}");
+    }
+}
+
+#[test]
+fn an_upgrade_from_schema_4_7_or_8_adds_the_triggers_and_keeps_each_row() {
+    for version in [4, 7, 8] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = old_file(dir.path(), version);
+        // Schema 6 moves the folders of a product, and schema 8 the desk conversation.
+        let old = Connection::open(&db).unwrap();
+        let kept: Vec<_> = TABLES
+            .iter()
+            .filter(|t| t.name != "products" && old.table_exists(None, t.name).unwrap())
+            .map(|t| (t, old_columns(&old, t)))
+            .collect();
+        old.close().unwrap();
+        let conn = open_writer(&db).unwrap();
+        for (table, rows) in &kept {
+            // The upgrade of the desk conversation adds its rows to these.
+            let now = old_columns(&conn, table);
+            assert!(
+                rows.iter().all(|row| now.contains(row)),
+                "schema {version}, {}",
+                table.name
+            );
+        }
+        for table in TABLES.iter().filter(|t| t.name.starts_with("trigger_")) {
+            assert!(select_all(&conn, table).is_empty(), "{}", table.name);
+        }
+        let names = backups(dir.path());
+        assert!(
+            names[0].starts_with(&format!("agentsi-schema-{version}-")),
+            "{names:?}"
+        );
+    }
+}
+
+#[test]
+fn the_daily_backup_holds_the_conversations_and_the_triggers() {
+    let dir = tempfile::tempdir().unwrap();
+    let newest = MIGRATIONS.len();
+    let db = old_file(dir.path(), newest);
+    let conn = Connection::open(&db).unwrap();
+    let file = backup(&conn, dir.path(), 14, at(NOW)).unwrap().file;
+    let copy = Connection::open(file).unwrap();
+    for table in TABLES {
+        let rows = select_all(&conn, table);
+        assert_eq!(rows.len(), 1, "{}", table.name);
+        assert_eq!(select_all(&copy, table), rows, "{}", table.name);
     }
 }

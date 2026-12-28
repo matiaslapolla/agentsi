@@ -84,7 +84,7 @@ Before the first meeting of a project with no brief and no minutes, the core sto
 
 A new path must read memory with `memory_for_prompt` and write it with `append_facts`. Both ask the switch.
 
-### Storage (`crates/agentsi-store/sql/0009_meetings.sql`)
+### Storage (`crates/agentsi-store/sql/0011_meetings.sql`)
 
 New columns: `decisions.agent` and `reason`, `minutes.thread` and `turn`. New tables: `decision_delays`, `learning_off`, `memory_evidence`, `memory_changes`. The search of the conversations also finds answers and cards. "Clear role learning" deletes the evidence and the changes, and keeps the switch. The daily backup has all of it.
 

@@ -92,6 +92,11 @@ table_tests!(
     thread_images,
     activity,
     activity_state,
+    trigger_on,
+    trigger_limits,
+    trigger_events,
+    trigger_runs,
+    trigger_state,
 );
 
 #[test]
@@ -163,6 +168,9 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
         "thread_items_open_idx",
         "thread_queue_thread_idx",
         "thread_images_thread_idx",
+        "trigger_events_state_idx",
+        "trigger_runs_agent_idx",
+        "trigger_runs_product_idx",
     ]
     .into_iter()
     .map(String::from)

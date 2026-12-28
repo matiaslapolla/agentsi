@@ -96,7 +96,7 @@ pub struct AskOutcome {
 const CANCELED: &str = "The meeting was canceled. Nothing was saved.";
 
 /// `productCwd`: the first repo of the product, else its first folder.
-pub(crate) fn product_cwd(product: &Product, scope: Option<&str>) -> Result<PathBuf> {
+pub fn product_cwd(product: &Product, scope: Option<&str>) -> Result<PathBuf> {
     // No target has a scope today, so a scope finds no repo.
     let target = repo_targets(product)
         .into_iter()

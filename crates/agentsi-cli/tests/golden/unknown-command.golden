@@ -17,6 +17,7 @@ Usage: agentsi <command> [options]
   index       Update the knowledge base index
   status      Product state, pending decisions and last minutes
   activity    What happened in a product: commits, agents, tickets, stories, meetings and checks
+  triggers    Agents that start by themselves, read only: turn on and off, try and the last runs
   snapshot    Markdown context for a meeting
   check       Run the pass/fail check on a minutes file
   audit       Health of the product's config, meetings, decisions and memory (deterministic)

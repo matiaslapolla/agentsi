@@ -135,6 +135,10 @@ pub enum ActivityRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<String>,
     },
+    /// A run of a trigger or of a try, for `triggers.runs`.
+    Run {
+        id: i64,
+    },
     /// A page on GitHub.
     Url {
         url: String,

@@ -27,6 +27,7 @@ mod snapshot;
 mod status;
 mod story;
 mod transcript;
+mod triggers;
 mod web;
 mod whoami;
 
@@ -143,6 +144,12 @@ pub const COMMANDS: &[Command] = &[
         "What happened in a product: commits, agents, tickets, stories, meetings and checks",
         activity::USAGE,
         activity::run,
+    ),
+    command(
+        "triggers",
+        "Agents that start by themselves, read only: turn on and off, try and the last runs",
+        triggers::USAGE,
+        triggers::run,
     ),
     command(
         "snapshot",

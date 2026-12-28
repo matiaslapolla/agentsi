@@ -349,3 +349,53 @@ fn a_delayed_verdict_that_cannot_apply_never_hides_its_decision() {
         (&json!("pending"), &Value::Null)
     );
 }
+
+#[test]
+fn a_delayed_verdict_and_an_undo_are_each_in_the_activity_record_one_time() {
+    let dir = TempDir::new();
+    let home = setup(&dir);
+    let start = || CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
+    let core = start();
+    let mut c = Framed::connect(&core.socket.path);
+    // Newest first, without the proposals.
+    let verdicts = |c: &mut Framed| -> Vec<String> {
+        let r = c.ok(
+            "activity.list",
+            json!({"product": "alpha", "types": ["decision"]}),
+        );
+        let texts = r["entries"].as_array().unwrap().iter();
+        texts
+            .map(|e| e["text"].as_str().unwrap().to_string())
+            .filter(|t| !t.starts_with("Decision proposed"))
+            .collect()
+    };
+    let decide = |status: &str, ms: u32| json!({"decision": 1, "status": status, "delay_ms": ms});
+
+    // Taken back in its delay, a verdict leaves nothing. The later entries show that the record
+    // was read after it.
+    c.ok("decision.decide", decide("rejected", 60_000));
+    c.ok("decision.undo", json!({"decision": 1}));
+    c.ok("decision.decide", decide("approved", 200));
+    let approved = ["Decision approved: go"];
+    common::wait_until("the verdict is in the record", || {
+        verdicts(&mut c) == approved
+    });
+    c.ok("decision.undo", json!({"decision": 1}));
+    let both = ["Decision open again: go", "Decision approved: go"];
+    common::wait_until("the undo is in the record", || verdicts(&mut c) == both);
+
+    // The next start reads the decisions again, and applies the verdict that waits.
+    c.ok("decision.decide", decide("rejected", 1_000));
+    drop(c);
+    drop(core);
+    let _core = start();
+    let mut c = Framed::connect(&dir.socket().path);
+    let all = [
+        "Decision rejected: go",
+        "Decision open again: go",
+        "Decision approved: go",
+    ];
+    common::wait_until("the last verdict is in the record", || {
+        verdicts(&mut c) == all
+    });
+}
