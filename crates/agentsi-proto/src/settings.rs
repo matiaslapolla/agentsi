@@ -100,7 +100,7 @@ pub const SETTINGS: &[Setting] = &[
     s(
         "appearance.mono_font",
         Text,
-        "null",
+        "\"JetBrains Mono\"",
         "The font of the terminals",
     ),
     s(
@@ -652,9 +652,9 @@ mod tests {
     #[test]
     fn a_removed_setting_reads_as_its_default() {
         let mut v = Values::new();
-        assert_eq!(read(&v, "appearance.theme"), Some(json!("system")));
+        assert_eq!(read(&v, "appearance.theme"), Some(json!("dark")));
         assert_eq!(read(&v, "pill.input"), None);
-        set(&mut v, "appearance.theme", json!("dark")).unwrap();
+        set(&mut v, "appearance.theme", json!("light")).unwrap();
         set(&mut v, "appearance.theme", Value::Null).unwrap();
         assert!(v.is_empty());
         set(

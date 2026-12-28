@@ -21,9 +21,15 @@ cat /tmp/err
 grep -q "outside" /tmp/err || fail "no reason given"
 if sh "$pkg/install.sh" --from /in --bin-dir "$HOME/../root/bin" 2>/tmp/err; then fail "accepted .."; fi
 
+# A stand-in for each of the four programs.
+mkdir /tmp/four
+cp /in/agentsi /in/agentsi-core /tmp/four/
+cp /in/agentsi /tmp/four/agentsi-app
+cp /in/agentsi /tmp/four/agentsi-pill
+
 echo "== an XDG_DATA_HOME outside the home or relative is refused before any change"
 for d in /tmp/outside-data rel/data; do
-  if XDG_DATA_HOME="$d" sh "$pkg/install.sh" --from /in 2>/tmp/err; then fail "accepted XDG_DATA_HOME=$d"; fi
+  if XDG_DATA_HOME="$d" sh "$pkg/install.sh" --from /tmp/four 2>/tmp/err; then fail "accepted XDG_DATA_HOME=$d"; fi
   cat /tmp/err
   grep -q "XDG_DATA_HOME" /tmp/err || fail "no reason given for XDG_DATA_HOME=$d"
   [ ! -e "$HOME/.local/bin" ] || fail "XDG_DATA_HOME=$d: the bin dir changed before the check"
@@ -36,10 +42,11 @@ sh "$pkg/install.sh" --help >/tmp/out
 grep -q -- "--dry-run" /tmp/out || fail "--help does not list --dry-run"
 if grep -q "set -eu" /tmp/out; then fail "--help prints code"; fi
 
-echo "== a relative --data-root is refused before any change"
-if sh "$pkg/install.sh" --from /in --data-root rel/data 2>/tmp/err; then fail "accepted a relative --data-root"; fi
+echo "== --data-root is gone: a clear message before any change"
+if sh "$pkg/install.sh" --from /in --data-root "$HOME/data" 2>/tmp/err; then fail "accepted --data-root"; fi
 cat /tmp/err
-[ ! -e "$HOME/.local/bin" ] || fail "a relative --data-root: the bin dir changed before the check"
+grep -q "data-root is gone" /tmp/err || fail "no reason given for --data-root"
+[ ! -e "$HOME/.local/bin" ] || fail "--data-root: the bin dir changed before the check"
 
 echo "== a path with % or \$ is refused before any change"
 for d in "$HOME/b%fin" "$HOME/b\$x"; do
@@ -74,10 +81,6 @@ XDG_DATA_HOME=/tmp/outside-unused sh "$pkg/install.sh" --from /tmp/two >/tmp/out
 [ ! -e /tmp/outside-unused ] || fail "the unused XDG_DATA_HOME was written"
 
 echo "== all four programs, custom bin dir, second run replaces the first"
-mkdir /tmp/four
-cp /in/agentsi /in/agentsi-core /tmp/four/
-cp /in/agentsi /tmp/four/agentsi-app
-cp /in/agentsi /tmp/four/agentsi-pill
 sh "$pkg/install.sh" --from /tmp/four --bin-dir "$HOME/bin2"
 ls "$HOME/bin2"
 [ "$(ls "$HOME/bin2" | wc -l)" = 4 ] || fail "expected 4 programs and no leftovers"

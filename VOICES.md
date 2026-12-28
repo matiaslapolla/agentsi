@@ -45,15 +45,17 @@ CC BY 4.0 allows commercial use and changes. It asks for credit and a link to th
 
 The model runs on a CPU. Audio never leaves the machine. The app keeps no recording: the pill holds the samples in memory until the text is ready, then drops them.
 
-The model mishears product names, for example "Agent C" for "AgentSI". The vocabulary in `<config>/agentsi/vocabulary.toml` fixes the names that you add. The settings screen edits it.
+The model mishears product names, for example "Agent C" for "AgentSI". The vocabulary fixes the names that you add. The settings screen edits it.
 
 ## Change a voice
 
-1. Copy `crates/agentsi-voice/voices.toml` into the data root. The file in the data root replaces the built-in file.
-2. Change a line, as `role = "kokoro:<voice>"`. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
-3. A `lexicon.toml` in the data root replaces the built-in lexicon the same way. It gives the spoken form of a word. The key `lang` in `voices.toml` selects its section.
+1. Run `agentsi settings set voices.roles.dev kokoro:am_puck`. The name after `voices.roles.` is a role. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
+2. To change how a word sounds, run `agentsi settings set lexicon.en.softmax "soft max"`. The setting `voices.lang` selects the language.
+3. `agentsi settings get voices.roles` prints the voices in use. `agentsi settings set voices.roles --default` brings the built-in ones back.
 
-The app speaks with Kokoro only. An old `voices.toml` can still name a `piper:` or a `chatterbox:` voice. The pill then speaks with the default Kokoro voice, and Settings says so.
+The first start of version 0.3.0 takes the values of a `voices.toml` and a `lexicon.toml` in the old data folder.
+
+The app speaks with Kokoro only. An old `voices.toml` can name a `piper:` or a `chatterbox:` voice. The pill then speaks with the default Kokoro voice, and Settings says so.
 
 ## Privacy
 

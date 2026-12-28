@@ -15,7 +15,7 @@ This tarball holds the built programs. You need no Rust, no Zig and no build. `V
 1. Unpack the tarball, and go into its folder.
 2. Run `./install.sh --enable`.
    - It copies the 4 programs to `~/.local/bin`.
-   - On a first install, it makes the data root `~/.local/share/agentsi/data` with an empty registry, and writes its path into `~/.config/agentsi/home`. Add `--data-root <dir>` to use another folder.
+   - It writes no data. The core makes its data folder `~/.local/share/agentsi/data` at its first start. If you have data from version 0.2.0 in another folder, the core copies it there and leaves the old folder as it is.
    - It installs and starts the core and pill as systemd user services.
    - It adds a desktop entry and an app icon, so the launcher lists AgentSI.
    - On a second run, it restarts the core and the pill when they are active. Run it again to update.
@@ -42,7 +42,7 @@ This tarball holds the built programs. You need no Rust, no Zig and no build. `V
 - **The pill exits and restarts:** the compositor did not import `WAYLAND_DISPLAY` into the systemd user environment. Run `systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR`, then `systemctl --user restart agentsi-pill`.
 - **A program stops at once with a `GLIBC_` error:** the machine has an older glibc than `VERSION` names. Use a tarball of `make dist-portable`.
 - **The window does not open:** check the Vulkan driver of your GPU with `vulkaninfo --summary`.
-- **The core cannot find the data root:** check `~/.config/agentsi/home`. It must hold the path of a folder with `agentsi.config.json`.
+- **The core does not take your data from version 0.2.0:** open AgentSI. It says what is wrong with the old folder and what to do. Until then nothing changes.
 
 ## Go back to the previous version
 

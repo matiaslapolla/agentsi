@@ -599,16 +599,16 @@ fn settings_lists_reads_and_changes_the_settings_and_refuses_a_wrong_value() {
     let w = work(false);
     let path = w.dir.path().join("bin");
     let run = |args: &[&str]| agentsi(&w, args, &path);
-    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "system\n");
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "dark\n");
     assert_eq!(
-        run(&["settings", "set", "appearance.theme", "dark"]),
+        run(&["settings", "set", "appearance.theme", "light"]),
         (0, "Saved.\n".into(), String::new())
     );
     assert_eq!(
-        run(&["settings", "set", "appearance.theme", "dark"]).1,
+        run(&["settings", "set", "appearance.theme", "light"]).1,
         "No change.\n"
     );
-    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "dark\n");
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "light\n");
     assert_eq!(run(&["settings", "set", "alerts.volume", "30"]).0, 0);
     assert_eq!(
         run(&["settings", "set", "git.shared.user.name", "Ada"]).0,
@@ -653,5 +653,5 @@ fn settings_lists_reads_and_changes_the_settings_and_refuses_a_wrong_value() {
         run(&["settings", "set", "appearance.theme", "--default"]).1,
         "Saved.\n"
     );
-    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "system\n");
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "dark\n");
 }

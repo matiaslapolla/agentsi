@@ -38,30 +38,37 @@ impl World {
 
 /// The folder and the config of version 0.2.0, with a row and a file of each kind.
 fn version_0_2() -> World {
+    version_0_2_in("checkout/data")
+}
+
+fn version_0_2_in(folder: &str) -> World {
     let w = World {
         dir: TempDir::new(),
     };
-    let old = w.at("checkout/data");
+    let old = w.at(folder);
     w.put("config/agentsi/home", &format!("{}\n", old.display()));
     w.put("config/agentsi/appearance.toml", "theme = \"dark\"\n");
     w.put("config/agentsi/alerts.toml", "mute = \n");
     w.put(
-        "checkout/data/agentsi.config.json",
+        &format!("{folder}/agentsi.config.json"),
         &json!({"owner": {"name": "Ada", "language": "Spanish"}, "products": [
             {"id": "alpha", "name": "Alpha", "paths": [w.at("src/alpha")], "status": "active", "roles": ["pm", "designer"]}]})
         .to_string(),
     );
     w.put(
-        "checkout/data/plugin/agents/designer.md",
+        &format!("{folder}/plugin/agents/designer.md"),
         "---\nname: designer\n---\nMine.\n",
     );
     w.put(
-        "checkout/data/plugin/agents/pm.md",
+        &format!("{folder}/plugin/agents/pm.md"),
         "---\nname: pm\n---\nMy pm.\n",
     );
-    w.put("checkout/data/voice/transcripts/s1.md", "# s1\n");
-    w.put("checkout/data/voice/sessions/s1", "");
-    w.put("checkout/data/workspace/alpha/audio/m1/call.opus", "sound");
+    w.put(&format!("{folder}/voice/transcripts/s1.md"), "# s1\n");
+    w.put(&format!("{folder}/voice/sessions/s1"), "");
+    w.put(
+        &format!("{folder}/workspace/alpha/audio/m1/call.opus"),
+        "sound",
+    );
     let conn = rusqlite::Connection::open(old.join("agentsi.db")).unwrap();
     conn.pragma_update(None, "journal_mode", "WAL").unwrap();
     for (n, sql) in &agentsi_store::db::MIGRATIONS[..4] {
@@ -298,4 +305,132 @@ fn settings_are_checked_stored_together_and_announced() {
         c.ok("settings.get", json!({"sections": ["owner", "appearance"]})),
         json!({"values": {"owner.name": "Ada"}})
     );
+}
+
+/// The commands of a section of the page "Go back to the previous version", block by block.
+fn commands(section: &str) -> Vec<String> {
+    let page = include_str!("../../../docs/guide/go-back.md");
+    let text = page.split("\n## ").find(|s| s.starts_with(section));
+    let mut out = Vec::new();
+    for block in text.unwrap().split("```sh\n").skip(1) {
+        let block = block.split("```").next().unwrap();
+        let lines: Vec<&str> = block.lines().map(str::trim).collect();
+        out.push(lines.join("\n"));
+    }
+    out
+}
+
+/// The block of the page that has `part`.
+fn step(blocks: &[String], part: &str) -> String {
+    let found = blocks.iter().find(|b| b.contains(part));
+    found
+        .unwrap_or_else(|| panic!("no step with {part}"))
+        .clone()
+}
+
+/// Runs steps of the page in one shell, as the owner does.
+fn shell(w: &World, steps: &[String]) -> String {
+    let out = std::process::Command::new("sh")
+        .args(["-ec", &steps.join("\n")])
+        .env("HOME", &w.dir.0)
+        .env("XDG_DATA_HOME", w.at("share"))
+        .env("XDG_CONFIG_HOME", w.at("config"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// What version 0.2.0 needs: schema 4, the row, and its registry file.
+fn old_version_reads(root: &Path) {
+    let one = |sql: &str| cell(root, sql);
+    assert_eq!(one("select title from tickets"), "Keep me");
+    assert_eq!(one("select paths from products"), "[]");
+    let conn = rusqlite::Connection::open(root.join("agentsi.db")).unwrap();
+    let version: u32 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+    let registry = std::fs::read_to_string(root.join("agentsi.config.json")).unwrap();
+    assert!(registry.contains("designer"));
+}
+
+#[test]
+fn the_way_back_when_both_versions_use_one_folder() {
+    let w = version_0_2_in("share/agentsi/data");
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    assert_eq!(
+        c.ok("core.status", json!({}))["old_data_root"],
+        Value::Null,
+        "the data did not move"
+    );
+    let ask = json!({"changes": [{"key": "owner.name", "value": "Bea"}]});
+    c.ok("settings.set", ask);
+    drop((c, core));
+
+    let steps = commands("Steps");
+    let find = step(&steps, "agentsi/home");
+    let said = shell(&w, std::slice::from_ref(&find));
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(
+        lines[0], lines[1],
+        "the page tells this case by two equal lines"
+    );
+    let listed = shell(&w, &[find.clone(), step(&steps, "ls backups/")]);
+    let name = listed.lines().last().unwrap();
+    let old = name
+        .strip_prefix("backups/agentsi-")
+        .and_then(|n| n.strip_suffix(".db"))
+        .unwrap();
+    let choose = step(&steps, "old=").replace("schema-4-2026-12-28", old);
+    shell(
+        &w,
+        &[find.clone(), choose, step(&steps, "mkdir newer-data")],
+    );
+    old_version_reads(&w.data());
+
+    shell(&w, &[find, commands("If you change your mind").remove(0)]);
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    assert_eq!(c.ok("registry.get", json!({}))["owner"]["name"], "Bea");
+    assert_eq!(cell(&w.data(), "select title from tickets"), "Keep me");
+}
+
+#[test]
+fn the_way_back_when_the_data_moved() {
+    let w = version_0_2();
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    c.ok("registry.update", json!({"owner": {"name": "Bea"}}));
+    drop((c, core));
+    let said = shell(&w, &[step(&commands("Steps"), "agentsi/home")]);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            w.at("checkout/data").to_str().unwrap(),
+            w.data().to_str().unwrap()
+        ]
+    );
+    old_version_reads(Path::new(lines[0]));
+
+    // The old version works on, and then the owner comes forward again.
+    let conn = rusqlite::Connection::open(w.at("checkout/data/agentsi.db")).unwrap();
+    conn.execute("update tickets set title = 'From the old version'", [])
+        .unwrap();
+    conn.close().unwrap();
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    assert_eq!(c.ok("registry.get", json!({}))["owner"]["name"], "Bea");
+    let notices = c.ok("core.status", json!({}))["notices"].to_string();
+    assert!(notices.contains("changed the old data folder"), "{notices}");
+    drop((c, core));
+
+    // With the new folder renamed, the work of the old version comes along.
+    std::fs::rename(w.data(), w.at("share/agentsi/data-aside")).unwrap();
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    let t = c.ok("ticket.list", json!({"product": "alpha"}));
+    assert_eq!(t["tickets"][0]["title"], "From the old version");
 }

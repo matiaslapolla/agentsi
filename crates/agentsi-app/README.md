@@ -12,7 +12,7 @@ cargo test -p agentsi-app
 ```
 
 - The app finds `agentsi-core` in `AGENTSI_CORE_BIN`, next to its own program, or on the `PATH`. If no core listens on the socket, the app starts one.
-- `AGENTSI_CORE_SOCKET`, `AGENTSI_HOME` and `XDG_CONFIG_HOME` give a separate socket, data root and layout file, for a test.
+- `AGENTSI_CORE_SOCKET`, `AGENTSI_HOME` and `XDG_STATE_HOME` give a separate socket, data root and copy of the settings, for a test. The app keeps that copy in `agentsi/window.json`, so that a window that opens before the core answers looks right.
 - `AGENTSI_TRACE_ATTACH=1` writes the time of each feed after `terminal.attach` to stderr.
 - `--size WxH` of a bench is the one size that does not come from `agentsi_ui::tokens`: a flag of the bench run gives it.
 

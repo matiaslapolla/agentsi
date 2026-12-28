@@ -1,6 +1,6 @@
 # The data of the agency lives in Postgres, not in a second git repo
 
-**Status:** accepted 2026-11-02 · The Postgres part is superseded by ADR 0006
+**Status:** accepted 2026-11-02 · The Postgres part is superseded by ADR 0006 · ADR 0010 moves the registry into the database
 
 ## Context
 

@@ -128,7 +128,7 @@ bindrnid = SUPER, F10, AgentSI: hold to dictate, exec, /path/to/agentsi-core dic
 
 For another compositor, bind the first command to the press and the second to the release.
 
-The toggle form needs one bind and no release. The command `agentsi-core dictate toggle` starts the dictation when none runs, and stops it when one runs. Add `mode = "toggle"` under `[dictation]` in `~/.config/agentsi/keys.toml`, so that the pill knows the mode.
+The toggle form needs one bind and no release. The command `agentsi-core dictate toggle` starts the dictation when none runs, and stops it when one runs. Select it also in Settings, section "Dictation key", so that the pill knows the mode.
 
 ```lua
 hl.bind("SUPER + F10", function()
@@ -144,7 +144,7 @@ bindd = SUPER, F10, AgentSI: press to dictate, exec, /path/to/agentsi-core dicta
 
 - `agentsi-pill` must run. The command prints "the pill is not running" and exits with 1 when it does not.
 - The app must have the model: open Settings (`Ctrl+,`) and download "Parakeet TDT 0.6B v3, int8".
-- The text goes into the pane that the app reports as focused. It ends with no Return. To press Return for you, write `send_return = true` in `~/.config/agentsi/dictation.toml`.
+- The text goes into the pane that the app reports as focused. It ends with no Return. To press Return for you, run `agentsi settings set dictation.send_return true`.
 - With no focused pane, the pill copies the text with `wl-copy` (package `wl-clipboard`).
 - Toggle dictation also needs the model "Silero VAD v5" (2 MB). The pill uses it to find the pauses. With no model, a press in the toggle form shows "Download the voice detector in the settings", and the hold form works as before.
 - Toggle dictation has no 120 s limit. The pill sends the text at each pause of 0.6 s, and it stops after 10 min with no speech.

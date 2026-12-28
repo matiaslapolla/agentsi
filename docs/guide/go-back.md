@@ -6,13 +6,13 @@ An update can change the form of your data. Before that, AgentSI writes a comple
 
 ## What you lose
 
-Read this first. The backup is your data at the moment of the update.
+Read this first. The old version sees your data as it was at the moment of the update.
 
-- **You lose all the work since the update:** meetings, decisions, tickets, stories, conversations, role memory and each product that you added.
+- **You lose all the work since the update:** meetings, decisions, tickets, stories, conversations, role memory, each product that you added and each setting that you changed.
 - **Your open terminals end**, because the core stops.
 - **You keep** your repos, branches and worktrees, the audio of the calls and the voice models. AgentSI did not put them in the database.
 
-The steps move the new data to a folder of its own and delete nothing. So you can change your mind.
+The steps delete nothing, and the data of the newer version stays. So you can change your mind.
 
 You do not need this page to repair one mistake. A daily backup of the same version is enough: see [Backups](README.md#backups).
 
@@ -30,73 +30,79 @@ You need the tarball of the previous version. Do all the steps in one terminal t
    ```
 
    A message that a program or a service does not exist is not a problem.
-3. Install the previous version now, before you move the data. Go into the folder of its tarball, and run:
+3. Install the previous version now, before you change the data. Go into the folder of its tarball, and run:
 
    ```sh
    ./install.sh
    ```
-4. Go into the folder of your data:
+4. Make sure that no core runs. This command must print nothing. If it prints a number, wait 10 seconds and run it again. If the number stays, do step 2 again.
 
    ```sh
-   cd "$(head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home")"
-   ls agentsi.db
+   pgrep -x agentsi-core
+   ```
+5. Find where the data of each version is:
+
+   ```sh
+   head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home"
+   cd "${XDG_DATA_HOME:-$HOME/.local/share}/agentsi/data" && pwd
    ```
 
-   The last command must print `agentsi.db`. If you set `AGENTSI_HOME`, go into that folder.
-5. List the backups from before an update:
+   The first line is the folder of version 0.2.0 and older. The second line is the folder of version 0.3.0 and newer.
+
+   - **You go back to 0.2.0 or older, and the two lines are different.** The update copied your data to the second folder and did not change the first one. So the old version finds its data as it was. Go to step 9.
+   - **In each other case**, the two versions use the second folder. Do the steps 6 to 9. If the first command prints an error, this is your case too.
+6. List the backups from before an update:
 
    ```sh
    ls backups/agentsi-schema-*
    ```
 
-   The name gives the old form of the data and the date of the update, in UTC: `agentsi-schema-4-2026-12-28.db`. Use the one with the date of the update that you undo. If one date has more than one file, the highest number at the end is the newest. If AgentSI named a backup in a message, use that one.
-6. Write the name without `agentsi-` and `.db` into a variable, and check it. This is an example:
+   The name gives the old form of the data and the date of the update, in UTC: `agentsi-schema-4-2026-12-28.db`. Version 0.2.0 needs the form 4. Use the one with the date of the update that you undo. If one date has more than one file, the highest number at the end is the newest. If AgentSI named a backup in a message, use that one.
+7. Write the name without `agentsi-` and `.db` into a variable, and check it. This is an example:
 
    ```sh
    old=schema-4-2026-12-28
-   ls "backups/agentsi-$old.db" "backups/agentsi.config-$old.json"
+   ls "backups/agentsi-$old.db"
    ```
 
-   The last command must print both names. If it prints an error, correct the name before you go on.
-7. Make sure that no core runs. This command must print nothing. If it prints a number, wait 10 seconds and run it again. If the number stays, do step 2 again.
-
-   ```sh
-   pgrep -x agentsi-core
-   ```
+   The last command must print the name. If it prints an error, correct the name before you go on.
 8. Move the new data away, and put the backup in its place:
 
    ```sh
    mkdir newer-data
-   mv agentsi.db* agentsi.config.json newer-data/
+   mv agentsi.db* newer-data/
    cp "backups/agentsi-$old.db" agentsi.db
-   cp "backups/agentsi.config-$old.json" agentsi.config.json
    ```
 
-   If `mkdir` says that the folder exists, use another name in the first two lines.
+   If `mkdir` says that the folder exists, use another name in the first two lines. Leave the file `agentsi.config.json` where it is: version 0.2.0 reads it, and the newer version did not change it.
 9. Start the core and the pill, then open AgentSI. Your products and your meetings from before the update are there.
 
    ```sh
    systemctl --user start agentsi-core agentsi-pill
    ```
 
+Version 0.2.0 also reads its old settings files in `~/.config/agentsi`. The newer version did not change them, so they hold the settings from before the update.
+
 ## If the database is damaged
 
 When AgentSI says that the database file is damaged, it names the newest good backup. This can be a daily backup, such as `agentsi-2026-12-27.db`. You lose the work since the date of that backup.
 
-Do the steps above without step 3, because the version stays. In step 6, a daily backup has only a date: `old=2026-12-27`.
+Do the steps 1, 2, 4 and 5, then the steps 7 to 9. The version stays. In step 7, a daily backup has only a date: `old=2026-12-27`.
 
 ## If you change your mind
 
-1. Do the steps 1, 2, 4 and 7 again.
-2. Put the new data back:
+Do the steps 1, 2, 4 and 5 again. Then do what fits your case in step 5.
 
-   ```sh
-   mkdir older-data
-   mv agentsi.db* agentsi.config.json older-data/
-   mv newer-data/* .
-   ```
-3. Install the newer version again.
+**The two folders are different:** install the newer version again. It goes on with its own data. It does not take the work that you did with the old version, and it says so. To take that work and leave the data of the newer version, rename the second folder first. Then the newer version copies the first folder again.
+
+**Both versions use the second folder:** put the new data back, then install the newer version again.
+
+```sh
+mkdir older-data
+mv agentsi.db* older-data/
+mv newer-data/* .
+```
 
 If you only install the newer version again and move nothing, AgentSI updates the old data one more time. It makes a new backup first, and the first backup stays.
 
-When you are sure, you can delete `newer-data` and the backups from before the update. AgentSI never deletes them.
+When you are sure, you can delete `newer-data`, the backups from before the update, and the old folder. AgentSI never deletes them.

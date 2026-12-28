@@ -7,7 +7,7 @@ AgentSI is an agency of role agents that the owner opens inside any of their pro
 ### The agency
 
 **Owner**:
-The person who runs the products, approves the work of the agency, and gets the minutes and the call. The `owner` block of the registry gives their name and the language of the prompts.
+The person who runs the products, approves the work of the agency, and gets the minutes and the call. The settings `owner.*` give their name and the language of the prompts.
 _Avoid_: User, admin
 
 **Product**:
@@ -160,7 +160,7 @@ One page of the settings screen, with an id (`appearance`, `terminal`…) and a 
 _Avoid_: Tab, pane, page (when you mean the section)
 
 **Terminal settings**:
-The values of the settings section "Terminal": font size, line height, cursor, scrollback, shell, colors and two switches. `<config>/agentsi/terminal.toml` keeps them.
+The values of the settings section "Terminal": font size, line height, cursor, scrollback, shell, colors and two switches. They are the settings `terminal.*`.
 _Avoid_: Terminal config, pane settings
 
 **Synthesis**:
@@ -247,8 +247,16 @@ _Avoid_: Knowledge base, context, notes
 The `workspace/` folder of the data root. It holds only the audio of each meeting. The minutes, the memory and the stories are in the SQLite file `agentsi.db`.
 _Avoid_: Data dir, storage
 
+**Setting**:
+One value that the owner chose, with the name `<section>.<name>`, for example `terminal.font_size`. The core keeps it in the database and checks each change. The app, the pill and `agentsi settings` read it from the core. A setting with no row has its default.
+_Avoid_: Config key, preference
+
+**Project folder**:
+A folder of a product: a path from the home folder, the git remote and the first commit of its repo. Its state is "found" or "folder not found". After a move of the repo, the owner relinks it: AgentSI gives the candidates and never changes the folder by itself.
+_Avoid_: Repo path
+
 **Data root**:
-The folder that holds the registry, the workspace, the voice files and the backups. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. The install script makes the data folder and names it there. AgentSI never makes a commit in it, also when a git repo holds it (ADR 0003).
+The folder that holds the database, the audio of the calls, the logs and the backups: `$XDG_DATA_HOME/agentsi/data`, by default `~/.local/share/agentsi/data` (ADR 0010). `AGENTSI_HOME` replaces it in a test. AgentSI never makes a commit in it.
 _Avoid_: Data dir, data repo
 
 **Data folder**:
@@ -303,8 +311,8 @@ _Avoid_: Eval run, backtest
 
 ### The desktop app
 
-**Key file**:
-`<config>/agentsi/keys.toml`. It holds only the keys of the app that differ from the defaults, the dictation key, the dictation mode and the conversation key.
+**Saved keys**:
+The settings `keys.*`. They hold only the keys of the app that differ from the defaults, the dictation key, the dictation mode and the conversation key.
 _Avoid_: Keymap, shortcuts file
 
 **Bind file**:
@@ -312,7 +320,7 @@ The file that AgentSI writes in `<config>/agentsi/` for the compositor. It runs 
 _Avoid_: Hotkey config, Hyprland config
 
 **Toggle dictation**:
-Dictation that starts on one press of the dictation key and stops on the next press. `[dictation] mode = "toggle"` in the key file sets it, and the bind file runs `agentsi-core dictate toggle`. The default is hold dictation.
+Dictation that starts on one press of the dictation key and stops on the next press. The setting `keys.dictation` holds it, and the bind file runs `agentsi-core dictate toggle`. The default is hold dictation.
 _Avoid_: Continuous dictation, open mic
 
 **Voice detector**:
@@ -324,7 +332,7 @@ The speech model (Parakeet, for dictation), the voice detector and the voice mod
 _Avoid_: Engines, voices (when you mean the models)
 
 **Keep time**:
-How long a voice model stays in memory after its last use: 1 minute, 5 minutes (the default), 15 minutes, 1 hour, Always, or "Load at start". `[models] keep` in `pill.toml` holds it, and `voice.models.keep` sets it.
+How long a voice model stays in memory after its last use: 1 minute, 5 minutes (the default), 15 minutes, 1 hour, Always, or "Load at start". The setting `pill.models.keep` holds it.
 _Avoid_: Timeout, TTL, idle time
 
 **Load on use**:
@@ -348,7 +356,7 @@ The state of the pill after a turn went to the pane. The microphone is closed, a
 _Avoid_: Thinking, busy
 
 **Conversation key**:
-The second key of the section "Dictation key" in the settings. One press starts conversation mode and the next press stops it. `[conversation] key` in the key file holds it, and the bind file runs `agentsi-core converse toggle`.
+The second key of the section "Dictation key" in the settings. One press starts conversation mode and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
 _Avoid_: Talk key, push to talk
 
 **Mode mark**:
@@ -371,12 +379,12 @@ _Avoid_: git status line, repo state
 The screen of kind `Guide`. It belongs to no product. It draws `docs/guide/README.md` as Markdown, with its images. The program embeds the page and the PNG files, so an installed app with no checkout shows the guide. GitHub renders the same file. The palette and the line "Guide" of the Settings screen open it.
 _Avoid_: Help page, manual, user guide page in the browser
 
-**Git config file**:
-`<config>/agentsi/git.toml`. It holds the `[shared]` git config and one `[product.<id>]` table for each override. AgentSI gives the result to git through the `GIT_CONFIG_COUNT` variables. AgentSI never writes a `.git/config` or the global git config of the owner.
+**Git config of AgentSI**:
+The settings `git.shared` and `git.product`: the git config of every product, and the overrides of each one. No password and no token goes into them. AgentSI gives the result to git through the `GIT_CONFIG_COUNT` variables. AgentSI never writes a `.git/config` or the global git config of the owner.
 _Avoid_: Git settings, gitconfig
 
 **Appearance**:
-The three choices of the settings screen section "Appearance": color theme, text size and motion. They live in `<config>/agentsi/appearance.toml`.
+The three choices of the settings screen section "Appearance": color theme, text size and motion. They are the settings `appearance.*`.
 _Avoid_: Skin, look settings
 
 **Palette file**:
@@ -399,8 +407,8 @@ _Avoid_: Child row, sub-item
 A named, ordered set of products in the sidebar. A product with no group stays above the groups. A group collapses. Removing a group keeps its products.
 _Avoid_: Folder, workspace
 
-**Look file**:
-`<config>/agentsi/look.toml`. It holds the labels, the colors and the product groups. It keeps product data by product id and pane data by terminal id. The app writes it in place and keeps each entry it does not know. The open and closed state of the tree is not in it: that state is in `layout.json`.
+**Look**:
+The settings `look.*`. They hold the labels, the colors and the product groups. They keep product data by product id and pane data by terminal id. The open and closed state of the tree is not in them: that state is in the saved layout.
 _Avoid_: Theme file, style file
 
 **Label**:
@@ -416,7 +424,7 @@ The small question over the window that takes one line of text or one choice. Th
 _Avoid_: Dialog, modal
 
 **Palette source**:
-One kind of result in the command palette: actions, tabs, settings, pages, files, favorites or recent targets (`palette.rs`). The pages source lists each feature page, whatever its feature toggle. A recent target is one of the last 20 screens, files, folders or commands that the owner opened, saved in `layout.json`.
+One kind of result in the command palette: actions, tabs, settings, pages, files, favorites or recent targets (`palette.rs`). The pages source lists each feature page, whatever its feature toggle. A recent target is one of the last 20 screens, files, folders or commands that the owner opened, saved in the saved layout.
 _Avoid_: Provider, category
 
 **Prefix**:
@@ -436,15 +444,15 @@ The delete of the "Data" section of the settings screen and of `agentsi clear`. 
 _Avoid_: Purge, wipe, reset (`roles.reset` is the reset of role files)
 
 **Tab group**:
-A named, colored set of tabs in one zone. The palette and the context menus make, rename, color, ungroup and close it. No row draws it since zones lost their tab bars. A tab is in one group at most, and a tab that leaves the zone of its group leaves the group. `layout.json` keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
+A named, colored set of tabs in one zone. The palette and the context menus make, rename, color, ungroup and close it. No row draws it since zones lost their tab bars. A tab is in one group at most, and a tab that leaves the zone of its group leaves the group. the saved layout keeps the groups (`tab_groups`, from layout version 2) and the dock keeps the order of the tabs.
 _Avoid_: Tab folder, tab stack, workspace
 
 **Space**:
-The dock of one product: its open things, its tab groups, its zones and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. `layout.json` keeps each space (`spaces`, from layout version 3).
+The dock of one product: its open things, its tab groups, its zones and its focus. One more space, "Home", holds the tabs of no product, such as the settings and the guide. The window draws the dock of one space. Selecting a product shows its space as the owner left it, and the terminals of the other spaces keep running. the saved layout keeps each space (`spaces`, from layout version 3).
 _Avoid_: Workspace, tab set, window
 
 **Pinned terminal**:
-A terminal that the owner pinned. It shows in the Pinned section from every space, and `layout.json` keeps the pinned terminal ids in pin order. A screen tab cannot pin.
+A terminal that the owner pinned. It shows in the Pinned section from every space, and the saved layout keeps the pinned terminal ids in pin order. A screen tab cannot pin.
 _Avoid_: Pinned tab, sticky tab, favorite
 
 **Pinned section**:
@@ -452,11 +460,11 @@ The first section of the terminal navigation, which lists the pinned terminals o
 _Avoid_: Pins, favorites
 
 **Favorite**:
-A saved target with a label: a screen of a product, a folder, or a terminal command with its folder. `<config>/agentsi/favorites.toml` keeps the list in the order of the section "Favorites" of the sidebar. A click opens the target in the space of its product.
+A saved target with a label: a screen of a product, a folder, or a terminal command with its folder. The setting `favorites.favorite` keeps the list in the order of the section "Favorites" of the sidebar. A click opens the target in the space of its product.
 _Avoid_: Bookmark, shortcut
 
 **Pane**:
-One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the app menu button counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. `layout.json` keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
+One tool in a sidebar: Products (the tree of the products and their open things), Files (the file tree of the focused product) or Alerts (the alerts of the focused product, or of every product with the switch "All products"; the count of the app menu button counts every product). A pane is open or hidden. A hidden pane takes no place. The panes are global: each space shows the same panes. A pane sits in a pane stack of a sidebar. the saved layout keeps the stacks of each sidebar, their shares, the widths of the sidebars and the open state of each pane (`panes`). A stack of the old bottom column opens on the right, and an old Agents, Meetings or Tickets pane is dropped. A file of version 3 or older goes to `layout.v3.json.bak`, and the app starts with the default panes. Not a terminal pane, which is an open thing in the dock.
 _Avoid_: Sidebar mode, panel, tool window
 
 **Sidebar**:
@@ -476,7 +484,7 @@ The product of the shown space. Home has none. Files, Alerts and the top bar fol
 _Avoid_: Active product (when you mean the shown space), selected product
 
 **Screen column**:
-A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. `layout.json` keeps one width for each screen column (`columns`).
+A side column inside a screen whose width the owner drags: the section list of Settings, the list of the Git screen, the commit list of the Git history view and the desk conversation. It has the limits and the double click of a sidebar. the saved layout keeps one width for each screen column (`columns`).
 _Avoid_: Sidebar, side panel
 
 **Top row**:
@@ -496,7 +504,7 @@ The menu that opens with a right click, or with Shift+F10 or the Menu key, on a 
 _Avoid_: Right-click menu, popup, dropdown
 
 **Menu key**:
-Shift+F10 (the action "Context menu" in `keys.toml`) and the Menu key (fixed). In the sidebar they open the menu of the row under the cursor. Elsewhere they open the menu of the focused pane. A terminal program does not get these two keys.
+Shift+F10 (the action "Context menu") and the Menu key (fixed). In the sidebar they open the menu of the row under the cursor. Elsewhere they open the menu of the focused pane. A terminal program does not get these two keys.
 
 **Launcher**:
 The program of the desktop that lists the installed apps and starts them, for example Walker on Omarchy. It is not part of AgentSI.
@@ -511,7 +519,7 @@ The file `agentsi.svg` that `install.sh` writes to the `hicolor` icon theme of t
 _Avoid_: Logo, icon (alone)
 
 **Rail**:
-A collapsed sidebar: a strip of 40 px with one icon for each open pane, in stack order, and the expand button. A click on an icon expands the sidebar with that pane in front. `layout.json` keeps the collapsed sides (`collapsed`) and the width of each sidebar for the expand.
+A collapsed sidebar: a strip of 40 px with one icon for each open pane, in stack order, and the expand button. A click on an icon expands the sidebar with that pane in front. the saved layout keeps the collapsed sides (`collapsed`) and the width of each sidebar for the expand.
 _Avoid_: Mini sidebar, icon bar, activity bar
 
 **Pane stack**:
@@ -535,7 +543,7 @@ A screen of one feature that is not a priority of the product: Desk, Git, Voice,
 _Avoid_: Module, extra, plugin
 
 **Feature toggle**:
-The setting in `features.toml` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Features" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
+The setting `features.<page>` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Features" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
 _Avoid_: Feature flag
 
 **Agent record**:

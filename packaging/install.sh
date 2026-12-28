@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs AgentSI for the current user. It changes nothing outside $HOME.
 #
-#   packaging/install.sh [--from <dir>] [--bin-dir <dir>] [--data-root <dir>] [--enable] [--dry-run]
+#   packaging/install.sh [--from <dir>] [--bin-dir <dir>] [--enable] [--dry-run]
 #
 #   --from <dir>     Folder with the built programs. Default: bin/ next to this script (a tarball of
 #                    make dist), else target/release of this checkout.
@@ -10,11 +10,10 @@
 #                    and on Linux the pill service when agentsi-pill is installed. The pill service
 #                    starts with the graphical session.
 #                    Without it the script only installs the files and prints the command.
-#   --data-root <dir> The data root for a first install. Default:
-#                    ${XDG_DATA_HOME:-~/.local/share}/agentsi/data. The script writes it into
-#                    ~/.config/agentsi/home and makes an empty registry there. It never changes an
-#                    existing data root, home file or registry.
 #   --dry-run        Print what would happen. Change nothing.
+#
+# The script writes no data. The core makes its data folder at its first start:
+# ${XDG_DATA_HOME:-~/.local/share}/agentsi/data. It copies the data of version 0.2.0 there.
 #
 # Installs: agentsi and agentsi-core (required), agentsi-app and agentsi-pill (a headless
 # machine has no use for them: the script warns and goes on when they are missing).
@@ -31,7 +30,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 from="$here/../target/release"
 [ -d "$here/bin" ] && from="$here/bin"
 bin_dir="${HOME:?HOME is not set}/.local/bin"
-data_root=""
 enable=0
 dry=0
 
@@ -39,7 +37,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --from) from=${2:?--from needs a folder}; shift 2 ;;
     --bin-dir) bin_dir=${2:?--bin-dir needs a folder}; shift 2 ;;
-    --data-root) data_root=${2:?--data-root needs a folder}; shift 2 ;;
+    --data-root) echo "install.sh: --data-root is gone. The data is in \${XDG_DATA_HOME:-~/.local/share}/agentsi/data. Nothing was installed." >&2; exit 2 ;;
     --enable) enable=1; shift ;;
     --dry-run) dry=1; shift ;;
     -h|--help) awk 'NR == 1 { next } /^set -eu$/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
@@ -69,7 +67,6 @@ guard_home_path() {
 # All checks come before the first change, so a bad path changes nothing.
 guard_home_path --bin-dir "$bin_dir"
 guard_home_path XDG_CONFIG_HOME "$config_home"
-case "$data_root" in ""|/*) ;; *) die "--data-root must be an absolute path" ;; esac
 # render() puts these paths into sed commands, and the templates put them inside double quotes
 # (Exec of the desktop entry, ExecStart and Environment of the units).
 case "$bin_dir$HOME" in
@@ -89,13 +86,8 @@ done
 if [ -x "$from/agentsi-pill" ]; then have_pill=1; fi
 have_app=0
 if [ -x "$from/agentsi-app" ]; then have_app=1; fi
-home_file="$config_home/agentsi/home"
-# The script writes under XDG_DATA_HOME only for the desktop entry and for the default data root.
-first_root=0
-if [ -z "${AGENTSI_HOME:-}" ] && [ ! -s "$home_file" ]; then first_root=1; fi
-if { [ "$have_app" = 1 ] && [ "$(uname -s)" = Linux ]; } || { [ "$first_root" = 1 ] && [ -z "$data_root" ]; }; then
-  guard_home_path XDG_DATA_HOME "$data_home"
-fi
+# The script writes under XDG_DATA_HOME only for the desktop entry.
+if [ "$have_app" = 1 ] && [ "$(uname -s)" = Linux ]; then guard_home_path XDG_DATA_HOME "$data_home"; fi
 
 do_ mkdir -p "$bin_dir"
 for p in $programs; do
@@ -105,22 +97,6 @@ for p in $programs; do
   do_ mv -f "$bin_dir/.$p.new" "$bin_dir/$p"
   done_ "$bin_dir/$p"
 done
-
-# The data root of a first install: the home file names it, and it holds an empty registry.
-if [ -n "${AGENTSI_HOME:-}" ]; then
-  say "AGENTSI_HOME is set ($AGENTSI_HOME). The data root stays as it is."
-elif [ "$first_root" = 0 ]; then
-  say "The data root stays as $home_file names it: $(head -1 "$home_file")"
-else
-  [ -n "$data_root" ] || data_root="$data_home/agentsi/data"
-  do_ mkdir -p "$data_root" "$config_home/agentsi"
-  [ "$dry" = 1 ] || printf '%s\n' "$data_root" > "$home_file"
-  done_ "$home_file (data root $data_root)"
-  if [ ! -e "$data_root/agentsi.config.json" ]; then
-    [ "$dry" = 1 ] || printf '%s\n' '{ "owner": { "name": "the owner", "language": "English" }, "products": [] }' > "$data_root/agentsi.config.json"
-    done_ "$data_root/agentsi.config.json (empty registry)"
-  fi
-fi
 
 # Replaces @BINDIR@ and @HOME@ of a template. sed uses | as the separator: paths hold no |.
 render() {
