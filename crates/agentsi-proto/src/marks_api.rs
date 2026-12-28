@@ -188,9 +188,6 @@ pub struct DecideResult {
     pub status: Outcome,
     /// What to run once the decision is approved.
     pub action: Option<String>,
-    /// Why the commit of a global role file failed. The approval stands.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit_error: Option<String>,
     /// Why a reflection decision can never be applied. The decision is rejected, and
     /// a client reports this text as an error.
     #[serde(default, skip_serializing_if = "Option::is_none")]

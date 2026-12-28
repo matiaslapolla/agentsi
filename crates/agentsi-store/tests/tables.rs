@@ -1,10 +1,9 @@
-//! The schema: one write and read for each table (the 17 tables of Postgres
-//! and the local tables), and the checks of the type map.
+//! The schema: one write and read for each table and the checks of the type map.
 
 mod common;
 
 use agentsi_store::Store;
-use agentsi_store::schema::{LOCAL_TABLES, TABLES, all, table};
+use agentsi_store::schema::{TABLES, table};
 use common::{row, select_all, t};
 use rusqlite::types::Value;
 use std::collections::BTreeSet;
@@ -46,13 +45,8 @@ macro_rules! table_tests {
         #[test]
         fn the_tests_cover_each_table() {
             let tested: BTreeSet<&str> = [$(stringify!($name)),*].into_iter().collect();
-            let tables: BTreeSet<&str> = all().map(|t| t.name).collect();
+            let tables: BTreeSet<&str> = TABLES.iter().map(|t| t.name).collect();
             assert_eq!(tested, tables);
-            assert_eq!(TABLES.len(), 17);
-            assert_eq!(
-                LOCAL_TABLES.iter().map(|t| t.name).collect::<Vec<_>>(),
-                ["tickets", "desk_sessions", "desk_items"]
-            );
         }
     };
 }
@@ -85,7 +79,7 @@ fn the_sql_schema_has_the_columns_of_the_table_list() {
     let (_dir, store) = store();
     store
         .read(|c| {
-            for table in all() {
+            for table in TABLES {
                 let mut stmt = c.prepare(&format!(
                     "select name from pragma_table_info('{}') order by cid",
                     table.name
@@ -125,7 +119,7 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
             })
             .unwrap()
     };
-    let mut tables: BTreeSet<String> = all().map(|t| t.name.to_string()).collect();
+    let mut tables: BTreeSet<String> = TABLES.iter().map(|t| t.name.to_string()).collect();
     tables.insert("documents_fts".into());
     assert_eq!(names("table"), tables);
     let indexes: BTreeSet<String> = [

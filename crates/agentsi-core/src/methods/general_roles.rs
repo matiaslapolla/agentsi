@@ -1,12 +1,12 @@
 //! `roles.roster` and `role.general.*`: the writes of the roles screen. Spec:
 //! `docs/specs/agentsi-desktop-global-roles.md`. The logic is in
-//! `agentsi-agency::roles::{general, picker}`. Each write commits its files in the data root
-//! and sends `data.changed` of kind `roles`: with the product for a roster or a promote, and
-//! with no product for a general role, which every product can use.
+//! `agentsi-agency::roles::{general, picker}`. Each write sends `data.changed` of kind
+//! `roles`: with the product for a roster or a promote, and with no product for a general
+//! role, which every product can use.
 
-use super::roles::{Work, blocking, read, write};
+use super::roles::{blocking, read, write};
 use super::{Ctx, Router};
-use agentsi_agency::roles::{commit, general, picker};
+use agentsi_agency::roles::{general, picker};
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::roles_api::{
@@ -43,15 +43,9 @@ async fn roles_roster(ctx: Ctx, p: RolesRosterParams) -> Result<RolesRosterResul
         write(&w.store, move |tx| {
             picker::write_roster(tx, &root, &target, &roster)
         })?;
-        let commit = commit::commit_files(
-            &w.root,
-            &[agentsi_agency::registry::FILE],
-            &picker::commit_message(&product.id),
-        );
         Ok(RolesRosterResult {
             product: product.id,
             roster: p.roles,
-            commit,
         })
     })
     .await?;
@@ -84,18 +78,10 @@ async fn general_list(ctx: Ctx, _: GeneralListParams) -> Result<GeneralListResul
     .await
 }
 
-fn committed(w: &Work, paths: &[&str], message: String, role: GeneralRole) -> GeneralWriteResult {
-    GeneralWriteResult {
-        commit: commit::commit_files(&w.root, paths, &message),
-        role,
-    }
-}
-
 async fn general_create(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, RpcError> {
     let done = blocking(&ctx, move |w| {
         let role = general::create(&w.root, &p)?;
-        let message = format!("role({}): new general role", role.id);
-        Ok(committed(&w, &[general::FOLDER], message, role))
+        Ok(GeneralWriteResult { role })
     })
     .await?;
     changed(&ctx, "");
@@ -108,8 +94,7 @@ async fn general_update(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, 
         let users = read(&w.store, |c| {
             general::used_by(c, &w.registry.products, &role.id)
         })?;
-        let message = format!("role({}): edit the general role", role.id);
-        Ok((committed(&w, &[general::FOLDER], message, role), users))
+        Ok((GeneralWriteResult { role }, users))
     })
     .await?;
     let (done, users) = done;
@@ -126,12 +111,7 @@ async fn general_delete(ctx: Ctx, p: GeneralDeleteParams) -> Result<GeneralDelet
         read(&w.store, |c| {
             general::delete(c, &w.root, &w.registry, &p.id)
         })?;
-        let commit = commit::commit_files(
-            &w.root,
-            &[general::FOLDER],
-            &format!("role({}): delete the general role", p.id),
-        );
-        Ok(GeneralDeleteResult { id: p.id, commit })
+        Ok(GeneralDeleteResult { id: p.id })
     })
     .await?;
     changed(&ctx, "");
@@ -150,8 +130,7 @@ async fn general_promote(
         let role = write(&w.store, move |tx| {
             general::promote(tx, &root, &target, &agent)
         })?;
-        let message = format!("role({}): general role from {}", role.id, p.product);
-        Ok(committed(&w, &[general::FOLDER], message, role))
+        Ok(GeneralWriteResult { role })
     })
     .await?;
     crate::desk::stop(&ctx.core, &product);

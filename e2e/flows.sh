@@ -40,7 +40,7 @@ step() {
 }
 
 # The work folder of one flow: the two programs, a PATH with only git, a data root with an
-# owner-only registry (not a git repo, as CONTEXT.md defines it), a stage with a brief and
+# owner-only registry (not a git repo), a stage with a brief and
 # a roster, and a product repo with a README, one doc and two commits. The socket path must stay under 108 bytes, so the folder is in /tmp.
 work() {
   W=$(mktemp -d /tmp/agentsi-e2e.XXXXXX) || return

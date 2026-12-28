@@ -10,12 +10,12 @@
 use agentsi_proto::agency_api::{AuditParams, AuditReport, DataAudit};
 use agentsi_proto::method::Method;
 use agentsi_proto::roles_api::{
-    ApplyPlan, BriefView, ChangeStatus, CommitInfo, GeneralCreate, GeneralDelete,
-    GeneralDeleteParams, GeneralEntry, GeneralList, GeneralListParams, GeneralListResult,
-    GeneralPromote, GeneralPromoteParams, GeneralRole, GeneralUpdate, ResetPlan, RoleDef,
-    RoleSource, RolesBrief, RolesBriefParams, RolesList, RolesListParams, RolesListResult,
-    RolesReset, RolesResetParams, RolesRoster, RolesRosterParams, RolesValidate,
-    RolesValidateParams, RolesValidateResult, RosterEntry,
+    ApplyPlan, BriefView, ChangeStatus, GeneralCreate, GeneralDelete, GeneralDeleteParams,
+    GeneralEntry, GeneralList, GeneralListParams, GeneralListResult, GeneralPromote,
+    GeneralPromoteParams, GeneralRole, GeneralUpdate, ResetPlan, RoleDef, RoleSource, RolesBrief,
+    RolesBriefParams, RolesList, RolesListParams, RolesListResult, RolesReset, RolesResetParams,
+    RolesRoster, RolesRosterParams, RolesValidate, RolesValidateParams, RolesValidateResult,
+    RosterEntry,
 };
 use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
 use agentsi_ui::components::{ScrollY, ScrollYExt as _};
@@ -118,19 +118,6 @@ pub fn toggled(roster: &[String], id: &str) -> Vec<String> {
 /// A custom role with no specialty can become a general role.
 pub fn can_make_general(e: &RosterEntry) -> bool {
     e.source == Some(RoleSource::Custom) && !e.id.contains('.')
-}
-
-/// The line of a write: what it did, and what became of its commit.
-fn done_line(what: &str, commit: Option<CommitInfo>) -> String {
-    let c = commit.unwrap_or_default();
-    match (c.committed, c.error) {
-        (_, Some(e)) => format!(
-            "{what}. The commit was skipped: {}",
-            e.lines().next().unwrap_or_default()
-        ),
-        (true, None) => format!("{what} and committed."),
-        (false, None) => format!("{what}. No new commit."),
-    }
 }
 
 /// The lines that describe a reset plan, as `agentsi reset` prints them.
@@ -332,7 +319,7 @@ impl RolesScreen {
                 let done = cx.background_spawn(async move {
                     call.await.map_err(|e| e.to_string()).and_then(|r| {
                         if r.applied {
-                            Ok(done_line("Reset", r.commit))
+                            Ok("Reset.".to_string())
                         } else {
                             Err("The data changed since the plan. Nothing was written.".to_string())
                         }
@@ -346,7 +333,7 @@ impl RolesScreen {
             }
             Pending::DeleteGeneral(id) => self.send::<GeneralDelete>(
                 &GeneralDeleteParams { id: id.clone() },
-                move |r| done_line(&format!("General role {id} deleted"), Some(r.commit)),
+                move |_| format!("General role {id} deleted."),
                 false,
                 cx,
             ),
@@ -355,7 +342,7 @@ impl RolesScreen {
                     product: self.product.clone(),
                     agent,
                 },
-                |r| done_line(&format!("{} is a general role", r.role.id), Some(r.commit)),
+                |r| format!("{} is a general role.", r.role.id),
                 false,
                 cx,
             ),
@@ -399,7 +386,7 @@ impl RolesScreen {
         let product = self.product.clone();
         self.send::<RolesRoster>(
             &RolesRosterParams { product, roles },
-            |r| done_line(&format!("Roster: {}", r.roster.join(", ")), Some(r.commit)),
+            |r| format!("Roster: {}.", r.roster.join(", ")),
             false,
             cx,
         );
@@ -493,12 +480,7 @@ impl RolesScreen {
                 };
                 self.send::<GeneralCreate>(
                     &role,
-                    |r| {
-                        done_line(
-                            &format!("General role {} created", r.role.id),
-                            Some(r.commit),
-                        )
-                    },
+                    |r| format!("General role {} created.", r.role.id),
                     true,
                     cx,
                 );
@@ -512,7 +494,7 @@ impl RolesScreen {
                 };
                 self.send::<GeneralUpdate>(
                     &role,
-                    |r| done_line(&format!("General role {} saved", r.role.id), Some(r.commit)),
+                    |r| format!("General role {} saved.", r.role.id),
                     true,
                     cx,
                 );

@@ -67,7 +67,7 @@ A value is an id, an exact name or a part of a name. If two devices match, the p
 
 - The voice is Kokoro v1.0 on ONNX Runtime (`agentsi-voice::tts`). It reads the catalog files in `<models>/catalog/kokoro/`. The settings screen downloads them. Until then: `cargo run -p agentsi-voice --example fetch -- kokoro`.
 - The phonemes come from the `espeak-ng` program, version 1.52. `AGENTSI_ESPEAK` names another program. Without the program or the model, each reply shows a 3 s error line.
-- `voices.toml` gives the voice of each role and `lexicon.toml` the spoken form of words. The file in the data root replaces the default file of `packages/voice/`.
+- `voices.toml` gives the voice of each role and `lexicon.toml` the spoken form of words. The file in the data root replaces the default file of `crates/agentsi-voice/`.
 - On `voice.speak`, one thread renders the reply one sentence at a time into a queue, and the output stream plays from the queue. The first sentence plays while the next one renders. Two replies play one after the other.
 - On `voice.stop` or a click, the queue empties at once. The stream plays silence from its next buffer, which the pill asks to be 20 ms. The rest of the reply never renders.
 - The stream runs at 24 kHz if the device takes it, else at the device rate with a linear resample. It pauses when the queue is empty.

@@ -1,4 +1,4 @@
-//! The files in `packaging/`. The install script runs in a container
+//! The files in `packaging/` and the hooks of the plugin. The install script runs in a container
 //! (`packaging/test-install-container.sh`), not here.
 
 use serde_json::Value;
@@ -21,43 +21,70 @@ fn commands(hooks: &Value) -> Vec<(String, String)> {
     out
 }
 
-#[test]
-fn the_switch_over_hooks_use_no_node_and_no_plugin_path() {
-    let hooks: Value = serde_json::from_str(&packaging("hooks.json")).unwrap();
-    let all = commands(&hooks);
-    for (event, command) in &all {
-        assert!(!command.contains("node"), "{event}: {command}");
-        assert!(
-            !command.contains("CLAUDE_PLUGIN_ROOT"),
-            "{event}: {command}"
-        );
-    }
-    let guard: Vec<_> = all
-        .iter()
-        .filter(|(e, c)| e == "PreToolUse" && !c.contains("agentsi-core hook "))
-        .collect();
-    assert_eq!(guard.len(), 1);
-    assert!(guard[0].1.ends_with("agentsi hook pre-tool-use"));
-    assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+fn plugin_hooks() -> Value {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let text = std::fs::read_to_string(dir.join("../../plugin/hooks/hooks.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
 }
 
 #[test]
-fn the_switch_over_hooks_keep_each_bridge_event_of_the_plugin() {
+fn the_plugin_hooks_run_only_the_programs_of_agentsi() {
+    let hooks = plugin_hooks();
+    for (event, command) in commands(&hooks) {
+        let program = command
+            .strip_prefix("command -v ")
+            .and_then(|c| c.split(' ').next())
+            .unwrap_or_else(|| panic!("{event} has no test for its program: {command}"));
+        assert!(
+            ["agentsi", "agentsi-core"].contains(&program),
+            "{event}: {command}"
+        );
+        let run = format!("command -v {program} >/dev/null 2>&1 || exit 0; {program} hook ");
+        assert!(command.starts_with(&run), "{event}: {command}");
+    }
+    assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+    let guard = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(guard.ends_with("agentsi hook pre-tool-use"));
+}
+
+#[test]
+fn the_plugin_gives_the_core_each_event_of_the_bridge_once() {
+    let mut events: Vec<String> = commands(&plugin_hooks())
+        .into_iter()
+        .filter(|(_, c)| c.contains("agentsi-core hook "))
+        .map(|(event, command)| {
+            assert!(
+                command.contains(&format!("agentsi-core hook {event} ")),
+                "{event}: {command}"
+            );
+            event
+        })
+        .collect();
+    events.sort();
+    assert_eq!(
+        events,
+        [
+            "Notification",
+            "PermissionRequest",
+            "PostToolUse",
+            "PreToolUse",
+            "SessionStart",
+            "Stop",
+            "SubagentStart",
+            "SubagentStop",
+            "UserPromptSubmit",
+        ]
+    );
+}
+
+#[test]
+fn the_front_desk_skill_tells_claude_to_run_archive_and_restore() {
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let plugin = std::fs::read_to_string(dir.join("../../plugin/hooks/hooks.json")).unwrap();
-    let plugin: Value = serde_json::from_str(&plugin).unwrap();
-    let ours: Value = serde_json::from_str(&packaging("hooks.json")).unwrap();
-    let bridge = |hooks: &Value| {
-        let mut events: Vec<String> = commands(hooks)
-            .into_iter()
-            .filter(|(_, c)| c.contains("agentsi-core hook "))
-            .map(|(e, c)| format!("{e}:{c}"))
-            .collect();
-        events.sort();
-        events
-    };
-    assert_eq!(bridge(&ours), bridge(&plugin));
-    assert!(!bridge(&ours).is_empty());
+    let skill = std::fs::read_to_string(dir.join("../../plugin/skills/agentsi/SKILL.md")).unwrap();
+    assert!(skill.contains("run `agentsi archive <minutes-id>"));
+    assert!(skill.contains("run `agentsi restore <minutes-id>"));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # name	cwd	arguments (shell words)
 # An arguments column of `-` means no arguments.
 # cwd is a folder of the fixture: alpha, beta, or outside (a folder of no product).
-# Cases of `index` and `desk` come after the shared cases: they write into the index of Postgres.
+# Cases of `index` and `desk` come after the shared cases: they write into the index.
 # A step is separated from the next by ` ;; `. A step that starts with `@` is a harness step (see support.rs).
 # A fourth column `fresh` runs the case on a new work folder and a new database, because it writes.
 # A `rows` flag in the fifth column of a `fresh` case also compares the rows that the case leaves in `minutes`, `priorities`, `decisions` and `archive_records` with `<case>.rows`.
@@ -256,7 +256,6 @@ reflect-global	alpha	@sql-reflect ;; @sql-reflect-shared ;; @scenario-rglobal ;;
 decide-reflection-reject	alpha	decide 7 reject	fresh	reflect-rows
 reflect-bad-role	alpha	@sql-reflect ;; @sql-reflect-badrole ;; @scenario-rcurate ;; reflect --memory-only	fresh	reflect-rows
 reflect-no-proposal	alpha	@sql-reflect ;; @sql-reflect-no-proposal ;; decide 30 approve ;; decide 31 reject	fresh	reflect-rows
-reflect-commit-fail	alpha	@sql-reflect ;; @sql-reflect-shared ;; @scenario-rglobal ;; reflect ;; @git-hook-fail ;; decide 9 approve ;; @commits	fresh	reflect-rows
 render-missing	alpha	render
 render-bad-id	alpha	render "a b"
 render-unknown	alpha	render nope-001

@@ -1739,7 +1739,6 @@ mod tests {
                     minutes_id: Some("m1".into()),
                     status: Outcome::Approved,
                     action: Some("git tag v1".into()),
-                    commit_error: None,
                     refused: None,
                 }),
                 cx,

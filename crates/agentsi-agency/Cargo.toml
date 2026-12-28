@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Port of packages/core: the registry, status, snapshot and audit"
+description = "The agency: registry, roles, meetings, stories and reflection"
 
 [dependencies]
 agentsi-proto = { workspace = true }

@@ -5,8 +5,6 @@
 
 use super::text;
 use crate::meeting::log::sha256;
-use crate::roles::commit::commit_files;
-use agentsi_proto::roles_api::CommitInfo;
 use agentsi_store::read;
 use agentsi_store::reflection::{write_overlay, write_reflections};
 use regex::Regex;
@@ -114,14 +112,11 @@ pub fn record_decision(
 pub struct RoleFile {
     target: String,
     content: String,
-    message: String,
 }
 
 impl RoleFile {
-    /// Writes the file and commits it alone.
-    pub fn write(&self, root: &Path) -> Result<CommitInfo, String> {
-        write_role_file(root, &self.target, &self.content)?;
-        Ok(commit_files(root, &[&self.target], &self.message))
+    pub fn write(&self, root: &Path) -> Result<(), String> {
+        write_role_file(root, &self.target, &self.content)
     }
 }
 
@@ -221,7 +216,6 @@ pub fn settle(
         role_file: Some(RoleFile {
             target: target.into(),
             content: content.into(),
-            message: format!("reflect({product}): {reflection_id} proposal approved"),
         }),
     })
 }

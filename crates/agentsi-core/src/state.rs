@@ -186,8 +186,7 @@ impl Core {
 
     /// The store of the data root, made and migrated when the database file does not exist.
     /// A first install has no file, and its first setup or ticket needs one. The data root
-    /// must hold the registry, so a wrong `AGENTSI_HOME` gets no file. After the first use,
-    /// `import-postgres` without `--fresh` still imports into the file.
+    /// must hold the registry, so a wrong `AGENTSI_HOME` gets no file.
     /// It blocks: call it off the event loop.
     pub fn store_or_create(&self) -> agentsi_store::Result<Arc<Store>> {
         let opened = self.open_store(true)?;

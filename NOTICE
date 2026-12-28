@@ -1,4 +1,7 @@
 AgentSI
+Copyright 2026 AgentSI contributors
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
 Third-party notices. See VOICES.md for the full voice list.
 
 --------------------------------------------------------------------
@@ -33,36 +36,6 @@ AgentSI does not include or modify the weights. The user downloads them.
 Kokoro training data credits (attribution sets named on the model card):
 - SIWIS, CC BY 4.0.
 - Koniwa tnc, CC BY 3.0.
-
---------------------------------------------------------------------
-kokoro-onnx (Python package)
-MIT License. See the LICENSE file of the project.
-https://github.com/thewh1teagle/kokoro-onnx
-
---------------------------------------------------------------------
-piper-tts (Python package)
-GPL-3.0-or-later. Embeds espeak-ng (GPL-3.0).
-https://github.com/OHF-voice/piper1-gpl
-
---------------------------------------------------------------------
-phonemizer, espeakng-loader
-phonemizer is GPL-3.0. espeakng-loader is MIT and bundles espeak-ng (GPL-3.0).
-
---------------------------------------------------------------------
-Chatterbox (model and package chatterbox-tts), Resemble AI. MIT License.
-https://huggingface.co/ResembleAI/chatterbox
-Output carries the Perth watermark (resemble-perth, MIT).
-
---------------------------------------------------------------------
-Reference clips for Chatterbox (not shipped)
-Speech sets from Google, OpenSLR 61, 71 and 72.
-Copyright 2018, 2019 Google, Inc. Licensed under CC BY-SA 4.0.
-https://creativecommons.org/licenses/by-sa/4.0/
-Guevara-Rukoz et al. (2020). Crowdsourcing Latin American Spanish for
-Low-Resource Text-to-Speech. Proceedings of LREC 2020.
-https://aclanthology.org/2020.lrec-1.801/
-A clip derived from these sets must state: "modified: trimmed, resampled,
-joined", and must keep this credit.
 
 --------------------------------------------------------------------
 Ghostty (libghostty-vt)
@@ -369,8 +342,6 @@ crates/agentsi-voice/src/stt/decode.rs follows the steps of NemoConformerTdt
 (models/nemo.py) and of the text rule of _AsrWithDecoding (asr.py), version
 0.12.0: the greedy search over the token and duration scores, the limit of
 10 tokens at one frame, and the removal of the space before a mark.
-prototypes/stt-eval/eval.py calls the package. It is a harness and ships
-with no release.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -430,7 +401,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------
 kokoro-onnx 0.6.1 (adapted, crates/agentsi-voice/src/tts)
-Copyright thewh1teagle. MIT License.
+Copyright (c) 2025 github.com/thewh1teagle. MIT License.
 https://github.com/thewh1teagle/kokoro-onnx
 tts/chunk.rs follows chunker.py, and tts/kokoro.rs follows the steps of
 Kokoro.create (the style row, the batches, the trim and the pauses).

@@ -1,4 +1,4 @@
-//! SQLite schema, migrations, stores, Postgres import.
+//! SQLite schema, migrations, stores.
 //! Spec: `docs/specs/agentsi-desktop-data.md`. ADR 0006.
 
 pub mod backup;
@@ -7,7 +7,6 @@ pub mod clear;
 pub mod db;
 pub mod desk;
 pub mod error;
-pub mod import;
 pub mod meeting;
 pub mod paths;
 pub mod rank;

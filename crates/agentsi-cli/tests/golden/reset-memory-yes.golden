@@ -3,7 +3,7 @@ exit: 0
 --- stdout
 Se resetea pm en alpha al rol global.
   elimina  alpha/memory/pm.json
-Reseteado, sin commit nuevo.
+Reseteado.
 
 --- stderr
 

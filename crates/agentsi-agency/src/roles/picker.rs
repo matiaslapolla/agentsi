@@ -71,11 +71,6 @@ fn unavailable(text: String) -> super::Error {
     super::Error::Agency(crate::error::Error::Unavailable(text))
 }
 
-/// The message of the commit of the registry.
-pub fn commit_message(product: &str) -> String {
-    format!("roster({product}): set from the roles screen")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,9 +4,8 @@
 //! 2. else `$AGENTSI_PLUGIN_DIR/agents`, when the variable is set;
 //! 3. else the role files that the build holds.
 //!
-//! The build holds the files of `plugin/agents/` of this repo. After the
-//! switch-over the plugin stays in Claude Code and the Rust programs are on the
-//! `PATH`, so a program has no checkout to read. Rule 3 needs no setup.
+//! The build holds the files of `plugin/agents/` of this repo. A program
+//! has no checkout to read, so rule 3 needs no setup.
 
 use std::path::{Path, PathBuf};
 
@@ -108,6 +107,16 @@ impl RoleFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_role_template_of_the_plugin_parses_as_a_role_file() {
+        let text = include_str!("../../../../plugin/templates/role.md");
+        let (front, body) = crate::roster::parse_agent_file(text);
+        assert_eq!(front["tools"], "Read, Grep, Glob");
+        assert!(body.contains("You weigh:"));
+        // The prompt of a meeting adds the shared rules, so no role file holds them.
+        assert!(!body.contains("## How you work"));
+    }
 
     #[test]
     fn the_build_holds_the_five_roles_of_the_plugin() {

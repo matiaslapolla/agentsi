@@ -1,9 +1,5 @@
-//! What the golden test and `examples/golden_tool.rs` share: the fixture, the
-//! cases and the one normalization of the output. The TypeScript side and the
-//! Rust side use the same code, so a golden file proves the same thing for both.
-//! See `tests/golden/README.md`.
-
-#![allow(dead_code)]
+//! The fixture, the cases and the one normalization of the output of the golden
+//! test. See `tests/golden/README.md`.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -206,9 +202,7 @@ fn fill_work(dir: &Path, work: &str) {
     }
 }
 
-/// The git variables of a run. The data root is a git repo, and a command that
-/// writes the registry commits it. `make-golden.sh` sets the same ones. The
-/// fixed dates make each commit hash the same in each run, so a golden file
+/// The git variables of a run. The fixed dates make each commit hash the same in each run, so a golden file
 /// can hold one (`story result`, `story accept`). The date is in the future, so
 /// the commits stay in the 14 days of the snapshot (`git log --since`).
 pub const GIT_ENV: [(&str, &str); 8] = [
@@ -246,15 +240,14 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// A step of the harness, not of the CLI: it shows a change on disk. It runs
-/// the same way after the TypeScript run and after the Rust run.
+/// A step of the harness, not of the CLI: it shows a change on disk.
 ///
 /// - `@registry`: the text of `agentsi.config.json`;
-/// - `@commits`: the subjects of the commits of the data root, newest first;
+/// - `@commits`: the subjects of the commits of the data root. A command adds none;
 /// - `@story-branch`: makes the branch of the ready story S001 in the repo of `beta`;
 /// - `@tree`: the files under `root` and `repos`, with no `.git`, no `backups` and no database file;
 /// - `@claude-calls`: each call that the fake `claude` got, in the order of its key;
-/// - `@meeting-rows`: the rows that a meeting writes. The script reads them from Postgres, the test from SQLite.
+/// - `@meeting-rows`: the rows that a meeting writes.
 pub fn harness(work: &Path, step: &str) -> (i32, String, String) {
     match step {
         "@claude-calls" => (0, claude_calls(work), String::new()),
@@ -263,14 +256,6 @@ pub fn harness(work: &Path, step: &str) -> (i32, String, String) {
             reflect_rows_text(work, reflect_sqlite_rows(work)),
             String::new(),
         ),
-        "@git-hook-fail" => {
-            use std::os::unix::fs::PermissionsExt as _;
-            let hook = work.join("root/.git/hooks/pre-commit");
-            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-            std::fs::write(&hook, "#!/bin/sh\necho 'the hook says no' >&2\nexit 1\n").unwrap();
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-            (0, String::new(), String::new())
-        }
         _ if step.starts_with("@scenario-") => {
             std::fs::write(work.join("claude-scenario"), &step["@scenario-".len()..]).unwrap();
             (0, String::new(), String::new())
@@ -410,12 +395,7 @@ pub fn prepare(work: &Path) {
     conn.execute_batch(&sql).unwrap();
 }
 
-/// A case with `rows` is compared on its rows too. These are the tables that a
-/// write changes. A row is a JSON object. Both engines give the same shape:
-/// Postgres through `rows.sql`, SQLite through `sqlite_rows`.
-pub const ROWS_TABLES: [&str; 4] = ["minutes", "priorities", "decisions", "archive_records"];
-
-/// The rows of a SQLite database file, in the shape of `rows.sql`.
+/// The rows of a SQLite database file.
 pub fn sqlite_rows(db: &Path) -> serde_json::Value {
     use rusqlite::{Connection, OpenFlags};
     use serde_json::{Map, Value, json};
@@ -476,8 +456,7 @@ pub fn sqlite_rows(db: &Path) -> serde_json::Value {
 /// The text of a `.rows` file: the rows with sorted keys and the one
 /// normalization of time. A `decided_at` after the fixture dates (all are
 /// before 2026-10-31) was set by the run, so it is `<NOW>`; an earlier one is
-/// written as `Date.toISOString()` writes it, because Postgres and SQLite
-/// print an instant in other ways.
+/// written as an ISO 8601 UTC text.
 pub fn rows_text(rows: serde_json::Value) -> String {
     use serde_json::Value;
     const FIXTURE_END_MS: i64 = 1_793_404_800_000; // 2026-10-31T00:00:00Z
@@ -514,8 +493,8 @@ pub fn rows_text(rows: serde_json::Value) -> String {
     text
 }
 
-/// The calls that the fake `claude` wrote. The TypeScript code asks for `json` and
-/// the Rust code for `stream-json` with `--verbose`. Everything else must be equal.
+/// The calls that the fake `claude` wrote. The golden files hold the output
+/// format as `json`, and the program asks for `stream-json` with `--verbose`.
 fn claude_calls(work: &Path) -> String {
     let dir = work.join("claude-calls");
     let mut names: Vec<_> = std::fs::read_dir(&dir)
@@ -696,8 +675,7 @@ fn query_rows(
 /// A file of the work folder: this run loaded a file of `fixture/sql/`.
 pub const SQL_LOADED: &str = "sql-loaded";
 
-/// Loads `fixture/sql/<name>.sql` into the database of a run. The TypeScript run
-/// loads the same file into Postgres.
+/// Loads `fixture/sql/<name>.sql` into the database of a run.
 fn load_sql(work: &Path, name: &str) {
     let file = golden_dir().join(format!("fixture/sql/{name}.sql"));
     let sql = std::fs::read_to_string(&file).unwrap();
@@ -772,7 +750,7 @@ const MEETING_TABLES: [&str; 8] = [
 /// 3. the seconds of the index line of `desk` and `index`.
 /// 4. `generated_at` of the audit.
 /// 5. the date of the last commit in `status`: a commit of the run has the date of the run.
-/// 6. the minutes since the last index in `status`: the TypeScript CLI is slower than the Rust CLI.
+/// 6. the minutes since the last index in `status`, which depends on the speed of the run.
 /// 7. in the MCP text, the hash of a commit and the time of `updated=`, which come from the run.
 /// 8. in the output of `meet`, the date part of a new minutes id and the seconds of a run.
 /// 9. the id of a reflection, the id of a new memory item and a time after 2026-10-31.
@@ -885,7 +863,7 @@ fn canonical(v: serde_json::Value) -> serde_json::Value {
 
 /// The text of an MCP answer with the parts removed that depend on the run or on
 /// the engine of the search:
-/// 1. the snippet of each hit, because Postgres `ts_headline` and FTS5 `snippet` cut other words,
+/// 1. the snippet of each hit, because the golden files come from another search engine,
 /// 2. the 12-character hash of a commit ref, and the time after `updated=`;
 /// 3. the rules of `normalize`.
 fn mcp_text(text: &str, work: &Path) -> String {
@@ -923,8 +901,7 @@ pub fn mcp_golden(work: &Path, stdout: &str) -> String {
         .collect();
     answers.sort_by_key(|a| a["id"].as_i64().unwrap_or(i64::MAX));
     for a in &mut answers {
-        // The TypeScript server has only these 5 tools. The ticket tools of the Rust
-        // server have their own test (`mcp_tickets.rs`).
+        // The golden files hold these 5 tools. The ticket tools have their own test (`mcp_tickets.rs`).
         if let Some(tools) = a.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
             tools.retain(|t| {
                 matches!(

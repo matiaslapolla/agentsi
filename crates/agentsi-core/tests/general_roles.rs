@@ -1,6 +1,6 @@
 //! `role.general.*` and `roles.roster` over the socket: a general role is a file of the data
-//! root that every product can add to its roster. Each write commits its file and sends
-//! `data.changed` of kind `roles`.
+//! root that every product can add to its roster. Each write sends `data.changed` of kind
+//! `roles` and makes no commit, also when the data root is a git repo.
 
 mod common;
 
@@ -73,7 +73,6 @@ fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_whil
 
     let made = c.ok("role.general.create", designer());
     assert_eq!(made["role"], designer());
-    assert_eq!(made["commit"]["committed"], true, "{made}");
     assert_eq!(
         c.next_event("data.changed"),
         json!({"product": "", "kind": "roles"})
@@ -84,10 +83,9 @@ fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_whil
             .unwrap()
             .ends_with("You are the designer.\n")
     );
-    assert!(
-        git(&root, &["status", "--porcelain", "plugin"])
-            .trim()
-            .is_empty()
+    assert_eq!(
+        git(&root, &["status", "--porcelain", "plugin"]),
+        "?? plugin/\n"
     );
 
     let r = c.call(
@@ -142,14 +140,10 @@ fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_whil
     for product in ["alpha", "beta"] {
         c.ok("roles.roster", json!({"product": product, "roles": ["pm"]}));
     }
-    let gone = c.ok("role.general.delete", json!({"id": "designer"}));
-    assert_eq!(gone["commit"]["committed"], true, "{gone}");
+    c.ok("role.general.delete", json!({"id": "designer"}));
     assert!(!file.exists());
-    assert!(
-        git(&root, &["status", "--porcelain", "plugin"])
-            .trim()
-            .is_empty()
-    );
+    assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]).trim(), "1");
+    assert_eq!(git(&root, &["diff", "--cached", "--name-only"]), "");
 }
 
 #[test]

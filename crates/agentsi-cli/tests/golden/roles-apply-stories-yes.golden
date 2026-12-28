@@ -8,7 +8,7 @@ Stories: apagado -> test "pnpm test {files}", gate "pnpm lint", "pnpm test", rep
 
 Base de datos (brief y overlays): sin cambios.
 
-Aplicado y commiteado.
+Aplicado.
 
 --- stderr
 
@@ -29,7 +29,6 @@ exit: 0
 ## @commits
 exit: 0
 --- stdout
-roles(alpha): set roster and stories
 chore: the registry
 
 --- stderr

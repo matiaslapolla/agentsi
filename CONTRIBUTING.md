@@ -4,7 +4,7 @@ AgentSI is a personal tool. Issues and pull requests are welcome, but there is n
 
 ## Setup
 
-Follow the README up to `agentsi doctor`. The tests need no database and no `claude` CLI.
+Build the workspace first. The section below has the steps. The tests need no database and no `claude` CLI.
 
 - The tests make git commits, so git needs `user.name` and `user.email`.
 - The story session tests need a working `bwrap`. Without it, they skip.
@@ -14,23 +14,17 @@ Follow the README up to `agentsi doctor`. The tests need no database and no `cla
 Run these from the repo root:
 
 ```sh
-pnpm typecheck
-pnpm lint
-pnpm test
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo nextest run --workspace --locked
+cargo test --doc --workspace --locked
 ```
 
-For a change in `packages/voice`, also run:
+The CI runs the same commands, and `cargo deny check licenses bans sources`.
 
-```sh
-cd packages/voice
-uv run pytest
-```
+## Build
 
-The CI runs the same commands.
-
-## Build the Rust workspace (desktop app)
-
-The Rust rebuild lives in `crates/`. `crates/README.md` lists the crates. The TypeScript code stays until the switch-over.
+The code is one Rust workspace in `crates/`. `crates/README.md` lists the crates.
 
 ### Linux
 
@@ -178,7 +172,7 @@ Not supported in M1. M2 adds the Xcode command line tools step, a macOS CI job, 
 ## Commits
 
 - Keep each commit small and about one change.
-- Before each commit, typecheck, lint and the tests of the change must pass.
+- Before each commit, `cargo fmt`, `cargo clippy` and the tests of the change must pass.
 - The tests use a throwaway data root. Never point a test at your real data root.
 - A branch that changes `crates/`, `plugin/` or `packaging/` adds a changelog fragment. See [`changelog.d/README.md`](changelog.d/README.md).
 
@@ -198,7 +192,7 @@ The docs use Simplified Technical English:
 - One name for each thing, from `CONTEXT.md`.
 - No semicolons and no arrows in place of verbs.
 
-Code, comments, commit messages and docs are in English. The web UI is in Spanish for now.
+Code, comments, commit messages and docs are in English. Some commands of the CLI print Spanish for now.
 
 ## The guide
 
@@ -213,4 +207,4 @@ Code, comments, commit messages and docs are in English. The web UI is in Spanis
 
 ## License
 
-By contributing, you agree that your contribution uses the license of the part you change: MIT for the repo, GPL-3.0-or-later for `packages/voice`.
+AgentSI uses the Apache License 2.0. By contributing, you agree that your contribution uses the same license.

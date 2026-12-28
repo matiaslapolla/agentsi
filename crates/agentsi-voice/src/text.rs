@@ -1,4 +1,4 @@
-//! The text rules of voice mode. They port `plugin/hooks/voice-mode.mjs`.
+//! The text rules of voice mode.
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -121,7 +121,7 @@ pub fn transcript_head(session: &str) -> String {
     format!("# Voice session {session}\n\n")
 }
 
-/// One turn of a transcript file, as `voice-mode.mjs` writes it.
+/// One turn of a transcript file.
 pub fn transcript_entry(
     timestamp: &str,
     prompt: &str,

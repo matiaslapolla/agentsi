@@ -1004,15 +1004,7 @@ impl SetupScreen {
         cx: &mut Context<Self>,
     ) {
         match r {
-            Ok(r) if r.applied => {
-                if let Some(c) = r.commit.and_then(|c| c.error) {
-                    self.notes.push(format!(
-                        "The commit was skipped: {}",
-                        c.lines().next().unwrap_or_default()
-                    ));
-                }
-                self.next_write(f, cx)
-            }
+            Ok(r) if r.applied => self.next_write(f, cx),
             Ok(_) => {
                 self.writes.clear();
                 self.fail(
@@ -1821,7 +1813,7 @@ mod tests {
                 "changes": [{"path": "brief.json", "status": "new", "diff": ""}],
                 "stories_before": null, "stories_after": null, "stories_changed": false
             },
-            "failures": [], "applied": false, "commit": null, "warnings": []
+            "failures": [], "applied": false, "warnings": []
         }))
         .unwrap()
     }

@@ -8,12 +8,11 @@ An agency of role agents for your own products.<br>
 A PM, a dev, a QA, a scout and a social role read your product, meet and rank what to do next.<br>
 You approve every change.
 
-[![CI](https://github.com/matiaslapolla/agentsi/actions/workflows/ci.yml/badge.svg)](https://github.com/matiaslapolla/agentsi/actions/workflows/ci.yml)
 [![Rust](https://github.com/matiaslapolla/agentsi/actions/workflows/rust.yml/badge.svg)](https://github.com/matiaslapolla/agentsi/actions/workflows/rust.yml)
 [![Release](https://img.shields.io/github/v/release/matiaslapolla/agentsi?include_prereleases&label=release)](https://github.com/matiaslapolla/agentsi/releases)
 ![Platform](https://img.shields.io/badge/platform-Linux-informational)
 ![Voice](https://img.shields.io/badge/voice-on%20device-8b5cf6)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/guide/img/desk-conversation-light.png">
@@ -106,8 +105,6 @@ The agency:
 
 AgentSI is a personal tool, shared as it is. Linux is the only tested platform. macOS comes later.
 
-The repo still holds the old TypeScript web app in `apps/` and `packages/`. The switch-over step removes it.
-
 ## The four programs
 
 | Program | What it does |
@@ -179,6 +176,6 @@ The domain terms are in [`CONTEXT.md`](CONTEXT.md). The voice models and their l
 - [ROADMAP.md](ROADMAP.md): what comes next.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change.
 - [SECURITY.md](SECURITY.md): the threat model and how to report a vulnerability.
-- [LICENSE](LICENSE): MIT. The Rust crates declare Apache-2.0 (ADR 0008).
+- [LICENSE](LICENSE): Apache-2.0. [NOTICE](NOTICE) names the third-party code, fonts and models.
 
 Open source and free forever. Made in Argentina.

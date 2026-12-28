@@ -456,24 +456,6 @@ pub fn plan_apply(
     Ok((Ok(planned), warnings))
 }
 
-/// The message of the commit of the registry.
-pub fn commit_message(plan: &ApplyPlan) -> String {
-    format!(
-        "roles({}): {}{}",
-        plan.product,
-        if plan.register {
-            "register and set roster"
-        } else {
-            "set roster"
-        },
-        if plan.stories_changed {
-            " and stories"
-        } else {
-            ""
-        }
-    )
-}
-
 /// Writes a plan in one transaction. The registry is the last step: a failed
 /// edit returns an error, and the caller rolls the database back.
 pub fn write_plan(tx: &Transaction, root: &Path, planned: &Planned) -> super::Result<()> {
@@ -692,7 +674,6 @@ mod tests {
         .unwrap();
         let p = plan(&e).unwrap();
         assert!(p.plan.stories_changed);
-        assert!(commit_message(&p.plan).ends_with("set roster and stories"));
 
         let new = Product {
             id: "q".into(),

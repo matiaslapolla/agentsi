@@ -1,4 +1,4 @@
--- Synthetic data for the golden tests. Loaded into Postgres (TypeScript CLI) and SQLite (Rust CLI).
+-- Synthetic data for the golden tests. `support.rs` loads it into SQLite.
 -- {{WORK}} is the work folder of one run. See README.md.
 insert into products (id, name, paths, status) values ('alpha', 'Alpha', '["{{WORK}}/repos/alpha"]', 'active') on conflict (id) do nothing;
 insert into products (id, name, paths, status) values ('beta', 'Beta', '["{{WORK}}/repos/beta"]', 'planned') on conflict (id) do nothing;

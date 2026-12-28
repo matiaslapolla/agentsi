@@ -39,17 +39,6 @@ Risk for a user: low.
 - A prompt injection in the product docs can still steer the minutes. The minutes stay on your machine. Nothing acts on a decision until you approve it.
 - The snapshot of a meeting goes to Anthropic. The README lists what it holds.
 
-### Web app
-
-Risk for a user: low to medium.
-
-- The web app binds to `127.0.0.1:3361`. It has no authentication.
-- A proxy rejects each request whose `Host` header is not `127.0.0.1`, `localhost` or `[::1]`. This blocks DNS rebinding.
-- Server actions check that `Origin` matches `Host`.
-- The web app can approve, change or discard a story and log a listen. It cannot start a story session. Only the CLI can.
-- `agentsi web` runs `next dev`, not a production build.
-- Any other local user or process on the machine can reach the web app.
-
 ### MCP server
 
 Risk for a user: low.
@@ -62,13 +51,6 @@ Risk for a user: low.
 Risk for a user: low.
 
 - While the plugin is on, the hook runs before each Bash call in every Claude Code session. It asks before `git push` and `gh pr create`.
+- The hook runs the program `agentsi`. If `agentsi` is not on the `PATH` of Claude Code, the hook does nothing.
 - A script file that pushes passes the guard. The hook is a prompt, not a security boundary.
 - To turn it off, disable the plugin or remove the hook from `plugin/hooks/hooks.json`.
-
-### Postgres
-
-Risk for a user: low.
-
-- `docker-compose.yml` uses the user `agentsi` with the password `agentsi`.
-- The port binds to `127.0.0.1:5561` only. Any local process can connect.
-- The database holds an index of your products and the meeting usage. Do not expose the port.

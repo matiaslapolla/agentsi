@@ -309,6 +309,7 @@ mod tests {
             (3, "The dictation key", "the-dictation-key"),
             (2, "Data", "data"),
             (3, "Backups", "backups"),
+            (3, "Old data in Postgres", "old-data-in-postgres"),
             (3, "Clear data", "clear-data"),
             (
                 2,
@@ -410,9 +411,13 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_english_and_names_no_web_screen_postgres_or_make_dev() {
+    fn the_page_is_english_and_names_no_web_screen_or_make_dev_and_postgres_only_for_old_data() {
         assert!(!PAGE.contains("<html"), "the page is Markdown");
-        let page = PAGE.to_lowercase();
+        // One section tells an owner with old data which version still imports it.
+        let start = PAGE.find("### Old data in Postgres\n").unwrap();
+        let end = start + PAGE[start..].find("\n### Clear data\n").unwrap();
+        assert!(PAGE[start..end].contains("0.2.0 is the last version that imports it"));
+        let page = [&PAGE[..start], &PAGE[end..]].concat().to_lowercase();
         for banned in [
             "postgres",
             "make dev",

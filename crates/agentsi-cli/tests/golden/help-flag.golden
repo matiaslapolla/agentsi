@@ -2,11 +2,12 @@ exit: 0
 --- stdout
 Usage: agentsi <command> [options]
 
-  up        Start Postgres and apply migrations
+  up        Start the core and open the database
   doctor    Check the tools that AgentSI needs
   migrate   Apply pending SQL migrations
-  data      Move data of an old data root into the database
+  data      Removed: say which version imports data from Postgres
   backup    Dump the database and copy the registry into the backups folder of the data root
+  clear     Delete a product, old meetings, call audio, transcripts, logs or backups; --yes deletes
   whoami    Detect the product of a directory
   desk      Open the front desk: product, index, status and pending decisions as one JSON object
   index     Update the knowledge base index
@@ -27,7 +28,7 @@ Usage: agentsi <command> [options]
   reflect   Curate each agent's memory, then propose one prompt change gated by replay (revert: undo one)
   render    Render the audio of a meeting
   voice     Turn voice mode on or off for the current Claude Code session
-  web       Start the web app
+  web       Open the desktop app
   mcp       Run the MCP server on stdio
 
 --- stderr

@@ -5,7 +5,7 @@ Se resetea alpha a los roles globales.
   elimina  alpha/brief.json
   elimina  alpha/agents/qa.md
   roster   pm, dev, qa -> pm, dev
-Reseteado y commiteado.
+Reseteado.
 
 --- stderr
 
@@ -42,7 +42,6 @@ exit: 0
 ## @commits
 exit: 0
 --- stdout
-reset(alpha): all
 chore: the registry
 
 --- stderr

@@ -1,8 +1,8 @@
 //! The golden test: each ported command runs on the fixed fixture, against a real
-//! core, and its output must equal the file in `tests/golden/` that the
-//! TypeScript CLI wrote on the same data. `cargo test -p agentsi-cli --test golden`.
+//! core, and its output must equal the file in `tests/golden/`.
+//! `cargo test -p agentsi-cli --test golden`.
 //! A case with `rows` also leaves rows that must equal `<case>.rows`.
-//! To write the files again: `tests/golden/make-golden.sh`.
+//! `tests/golden/README.md` says where the files come from and how to change one.
 
 #[path = "golden/support.rs"]
 mod support;
@@ -160,7 +160,6 @@ fn run_one(
         socket: socket.clone(),
     };
     let text = run_case(&work, &socket, p, case);
-    // The rows of SQLite after the Rust CLI, against the rows of Postgres after the TypeScript CLI.
     let rows = if case.reflect_rows {
         Some(support::reflect_rows_text(
             &work,
@@ -174,7 +173,7 @@ fn run_one(
 }
 
 #[test]
-fn each_ported_command_prints_what_the_typescript_cli_printed() {
+fn each_command_prints_its_golden_file() {
     let programs = programs();
     let dir = tempfile::tempdir().unwrap();
     // `/tmp/.tmpXXXX`: no symbolic link in the path, so a process cwd equals the work path.
@@ -188,9 +187,9 @@ fn each_ported_command_prints_what_the_typescript_cli_printed() {
     let mut failures = Vec::new();
     let mut check = |name: &str, extension: &str, got: String| {
         let file = support::golden_dir().join(format!("{name}.{extension}"));
-        if std::env::var_os("AGENTSI_BLESS_RUST").is_some() {
-            // For a look at a difference only. A file that the Rust CLI wrote proves nothing.
-            std::fs::write(file.with_extension("rust"), &got).unwrap();
+        if std::env::var_os("AGENTSI_GOLDEN_NEW").is_some() {
+            // For a look at a difference before it goes into the golden file.
+            std::fs::write(file.with_extension(format!("{extension}.new")), &got).unwrap();
         }
         let want =
             std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
@@ -232,8 +231,7 @@ fn each_ported_command_prints_what_the_typescript_cli_printed() {
 }
 
 /// The file `reflect-revert.golden` holds the rows before the reflection and after its
-/// revert, as Postgres gave them to the TypeScript CLI. The test above proves that the
-/// Rust CLI leaves the same rows. This one proves what those rows say: each earlier
+/// revert. The test above proves that the CLI leaves the same rows. This one proves what those rows say: each earlier
 /// item is back exactly, and the only new items are the retired additions.
 #[test]
 fn a_revert_restores_each_earlier_item_exactly() {

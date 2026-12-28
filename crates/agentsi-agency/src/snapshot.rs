@@ -32,7 +32,7 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", ".worktrees", ".git", ".next", "di
 const MAX_FILE_BYTES: u64 = 200 * 1024;
 const GROUP_ORDER: [&str; 4] = ["docs/ideas", "docs/specs", "docs/plans", "docs/adr"];
 
-/// Commits that AgentSI makes on its own workspace: they repeat what the
+/// Commits that AgentSI 0.2.0 and older made in its data root: they repeat what the
 /// minutes and memory sections already say.
 static BOOKKEEPING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-Za-z0-9_]+ \S+ (minutes|memory|reflect|roles)\([A-Za-z0-9_.-]+\): ").unwrap()

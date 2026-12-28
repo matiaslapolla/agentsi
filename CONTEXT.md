@@ -244,23 +244,23 @@ What one agent learned about one product, kept as separate items that the owner 
 _Avoid_: Knowledge base, context, notes
 
 **Workspace**:
-The `workspace/` folder of the data root. Since ADR 0003 it holds only the audio of each meeting. The minutes, the memory and the stories are in Postgres.
+The `workspace/` folder of the data root. It holds only the audio of each meeting. The minutes, the memory and the stories are in the SQLite file `agentsi.db`.
 _Avoid_: Data dir, storage
 
 **Data root**:
-The folder that holds the registry, the workspace, the voice files and the backups. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. Without either, it is the data folder. It is not a git repo, and AgentSI makes no commits in it (ADR 0003).
+The folder that holds the registry, the workspace, the voice files and the backups. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. The install script makes the data folder and names it there. AgentSI never makes a commit in it, also when a git repo holds it (ADR 0003).
 _Avoid_: Data dir, data repo
 
 **Data folder**:
-The ignored `data/` folder of the code checkout, the default data root.
+`~/.local/share/agentsi/data`, the data root that the install script makes.
 _Avoid_: Data repo
 
 **Store**:
-The module that reads and writes one kind of data in Postgres, such as the story store or the memory store.
+The module that reads and writes one kind of data in the SQLite file, such as the story store or the memory store.
 _Avoid_: Repository, DAO
 
 **Code checkout**:
-The AgentSI repo: packages, web app, plugin and the global roles in `plugin/agents/`.
+The AgentSI repo: the crates, the plugin and the global roles in `plugin/agents/`.
 _Avoid_: Repo root, install dir
 
 **Code graph**:
@@ -432,7 +432,7 @@ The list of rows and files that a delete of the "Data" section removes, with cou
 _Avoid_: Preview, dry run
 
 **Clear data**:
-The delete of the "Data" section of the settings screen and of `agentsi clear`. It runs a backup first. It never deletes a repo, a branch, a worktree or a model. `agentsi clear` is not in `agentsi help` until the switch-over writes the help text again.
+The delete of the "Data" section of the settings screen and of `agentsi clear`. It runs a backup first. It never deletes a repo, a branch, a worktree or a model.
 _Avoid_: Purge, wipe, reset (`roles.reset` is the reset of role files)
 
 **Tab group**:

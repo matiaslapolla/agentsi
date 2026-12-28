@@ -1270,7 +1270,6 @@ mod tests {
             minutes_id: None,
             status,
             action: None,
-            commit_error: None,
             refused: None,
         };
         assert!(super::applied(8, &reply(Outcome::Approved)).is_ok());

@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::path::Path;
 
 /// Settles the proposal of a reflection decision, then records what came of it on
-/// the decision. A role file and its commit come after the last row, so a failed
+/// the decision. A role file comes after the last row, so a failed
 /// write rolls each row back.
 ///
 /// A reflection with no proposal rejects the decision. The reason travels in the
@@ -53,16 +53,14 @@ fn settle_reflection(
         "update decisions set status = ?2, decided_at = ?3 where id = ?1",
         params![id, name, clock::iso(now_ms)],
     )?;
-    let commit = match role_file {
-        Some(file) => Some(file.write(&root).map_err(Error::Unavailable)?),
-        None => None,
-    };
+    if let Some(file) = role_file {
+        file.write(&root).map_err(Error::Unavailable)?;
+    }
     Ok(DecideResult {
         product,
         minutes_id: None,
         status: outcome,
         action: None,
-        commit_error: commit.and_then(|c| c.error),
         refused,
     })
 }
@@ -140,7 +138,6 @@ pub(crate) fn decide_at(
             Verdict::Rejected => Outcome::Rejected,
         },
         action,
-        commit_error: None,
         refused: None,
     })
 }

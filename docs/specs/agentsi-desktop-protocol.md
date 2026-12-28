@@ -178,7 +178,7 @@ Decided 2026-11-07. `agentsi voice on` in a plain Claude Code session (no `AGENT
 These additions are also part of protocol 1:
 
 - `product.list` returns `{products}`, in the order of their ids. A product has `id`, `name` and `path`. `name` is the id when the store has no name. `path` is the first folder of the product, or null. `archived` is true when the archive record holds the product. The core leaves the field out when it is false, and a client reads a missing field as false. The app lists no archived product in its sidebar. It reads the list again at `data.changed` with `kind` `product` (an archive or a restore of a product, also by the CLI). If the active product leaves the list, the first product of the sidebar becomes active. The start does the same for the saved active product.
-- If `<data root>/agentsi.db` does not exist, `product.list` returns no products, and the core does not make the file. Thus `import-postgres --fresh` can still make it. Without a data root, `product.list` returns `unavailable`.
+- If `<data root>/agentsi.db` does not exist, `product.list` returns no products, and the core does not make the file. Without a data root, `product.list` returns `unavailable`.
 - `focus.report {terminal?}` returns `{}`. The app sends it when the focused pane changes, and without `terminal` when no pane has the focus. When the terminal changes, the core sends `dictation.target {terminal}`. An unknown terminal returns `not_found`.
 
 #### Voice models (U15c)
@@ -242,8 +242,8 @@ These additions are also part of protocol 1. The methods only read.
 - `product.status`, `data.snapshot` and `data.audit` return `not_found` for an unknown product, and `unavailable` when `agentsi.db` does not exist.
 - The global role files are found by one rule (U21): `<data root>/plugin/agents/` when it exists, else `$AGENTSI_PLUGIN_DIR/agents/` when the variable is set, else the five role files that the build holds. After the switch-over the plugin stays in Claude Code and the programs are on the `PATH`, so a program has no checkout to read. The built-in files are the files of `plugin/agents/` of this repo at build time.
 - Roles (U21). `roles.list {product, agent?}` returns `{product, roster?, agent?, overlays, globals, warnings}`: the roster as `{id, role, source, model, effort, error}` for each agent, or the resolved definition of one agent, `source` being `global`, `overlay` or `custom`. `roles.validate {product}` returns `{product, valid, failures, agents, warnings}`. `warnings` holds what the TypeScript code prints on stderr: tools that a meeting does not allow.
-- `roles.apply {product, stage_dir?, stage?, yes?, register?: {name, path}}` and `roles.reset {product, agent?, memory?, yes?}` plan first. Without `yes` they write nothing and return the plan. With `yes` they write the database in one transaction (a failed registry edit rolls it back), write the roster in `agentsi.config.json`, and commit that file alone with git. The result holds `applied` and `commit {committed, error?}`. A failed commit does not undo the write. `roles.apply` returns `plan: null` and `failures` for a stage that is not valid. `roles.reset` returns `invalid` for an unknown agent and for a reset that would empty the roster.
-- `roles.apply` and `roles.reset` write only these files: the rows of `briefs`, `agent_overlays` and `memory` of the product, and `agentsi.config.json` of the data root. The golden cases compare the registry, the commits of the data root and the list of files after each write.
+- `roles.apply {product, stage_dir?, stage?, yes?, register?: {name, path}}` and `roles.reset {product, agent?, memory?, yes?}` plan first. Without `yes` they write nothing and return the plan. With `yes` they write the database in one transaction (a failed registry edit rolls it back), and write the roster in `agentsi.config.json`. They make no git commit. The result holds `applied`. `roles.apply` returns `plan: null` and `failures` for a stage that is not valid. `roles.reset` returns `invalid` for an unknown agent and for a reset that would empty the roster.
+- `roles.apply` and `roles.reset` write only these files: the rows of `briefs`, `agent_overlays` and `memory` of the product, and `agentsi.config.json` of the data root. The golden cases compare the registry, the commits of the data root (no write adds one) and the list of files after each write.
 
 #### Setup and registry
 - `roles.apply` takes `stage`, a map from the name of a stage file to its text, in place of `stage_dir`. Send one of the two. Both or neither returns `invalid`. The keys are `brief.json`, `roster.json`, `stories.json` and `agents/<id>.md`. With `yes`, the call also writes the `products` row and sends `data.changed {product, kind: "product"}`.
@@ -287,10 +287,9 @@ These additions are also part of protocol 1. The methods write. Each write runs 
 - `decision.decide {decision, status}` returns `{product, minutes_id, status, action}`. `status` in the params is `approved` or `rejected`. The `decisions` row (`status`, `decided_at`) and the decision at the same position inside `minutes.data` change together.
   - An unknown id returns `not_found`. An archived decision returns `conflict` with the text `Decision <id> is archived. Run agentsi restore <id> first, then decide.`.
   - A decision may be decided again, as in TypeScript.
-  - A reflection decision settles its reflection in the same transaction (U25). The result has `minutes_id` and `action` null, and `status` can be `stale`. A role file and its commit come after the last row, so a failed file write rolls each row back.
+  - A reflection decision settles its reflection in the same transaction (U25). The result has `minutes_id` and `action` null, and `status` can be `stale`. A role file comes after the last row, so a failed file write rolls each row back.
   - A reflection decision on a proposal that is settled in another way returns `invalid`.
   - A reflection with no proposal can never be applied. The decision is rejected and stays so. The result has `status` `rejected` and `refused`, the text of the reason, and a client reports that text as an error.
-  - A commit of a global role that fails does not undo the approval. The result holds its text in `commit_error`.
   - If the minutes of the decision has no stored body, the whole write fails with `not_found`. TypeScript wrote the decision row first and then failed.
 - `decision.add {product, text, why, action?}` returns `{id}`. It records a pending decision of kind `product`. An empty text or why returns `invalid`. An unknown product returns `not_found`.
 - `archive.archive {product, kind, id?}` and `archive.restore` return `{product, kind, id}`. `kind` is `minutes`, `decision`, `story` or `product`. A product needs no `id`.
@@ -316,7 +315,7 @@ These additions are also part of protocol 1.
   - The escape check also runs after each test and gate command, not only after each Claude session.
   - The commits of the runner and the merge of `story.accept` run with `core.hooksPath=/dev/null`, so no hook of the repo runs.
   - `story.accept` and `story.reject` check that the story can be saved before they change git.
-- Stories run only on Linux hosts. On another system `story.run` returns `invalid` with the text "Story sessions run only on a Linux host". macOS has no bubblewrap. The candidate is `sandbox-exec` with a profile: deny `network*`, allow `file-write*` only under the worktree and the temp dir, and deny `file-read*` of the masked paths. U18 tests it on the MacBook before stories run on macOS. Claude Code itself already uses Seatbelt for the Bash sandbox of the session on macOS.
+- Stories run only on Linux. On another system `story.run` returns `invalid` with the text "Story sessions run only on Linux". macOS has no bubblewrap. The candidate is `sandbox-exec` with a profile: deny `network*`, allow `file-write*` only under the worktree and the temp dir, and deny `file-read*` of the masked paths. U18 tests it on the MacBook before stories run on macOS. Claude Code itself already uses Seatbelt for the Bash sandbox of the session on macOS.
 
 #### Reflection and memory (U25)
 

@@ -1,7 +1,6 @@
 //! `voices.toml` (role to `engine:voice`) and `lexicon.toml` (spoken form of words).
 //!
-//! Same rules as `packages/voice/src/agentsi_voice/config.py` and `text.py`:
-//! the file in the data root replaces the default file of `packages/voice/`.
+//! The file in the data root replaces the default file of this crate.
 
 use regex::Regex;
 use serde::Deserialize;
@@ -9,8 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-const VOICES: &str = include_str!("../../../../packages/voice/voices.toml");
-const LEXICON: &str = include_str!("../../../../packages/voice/lexicon.toml");
+const VOICES: &str = include_str!("../../voices.toml");
+const LEXICON: &str = include_str!("../../lexicon.toml");
 const ENGINES: [&str; 3] = ["kokoro", "piper", "chatterbox"];
 const DEFAULT_LANG: &str = "en-us";
 /// The only engine of the app.
@@ -97,7 +96,7 @@ pub struct Voices {
 
 impl Voices {
     pub fn builtin() -> Voices {
-        Voices::parse(VOICES).expect("packages/voice/voices.toml is valid, and a test checks it")
+        Voices::parse(VOICES).expect("the built-in voices.toml is valid, and a test checks it")
     }
 
     pub fn parse(text: &str) -> Result<Voices, String> {

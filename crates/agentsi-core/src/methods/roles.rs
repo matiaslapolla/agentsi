@@ -2,22 +2,20 @@
 //! methods of `agentsi roles` and `agentsi reset`. The logic is in
 //! `agentsi-agency::roles`. `list` and `validate` never write. `apply` and
 //! `reset` write only when `yes` is true: the database in one transaction,
-//! then one commit of `agentsi.config.json` in the data root.
+//! then `agentsi.config.json`. The core makes no commit in the data root.
 
 use super::{Ctx, Router};
 use agentsi_agency::registry::{Product, Registry};
-use agentsi_agency::roles::{
-    self, Error as RolesError, apply, commit, files::RoleFiles, load, reset,
-};
+use agentsi_agency::roles::{self, Error as RolesError, apply, files::RoleFiles, load, reset};
 use agentsi_agency::{Error as AgencyError, roster};
 use agentsi_proto::RpcError;
 use agentsi_proto::desk_api::Objective;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::roles_api::{
-    BriefView, CommitInfo, Registration, RolesApply, RolesApplyParams, RolesApplyResult,
-    RolesBrief, RolesBriefParams, RolesBriefResult, RolesList, RolesListParams, RolesListResult,
-    RolesReset, RolesResetParams, RolesResetResult, RolesValidate, RolesValidateParams,
-    RolesValidateResult, SourceOfTruth,
+    BriefView, Registration, RolesApply, RolesApplyParams, RolesApplyResult, RolesBrief,
+    RolesBriefParams, RolesBriefResult, RolesList, RolesListParams, RolesListResult, RolesReset,
+    RolesResetParams, RolesResetResult, RolesValidate, RolesValidateParams, RolesValidateResult,
+    SourceOfTruth,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::Store;
@@ -343,7 +341,6 @@ async fn apply_stage(ctx: &Ctx, p: RolesApplyParams) -> Result<RolesApplyResult,
                     plan: None,
                     failures,
                     applied: false,
-                    commit: None,
                     warnings,
                 });
             }
@@ -354,26 +351,19 @@ async fn apply_stage(ctx: &Ctx, p: RolesApplyParams) -> Result<RolesApplyResult,
                 plan: Some(plan),
                 failures: Vec::new(),
                 applied: false,
-                commit: None,
                 warnings,
             });
         }
         let root = w.root.clone();
         write(&w.store, move |tx| apply::write_plan(tx, &root, &planned))?;
-        let commit = commit::commit_files(&w.root, &[roles_file()], &apply::commit_message(&plan));
         Ok(RolesApplyResult {
             plan: Some(plan),
             failures: Vec::new(),
             applied: true,
-            commit: Some(commit),
             warnings,
         })
     })
     .await
-}
-
-fn roles_file() -> &'static str {
-    agentsi_agency::registry::FILE
 }
 
 async fn roles_reset(ctx: Ctx, p: RolesResetParams) -> Result<RolesResetResult, RpcError> {
@@ -387,17 +377,13 @@ async fn roles_reset(ctx: Ctx, p: RolesResetParams) -> Result<RolesResetResult, 
             return Ok(RolesResetResult {
                 plan,
                 applied: false,
-                commit: None,
             });
         }
         let root = w.root.clone();
         write(&w.store, move |tx| reset::write_reset(tx, &root, &planned))?;
-        let commit: CommitInfo =
-            commit::commit_files(&w.root, &[roles_file()], &reset::commit_message(&plan));
         Ok(RolesResetResult {
             plan,
             applied: true,
-            commit: Some(commit),
         })
     })
     .await

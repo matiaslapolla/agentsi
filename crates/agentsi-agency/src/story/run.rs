@@ -33,7 +33,7 @@ const TRAILER: &str = "\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
 pub const QA_TEST_MODEL: &str = "sonnet";
 
 pub const NO_SANDBOX: &str = "bwrap cannot start a sandbox. Story sessions run tests and gates inside bubblewrap (Linux only): install the bubblewrap package, check it with `agentsi doctor` and run again.";
-pub const LINUX_ONLY: &str = "Story sessions run only on a Linux host: the tests and gates run inside bubblewrap, and this system has none. Run the story from a core on a Linux host.";
+pub const LINUX_ONLY: &str = "Story sessions run only on Linux: the tests and gates run inside bubblewrap, and this system has none. Run the story in AgentSI on a Linux machine.";
 
 /// Why no sandbox can start here, or `None` when one can.
 pub fn sandbox_error() -> Option<&'static str> {

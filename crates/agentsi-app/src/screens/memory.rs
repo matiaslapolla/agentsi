@@ -363,11 +363,6 @@ pub fn decision_flash(id: i64, reply: &DecideResult) -> Flash {
     if let Some(reason) = &reply.refused {
         return Flash::Failed(reason.clone());
     }
-    if let Some(error) = &reply.commit_error {
-        return Flash::Failed(format!(
-            "Decision {id} approved. The commit was skipped: {error}"
-        ));
-    }
     match reply.status {
         Outcome::Approved => Flash::Done(format!("Decision {id} approved.")),
         Outcome::Rejected => Flash::Done(format!("Decision {id} rejected.")),
@@ -1010,7 +1005,6 @@ mod tests {
             minutes_id: None,
             status,
             action: None,
-            commit_error: None,
             refused: None,
         };
         let refused = DecideResult {
@@ -1020,14 +1014,6 @@ mod tests {
         assert_eq!(
             decision_flash(9, &refused),
             Flash::Failed("Decision 9 rejected: no proposal.".into())
-        );
-        let skipped = DecideResult {
-            commit_error: Some("hook failed".into()),
-            ..reply(Outcome::Approved)
-        };
-        assert_eq!(
-            decision_flash(9, &skipped),
-            Flash::Failed("Decision 9 approved. The commit was skipped: hook failed".into())
         );
         assert_eq!(
             decision_flash(9, &reply(Outcome::Stale)),

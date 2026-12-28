@@ -178,15 +178,6 @@ pub fn write_reset(tx: &Transaction, root: &Path, planned: &Planned) -> Result<(
     Ok(())
 }
 
-/// The message of the commit of the registry.
-pub fn commit_message(plan: &ResetPlan) -> String {
-    format!(
-        "reset({}): {}",
-        plan.product,
-        plan.agent.as_deref().unwrap_or("all")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -254,14 +254,6 @@ pub struct ApplyPlan {
     pub stories_changed: bool,
 }
 
-/// What the commit of the registry did. `error` is set when git failed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CommitInfo {
-    pub committed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RolesApplyResult {
     /// The plan. Null when the stage is not valid.
@@ -270,7 +262,6 @@ pub struct RolesApplyResult {
     pub failures: Vec<String>,
     /// true when the core wrote the plan.
     pub applied: bool,
-    pub commit: Option<CommitInfo>,
     /// Warnings that the TypeScript code prints on stderr: tools that a meeting does not allow.
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -281,7 +272,7 @@ impl Method for RolesApply {
     const DESCRIPTION: &'static str = "Checks a staged brief, roster and overlays and compares \
         them with the database. The stage is a folder (`stage_dir`) or inline text (`stage`). \
         With `yes` it writes the brief, the overlays and the `products` row into the store and \
-        the roster into `agentsi.config.json`, commits that file and sends `data.changed` of \
+        the roster into `agentsi.config.json`, and sends `data.changed` of \
         kind `product`. Without `yes` it writes nothing. It is what `agentsi roles apply` does.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
@@ -327,14 +318,13 @@ pub struct ResetPlan {
 pub struct RolesResetResult {
     pub plan: ResetPlan,
     pub applied: bool,
-    pub commit: Option<CommitInfo>,
 }
 
 impl Method for RolesReset {
     const NAME: &'static str = "roles.reset";
     const DESCRIPTION: &'static str = "Plans the return of an agent, or of the whole product, \
         to the global roles. With `yes` it deletes the overlays (and the brief and the memory \
-        as the plan lists), edits the roster in `agentsi.config.json` and commits that file. \
+        as the plan lists) and edits the roster in `agentsi.config.json`. \
         Without `yes` it writes nothing. It is what `agentsi reset` does.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = RolesResetParams;
@@ -354,7 +344,6 @@ pub struct RolesRosterParams {
 pub struct RolesRosterResult {
     pub product: String,
     pub roster: Vec<String>,
-    pub commit: CommitInfo,
 }
 
 impl Method for RolesRoster {
@@ -362,7 +351,7 @@ impl Method for RolesRoster {
     const DESCRIPTION: &'static str = "Sets the roster of a product: the roster picker of the \
         Roles screen adds and removes agents with it. Each agent must resolve. An agent that \
         leaves loses its entry in the brief, and one that joins gets an empty entry. It writes \
-        `agentsi.config.json`, commits it and sends `data.changed` of kind `roles`.";
+        `agentsi.config.json` and sends `data.changed` of kind `roles`.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
         ErrorKind::Invalid,
@@ -418,8 +407,6 @@ impl Method for GeneralList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GeneralWriteResult {
     pub role: GeneralRole,
-    /// The commit of the role file in the data root.
-    pub commit: CommitInfo,
 }
 
 pub struct GeneralCreate;
@@ -427,7 +414,7 @@ pub struct GeneralCreate;
 impl Method for GeneralCreate {
     const NAME: &'static str = "role.general.create";
     const DESCRIPTION: &'static str = "Writes `<data root>/plugin/agents/<id>.md` with the front \
-        matter of the builtin roles, commits it and sends `data.changed` of kind `roles`. An id \
+        matter of the builtin roles and sends `data.changed` of kind `roles`. An id \
         of a builtin role, of an existing role or with a bad form is `invalid`.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid, ErrorKind::Unavailable];
     type Params = GeneralRole;
@@ -439,7 +426,7 @@ pub struct GeneralUpdate;
 impl Method for GeneralUpdate {
     const NAME: &'static str = "role.general.update";
     const DESCRIPTION: &'static str = "Replaces the name, the description and the body of a \
-        general role. The other front matter keys stay. It commits the file and sends \
+        general role. The other front matter keys stay. It sends \
         `data.changed` of kind `roles`.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
@@ -458,14 +445,13 @@ pub struct GeneralDeleteParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GeneralDeleteResult {
     pub id: String,
-    pub commit: CommitInfo,
 }
 
 pub struct GeneralDelete;
 
 impl Method for GeneralDelete {
     const NAME: &'static str = "role.general.delete";
-    const DESCRIPTION: &'static str = "Deletes a general role file and commits it. A role that \
+    const DESCRIPTION: &'static str = "Deletes a general role file. A role that \
         the roster of a product uses is `invalid`, and the message names the products.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
@@ -489,7 +475,7 @@ impl Method for GeneralPromote {
     const NAME: &'static str = "role.general.promote";
     const DESCRIPTION: &'static str = "Moves a custom role of a product to a general role: it \
         writes the role file, deletes the overlay, and the roster of the product then uses the \
-        general role. It commits the file and sends `data.changed` of kind `roles`.";
+        general role. It sends `data.changed` of kind `roles`.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
         ErrorKind::Invalid,

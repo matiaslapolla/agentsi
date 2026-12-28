@@ -4,7 +4,6 @@
 //! `packages/core`. `validate` is `roster::validate_roster` of U16.
 
 pub mod apply;
-pub mod commit;
 pub mod files;
 pub mod general;
 pub mod load;

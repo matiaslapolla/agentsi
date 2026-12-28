@@ -5,7 +5,6 @@
 use agentsi_agency::git_env;
 use agentsi_agency::gitpanel;
 use agentsi_agency::meeting::claude::{Cancel, claude as meeting_claude};
-use agentsi_agency::roles::commit::commit_files as role_commit;
 use agentsi_agency::story::claude::{Call, run_claude};
 use agentsi_agency::story::git::{commit_files, git, git_out};
 use std::os::unix::fs::PermissionsExt;
@@ -117,7 +116,7 @@ fn touch(repo: &Path, name: &str) {
 }
 
 #[test]
-fn a_story_commit_a_role_commit_and_a_screen_commit_use_the_config_of_their_product() {
+fn a_story_commit_and_a_screen_commit_use_the_config_of_their_product() {
     let w = world();
     // Story commit: the runner of a story.
     for (repo, want) in [
@@ -131,10 +130,6 @@ fn a_story_commit_a_role_commit_and_a_screen_commit_use_the_config_of_their_prod
             git_out(repo, &["log", "-1", "--format=%an"]).unwrap(),
             "Shared Name"
         );
-        // Role commit: the memory of a role.
-        touch(repo, "role.txt");
-        assert!(role_commit(repo, &["role.txt"], "docs: role").committed);
-        assert_eq!(email(repo), want, "role commit in {}", repo.display());
         // Screen commit.
         touch(repo, "screen.txt");
         gitpanel::stage(repo, &["screen.txt".into()]).unwrap();

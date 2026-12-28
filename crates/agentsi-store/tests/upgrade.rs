@@ -8,7 +8,7 @@ mod common;
 
 use agentsi_store::backup::backup;
 use agentsi_store::db::{MIGRATIONS, open_writer};
-use agentsi_store::schema::all;
+use agentsi_store::schema::TABLES;
 use agentsi_store::upgrade::{self, Step};
 use agentsi_store::{Error, Result, Store};
 use common::{row, select_all};
@@ -46,7 +46,7 @@ fn old_file(root: &Path, version: usize) -> PathBuf {
         conn.execute_batch(sql).unwrap();
         conn.pragma_update(None, "user_version", n).unwrap();
     }
-    for table in all() {
+    for table in TABLES {
         let columns: Vec<String> = conn
             .prepare("select name from pragma_table_info(?1)")
             .unwrap()
@@ -119,7 +119,10 @@ fn assert_sound(db: &Path) {
 /// Each row of each table that schema 4 has.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let conn = Connection::open(db).unwrap();
-    all().map(|t| (t.name, select_all(&conn, t))).collect()
+    TABLES
+        .iter()
+        .map(|t| (t.name, select_all(&conn, t)))
+        .collect()
 }
 
 fn backups(root: &Path) -> Vec<String> {
@@ -200,7 +203,10 @@ fn a_schema_1_file_gets_a_backup_with_each_row_and_opens_in_the_store() {
     assert_eq!(names.len(), 2);
     assert!(names[0].starts_with("agentsi-schema-1-"), "{names:?}");
     let copy = Connection::open(dir.path().join("backups").join(&names[0])).unwrap();
-    for table in agentsi_store::schema::TABLES {
+    let in_copy = |name: &str| copy.table_exists(None, name).unwrap();
+    let tables: Vec<_> = TABLES.iter().filter(|t| in_copy(t.name)).collect();
+    assert_eq!(tables.len(), 17, "the tables of schema 1");
+    for table in tables {
         let old = select_all(&copy, table);
         assert_eq!(old.len(), 1, "{}", table.name);
         assert_eq!(
