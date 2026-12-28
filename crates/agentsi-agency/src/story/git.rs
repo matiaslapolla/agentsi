@@ -41,6 +41,49 @@ pub fn git(cwd: &Path, args: &[&str]) -> Out {
     }
 }
 
+/// The records of an output whose fields each end with a NUL (`%x00`). The text of a commit can
+/// have every other character, so another separator lets it add records of its own.
+pub fn records<const N: usize>(out: &str) -> Vec<[&str; N]> {
+    let fields: Vec<&str> = out.split('\0').collect();
+    let (whole, _) = fields.as_chunks::<N>();
+    let mut records = whole.to_vec();
+    for record in &mut records {
+        record[0] = record[0].trim_start_matches('\n');
+    }
+    records
+}
+
+/// The git repos inside a worktree that git does not ignore. For one of them, a git call on the
+/// worktree can start another git in its folder, which reads the settings there, and a setting
+/// can name a program. So no call that looks at the files runs while there is one.
+pub fn nested_repos(wt: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![wt.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.file_name() == ".git" {
+                if folder != wt {
+                    found.push(folder.clone());
+                }
+            } else if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(entry.path());
+            }
+        }
+    }
+    // It reads the rules and the index, and no file of the repo inside.
+    let ignored = |p: &Path| git(wt, &["check-ignore", "-q", "--", &p.to_string_lossy()]).ok;
+    let mut names: Vec<String> = found
+        .iter()
+        .filter(|p| !ignored(p))
+        .map(|p| {
+            let name = p.strip_prefix(wt).unwrap_or(p);
+            name.to_string_lossy().into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 /// Like `git`, with a time limit and more names in the environment. The git screen uses it.
 pub fn git_limited(cwd: &Path, args: &[&str], env: &[(String, String)], limit: Duration) -> Out {
     let mut all: Vec<&str> = vec!["-c", "core.quotePath=false"];

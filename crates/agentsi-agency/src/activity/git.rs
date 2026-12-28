@@ -2,7 +2,7 @@
 //! last read. A read costs a few local `git` calls and no network.
 
 use super::{Item, add, floor, person};
-use crate::story::git::git_limited;
+use crate::story::git::{git_limited, records};
 use agentsi_proto::activity_api::{ActivityEntry, ActivityRef, ActivityType, Actor, ActorKind};
 use agentsi_store::Result;
 use agentsi_store::activity as store;
@@ -115,17 +115,17 @@ fn refs(repo: &Path) -> Option<Seen> {
 }
 
 fn parse_log(out: &str) -> Vec<Commit> {
-    out.split('\x1e')
-        .filter_map(|record| {
-            let mut f = record.trim_start_matches('\n').split('\x1f');
+    records(out)
+        .into_iter()
+        .filter_map(|[sha, author, email, at, ct, subject, trailers]| {
             Some(Commit {
-                sha: f.next()?.to_string(),
-                author: f.next()?.to_string(),
-                email: f.next()?.to_string(),
-                authored: f.next()?.parse().ok()?,
-                committed: f.next()?.parse().ok()?,
-                subject: f.next()?.to_string(),
-                trailers: f.next()?.to_string(),
+                sha: sha.to_string(),
+                author: author.to_string(),
+                email: email.to_string(),
+                authored: at.parse().ok()?,
+                committed: ct.parse().ok()?,
+                subject: subject.to_string(),
+                trailers: trailers.to_string(),
             })
         })
         .collect()
@@ -141,8 +141,8 @@ fn log(repo: &Path, tips: &[&str], known: &BTreeSet<String>) -> Option<Vec<Commi
         "log",
         &count,
         "--ignore-missing",
-        "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%s%x1f\
-         %(trailers:key=Co-authored-by,valueonly,separator=%x2C)%x1e",
+        "--format=%H%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00\
+         %(trailers:key=Co-authored-by,valueonly,separator=%x2C)%x00",
     ];
     args.extend_from_slice(tips);
     args.push("--not");

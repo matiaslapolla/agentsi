@@ -116,6 +116,32 @@ fn holds(path: &str, dir: &str) -> bool {
     dir == path || dir.starts_with(&with_sep)
 }
 
+/// The variables of this process that hold a key or a token by their name. A command of an agent
+/// does not get them.
+pub fn secret_vars() -> Vec<String> {
+    std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| is_secret_var(name))
+        .collect()
+}
+
+fn is_secret_var(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    [
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "APIKEY",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+        || ["_KEY", "_PAT", "DATABASE_URL"]
+            .iter()
+            .any(|end| name.ends_with(end))
+}
+
 /// The mask of a story on `repo`: the secret folders, the data root and the
 /// `.env*` files of `repo`. A path that is `repo`, holds it or holds its
 /// worktrees stays visible: a worktree reads the git data of `repo` through
@@ -128,9 +154,18 @@ pub fn story_mask(repo: &Path, home: &Path, root: &Path) -> Mask {
         .chain(crate::worktrees::root())
         .map(|p| s(&p))
         .collect();
+    // The programs of the agents keep their logins where the owner says.
+    let moved = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
     let hide = SECRET_DIRS
         .iter()
-        .map(|d| s(&home.join(d)))
+        .chain(&MORE_SECRETS)
+        .map(|d| home.join(d))
+        .chain(moved)
+        .map(|p| s(&p))
         .chain(std::iter::once(s(root)))
         .chain(old.iter().map(|o| s(o)))
         .chain(env_files(repo))
@@ -143,7 +178,8 @@ pub fn story_mask(repo: &Path, home: &Path, root: &Path) -> Mask {
 }
 
 /// More places of the home folder with keys and logins.
-const MORE_SECRETS: [&str; 13] = [
+const MORE_SECRETS: [&str; 14] = [
+    ".claude.json",
     ".codex",
     ".docker",
     ".kube",
@@ -159,18 +195,16 @@ const MORE_SECRETS: [&str; 13] = [
     ".gem/credentials",
 ];
 
-/// The mask of a conversation that works on a copy of `repo`: the one of a story, more places
-/// with logins, and the folder of the socket of the core. A command that reaches the core could
+/// The mask of a conversation that works on a copy of `repo`: the one of a story, and the folder of the socket of the core. A command that reaches the core could
 /// answer its own question.
 pub fn conversation_mask(repo: &Path, home: &Path, root: &Path, socket: &Path) -> Mask {
     let mut mask = story_mask(repo, home, root);
     let repo = s(repo);
     let copies = crate::worktrees::root().map(|p| s(&p));
-    let more = MORE_SECRETS
-        .iter()
-        .map(|d| home.join(d))
-        .chain(socket.parent().map(Path::to_path_buf))
-        .map(|p| s(&p))
+    let more = socket
+        .parent()
+        .into_iter()
+        .map(s)
         .filter(|p| !holds(p, &repo) && !copies.as_ref().is_some_and(|c| holds(p, c)));
     mask.hide.extend(more);
     mask.hide.retain(|p| kind(p).is_some());
@@ -415,7 +449,11 @@ pub fn sandboxed(
     if link.exists() {
         read_only.push(s(&link));
     }
-    let args = bwrap_args(&s(worktree), command, &read_only, mask);
+    let mut args: Vec<String> = secret_vars()
+        .into_iter()
+        .flat_map(|name| ["--unsetenv".to_string(), name])
+        .collect();
+    args.extend(bwrap_args(&s(worktree), command, &read_only, mask));
     run_command(BWRAP, &args, worktree, timeout, on_start)
 }
 
@@ -466,6 +504,21 @@ mod tests {
         let status = child.wait().unwrap();
         assert_eq!(status.code(), None, "a signal ended it");
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_variable_with_a_key_is_known_by_its_name() {
+        for name in [
+            "GH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "db_password",
+            "AWS_SECRET_ACCESS_KEY",
+        ] {
+            assert!(is_secret_var(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "XKB_KEYMAP", "KEYBOARD", "LANG"] {
+            assert!(!is_secret_var(name), "{name}");
+        }
     }
 
     #[test]

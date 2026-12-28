@@ -6,6 +6,8 @@ use crate::provider::{Action, FileAsk, FileChange};
 use crate::registry::normalize;
 use agentsi_proto::agents_api::Access;
 use agentsi_proto::permission_api::{Mode, ModeView, PermissionKind};
+use agentsi_proto::visible::is_hidden;
+pub use agentsi_proto::visible::visible;
 use serde_json::json;
 use std::path::{Component, Path, PathBuf};
 
@@ -117,7 +119,7 @@ fn command_verdict(copy: &Path, command: &str, cwd: Option<&Path>, inside: bool)
                 .into(),
         );
     }
-    if inside && only_reads(command) {
+    if inside && only_reads(command, copy, cwd) {
         return Verdict::Allow;
     }
     let hidden = command.chars().any(is_hidden);
@@ -164,30 +166,6 @@ fn place(copy: &Path, cwd: Option<&Path>) -> Option<String> {
         Ok(rel) => Some(rel.display().to_string()),
         Err(_) => Some(cwd.display().to_string()),
     }
-}
-
-/// Control characters, the ones that change the order of a text or have no width, and each space
-/// that is not the one of the shell: it looks like the end of a word and is not.
-fn is_hidden(c: char) -> bool {
-    (c.is_whitespace() && !c.is_ascii())
-        || (c.is_control() && c != '\n' && c != '\t')
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-            | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}' | '\u{3164}' | '\u{115f}'
-            | '\u{1160}' | '\u{ffa0}')
-}
-
-/// The text with each hidden character as its code.
-pub fn visible(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if is_hidden(c) {
-            out.push_str(&format!("⟨U+{:04X}⟩", c as u32));
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// True when the same text always is the same command: the shell puts nothing into it, such as
@@ -266,8 +244,9 @@ fn danger(command: &str) -> Option<&'static str> {
 }
 
 /// True for a command that can only read: each part is a known program with known options. It is
-/// for the reads of Codex, which asks for each of them. The sandbox still limits what they read.
-fn only_reads(command: &str) -> bool {
+/// for the reads of Codex, which asks for each of them. Each path is in the copy: a sandbox can
+/// read more, such as the logins and the variables of other programs.
+fn only_reads(command: &str, copy: &Path, cwd: Option<&Path>) -> bool {
     if command.chars().any(is_hidden)
         || command.contains(|c| "$`\\*?[]{}()~!#<>\n\r\"&".contains(c))
     {
@@ -286,6 +265,9 @@ fn only_reads(command: &str) -> bool {
                 .filter(|a| a.starts_with('-'))
                 .all(|a| known.contains(&a.as_str()) || is_count(a))
         };
+        if !args.iter().all(|a| stays(copy, cwd, a)) {
+            return false;
+        }
         match program.as_str() {
             "pwd" => args.is_empty(),
             "ls" => options(&[
@@ -295,8 +277,8 @@ fn only_reads(command: &str) -> bool {
             "head" | "tail" => options(&["-n", "-c"]),
             "wc" => options(&["-l", "-w", "-c"]),
             "grep" | "rg" => options(&[
-                "-n", "-i", "-r", "-R", "-l", "-c", "-w", "-F", "-E", "-v", "-rn", "-nr", "-in",
-                "-A", "-B", "-C", "-e", "--files", "-uu", "--hidden",
+                "-n", "-i", "-r", "-l", "-c", "-w", "-F", "-E", "-v", "-rn", "-nr", "-in", "-A",
+                "-B", "-C", "-e", "--files", "-uu", "--hidden",
             ]),
             "sed" => {
                 matches!(args, [n, range, ..] if n == "-n" && is_range(range))
@@ -305,6 +287,25 @@ fn only_reads(command: &str) -> bool {
             _ => false,
         }
     })
+}
+
+/// False for a word that leads out of the copy when it is a path, also through a link. A word
+/// that names no file, such as a pattern, stays.
+fn stays(copy: &Path, cwd: Option<&Path>, word: &str) -> bool {
+    let Ok(root) = std::fs::canonicalize(copy) else {
+        return false;
+    };
+    let path = cwd.unwrap_or(copy).join(word);
+    if path.components().any(|c| c == Component::ParentDir) {
+        return false;
+    }
+    match std::fs::canonicalize(&path) {
+        Ok(real) => real.starts_with(&root),
+        // A link that leads nowhere now can lead somewhere when the command runs.
+        Err(_) => {
+            path.symlink_metadata().is_err() && (path.starts_with(copy) || path.starts_with(&root))
+        }
+    }
 }
 
 /// `-20`.
@@ -701,6 +702,7 @@ mod tests {
     #[test]
     fn only_plain_reads_run_without_a_question() {
         let dir = copy();
+        std::os::unix::fs::symlink("/etc/hostname", dir.path().join("out")).unwrap();
         let v = |c: &str| judge(Mode::Ask, dir.path(), &run(c, true), &[]);
         for read in [
             "ls",
@@ -741,6 +743,11 @@ mod tests {
             "git log --output=x",
             "tee x",
             "head --help=x",
+            // The sandbox can read more than the copy.
+            "cat /proc/self/environ",
+            "cat ../other/.env",
+            "cat out",
+            "grep -R x src",
         ] {
             assert!(matches!(v(other), Verdict::Ask(_)), "{other}");
         }

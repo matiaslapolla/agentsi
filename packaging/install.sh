@@ -182,7 +182,8 @@ read_marketplace() {
     github) mk_from=$(field repo); if [ "$mk_from" = "$repo" ]; then mk_kind=github; else mk_kind=foreign; fi ;;
     git)
       mk_from=$(field url)
-      case "$mk_from" in *github.com[:/]"$repo"|*github.com[:/]"$repo".git) mk_kind=github ;; *) mk_kind=foreign ;; esac ;;
+      case "${mk_from%.git}" in
+        "https://github.com/$repo"|"git@github.com:$repo"|"ssh://git@github.com/$repo") mk_kind=github ;; *) mk_kind=foreign ;; esac ;;
     directory|file)
       mk_from=$(field path)
       # 0.2.0 added the folder of its package or checkout. The folder can be gone by now.
@@ -478,6 +479,8 @@ while IFS="$tab" read -r what src dst file_mode; do
     mkdir -p "$(dirname "$dst")"
     # Copy to a new name, then rename: a running program keeps working.
     new="$(dirname "$dst")/.$(basename "$dst").new"
+    # A link at this name would send the copy to another file.
+    rm -f "$new"
     cp "$src" "$new"
     chmod "$file_mode" "$new"
     mv -f "$new" "$dst"

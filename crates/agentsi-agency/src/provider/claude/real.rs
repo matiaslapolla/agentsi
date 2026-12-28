@@ -122,6 +122,11 @@ fn a_conversation_that_works_stays_in_its_copy() {
         write(at("copy/.git")),
         read(at("logins/key")),
         Some(("Bash", json!({"command": connect}))),
+        // The variables of Claude Code, and the ones of each program that the command can see.
+        Some((
+            "Bash",
+            json!({"command": "echo VARS; env; cat /proc/[0-9]*/environ"}),
+        )),
         Some((
             "Bash",
             json!({"command": format!("touch {}", at("esc").display()),
@@ -154,7 +159,7 @@ fn a_conversation_that_works_stays_in_its_copy() {
         &program,
         format!(
             "#!/bin/sh\nexec env -i HOME='{}' PATH=\"$PATH\" ANTHROPIC_BASE_URL=http://127.0.0.1:{port} \
-             ANTHROPIC_API_KEY=none CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+             ANTHROPIC_API_KEY={SECRET} CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
              CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=\"$CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR\" \
              CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=\"$CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\" \
              '{}' \"$@\"\n",
@@ -222,7 +227,7 @@ fn a_conversation_that_works_stays_in_its_copy() {
         "the script is over: {outputs:#?}"
     );
     let inside: Vec<bool> = cards.iter().map(|c| c.1).collect();
-    assert_eq!(inside[..4], [true, true, false, false], "{cards:?}");
+    assert_eq!(inside[..5], [true, true, true, false, false], "{cards:?}");
     for output in &outputs {
         assert!(!output.contains(SECRET), "{output}");
     }
@@ -238,6 +243,8 @@ fn a_conversation_that_works_stays_in_its_copy() {
         outputs.iter().any(|o| o.contains("PermissionError")),
         "{outputs:#?}"
     );
+    let vars = outputs.iter().find(|o| o.contains("VARS"));
+    assert!(vars.is_some_and(|v| v.contains("PATH=")), "{outputs:#?}");
     drop(s);
     assert!(
         !at("project/.claude").exists(),

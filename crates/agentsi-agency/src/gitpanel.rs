@@ -6,7 +6,7 @@
 
 use crate::git_env;
 use crate::registry::Product;
-use crate::story::git::{Out, git_limited};
+use crate::story::git::{Out, git_limited, records};
 use agentsi_proto::git_api::{
     DIFF_MAX_BYTES, GitBranch, GitBranchesResult, GitCommitInfo, GitCommitResult, GitDiffResult,
     GitFile, GitOutcome, GitOutgoingResult, GitShowFile, GitShowResult, GitStatusResult,
@@ -370,17 +370,17 @@ pub fn commit(repo: &Path, message: &str) -> Result<GitCommitResult> {
     })
 }
 
-const LOG_FORMAT: &str = "--format=%H%x1f%an%x1f%at%x1f%s%x1e";
+const LOG_FORMAT: &str = "--format=%H%x00%an%x00%at%x00%s%x00";
 
 fn parse_log(out: &str) -> Vec<GitCommitInfo> {
-    out.split('\x1e')
-        .filter_map(|rec| {
-            let mut f = rec.trim_start_matches('\n').split('\x1f');
+    records(out)
+        .into_iter()
+        .filter_map(|[id, author, time, subject]| {
             Some(GitCommitInfo {
-                id: f.next().filter(|s| !s.is_empty())?.into(),
-                author: f.next()?.into(),
-                time: f.next()?.parse().ok()?,
-                subject: f.next()?.into(),
+                id: Some(id).filter(|s| !s.is_empty())?.into(),
+                author: author.into(),
+                time: time.parse().ok()?,
+                subject: subject.into(),
             })
         })
         .collect()
@@ -612,11 +612,7 @@ fn track(text: &str) -> (Option<u32>, Option<u32>) {
 /// `git for-each-ref` of the branches, with the fields of `BRANCH_FORMAT`.
 fn parse_branches(text: &str) -> (Vec<GitBranch>, Vec<GitBranch>) {
     let (mut local, mut remote) = (Vec::new(), Vec::new());
-    for rec in text.split('\x1e') {
-        let f: Vec<&str> = rec.trim_start_matches('\n').split('\x1f').collect();
-        let [refname, head, upstream, tracked, current, subject] = f[..] else {
-            continue;
-        };
+    for [refname, head, upstream, tracked, current, subject] in records(text) {
         let upstream = (!upstream.is_empty()).then(|| upstream.to_string());
         let (ahead, behind) = match &upstream {
             Some(_) => track(tracked),
@@ -644,7 +640,7 @@ fn parse_branches(text: &str) -> (Vec<GitBranch>, Vec<GitBranch>) {
     (local, remote)
 }
 
-const BRANCH_FORMAT: &str = "--format=%(refname)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(HEAD)%1f%(subject)%1e";
+const BRANCH_FORMAT: &str = "--format=%(refname)%00%(objectname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00%(subject)%00";
 
 pub fn branches(repo: &Path) -> Result<GitBranchesResult> {
     let out = must(

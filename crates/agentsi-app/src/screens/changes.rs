@@ -10,6 +10,7 @@ use agentsi_proto::permission_api::{
 };
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::threads_api::{ThreadIdParams, ThreadsChanged};
+use agentsi_proto::visible::{visible, visible_diff};
 use agentsi_ui::kit::{self, Gap, Work, layout};
 use gpui_kit::*;
 
@@ -53,7 +54,10 @@ pub struct ChangesScreen {
 fn diff_of(diff: &str, path: &str) -> String {
     let mut out = String::new();
     let mut ours = false;
-    let name = format!(" b/{path}");
+    let name = match quoted(path) {
+        Some(path) => format!(" \"b/{path}\""),
+        None => format!(" b/{path}"),
+    };
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
             ours = line.ends_with(&name) || line.contains(&format!("{name} "));
@@ -64,6 +68,29 @@ fn diff_of(diff: &str, path: &str) -> String {
         }
     }
     out
+}
+
+/// A path as git writes it in a diff, when it has a character that git puts into quotes.
+fn quoted(path: &str) -> Option<String> {
+    if !path.contains(|c: char| c.is_ascii_control() || c == '"' || c == '\\') {
+        return None;
+    }
+    let mut out = String::new();
+    for c in path.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\x0b' => out.push_str("\\v"),
+            '\x0c' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    Some(out)
 }
 
 fn files(n: usize) -> String {
@@ -281,7 +308,7 @@ impl ChangesScreen {
             (a, r) => format!("+{} -{}", a.unwrap_or(0), r.unwrap_or(0)),
         };
         let path = f.path.clone();
-        let row = kit::Row::new(("file", i), f.path.clone())
+        let row = kit::Row::new(("file", i), visible(&f.path))
             .icon(kit::Icon::File)
             .badge(word, tone)
             .note(lines)
@@ -291,7 +318,7 @@ impl ChangesScreen {
                 cx.notify();
             }));
         match &f.from {
-            Some(from) => row.detail(format!("from {from}")),
+            Some(from) => row.detail(format!("from {}", visible(from))),
             None => row,
         }
     }
@@ -434,10 +461,12 @@ impl Render for ChangesScreen {
                 diff = if d.diff_cut {
                     "The diff is too long to show this file here.".into()
                 } else {
-                    "This file has no text to show.".into()
+                    "AgentSI has no text to show for this file. Look at it in the work copy before you apply.".into()
                 };
             }
-            let code = kit::Code::new("diff", path, diff).diff().fill();
+            let code = kit::Code::new("diff", visible(&path), visible_diff(&diff))
+                .diff()
+                .fill();
             let list = layout::rest().child(list);
             let code = layout::rest().child(layout::panel(Gap::Small).h_full().child(code));
             let both = layout::rest();
@@ -482,5 +511,29 @@ mod tests {
             "diff --git a/src/a.rs b/src/a.rs\n+z\n"
         );
         assert_eq!(diff_of(diff, "gone"), "");
+    }
+
+    /// The names come from git itself, so the quotes are the ones that it writes.
+    #[test]
+    fn a_name_that_git_quotes_has_its_diff() {
+        let dir = std::env::temp_dir().join(format!("agentsi-quoted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "core.quotePath=false"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        for name in ["a\"b.yml", "c\\d", "t\tn\nr\r\x1b\x7f", "é"] {
+            std::fs::write(dir.join(name), "one\n").unwrap();
+            git(&["add", "-A"]);
+            let diff = git(&["diff", "--cached"]);
+            assert!(diff_of(&diff, name).contains("+one"), "{name:?} in {diff}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

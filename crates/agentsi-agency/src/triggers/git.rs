@@ -2,7 +2,7 @@
 //! runs when the git watcher reads a repo, so it polls nothing.
 
 use super::{Happened, Watched, offer, own_stories};
-use crate::story::git::{git_limited, main_branch};
+use crate::story::git::{git_limited, main_branch, records};
 use crate::worktrees::AGENT_TRAILER;
 use agentsi_proto::agents_api::Trigger;
 use agentsi_proto::triggers_api::Reason;
@@ -74,8 +74,8 @@ pub struct Look {
     /// The trigger value: `None` for the main branch.
     pub branch: Option<String>,
     key: String,
-    heads: Vec<String>,
-    commits: Vec<Commit>,
+    pub(super) heads: Vec<String>,
+    pub(super) commits: Vec<Commit>,
 }
 
 fn changes(repo: &Path, sha: &str) -> String {
@@ -91,6 +91,7 @@ fn changes(repo: &Path, sha: &str) -> String {
             "--stat",
             "--patch",
             "--format=",
+            "--end-of-options",
             sha,
             "--",
         ],
@@ -102,8 +103,8 @@ fn changes(repo: &Path, sha: &str) -> String {
 fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Option<Vec<Commit>> {
     let count = format!("--max-count={COMMITS}");
     let format = format!(
-        "--format=%H%x1f%ae%x1f%at%x1f%ct%x1f%an%x1f%P%x1f%s%x1f\
-         %(trailers:key={AGENT_TRAILER},valueonly)%x1e"
+        "--format=%H%x00%ae%x00%at%x00%ct%x00%an%x00%P%x00%s%x00\
+         %(trailers:key={AGENT_TRAILER},valueonly)%x00"
     );
     let mut args = vec![
         "log",
@@ -116,19 +117,18 @@ fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Option<Vec<Co
     args.push("--not");
     args.extend(known.iter().map(String::as_str));
     args.push("--");
-    let commits = run(repo, &args)?
-        .split('\x1e')
-        .filter_map(|record| {
-            let mut f = record.trim_start_matches('\n').split('\x1f');
+    let commits = records(&run(repo, &args)?)
+        .into_iter()
+        .filter_map(|[sha, email, at, ct, author, parents, subject, agent]| {
             Some(Commit {
-                sha: f.next()?.to_string(),
-                email: f.next()?.to_string(),
-                authored: f.next()?.parse().ok()?,
-                committed_ms: f.next()?.parse::<i64>().ok()?.saturating_mul(1000),
-                author: f.next()?.to_string(),
-                merge: f.next()?.contains(' '),
-                subject: f.next()?.to_string(),
-                agent: f.next()?.trim().to_string(),
+                sha: sha.to_string(),
+                email: email.to_string(),
+                authored: at.parse().ok()?,
+                committed_ms: ct.parse::<i64>().ok()?.saturating_mul(1000),
+                author: author.to_string(),
+                merge: parents.contains(' '),
+                subject: subject.to_string(),
+                agent: agent.trim().to_string(),
                 changes: String::new(),
             })
         })

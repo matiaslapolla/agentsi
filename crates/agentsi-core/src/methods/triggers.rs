@@ -302,6 +302,9 @@ async fn switch(ctx: Ctx, p: TriggersSwitchParams) -> Result<TriggersSwitchResul
                 Ok(())
             })
             .map_err(internal)?;
+        if !on {
+            core.triggers.end_started();
+        }
         triggers::baseline(core);
         changed(core, "");
         Ok(TriggersSwitchResult { on })

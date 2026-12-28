@@ -2,7 +2,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::scale::{Type, ink, measure, radius};
-use super::touch::{Ring, draw_ring};
+use super::text::Text;
+use super::touch::{Ring, draw_ring, probe};
 
 /// An area with a largest height. When its content is higher, it is a stop of the Tab key, and
 /// the arrows, Page Up, Page Down, Home and End scroll it.
@@ -14,6 +15,7 @@ pub(super) struct ScrollArea {
     fill: bool,
     most: Option<Pixels>,
     follows: bool,
+    more: Option<SharedString>,
 }
 
 impl ScrollArea {
@@ -25,7 +27,14 @@ impl ScrollArea {
             fill: false,
             most: None,
             follows: false,
+            more: None,
         }
+    }
+
+    /// A line below the area while its content is higher than the area.
+    pub(super) fn more(mut self, more: impl Into<SharedString>) -> ScrollArea {
+        self.more = Some(more.into());
+        self
     }
 
     /// Stays at its end while the content grows, until the owner scrolls up.
@@ -129,7 +138,8 @@ impl RenderOnce for ScrollArea {
                         cx.stop_propagation();
                     })
             });
-        div()
+        let more = self.more.filter(|_| on);
+        let area = div()
             .relative()
             .min_w_0()
             .when(self.fill, |el| el.size_full().min_h_0())
@@ -156,6 +166,11 @@ impl RenderOnce for ScrollArea {
             )
             .when(ring, |el| {
                 el.child(draw_ring(Ring::Inside(radius::CONTROL)))
-            })
+            });
+        div()
+            .min_w_0()
+            .when(self.fill, |el| el.size_full().min_h_0())
+            .child(area)
+            .children(more.map(|more| div().debug_selector(probe("more")).child(Text::meta(more))))
     }
 }

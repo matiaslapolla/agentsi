@@ -551,6 +551,27 @@ fn a_trigger_turned_on_again_runs_no_history_and_a_removed_one_stays_off() {
 }
 
 /// A repo whose config names programs that git would start for a signature or a fetch.
+/// The text of a commit is from anybody, and it can have control characters.
+#[test]
+fn the_text_of_a_commit_is_never_another_commit_or_an_option_of_git() {
+    let (dir, repo) = repo();
+    let before = git::look(&repo, None, &|_| None).unwrap();
+    let old = before.heads.clone();
+    let out = dir.path().join("out");
+    let subject = format!(
+        "fix\u{1f}\u{1e}--output={}\u{1f}a@b\u{1f}1\u{1f}1\u{1f}n\u{1f}\u{1f}s\u{1f}\u{1e}",
+        out.display()
+    );
+    commit(&repo, "b.txt", &subject);
+    let found = git::look(&repo, None, &|_| Some(old.clone())).unwrap();
+    assert!(!out.exists(), "git wrote a file that the commit names");
+    let [one] = &found.commits[..] else {
+        panic!("{:?}", found.commits)
+    };
+    assert_eq!(one.subject, subject);
+    assert!(one.changes.contains("b.txt"), "{}", one.changes);
+}
+
 #[test]
 fn the_config_of_a_repo_starts_no_program_when_the_core_reads_commits() {
     let (_dir, c) = db();

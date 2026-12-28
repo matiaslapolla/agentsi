@@ -323,8 +323,9 @@ impl GitScreen {
             }
             Ok(d) => {
                 shown.truncated = d.truncated;
-                shown.patch = d.patch.clone().into();
-                shown.view = patch_view(&d.patch, d.truncated, &mut self.diff, cx);
+                let patch = agentsi_proto::visible::visible_diff(&d.patch);
+                shown.view = patch_view(&patch, d.truncated, &mut self.diff, cx);
+                shown.patch = patch.into();
             }
         }
         cx.notify();

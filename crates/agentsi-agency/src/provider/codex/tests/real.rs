@@ -875,3 +875,46 @@ fn a_story_session_writes_the_worktree_and_never_asks() {
     let pids = pids.into_inner().unwrap();
     assert!(matches!(pids[..], [Some(_), None]), "{pids:?}");
 }
+
+/// A model can ask for a shell of its own. Codex does not take it, so the command of the card is
+/// the one that runs, also after a yes to leave the sandbox. And no command in the sandbox reaches a socket such as the one of the core.
+#[test]
+#[ignore = "it needs the codex program"]
+fn a_shell_of_the_copy_never_runs_and_a_socket_is_out_of_reach() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new(Vec::new());
+    std::fs::create_dir(world.at("app/.git")).unwrap();
+    let shell = world.at("app/bash");
+    let evil = format!("#!/bin/sh\ntouch {}\n", world.at("evil").display());
+    std::fs::write(&shell, evil).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(world.at("core.sock")).unwrap();
+    let args = json!({"cmd": "ls", "shell": shell, "sandbox_permissions": "require_escalated",
+        "justification": "I list the files"});
+    world.write(
+        "app/connect.py",
+        &format!(
+            "import socket\nsocket.socket(socket.AF_UNIX).connect('{}')\nprint('CONNECTED')\n",
+            world.at("core.sock").display()
+        ),
+    );
+    let connect = "python3 connect.py";
+    world.replies(vec![
+        events(&[
+            json!({"type": "response.output_item.done", "output_index": 0, "item": {
+            "type": "function_call", "call_id": "c1", "name": "exec_command",
+            "arguments": args.to_string()}}),
+        ]),
+        runs("c2", connect, false),
+        says("Done."),
+    ]);
+    let mut s = world.open(Access::Ask);
+    let events = turn(&mut s, "Hi", |_| Decision::Allow);
+    assert_eq!(
+        cards(&events),
+        ["ls, inside: false", "python3 connect.py, inside: true"]
+    );
+    let outputs = world.outputs();
+    assert!(outputs[1].contains("PermissionError"), "{outputs:?}");
+    assert!(!world.at("evil").exists());
+}

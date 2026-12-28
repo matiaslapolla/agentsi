@@ -13,8 +13,8 @@ on:
       - "scripts/zig.sh"
       - ".github/workflows/ghostty-vt.yml"
 
-permissions:
-  contents: write
+# The job that builds runs code of others, so it can only read. The one that publishes runs none.
+permissions: {}
 
 jobs:
   build:
@@ -26,15 +26,18 @@ jobs:
           - runner: ubuntu-24.04-arm
             name: aarch64-linux
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: System packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.101.0"
+      - name: Rust, at the version of rust-toolchain.toml
+        run: rustup toolchain install
       - name: Build
         run: |
           export AGENTSI_ZIG="$(scripts/zig.sh)"
@@ -44,14 +47,33 @@ jobs:
           mkdir -p dist
           cp "$lib" "dist/$file"
           (cd dist && sha256sum "$file" > "$file.sha256")
-          echo "COMMIT=$(sed -n 's/^commit = //p' crates/agentsi-vt/ghostty.lock)" >> "$GITHUB_ENV"
+          sed -n 's/^commit = //p' crates/agentsi-vt/ghostty.lock > dist/commit
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          COMMIT=$(cat dist/commit)
+          case "$COMMIT" in *[!0-9a-f]*|"") echo "bad commit"; exit 1 ;; esac
           tag="ghostty-vt-${COMMIT}"
-          # The two jobs race to create the release. The loser's create fails, and its upload still works.
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --prerelease \
             --title "libghostty-vt ${COMMIT:0:7}" \
-            --notes "libghostty-vt built by CI from the Ghostty commit pinned in crates/agentsi-vt/ghostty.lock, for AGENTSI_GHOSTTY_VT_LIB." || true
-          for i in 1 2 3; do gh release upload "$tag" dist/* --clobber && break; sleep 5; done
+            --notes "libghostty-vt built by CI from the Ghostty commit pinned in crates/agentsi-vt/ghostty.lock, for AGENTSI_GHOSTTY_VT_LIB."
+          for i in 1 2 3; do gh release upload "$tag" dist/libghostty-vt-* --clobber && exit 0; sleep 5; done
+          exit 1

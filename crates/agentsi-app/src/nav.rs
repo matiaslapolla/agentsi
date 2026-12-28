@@ -280,6 +280,8 @@ pub struct ClaudeRun {
 /// The prompt argument for `claude`. A role wrote the action text, so a text that starts with
 /// `-` would read as an option. The prefix keeps it a positional argument.
 pub fn claude_prompt(text: &str) -> String {
+    // The owner did not see a character that no screen shows.
+    let text = &agentsi_proto::visible::visible(text);
     if text.trim_start().starts_with('-') {
         format!("Action: {text}")
     } else {

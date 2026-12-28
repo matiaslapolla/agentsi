@@ -7,7 +7,7 @@
 use super::claude::{
     McpAccess, SessionCall, SessionResult, bash_allowlist, bash_denylist, test_command,
 };
-use super::git::{branch_exists, commit_files, git, git_out, main_branch};
+use super::git::{branch_exists, commit_files, git, git_out, main_branch, nested_repos};
 use super::inputs;
 use super::record::{action_error, file_base, fixed};
 use super::store::{self, log_ref, read_with, transaction};
@@ -709,13 +709,21 @@ impl Run<'_> {
         Ok((r.text, stop))
     }
 
-    /// Why the changes of the session cannot go to git: a changed git link, or
-    /// files where Claude Code loads its config.
+    /// Why the changes of the session cannot go to git: a changed git link, a git repo of
+    /// their own, or files where Claude Code loads its config.
     fn escaped(&self, who: &str) -> Result<Option<String>> {
         let wt = self.wt();
         if std::fs::read_to_string(wt.join(".git")).unwrap_or_default() != self.git_link {
             return Ok(Some(format!(
                 "{who} changed the .git file of the worktree."
+            )));
+        }
+        // Before any git call that looks at the files.
+        let repos = nested_repos(&wt);
+        if !repos.is_empty() {
+            return Ok(Some(format!(
+                "{who} left another git repository in the worktree: {}",
+                repos.join(", ")
             )));
         }
         let config = agent_config_changes(&wt)?;

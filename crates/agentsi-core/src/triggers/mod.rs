@@ -51,6 +51,8 @@ enum Msg {
 struct Active {
     id: i64,
     cancel: Cancel,
+    /// The owner started it.
+    tried: bool,
 }
 
 #[derive(Default)]
@@ -121,6 +123,14 @@ impl Triggers {
             .iter()
             .filter(|((p, _), _)| product.is_none_or(|wanted| wanted == p))
             .for_each(|(_, run)| run.cancel.cancel());
+    }
+
+    /// Ends the runs that a trigger started. A try is a press of the owner, and goes on.
+    pub(crate) fn end_started(&self) {
+        lock(&self.active)
+            .values()
+            .filter(|run| !run.tried)
+            .for_each(|run| run.cancel.cancel());
     }
 
     pub(crate) fn running(&self, product: &str, agent: &str) -> bool {
@@ -611,6 +621,10 @@ pub(crate) fn begin(
             if !tx.query_row(known, [&p], |r| r.get::<_, bool>(0))? {
                 return Ok(Err(Refusal::Unavailable(format!("{p} was deleted."))));
             }
+            // The owner can have stopped all triggers since the caller looked.
+            if !tried && !rules::enabled(tx)? {
+                return Ok(Err(Refusal::Unavailable("All triggers are off.".into())));
+            }
             let limits = limits_of(tx, &a)?;
             if starts_today(tx, &a)? >= limits.starts_a_day {
                 let message = daily_limit_message(limits.starts_a_day);
@@ -638,6 +652,7 @@ pub(crate) fn begin(
         Active {
             id,
             cancel: cancel.clone(),
+            tried,
         },
     );
     drop(active);

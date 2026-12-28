@@ -5,6 +5,8 @@
 use super::exec::{self, git};
 use super::repos::RepoTarget;
 use crate::clock;
+use crate::compose::secret::own_file;
+use crate::story::git::records;
 use regex::Regex;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -66,12 +68,13 @@ fn mtime_iso(modified: SystemTime) -> String {
 }
 
 /// A file of 200 KiB or less. A byte that is not UTF-8 becomes U+FFFD.
-fn read_capped(file: &Path) -> Option<(String, String)> {
-    let meta = std::fs::metadata(file).ok()?;
+fn read_capped(root: &Path, file: &Path) -> Option<(String, String)> {
+    let file = own_file(root, file)?;
+    let meta = std::fs::metadata(&file).ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
         return None;
     }
-    let bytes = std::fs::read(file).ok()?;
+    let bytes = std::fs::read(&file).ok()?;
     Some((
         String::from_utf8_lossy(&bytes).into_owned(),
         mtime_iso(meta.modified().ok()?),
@@ -106,7 +109,7 @@ pub fn collect_docs(t: &RepoTarget) -> Vec<DocRow> {
     walk_markdown(&root.join("docs"), &mut files);
     let mut rows = Vec::new();
     for file in files {
-        let Some((text, updated_at)) = read_capped(&file) else {
+        let Some((text, updated_at)) = read_capped(&root, &file) else {
             continue;
         };
         let rel = file
@@ -125,7 +128,7 @@ pub fn collect_docs(t: &RepoTarget) -> Vec<DocRow> {
             updated_at,
         });
     }
-    if let Some((text, updated_at)) = read_capped(&root.join(".claude/JOURNAL.md")) {
+    if let Some((text, updated_at)) = read_capped(&root, &root.join(".claude/JOURNAL.md")) {
         rows.push(DocRow {
             scope: t.scope.clone(),
             kind: "journal",
@@ -147,20 +150,14 @@ pub fn collect_commits(t: &RepoTarget) -> Option<Vec<DocRow>> {
             "log",
             "--branches",
             &since,
-            "--format=%H%x1f%aI%x1f%s%x1f%b%x1e",
+            "--format=%H%x00%aI%x00%s%x00%b%x00",
         ],
     );
     if !res.ok {
         return None;
     }
     let mut rows = Vec::new();
-    for record in res.stdout.split('\x1e') {
-        let mut parts = record.trim().split('\x1f');
-        let (Some(hash), Some(date), Some(subject)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let body = parts.next().unwrap_or("");
+    for [hash, date, subject, body] in records(&res.stdout) {
         if hash.is_empty() || date.is_empty() || subject.is_empty() {
             continue;
         }
@@ -266,6 +263,8 @@ mod tests {
         std::fs::write(root.join("docs/big.md"), "x".repeat(201 * 1024)).unwrap();
         std::fs::write(root.join("docs/notes.txt"), "# not markdown\n").unwrap();
         std::fs::write(root.join(".claude/JOURNAL.md"), "# Day 1\n").unwrap();
+        // A link of a repo to a file of the owner.
+        std::os::unix::fs::symlink("/etc/passwd", root.join("CONTEXT.md")).unwrap();
 
         let rows = collect_docs(&target(root));
         let seen: Vec<(&str, &str, &str)> = rows

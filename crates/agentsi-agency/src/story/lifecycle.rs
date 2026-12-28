@@ -2,7 +2,7 @@
 //! (approve, discard and the note of a change request), and `reviewStory`,
 //! `acceptStory`, `rejectStory` and `recordStoryResult` of `story-run.ts`.
 
-use super::git::{NO_HOOKS, branch_exists, git, git_out, main_branch};
+use super::git::{NO_HOOKS, branch_exists, git, git_out, main_branch, nested_repos};
 use super::record::{action_error, has_active_session, is_running_session};
 use super::store::{self, read_with, transaction};
 use super::{Error, Result, run};
@@ -141,6 +141,14 @@ pub fn accept(
             )));
         }
         let wt = Path::new(&s.worktree);
+        let repos = nested_repos(wt);
+        if !repos.is_empty() {
+            return Err(Error::invalid(format!(
+                "The worktree {} has another git repository in it: {}. Reject the story, or delete that folder first.",
+                s.worktree,
+                repos.join(", ")
+            )));
+        }
         if wt.exists() && !git_out(wt, &["status", "--porcelain"])?.is_empty() {
             return Err(Error::invalid(format!(
                 "The worktree {} has uncommitted changes. Commit or discard them first.",

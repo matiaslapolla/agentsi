@@ -186,7 +186,8 @@ fn connected(spans: Vec<Span>, row: usize, col: u16, wrapped: &[bool], cols: u16
     spans[start..=end].to_vec()
 }
 
-const SCHEMES: [&str; 4] = ["https://", "http://", "file://", "mailto:"];
+/// No `file://`: the opener of the desktop can run a file, and the text of a link can hide which.
+const SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
 
 /// The links of a line of text, as ranges of char indices, left to right.
 pub(crate) fn find(line: &str) -> Vec<(Range<usize>, Link)> {
@@ -347,7 +348,7 @@ mod tests {
             ["https://example.com/q?a=1", "http://x.org"]
         );
         assert_eq!(targets("mailto:me@example.com!"), ["mailto:me@example.com"]);
-        assert_eq!(targets("file:///tmp/a.txt:"), ["file:///tmp/a.txt"]);
+        assert!(targets("file:///tmp/a.txt:").is_empty());
         assert!(targets("https:// nothing").is_empty());
         assert!(targets("xhttps://glued.example").is_empty());
     }
