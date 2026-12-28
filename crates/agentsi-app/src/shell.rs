@@ -125,6 +125,8 @@ pub(crate) struct Asking {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmed {
     Menu(Target, Cmd),
+    /// Deletes a conversation and the changes of its work copy, which the version names.
+    DeleteChanges(ProductRef, String, String),
     RestartCore,
 }
 
@@ -960,6 +962,9 @@ impl Shell {
         }
         match what {
             Confirmed::Menu(target, cmd) => self.perform(target, cmd, window, cx),
+            Confirmed::DeleteChanges(p, id, version) => {
+                self.delete_chat(p, id, Some(version), window, cx)
+            }
             Confirmed::RestartCore => self.restart_core(cx),
         }
     }

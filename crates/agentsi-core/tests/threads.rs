@@ -1135,3 +1135,30 @@ fn a_crash_of_the_core_leaves_no_step_open_and_a_stop_is_no_answer() {
     let last = t["items"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["item"]["status"], "stopped");
 }
+
+#[test]
+fn a_conversation_starts_no_trigger() {
+    let w = World::new();
+    let (_core, mut c) = w.start(&[("AGENTSI_TRIGGERS_QUIET_MS", "100")]);
+    c.ok(
+        "agents.create",
+        json!({"id": "watcher", "content": {"name": "Watcher", "prompt": "Watch.",
+            "access": "read", "triggers": [{"kind": "commit"}, {"kind": "ticket"},
+                {"kind": "ci", "result": "any"}]}}),
+    );
+    c.ok(
+        "triggers.set",
+        json!({"product": "alpha", "agent": "watcher", "on": true}),
+    );
+    for agent in ["watcher", "pm"] {
+        let id = new_thread(&mut c, "alpha", agent);
+        say(&mut c, &id, "Open a ticket for the retry rule.");
+        say(&mut c, &id, "Take a step.");
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    for table in ["trigger_events", "trigger_runs"] {
+        let sql = format!("select count(*) || '' from {table}");
+        assert_eq!(cell(&w.home, &sql), "0", "{table}");
+    }
+    assert_eq!(w.starts(), 2, "one program for each conversation");
+}

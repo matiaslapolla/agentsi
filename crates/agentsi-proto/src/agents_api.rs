@@ -140,7 +140,7 @@ pub enum CiResult {
     Any,
 }
 
-/// When an agent could start by itself. This version stores the triggers and starts nothing.
+/// When an agent can start by itself, once the owner turns the trigger on: see `triggers.*`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Trigger {

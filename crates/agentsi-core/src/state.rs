@@ -118,6 +118,8 @@ pub struct Core {
     dictating: AtomicBool,
     /// The activity record: what runs now, the lines and the GitHub checks.
     pub activity: crate::activity::Activity,
+    /// The triggers of the agents and their runs.
+    pub triggers: crate::triggers::Triggers,
     /// The git watcher, for a registry or a database that changed.
     pub git_watch: crate::methods::git_watch::Handle,
     /// The conversations that run.
@@ -155,6 +157,7 @@ impl Core {
             focus: Mutex::default(),
             dictating: AtomicBool::new(false),
             activity: Default::default(),
+            triggers: Default::default(),
             git_watch: Default::default(),
             threads: Default::default(),
             providers: Default::default(),
@@ -183,6 +186,7 @@ impl Core {
         // Each write of product data and each state of a chat passes here, so the record
         // sees each one.
         self.activity.observe(E::NAME, params);
+        self.triggers.observe(E::NAME);
         let topic = Topic::of_event(E::NAME);
         let message = line::<E>(params);
         let mut subscribers = lock(&self.subscribers);

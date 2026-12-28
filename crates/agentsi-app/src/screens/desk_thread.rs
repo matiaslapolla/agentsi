@@ -99,6 +99,9 @@ pub fn item(i: ThreadItem) -> DeskItem {
         ThreadItem::Link { name, title, .. } => DeskItem::Note {
             text: format!("Another chat, with {name}: {title}"),
         },
+        ThreadItem::Permission { permission } => DeskItem::Note {
+            text: permission.title,
+        },
         ThreadItem::End {
             cost_usd,
             tokens,

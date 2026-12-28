@@ -124,7 +124,7 @@ The sandboxes make `.codex`, `.agents` or `.claude/.cc-writes` to protect the na
 
 `ThreadView` also has `mode`, `permissions` (the number that waits) and `work`. A conversation that waits for the owner has the state `working` with `permissions` above 0. The line of the project says "1 agent needs you".
 
-### Storage (`0009_permissions.sql`)
+### Storage (`0010_permissions.sql`)
 
 `threads.mode`, `thread_permissions`, `thread_allowed`, `thread_work`. Every present conversation gets `read`.
 
