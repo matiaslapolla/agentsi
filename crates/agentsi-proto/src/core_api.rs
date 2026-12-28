@@ -65,6 +65,7 @@ pub enum Topic {
     Files,
     Settings,
     Activity,
+    Triggers,
 }
 
 impl Topic {

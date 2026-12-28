@@ -309,6 +309,24 @@
             "type": "object"
           },
           {
+            "description": "A run of a trigger or of a try, for `triggers.runs`.",
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "const": "run",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
             "description": "A page on GitHub.",
             "properties": {
               "kind": {
@@ -768,6 +786,46 @@
         ],
         "type": "object"
       },
+      "AgentStateKind": {
+        "oneOf": [
+          {
+            "enum": [
+              "running"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "off",
+            "description": "No trigger is on.",
+            "type": "string"
+          },
+          {
+            "const": "waiting",
+            "description": "A trigger is on and the agent waits for it.",
+            "type": "string"
+          },
+          {
+            "const": "starting",
+            "description": "An event came, and the run starts in a moment, with the events that follow it.",
+            "type": "string"
+          },
+          {
+            "const": "daily_limit",
+            "description": "The starts of today are used up.",
+            "type": "string"
+          },
+          {
+            "const": "usage_limit",
+            "description": "The usage limit of the provider account is reached.",
+            "type": "string"
+          },
+          {
+            "const": "paused",
+            "description": "The switch for all triggers is off.",
+            "type": "string"
+          }
+        ]
+      },
       "AgentTokens": {
         "description": "The sum of the `usage` of each model reply of an agent.",
         "properties": {
@@ -818,6 +876,83 @@
         "required": [
           "id",
           "agents"
+        ],
+        "type": "object"
+      },
+      "AgentTriggerState": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/AgentStateKind"
+          },
+          "message": {
+            "description": "One sentence for the owner.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "type": "object"
+      },
+      "AgentTriggers": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TriggerRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limits": {
+            "$ref": "#/components/schemas/TriggerLimits"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "description": "Why the last event or schedule started no run, such as a limit or an old event.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName"
+          },
+          "starts_today": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentTriggerState"
+          },
+          "triggers": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "product",
+          "agent",
+          "name",
+          "provider",
+          "triggers",
+          "limits",
+          "starts_today",
+          "state"
         ],
         "type": "object"
       },
@@ -4682,6 +4817,15 @@
         ],
         "type": "string"
       },
+      "Mark2": {
+        "description": "What the owner did with a result.",
+        "enum": [
+          "seen",
+          "approved",
+          "rejected"
+        ],
+        "type": "string"
+      },
       "MarkCounts": {
         "description": "How many priorities of one minutes have each mark.",
         "properties": {
@@ -6443,6 +6587,92 @@
         ],
         "type": "object"
       },
+      "Reason": {
+        "description": "Why a run started.",
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "schedule",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "commit",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ci",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ticket",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The owner asked for a try.",
+            "properties": {
+              "kind": {
+                "const": "try",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ReflectCancelResult": {
         "properties": {
           "canceled": {
@@ -7441,6 +7671,42 @@
           "usage"
         ],
         "type": "object"
+      },
+      "RunState": {
+        "oneOf": [
+          {
+            "enum": [
+              "running",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "done",
+            "description": "The agent has something to say: `answer`.",
+            "type": "string"
+          },
+          {
+            "const": "nothing",
+            "description": "The agent answered `NOTHING`. It makes no alert and is not in Needs you.",
+            "type": "string"
+          },
+          {
+            "const": "cost_limit",
+            "description": "The run reached its limit of cost or tokens.",
+            "type": "string"
+          },
+          {
+            "const": "time_limit",
+            "description": "The run reached its time limit.",
+            "type": "string"
+          },
+          {
+            "const": "stopped",
+            "description": "The owner stopped it.",
+            "type": "string"
+          }
+        ]
       },
       "ScanTools": {
         "description": "The tools of the host that the forms need.",
@@ -8745,7 +9011,8 @@
           "git",
           "files",
           "settings",
-          "activity"
+          "activity",
+          "triggers"
         ],
         "type": "string"
       },
@@ -8791,7 +9058,7 @@
         "type": "object"
       },
       "Trigger": {
-        "description": "When an agent could start by itself. This version stores the triggers and starts nothing.",
+        "description": "When an agent can start by itself, once the owner turns the trigger on: see `triggers.*`.",
         "oneOf": [
           {
             "properties": {
@@ -8866,6 +9133,208 @@
             "type": "object"
           }
         ]
+      },
+      "TriggerLimits": {
+        "description": "The limits of the triggered runs of one agent. A try counts as a start.",
+        "properties": {
+          "minutes": {
+            "description": "The most minutes of one run.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "starts_a_day": {
+            "description": "The most starts in one local day, over all projects of the agent.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tokens": {
+            "description": "The most tokens of one run, input included. Codex only.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usd": {
+            "description": "The most dollars of one run. Claude only.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "starts_a_day",
+          "usd",
+          "tokens",
+          "minutes"
+        ],
+        "type": "object"
+      },
+      "TriggerRun": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cost_usd": {
+            "description": "Null: the provider gives no cost, or the run runs.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Mark2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "description": "Why the run failed or stopped.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName"
+          },
+          "reasons": {
+            "description": "Each event of the run. Several events in a short time make one run.",
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "type": "array"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "tokens": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "product",
+          "agent",
+          "name",
+          "provider",
+          "reasons",
+          "started_at",
+          "state",
+          "tokens",
+          "duration_ms"
+        ],
+        "type": "object"
+      },
+      "TriggerView": {
+        "properties": {
+          "next_at": {
+            "description": "Schedule and on only: the next start, ISO 8601 UTC.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The condition in plain words, such as `Each weekday at 09:00`.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/Trigger",
+            "description": "As the content of the agent has it. `triggers.set` takes it back."
+          }
+        },
+        "required": [
+          "trigger",
+          "text",
+          "on"
+        ],
+        "type": "object"
+      },
+      "TriggersListResult": {
+        "properties": {
+          "agents": {
+            "description": "Each agent of each project that has a trigger.",
+            "items": {
+              "$ref": "#/components/schemas/AgentTriggers"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "description": "The switch for all triggers.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "agents"
+        ],
+        "type": "object"
+      },
+      "TriggersRunsResult": {
+        "properties": {
+          "runs": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/TriggerRun"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "type": "object"
+      },
+      "TriggersSwitchResult": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
       },
       "UsageInfo": {
         "description": "The usage of one role in one meeting.",
@@ -20004,6 +20473,635 @@
           "$ref": "#/components/schemas/ActivitySettingsResult"
         }
       }
+    },
+    {
+      "description": "The triggers of the agents, with what is on, the limits, the starts of today, the state and the last run.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Null: every project.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: every project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggersListResult"
+        }
+      }
+    },
+    {
+      "description": "Turns a trigger of an agent on or off in a project. Each trigger is off until this turns it on, and an edited trigger is a new one. Only what happens after this counts.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "on",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "One trigger of the agent. Null: all of them.",
+          "name": "trigger",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Trigger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One trigger of the agent. Null: all of them."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggersListResult"
+        }
+      }
+    },
+    {
+      "description": "Reads or sets the switch for all triggers. Off: no trigger starts a run, and what waits is dropped. A try still runs.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.switch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Null: only read the switch.",
+          "name": "on",
+          "required": false,
+          "schema": {
+            "description": "Null: only read the switch.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggersSwitchResult"
+        }
+      }
+    },
+    {
+      "description": "Sets the limits of the runs of an agent. They hold in each project of the agent, for the triggers and for a try.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.limits",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "minutes",
+          "required": false,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Null: stays.",
+          "name": "starts_a_day",
+          "required": false,
+          "schema": {
+            "description": "Null: stays.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "tokens",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "usd",
+          "required": false,
+          "schema": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggerLimits"
+        }
+      }
+    },
+    {
+      "description": "Runs the saved agent once now, as a trigger would, with the same limits, and gives the run when it ended. It counts as a start of today. It is one paid run.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.try",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggerRun"
+        }
+      }
+    },
+    {
+      "description": "Stops a run that runs.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.stop",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggerRun"
+        }
+      }
+    },
+    {
+      "description": "The last runs, also the ones that answered `NOTHING`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.runs",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Null: 20.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "Null: 20.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggersRunsResult"
+        }
+      }
+    },
+    {
+      "description": "The results that wait for the owner, newest first: the runs with an answer, a failure or a limit, and no mark. A run leaves with `triggers.mark`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.needs_you",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Null: every project.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: every project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggersRunsResult"
+        }
+      }
+    },
+    {
+      "description": "Marks a result as seen, approved or rejected. Approved and rejected are for a run with an answer. The mark changes nothing in the project.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "triggers.mark",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "mark",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Mark2"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TriggerRun"
+        }
+      }
     }
   ],
   "openrpc": "1.3.2",
@@ -20634,6 +21732,19 @@
           "required": true,
           "schema": {
             "$ref": "#/components/schemas/GithubState"
+          }
+        }
+      ]
+    },
+    {
+      "description": "A triggered or tried run started, ended or got a mark. A run in the state `nothing` needs no alert.",
+      "name": "triggers.run",
+      "params": [
+        {
+          "name": "run",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/TriggerRun"
           }
         }
       ]

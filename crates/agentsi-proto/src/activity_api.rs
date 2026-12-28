@@ -117,6 +117,10 @@ pub enum ActivityRef {
     Meeting {
         minutes: String,
     },
+    /// A run of a trigger or of a try, for `triggers.runs`.
+    Run {
+        id: i64,
+    },
     /// A page on GitHub.
     Url {
         url: String,

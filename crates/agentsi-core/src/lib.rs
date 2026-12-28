@@ -20,4 +20,5 @@ pub mod shell_path;
 pub mod speech;
 pub mod state;
 pub mod terminal;
+pub mod triggers;
 pub mod voice_config;

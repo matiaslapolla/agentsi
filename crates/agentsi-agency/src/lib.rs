@@ -31,5 +31,6 @@ pub mod snapshot;
 pub mod status;
 pub mod story;
 pub mod tickets;
+pub mod triggers;
 
 pub use error::{Error, Result};
