@@ -1,0 +1,7 @@
+[app]
+new-terminal = "ctrl-alt-y"
+toggle-files = "ctrl-alt-p"
+
+[dictation]
+key = "SUPER + F10"
+mode = "toggle"

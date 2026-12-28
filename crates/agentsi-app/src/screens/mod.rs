@@ -36,6 +36,7 @@ pub mod guide;
 pub mod meeting;
 pub mod minute;
 pub mod minutes;
+pub mod news;
 pub mod parts;
 pub mod project;
 pub mod sessions;
@@ -94,6 +95,8 @@ pub enum ScreenKind {
     Git,
     /// The guide of the program. It belongs to no product: its product is "".
     Guide,
+    /// What changed in this version. It belongs to no product.
+    News,
     /// The tickets of a product.
     Tickets,
     /// One ticket. Its id is the argument of the panel.
@@ -127,6 +130,7 @@ impl ScreenKind {
             ScreenKind::Agent => "agent",
             ScreenKind::Git => "git",
             ScreenKind::Guide => "guide",
+            ScreenKind::News => "news",
             ScreenKind::Tickets => "tickets",
             ScreenKind::Ticket => "ticket",
             ScreenKind::AddProject => "add-project",
@@ -154,6 +158,7 @@ impl ScreenKind {
             "decisions" => Some(ScreenKind::Decisions),
             "git" => Some(ScreenKind::Git),
             "guide" => Some(ScreenKind::Guide),
+            "news" => Some(ScreenKind::News),
             "tickets" => Some(ScreenKind::Tickets),
             "ticket" => Some(ScreenKind::Ticket),
             "add-project" => Some(ScreenKind::AddProject),
@@ -165,11 +170,11 @@ impl ScreenKind {
         }
     }
 
-    /// The settings, the guide and "Add a project" belong to no product.
+    /// The settings, the guide, "What's new" and "Add a project" belong to no product.
     pub fn of_no_product(self) -> bool {
         matches!(
             self,
-            ScreenKind::Settings | ScreenKind::Guide | ScreenKind::AddProject
+            ScreenKind::Settings | ScreenKind::Guide | ScreenKind::News | ScreenKind::AddProject
         )
     }
 
@@ -200,6 +205,7 @@ impl ScreenKind {
             ScreenKind::Agent => "Agent".into(),
             ScreenKind::Git => "Git".into(),
             ScreenKind::Guide => "Guide".into(),
+            ScreenKind::News => "What's new".into(),
             ScreenKind::Tickets => "Tickets".into(),
             ScreenKind::Ticket => arg.unwrap_or("Ticket").into(),
             ScreenKind::AddProject => "Add a project".into(),
@@ -274,6 +280,7 @@ enum ScreenView {
     Decisions(Entity<decisions::DecisionsScreen>),
     Git(Entity<git::GitScreen>),
     Guide(Entity<guide::GuideScreen>),
+    News(Entity<news::NewsScreen>),
     Tickets(Entity<tickets::TicketsScreen>),
     Ticket(Entity<ticket::TicketScreen>),
     AddProject(Entity<add_project::AddProjectScreen>),
@@ -336,7 +343,11 @@ impl ScreenView {
                 cx.new(|cx| decisions::DecisionsScreen::new(product, core, cx)),
             ),
             ScreenKind::Git => ScreenView::Git(cx.new(|cx| git::GitScreen::new(product, core, cx))),
-            ScreenKind::Guide => ScreenView::Guide(cx.new(guide::GuideScreen::new)),
+            ScreenKind::Guide => {
+                let page = spec.arg.clone();
+                ScreenView::Guide(cx.new(|cx| guide::GuideScreen::new(page.as_deref(), cx)))
+            }
+            ScreenKind::News => ScreenView::News(cx.new(news::NewsScreen::new)),
             ScreenKind::Tickets => {
                 ScreenView::Tickets(cx.new(|cx| tickets::TicketsScreen::new(product, core, cx)))
             }
@@ -378,6 +389,7 @@ impl ScreenView {
             ScreenView::Agent(v) => v.clone().into(),
             ScreenView::Git(v) => v.clone().into(),
             ScreenView::Guide(v) => v.clone().into(),
+            ScreenView::News(v) => v.clone().into(),
             ScreenView::Tickets(v) => v.clone().into(),
             ScreenView::Ticket(v) => v.clone().into(),
             ScreenView::AddProject(v) => v.clone().into(),
@@ -429,7 +441,7 @@ impl ScreenView {
             | ScreenView::Decisions(_) => {}
             ScreenView::Files(v) => v.update(cx, |s, cx| s.reload(cx)),
             // The page is in the program.
-            ScreenView::Guide(_) => {}
+            ScreenView::Guide(_) | ScreenView::News(_) => {}
         }
     }
 }
@@ -668,6 +680,7 @@ impl Focusable for ScreenPanel {
             ScreenView::Git(v) => v.read(cx).focus_handle(),
             ScreenView::Settings(v) => v.read(cx).focus_handle(),
             ScreenView::Guide(v) => v.read(cx).focus_handle(),
+            ScreenView::News(v) => v.read(cx).focus_handle(),
             ScreenView::Meeting(v) => v.read(cx).focus_handle(),
             ScreenView::Tickets(v) => v.read(cx).focus_handle(),
             ScreenView::Ticket(v) => v.read(cx).focus_handle(),
@@ -707,7 +720,7 @@ mod tests {
 
     use super::{ScreenKind, ScreenSpec, short};
 
-    const KINDS: [ScreenKind; 21] = [
+    const KINDS: [ScreenKind; 22] = [
         ScreenKind::Desk,
         ScreenKind::Files,
         ScreenKind::Minutes,
@@ -722,6 +735,7 @@ mod tests {
         ScreenKind::Agent,
         ScreenKind::Git,
         ScreenKind::Guide,
+        ScreenKind::News,
         ScreenKind::Tickets,
         ScreenKind::Ticket,
         ScreenKind::AddProject,

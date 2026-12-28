@@ -596,6 +596,30 @@ fn letter_tone(letter: &str) -> Tone {
     }
 }
 
+/// The command that shows the whole diff of a file of the working tree, in the folder of the repo.
+fn whole_diff(path: &str, staged: bool, new: bool) -> String {
+    let path = crate::format::shell_word(path);
+    match (staged, new) {
+        (true, _) => format!("git diff --cached -- {path}"),
+        (false, true) => format!("git diff --no-index -- /dev/null {path}"),
+        (false, false) => format!("git diff -- {path}"),
+    }
+}
+
+/// The line of a diff that is cut, with the command that shows the rest.
+fn cut_line(command: String) -> Div {
+    layout::column(Gap::Tight)
+        .child(
+            Text::meta("The diff is cut at 512 KiB. This command shows all of it in a terminal:")
+                .tone(Tone::Warn),
+        )
+        .child(
+            layout::line(Gap::Small)
+                .child(Text::mono(command.clone()))
+                .child(CopyButton::new("git-whole-diff", command)),
+        )
+}
+
 /// The diff of one file: the path, what it is, its buttons, and the patch below.
 struct DiffPane<'a> {
     id: &'static str,
@@ -606,6 +630,8 @@ struct DiffPane<'a> {
     truncated: bool,
     /// The selector of the line of a cut diff.
     cut: &'static str,
+    /// The command that shows the whole diff.
+    whole: String,
     /// Long lines wrap: the panel is narrow.
     wrap: bool,
 }
@@ -661,12 +687,9 @@ impl DiffPane<'_> {
             )
             .when(self.truncated, |el| {
                 el.child(
-                    layout::edge().debug_selector(move || cut.into()).child(
-                        Text::meta(
-                            "The diff is cut at 512 KiB. Read the rest with git in a terminal.",
-                        )
-                        .tone(Tone::Warn),
-                    ),
+                    layout::edge()
+                        .debug_selector(move || cut.into())
+                        .child(cut_line(self.whole)),
                 )
             })
             .child(layout::rest().child(body))
@@ -813,6 +836,10 @@ impl GitScreen {
         } else {
             "Stage this file"
         };
+        let new = self.status.value().is_some_and(|s| {
+            let mut files = s.files.iter();
+            files.any(|f| f.path == shown.path && f.unstaged.as_deref() == Some("?"))
+        });
         let pane = DiffPane {
             id: "git-text",
             title: format!(
@@ -825,6 +852,7 @@ impl GitScreen {
             state: self.diff.as_ref(),
             truncated: shown.truncated,
             cut: "git-cut",
+            whole: whole_diff(&shown.path, shown.staged, new),
             wrap: !self.room.side_by_side(),
         };
         let button = kit::Button::secondary("git-toggle", toggle)
@@ -1279,6 +1307,20 @@ mod tests {
         assert!(
             ui.can_commit(),
             "the owner fixes the hook and commits again"
+        );
+    }
+
+    #[test]
+    fn the_command_of_a_cut_diff_shows_that_file() {
+        use super::whole_diff;
+        assert_eq!(whole_diff("a.rs", false, false), "git diff -- a.rs");
+        assert_eq!(
+            whole_diff("my file's.rs", true, false),
+            r"git diff --cached -- 'my file'\''s.rs'"
+        );
+        assert_eq!(
+            whole_diff("n.rs", false, true),
+            "git diff --no-index -- /dev/null n.rs"
         );
     }
 

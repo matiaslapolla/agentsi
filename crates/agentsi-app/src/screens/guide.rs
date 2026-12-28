@@ -18,11 +18,16 @@ pub struct GuideScreen {
 }
 
 impl GuideScreen {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let (page, observe) = Self::load(guide::PAGE, cx);
+    /// Opens at `page`, the name of a file of the guide, or at the guide itself.
+    pub fn new(page: Option<&str>, cx: &mut Context<Self>) -> Self {
+        let source = match page.map(guide::link) {
+            Some(Link::Page(source)) => source,
+            _ => guide::PAGE,
+        };
+        let (page, observe) = Self::load(source, cx);
         GuideScreen {
             page,
-            source: guide::PAGE,
+            source,
             focus: cx.focus_handle(),
             pending: None,
             _page: observe,
@@ -150,7 +155,7 @@ mod tests {
 
     fn open(cx: &mut TestAppContext) -> (Entity<GuideScreen>, &mut VisualTestContext) {
         cx.update(agentsi_ui::init);
-        let (screen, cx) = cx.add_window_view(|_, cx| GuideScreen::new(cx));
+        let (screen, cx) = cx.add_window_view(|_, cx| GuideScreen::new(None, cx));
         cx.simulate_resize(size(Pixels::from(1280.), Pixels::from(700.)));
         let focus = screen.read_with(cx, |s, _| s.focus_handle());
         cx.update(|window, cx| window.focus(&focus, cx));

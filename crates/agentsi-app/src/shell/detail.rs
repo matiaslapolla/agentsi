@@ -174,7 +174,7 @@ impl Shell {
             return;
         };
         let mut spec = panel.read(cx).spec();
-        if spec.arg.is_some() || spec.product == product.id {
+        if spec.arg.is_some() || spec.kind.of_no_product() || spec.product == product.id {
             return;
         }
         spec.product = product.id.clone();

@@ -68,6 +68,9 @@ pub struct Layout {
     /// The notices about the data that the owner closed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub seen_notices: Vec<String>,
+    /// The version whose "What's new" the owner saw, or the first version of a new install.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_version: Option<String>,
 }
 
 /// What the centre shows.
@@ -211,6 +214,7 @@ pub fn read(from: &Doc) -> Option<Layout> {
             .filter(|r| !r.product.as_deref().is_some_and(of_removed_host))
             .collect(),
         seen_notices: items(&values, "seen_notices"),
+        seen_version: field(&values, "seen_version"),
     })
 }
 
@@ -436,6 +440,7 @@ mod tests {
                 target: "git".into(),
             }],
             seen_notices: vec!["One old file was not read.".into()],
+            seen_version: Some("0.3.0".into()),
         };
         let d = doc(json!({}));
         write(&d, &layout).unwrap();

@@ -278,6 +278,132 @@ fn a_layout_of_an_earlier_version_loses_no_running_terminal(cx: &mut TestAppCont
     assert!(r.params_of("terminal.kill").is_empty());
 }
 
+/// The files of `tests/fixtures/version-0.2.0` have each kind of thing that version 0.2.0 wrote:
+/// panes, stacks, a rail, pins, folders, tab groups, screens that are gone and an SSH host.
+fn old_file(name: &str) -> String {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/version-0.2.0/");
+    std::fs::read_to_string(format!("{dir}{name}")).unwrap()
+}
+
+#[gpui::test]
+fn the_window_of_0_2_0_opens_with_its_projects_and_terminals(cx: &mut TestAppContext) {
+    let file = layout_file("0.2.0");
+    std::fs::write(&file, old_file("layout.json")).unwrap();
+    let mut d = two();
+    d.terminals.push(terminal("t7", None, "zsh", None));
+    let mut r = rig_with(cx, d, Persist::Save(Doc::file(&file)));
+    // The active project was on the host, so the first one is active. The grid that showed stays.
+    assert_eq!(r.centre(), "terminals lumen t1 t2");
+    assert_eq!(r.zones(), 2, "the zone that had only a screen went");
+    let known = |r: &mut Rig| {
+        r.core.read_with(r.cx, |s, _| {
+            let mut ids: Vec<String> = s.terminals.keys().cloned().collect();
+            ids.sort();
+            ids
+        })
+    };
+    assert_eq!(known(&mut r), ["t1", "t2", "t7", "t9"]);
+    let projects = r.shell.read_with(r.cx, |s, cx| {
+        let all = s.products(cx).into_iter();
+        all.map(|(p, _)| p.id).collect::<Vec<_>>()
+    });
+    assert_eq!(projects, ["lumen", "orchard"]);
+    r.act(|s, window, cx| s.focus_terminal("t7", window, cx));
+    assert_eq!(r.centre(), "terminals @home t7");
+    r.act(|s, window, cx| s.focus_terminal("t9", window, cx));
+    assert_eq!(r.centre(), "terminals orchard t9");
+    assert!(r.params_of("terminal.kill").is_empty());
+    // What still has a place keeps its value.
+    let doc = Doc::file(&file);
+    r.act(|s, _, cx| s.save_now(&doc, cx));
+    let saved = crate::layout::read(&doc).unwrap();
+    assert_eq!(saved.version, crate::layout::VERSION);
+    assert!(saved.hide_ignored);
+    assert_eq!(saved.columns.get("git-list"), Some(&300.));
+    assert_eq!(saved.tree.get("orchard"), Some(&false));
+    // The second start opens the same.
+    let mut d = two();
+    d.terminals.push(terminal("t7", None, "zsh", None));
+    let mut r = rig_with(cx, d, Persist::Save(Doc::file(&file)));
+    assert_eq!(r.centre(), "terminals orchard t9");
+    assert_eq!(known(&mut r).len(), 4);
+}
+
+#[gpui::test]
+fn the_settings_of_0_2_0_apply_and_give_no_note(cx: &mut TestAppContext) {
+    let dir = layout_file("settings-0.2.0");
+    let doc = |name: &str| {
+        let file = dir.with_file_name(format!("{name}.toml"));
+        std::fs::write(&file, old_file(&format!("{name}.toml"))).unwrap();
+        Doc::file(&file)
+    };
+    cx.update(|cx| {
+        agentsi_ui::init(cx);
+        crate::appearance::install(cx, Some(doc("appearance")));
+        crate::terminal_settings::install(cx, Some(doc("terminal")));
+        crate::alerts_file::install(cx, Some(doc("alerts")));
+        crate::actions::bind_from(cx, Some(doc("keys")));
+        assert_eq!(crate::appearance::note(cx), None);
+        assert_eq!(crate::terminal_settings::note(cx), None);
+        assert_eq!(crate::alerts_file::note(cx), None);
+        assert_eq!(
+            cx.global::<crate::keys::Keys>().problems(),
+            Vec::<String>::new()
+        );
+        use agentsi_ui::appearance::{Appearance, ColorTheme, TerminalSettings};
+        assert_eq!(ColorTheme::get(cx), ColorTheme::Light);
+        assert_eq!(Appearance::get(cx).text_offset, 2);
+        assert_eq!(TerminalSettings::get(cx).font_size, 15);
+        assert_eq!(crate::keys::text(cx, "new-terminal"), "Ctrl+Alt+Y");
+        assert_eq!(crate::alerts_file::current(cx).volume, 30);
+    });
+}
+
+/// The status of a core whose data is from an older version, or not.
+fn with_data(updated: bool) -> Data {
+    let mut d = two();
+    let status = json!({"version": env!("CARGO_PKG_VERSION"), "data_root": "/d",
+        "updated_data": updated, "notices": [], "database": null});
+    d.answers.insert("core.status", status);
+    d
+}
+
+#[gpui::test]
+fn whats_new_opens_once_after_an_update_and_closes(cx: &mut TestAppContext) {
+    let file = layout_file("news");
+    let doc = Doc::file(&file);
+    let mut r = rig_with(cx, with_data(true), Persist::Save(doc.clone()));
+    assert_eq!(r.detail(), Some(ScreenSpec::news()));
+    assert_eq!(r.centre(), "chat c1", "the centre works beside it");
+    r.act(|s, window, cx| {
+        let another = s.products(cx)[1].0.clone();
+        s.select_product(&another, window, cx)
+    });
+    assert_eq!(r.detail(), Some(ScreenSpec::news()), "it is of no project");
+    r.cx.dispatch_action(crate::actions::ToggleDetail);
+    r.settle();
+    assert_eq!(r.detail(), None);
+    r.act(|s, _, cx| s.save_now(&doc, cx));
+
+    let mut r = rig_with(cx, with_data(true), Persist::Save(Doc::file(&file)));
+    assert_eq!(r.detail(), None, "one time");
+    r.cx.dispatch_action(crate::actions::OpenNews);
+    r.settle();
+    assert_eq!(r.detail(), Some(ScreenSpec::news()), "the palette opens it");
+    assert!(r.shows("news"));
+}
+
+#[gpui::test]
+fn a_new_install_shows_no_whats_new(cx: &mut TestAppContext) {
+    let file = layout_file("new-install");
+    let doc = Doc::file(&file);
+    let mut r = rig_with(cx, with_data(false), Persist::Save(doc.clone()));
+    assert_eq!(r.detail(), None);
+    r.act(|s, _, cx| s.save_now(&doc, cx));
+    let version = Some(env!("CARGO_PKG_VERSION").to_string());
+    assert_eq!(crate::layout::read(&doc).unwrap().seen_version, version);
+}
+
 // The sidebar and the conversations
 
 #[gpui::test]

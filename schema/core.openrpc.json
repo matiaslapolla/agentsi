@@ -2582,6 +2582,11 @@
             "description": "True while the pill is connected. Only the pill subscribes to the dictation topic.",
             "type": "boolean"
           },
+          "updated_data": {
+            "default": false,
+            "description": "The data comes from an older version: it was moved or updated. False for a new install.",
+            "type": "boolean"
+          },
           "version": {
             "description": "The version of the core program.",
             "type": "string"

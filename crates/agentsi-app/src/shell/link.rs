@@ -350,6 +350,9 @@ impl Shell {
             // What the core found in the data at its start, for example an old file that it could
             // not read.
             if let Ok(status) = status.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.news_once(status.updated_data, window, cx)
+                });
                 core.update(cx, |s, cx| {
                     if s.data_notices != status.notices {
                         s.data_notices = status.notices;

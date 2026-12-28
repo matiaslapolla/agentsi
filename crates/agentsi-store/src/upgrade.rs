@@ -242,6 +242,15 @@ fn upgrade_backups(dir: &Path, version: u32) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// An update of the schema ran in this data folder: its backup is never deleted.
+pub fn was_updated(root: &Path) -> bool {
+    std::fs::read_dir(backup_dir(root)).is_ok_and(|files| {
+        files
+            .flatten()
+            .any(|f| f.file_name().to_str().and_then(upgrade_backup).is_some())
+    })
+}
+
 fn read_only(path: &Path) -> rusqlite::Result<Connection> {
     Connection::open_with_flags(
         path,

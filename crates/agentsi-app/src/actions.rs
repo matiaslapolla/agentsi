@@ -82,6 +82,8 @@ gpui_kit::actions!(
         BackUpData,
         /// Opens the guide of `docs/guide/` in the browser.
         OpenGuide,
+        /// Opens what changed in this version.
+        OpenNews,
         /// Opens the section "Install and start" of the guide in the browser.
         OpenGuideStart,
         /// Shows the context of the next meeting of the active product.
@@ -941,6 +943,12 @@ pub const ENTRIES: &[Entry] = &[
         icon: Icon::File,
         keywords: &["help", "guide", "how", "works"],
         action: || Box::new(OpenGuide),
+    },
+    Entry {
+        label: "What's new in this version",
+        icon: Icon::Info,
+        keywords: &["changelog", "changes", "update", "release", "news"],
+        action: || Box::new(OpenNews),
     },
     Entry {
         label: "Open the guide: the first steps",

@@ -44,6 +44,15 @@ pub fn file_patch(patch: &str, file: &GitShowFile) -> Option<String> {
     Some(patch[start..end].to_string())
 }
 
+/// The command that shows the whole diff of a file in a commit, from the top folder of the repo.
+fn whole_commit(id: &str, path: &str) -> String {
+    format!(
+        "git show {} -- {}",
+        short(id),
+        crate::format::shell_word(path)
+    )
+}
+
 impl GitScreen {
     /// Reads the files and the patch of a commit.
     pub fn select_commit(&mut self, id: String, cx: &mut Context<Self>) {
@@ -112,7 +121,7 @@ impl GitScreen {
                 patch_view(&patch, truncated, &mut self.history.diff, cx)
             }
             None if truncated => {
-                DiffView::Message("The patch of this file is past the 512 KiB cut.".into())
+                DiffView::Message("This file is past the 512 KiB that show here.".into())
             }
             None => DiffView::Message("This file has no text change to show.".into()),
         });
@@ -211,6 +220,7 @@ impl GitScreen {
             state: self.history.diff.as_ref(),
             truncated: show.truncated,
             cut: "git-commit-cut",
+            whole: whole_commit(&show.commit.id, &path),
             wrap: !self.room.side_by_side(),
         };
         let again = press(cx, |this: &mut Self, _, cx| {

@@ -457,6 +457,11 @@ fn all() -> Vec<Shot> {
             &[|s, window, cx| s.show_screen(ScreenSpec::agents("lumen"), window, cx)],
         ),
         shot(
+            "whats-new",
+            one(),
+            &[|s, window, cx| s.show_screen(ScreenSpec::news(), window, cx)],
+        ),
+        shot(
             "guide",
             one(),
             &[|s, window, cx| s.show_screen(ScreenSpec::guide(), window, cx)],
