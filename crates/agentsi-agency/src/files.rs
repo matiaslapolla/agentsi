@@ -300,7 +300,7 @@ impl Root {
 
 impl Root {
     /// The files whose name holds `query`, with no regard to case, best first. A query with a
-    /// `/` matches the path. The walk skips what git ignores and `.git`, and follows no link.
+    /// `/` matches the path, and one with several words each path that has all of them. The walk skips what git ignores and `.git`, and follows no link.
     pub fn find(&self, query: &str, limit: usize) -> FilesFindResult {
         let query = query.trim().to_lowercase();
         let limit = limit.clamp(1, FIND_MAX);
@@ -313,6 +313,7 @@ impl Root {
             };
         }
         let by_path = query.contains('/');
+        let words: Vec<&str> = query.split_whitespace().collect();
         let tail = format!("/{query}");
         // Outside a git repo the `.gitignore` files still keep `target` and the like out.
         let walk = walker(&self.dir)
@@ -341,6 +342,8 @@ impl Root {
                 1
             } else if hay.contains(&query) {
                 2
+            } else if words.len() > 1 && words.iter().all(|w| lower.contains(w)) {
+                3
             } else {
                 continue;
             };
@@ -762,6 +765,7 @@ mod tests {
         assert!(capped.truncated);
 
         assert_eq!(root.find("app/src/main", 50).paths, ["app/src/main.rs"]);
+        assert_eq!(root.find("app main", 50).paths, ["app/src/main.rs"]);
         assert_eq!(root.find("run.log", 50).paths, Vec::<String>::new());
         assert_eq!(root.find("  ", 50).paths, Vec::<String>::new());
         assert_eq!(root.find("deep/a.txt", 50).paths, ["fresh/deep/a.txt"]);

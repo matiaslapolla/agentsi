@@ -145,14 +145,6 @@ fn checked(
                 if paths.is_empty() {
                     return Err(invalid("A product keeps one path at least."));
                 }
-                for path in paths {
-                    let at = Path::new(path);
-                    if !at.is_absolute() || !at.is_dir() {
-                        return Err(invalid(format!(
-                            "\"{path}\" is not an existing absolute folder."
-                        )));
-                    }
-                }
             }
             Some(ProductChange {
                 name: text("product.name", &c.name)?,
@@ -177,7 +169,16 @@ fn edit(
     }
     if let Some(p) = product {
         let known = Registry::load(c).map_err(internal)?;
-        known.product(&p.id).map_err(agency)?;
+        let had = &known.product(&p.id).map_err(agency)?.paths;
+        // A folder that the product has can be away, and the others can still change.
+        for path in p.paths.iter().flatten().filter(|p| !had.contains(p)) {
+            let at = Path::new(path);
+            if !at.is_absolute() || !at.is_dir() {
+                return Err(invalid(format!(
+                    "\"{path}\" is not an existing absolute folder."
+                )));
+            }
+        }
         if let Some(name) = &p.name {
             registry::set_name(c, &p.id, name).map_err(internal)?;
         }

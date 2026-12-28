@@ -1,6 +1,8 @@
 //! The checks and the open pull requests of a project, from its record, and what the core knows
 //! about GitHub. Only the owner opens a link.
 
+use std::time::Duration;
+
 use agentsi_proto::activity_api::{
     ActivityEntry, ActivityList, ActivityListParams, ActivityOpen, ActivityOpenParams,
     ActivityType, GithubState,
@@ -14,6 +16,8 @@ use crate::format;
 use crate::nav::{Nav, ScreenRequest};
 use crate::screens::detail::{self, Fetch};
 
+/// How long the page says that it asked.
+const ASKED: Duration = Duration::from_secs(10);
 /// The commits whose checks show.
 const CHECKS: usize = 10;
 /// Where the owner gets `gh`, and how it signs in.
@@ -69,6 +73,7 @@ impl ActivityScreen {
     pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.view = view;
         self.note = None;
+        self.run = None;
         if view == View::GitHub {
             self.read_github(cx);
         }
@@ -135,6 +140,15 @@ impl ActivityScreen {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+        // The core sends no event when the answer is the same as before.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ASKED).await;
+            let _ = this.update(cx, |this, cx| {
+                this.github.again = false;
+                cx.notify();
+            });
         })
         .detach();
         self.read_github(cx);

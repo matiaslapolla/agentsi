@@ -926,25 +926,34 @@ fn a_slow_or_a_failed_part_of_the_search_holds_up_no_other(cx: &mut TestAppConte
 #[gpui::test]
 fn an_answer_for_an_earlier_query_does_not_show(cx: &mut TestAppContext) {
     let mut d = one();
-    d.hits.insert(
-        "ticket".into(),
-        vec![hit("lumen", "C014", "Retry a reminder")],
-    );
+    d.silent = vec!["search.find"];
     let mut r = rig(cx, d);
     r.act(|s, window, cx| s.open_palette("reminder", window, cx));
     pause(&mut r);
-    // The words of the new query are not in the old result, so it goes at once.
-    r.fake.data.silent = vec!["search.find"];
+    let of = |r: &Rig<'_>, query: &str| {
+        let mut asked = r.fake.asked.iter().filter(|a| {
+            a["method"] == "search.find"
+                && a["params"]["kind"] == "ticket"
+                && a["params"]["query"] == query
+        });
+        asked.next().map(|a| a["id"].clone())
+    };
+    let first = of(&r, "reminder").unwrap();
     r.cx.simulate_input(" blue");
+    pause(&mut r);
+    let second = of(&r, "reminder blue").unwrap();
+    let answer = |id: &Value, title: &str| json!({"jsonrpc": "2.0", "id": id, "result": {"hits": [hit("lumen", "C014", title)]}});
+    r.fake.reply(&answer(&first, "Old"));
     r.settle();
-    assert!(labels(&mut r).is_empty());
-    r.fake.data.silent.clear();
-    r.act(|s, window, cx| s.close_palette(window, cx));
+    assert!(labels(&mut r).is_empty(), "it is the answer of before");
+    r.fake.reply(&answer(&second, "New"));
+    r.settle();
+    assert_eq!(labels(&mut r), ["Tickets: C014 New"]);
+    // An empty query asks nothing.
+    let before = r.params_of("search.find").len();
     r.act(|s, window, cx| s.open_palette("", window, cx));
-    assert!(
-        r.params_of("search.find").len() <= 6,
-        "an empty query asks nothing"
-    );
+    pause(&mut r);
+    assert_eq!(r.params_of("search.find").len(), before);
 }
 
 #[gpui::test]
@@ -977,7 +986,7 @@ fn one_press_on_a_repo_makes_the_first_project_and_opens_a_chat(cx: &mut TestApp
     let mut r = rig(cx, d);
     r.act(|s, window, cx| s.add_project(window, cx));
     // The page has the focus: the button, the path, its button, the list.
-    r.keys("tab tab tab tab enter");
+    r.keys("tab tab tab tab tab enter");
     assert_eq!(
         r.params_of("registry.add"),
         [json!({"path": "/home/ana/code/lumen"})]
@@ -1010,6 +1019,11 @@ fn a_project_whose_folder_moved_needs_the_owner_and_opens_its_page(cx: &mut Test
         r.params_of("registry.relink").is_empty(),
         "nothing changes without the owner"
     );
+    // The page stays open behind: it reads again when it comes back.
+    r.act(|s, window, cx| s.close_detail(window, cx));
+    let before = r.params_of("registry.get").len();
+    r.act(|s, window, cx| s.show_screen(ScreenSpec::project("lumen"), window, cx));
+    assert!(r.params_of("registry.get").len() > before);
     // The folder is back.
     r.fake.data.folders = vec![folder("found")];
     r.fake.send(

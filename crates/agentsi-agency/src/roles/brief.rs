@@ -33,7 +33,15 @@ pub fn set(c: &Connection, product: &Product, change: &BriefChange) -> Result<()
     brief.insert("product".into(), about.into());
     brief.insert("out_of_scope".into(), lines(&change.out_of_scope));
 
-    let taken: Vec<&str> = change.objectives.iter().map(|o| o.id.as_str()).collect();
+    // Work names a goal by its id, so a new one never gets the id of one that goes now.
+    let mut taken: Vec<String> = change.objectives.iter().map(|o| o.id.clone()).collect();
+    let before = brief.get("objectives").and_then(Value::as_array);
+    taken.extend(
+        before
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o["id"].as_str().map(String::from)),
+    );
     let mut n = 0;
     let mut objectives = Vec::new();
     for o in &change.objectives {
@@ -41,7 +49,7 @@ pub fn set(c: &Connection, product: &Product, change: &BriefChange) -> Result<()
         while id.is_empty() {
             n += 1;
             let next = format!("o{n}");
-            if !taken.contains(&next.as_str()) {
+            if !taken.contains(&next) {
                 id = next;
             }
         }
@@ -165,6 +173,15 @@ mod tests {
         assert_eq!(second["later"], json!({"x": 1}));
         assert_eq!(second["objectives"][0]["id"], "o2");
         assert_eq!(second["north_stars"], json!([]));
+
+        // The first goals go, and the new one does not take an id of theirs.
+        let other = BriefChange {
+            objectives: vec![objective("", "Another", "2027-04-01")],
+            ..change.clone()
+        };
+        set(&c, &product, &other).unwrap();
+        let second = read::brief(&c, "p").unwrap().unwrap();
+        assert_eq!(second["objectives"][0]["id"], "o3");
 
         for bad in [
             BriefChange {

@@ -390,6 +390,8 @@ impl ScreenView {
             ScreenView::Git(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Settings(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Sessions(v) => v.update(cx, |s, cx| s.show(shown, cx)),
+            ScreenView::Project(v) => v.update(cx, |s, cx| s.show(shown, cx)),
+            ScreenView::AddProject(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             _ => {}
         }
     }

@@ -34,6 +34,8 @@ pub struct SessionsScreen {
     selected: Option<Key>,
     /// More sessions load.
     more: bool,
+    /// Why the next page did not come.
+    more_failed: Option<String>,
     /// A terminal opens.
     opening: bool,
     refused: Option<String>,
@@ -49,6 +51,7 @@ impl SessionsScreen {
             data: Fetch::default(),
             selected: None,
             more: false,
+            more_failed: None,
             opening: false,
             refused: None,
             room: Room::default(),
@@ -84,6 +87,7 @@ impl SessionsScreen {
                 limit: Some(limit),
             });
         self.more = !first;
+        self.more_failed = None;
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.said());
             let _ = this.update(cx, |this, cx| {
@@ -118,7 +122,7 @@ impl SessionsScreen {
                 all.next = page.next;
                 self.data.settle(Ok(all));
             }
-            (Err(e), _) => self.refused = Some(e),
+            (Err(e), _) => self.more_failed = Some(e),
             _ => {}
         }
         cx.notify();
@@ -253,15 +257,17 @@ impl SessionsScreen {
             .map(|(i, s)| self.row(i, s, cx))
             .collect();
         if let Some(next) = data.next.clone() {
-            rows.push(
-                Row::new("sessions-more", "Show more")
-                    .icon(Icon::More)
-                    .loading(self.more)
-                    .on_open(press(cx, move |this: &mut Self, _, cx| {
-                        this.read(Some(next.clone()), SESSIONS_PAGE, cx);
-                        cx.notify();
-                    })),
-            );
+            let row = Row::new("sessions-more", "Show more")
+                .icon(Icon::More)
+                .loading(self.more)
+                .on_open(press(cx, move |this: &mut Self, _, cx| {
+                    this.read(Some(next.clone()), SESSIONS_PAGE, cx);
+                    cx.notify();
+                }));
+            rows.push(match &self.more_failed {
+                Some(why) => row.detail(format!("They did not load. {why}")),
+                None => row,
+            });
         }
         let list = Rows::new("sessions", "Local sessions")
             .focus(&self.focus)

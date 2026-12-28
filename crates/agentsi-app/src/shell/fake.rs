@@ -106,7 +106,7 @@ impl FakeCore {
         }
     }
 
-    fn reply(&mut self, message: &Value) {
+    pub fn reply(&mut self, message: &Value) {
         if self.wire {
             let frame = Frame::message(&message.to_string());
             self.socket.write_all(&frame.encode()).unwrap();

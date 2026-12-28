@@ -13,6 +13,7 @@ const MOVED: &[&str] = &[
     "minutes_list.rs",
     "screens/activity.rs",
     "screens/activity/github.rs",
+    "screens/activity/run.rs",
     "screens/add_project.rs",
     "screens/detail.rs",
     "screens/git.rs",

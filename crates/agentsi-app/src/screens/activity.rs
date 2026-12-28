@@ -5,6 +5,7 @@
 //! The texts come from commits, tickets and GitHub. They are only shown.
 
 mod github;
+mod run;
 
 use agentsi_proto::activity_api::{
     ActivityEntry, ActivityList, ActivityListParams, ActivityListResult, ActivityRef, ActivityType,
@@ -55,6 +56,8 @@ pub struct ActivityScreen {
     /// The first entry was in view at the last draw.
     at_top: bool,
     note: Option<String>,
+    /// The result of a trigger that the owner opened, in place of the list.
+    run: Option<run::Opened>,
     github: github::GitHub,
     focus: FocusHandle,
     _events: Subscription,
@@ -189,6 +192,7 @@ impl ActivityScreen {
             above: 0,
             at_top: true,
             note: None,
+            run: None,
             github: github::GitHub::default(),
             focus: cx.focus_handle().tab_stop(true),
             _events: events,
@@ -244,6 +248,9 @@ impl ActivityScreen {
                 let (all, kept) = joined(page.entries, self.entries(), page.next.is_some());
                 if !kept {
                     self.next = page.next;
+                    // A page that loads now belongs to the list of before.
+                    self.asked += 1;
+                    self.more = false;
                 }
                 self.set_entries(all);
             }
@@ -261,6 +268,8 @@ impl ActivityScreen {
         let new = newest
             .and_then(|id| all.iter().position(|e| e.id == id))
             .unwrap_or(0);
+        // The ring stays on the entry where it is, also when the owner did not move it yet.
+        self.cursor = self.cursor.or(newest);
         let at = first.and_then(|id| all.iter().position(|e| e.id == id));
         self.list
             .reset(all.len() + usize::from(self.next.is_some()));
@@ -408,8 +417,17 @@ impl ActivityScreen {
                     },
                 ),
             ),
-            ActivityRef::Branch { name, .. } => {
-                Nav::open(cx, ScreenRequest::git_at(p, &GitAt::Branch(name.clone())))
+            ActivityRef::Branch { repo, name } => {
+                let folders = self.core.read(cx).folders.get(p);
+                let other = folders.is_some_and(|f| f.len() > 1 && f[0].path != *repo);
+                if other {
+                    let repo = format::short_home(repo);
+                    self.note = Some(format!(
+                        "The branch {name} is in {repo}. Git shows the first folder of the project."
+                    ));
+                } else {
+                    Nav::open(cx, ScreenRequest::git_at(p, &GitAt::Branch(name.clone())))
+                }
             }
             ActivityRef::Terminal { id } => {
                 if self.core.read(cx).terminals.contains_key(id) {
@@ -429,6 +447,10 @@ impl ActivityScreen {
             ActivityRef::Ticket { id } => Nav::open(cx, ScreenRequest::ticket(p, id)),
             ActivityRef::Story { id } => Nav::open(cx, ScreenRequest::story(p, id)),
             ActivityRef::Meeting { minutes } => Nav::open(cx, ScreenRequest::minute(p, minutes)),
+            ActivityRef::Run { id } => {
+                self.open_run(*id, cx);
+                return;
+            }
             ActivityRef::Url { url } => match web(url) {
                 Some(url) => cx.open_url(url),
                 None => self.note = Some("The address of this entry is not a web page.".into()),
@@ -443,9 +465,10 @@ impl ActivityScreen {
         self.cursor.and_then(at).unwrap_or(0)
     }
 
-    fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key_down(&mut self, e: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        if k.modifiers.modified() {
+        // A button in the list has its own keys.
+        if k.modifiers.modified() || !self.focus.is_focused(window) {
             return;
         }
         let at = self.cursor_at();
@@ -644,7 +667,9 @@ impl ActivityScreen {
                 .role(Role::ListBox)
                 .aria_label("Activity")
                 .track_focus(&self.focus)
-                .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
+                .on_key_down(
+                    cx.listener(|this, e: &KeyDownEvent, window, cx| this.key_down(e, window, cx)),
+                )
                 .child(list)
                 .child(self.watch_top(cx.entity())),
         )
@@ -666,6 +691,7 @@ impl Render for ActivityScreen {
             },
         );
         let body = match self.view {
+            View::Record if self.run.is_some() => self.run_view(cx),
             View::Record => self.record(window, cx),
             View::GitHub => self.github_view(cx),
         };

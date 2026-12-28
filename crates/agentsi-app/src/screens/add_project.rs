@@ -26,6 +26,8 @@ pub struct AddProjectScreen {
     adding: Option<String>,
     /// Why the last folder was not added.
     refused: Option<String>,
+    /// The first read runs, so the first show asks nothing.
+    fresh: bool,
     focus: FocusHandle,
     _path_events: Option<Subscription>,
 }
@@ -38,6 +40,7 @@ impl AddProjectScreen {
             path: None,
             adding: None,
             refused: None,
+            fresh: true,
             focus: cx.focus_handle(),
             _path_events: None,
         };
@@ -47,6 +50,13 @@ impl AddProjectScreen {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    /// No event says that a folder moved or came, so the page reads again when it comes back.
+    pub fn show(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if shown && !std::mem::take(&mut self.fresh) {
+            self.reload(cx);
+        }
     }
 
     /// Looks for the repos again.
@@ -202,6 +212,7 @@ impl Render for AddProjectScreen {
         let busy = self.adding.is_some();
         let repos = self.repos(cx);
         let again = press(cx, |this: &mut Self, _, cx| this.reload(cx));
+        let look = press(cx, |this: &mut Self, _, cx| this.reload(cx));
         let stale = detail::stale(&self.found, &self.core, cx, again);
         detail::frame().child(
             Page::new("add-project")
@@ -236,7 +247,12 @@ impl Render for AddProjectScreen {
                             ),
                         ),
                 )
-                .child(Section::new("Repos on this computer").child(repos)),
+                .child(Section::new("Repos on this computer")
+                        .action(
+                            Button::icon("repos-again", Icon::TryAgain, "Look again")
+                                .on_press(look),
+                        )
+                        .child(repos)),
         )
     }
 }
@@ -283,7 +299,7 @@ mod tests {
         cx.run_until_parked();
         received(&mut t.sent);
         // The keyboard alone: the button, the path, its button, and then the list.
-        cx.simulate_keystrokes("tab tab tab tab down enter");
+        cx.simulate_keystrokes("tab tab tab tab tab down enter");
         cx.run_until_parked();
         let sent = received(&mut t.sent);
         assert_eq!(sent.len(), 1, "{sent:?}");

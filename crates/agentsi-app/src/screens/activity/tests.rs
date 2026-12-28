@@ -75,6 +75,8 @@ fn a_new_entry_comes_in_above_and_moves_nothing(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("activity-new").is_some());
     assert!(y(cx, "activity-2") >= before);
     screen.read_with(cx, |s, _| assert_eq!(s.above, 2));
+    // Enter opens the entry that the owner sees, and not the new one above it.
+    screen.read_with(cx, |s, _| assert_eq!(s.entries()[s.cursor_at()].id, 99));
     // An entry that changes keeps its place.
     let changed = entry(99, "ticket", "Ticket 99 is done", json!({"state": "done"}));
     t.core.update(cx, |_, cx| cx.emit(ActivityNotice(changed)));
@@ -213,6 +215,35 @@ fn each_entry_opens_what_it_names(cx: &mut TestAppContext) {
         Some("https://github.com/a/b/pull/1")
     );
     drop(t);
+}
+
+#[gpui::test]
+fn a_result_of_a_trigger_shows_here_and_the_list_comes_back(cx: &mut TestAppContext) {
+    let (mut t, screen, cx) = open(cx);
+    let link = t.core.read_with(cx, |s, _| s.link.clone());
+    draw(cx);
+    received(&mut t.sent);
+    let e = entry(
+        1,
+        "agent",
+        "Dev: x",
+        json!({"open": {"kind": "run", "id": 7}}),
+    );
+    screen.update(cx, |s, cx| {
+        s.loaded(Ok(page(vec![e.clone()], None)), cx);
+        s.open(&e, cx)
+    });
+    cx.run_until_parked();
+    let sent = received(&mut t.sent);
+    assert_eq!(sent[0]["method"], "triggers.runs");
+    link.take(&json!({"jsonrpc": "2.0", "id": sent[0]["id"], "result": {"runs": []}}));
+    draw(cx);
+    screen.update_in(cx, |s, window, cx| {
+        let run = s.run.as_ref().unwrap();
+        assert!(run.data.error().is_some(), "one that is gone says so");
+        s.close_run(window, cx);
+        assert_eq!(s.entries().len(), 1);
+    });
 }
 
 #[test]
@@ -459,6 +490,19 @@ fn shots_of_activity() {
             cx,
         )
     });
+    let result: Fill = |s, cx| {
+        s.open_run(7, cx);
+        let run = serde_json::from_value(
+            json!({"id": 7, "product": "demo", "agent": "qa", "name": "QA",
+            "provider": {"id": "claude", "name": "Claude", "experimental": false},
+            "reasons": [{"kind": "commit", "text": "fix(queue): wait before the next try"}],
+            "started_at": "2026-12-28T10:00:00Z", "ended_at": "2026-12-28T10:02:00Z", "state": "done",
+            "answer": "The new wait has no test for the last try.\n\n[press](https://example.com)", "message": null,
+            "cost_usd": 0.1, "tokens": 1200, "mark": null}),
+        );
+        s.run.as_mut().unwrap().data.settle(Ok(run.unwrap()));
+    };
+    crate::shots::take("activity-run", |_, cx| view(None, result, cx));
     crate::shots::take("github", |_, cx| view(Some(GithubState::Ok), on_github, cx));
     crate::shots::take("github-offline", |_, cx| {
         view(Some(GithubState::Offline), on_github, cx)

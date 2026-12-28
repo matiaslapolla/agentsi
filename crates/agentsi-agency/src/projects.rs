@@ -134,6 +134,11 @@ pub fn suggest(home: &Path, taken: &BTreeSet<PathBuf>, limit: Duration) -> Sugge
             continue;
         }
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            // One folder can be huge, or on a slow disk.
+            if Instant::now() > deadline || queue.len() >= FOLDERS_MAX {
+                complete = false;
+                break;
+            }
             let name = entry.file_name();
             let name = name.to_string_lossy();
             // `file_type` does not follow a link, so the search stays in its place.

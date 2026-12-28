@@ -872,7 +872,9 @@ impl Shell {
     /// events, and the guide has no data.
     fn reload_data(&self, cx: &mut Context<Self>) {
         for p in self.open_screens() {
-            if !p.read(cx).kind.of_no_product() {
+            let kind = p.read(cx).kind;
+            // The local sessions are files of other programs: no change of the data is in them.
+            if !kind.of_no_product() && kind != crate::screens::ScreenKind::Sessions {
                 p.update(cx, |p, cx| p.reload(cx));
             }
         }

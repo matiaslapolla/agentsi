@@ -61,6 +61,8 @@ pub struct ProjectScreen {
     busy: bool,
     /// What the last write did, and the part of the page that shows it.
     flash: Option<(Part, Flash)>,
+    /// The first read runs, so the first show asks nothing.
+    fresh: bool,
     focus: FocusHandle,
     _name_events: Option<Subscription>,
 }
@@ -88,6 +90,7 @@ impl ProjectScreen {
             stories_form: None,
             busy: false,
             flash: None,
+            fresh: true,
             focus: cx.focus_handle(),
             _name_events: None,
         };
@@ -97,6 +100,13 @@ impl ProjectScreen {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    /// No event says that a folder moved or came, so the page reads again when it comes back.
+    pub fn show(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if shown && !std::mem::take(&mut self.fresh) {
+            self.reload(cx);
+        }
     }
 
     /// Sends one call and hands the reply to `done`.
