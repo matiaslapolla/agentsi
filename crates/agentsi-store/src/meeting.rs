@@ -178,6 +178,32 @@ pub fn thread_of(c: &Connection, minutes_id: &str) -> Result<Option<(String, i64
     .optional()?)
 }
 
+/// The minutes that a meeting of this turn of a conversation stored, with what its runs cost in
+/// USD and the tokens of the runs with no cost.
+pub fn of_turn(
+    c: &Connection,
+    thread: &str,
+    turn: i64,
+) -> Result<Option<(String, f64, Option<u64>)>> {
+    Ok(c.query_row(
+        "select m.id, coalesce(sum(u.cost_usd), 0),
+           sum(case when u.minutes_id is not null and u.cost_usd is null
+             then u.input_tokens + u.output_tokens + u.cache_read + u.cache_write end)
+         from minutes m left join usage u on u.minutes_id = m.id
+         where m.thread = ?1 and m.turn = ?2 group by m.id",
+        params![thread, turn],
+        |r| {
+            let tokens: Option<i64> = r.get(2)?;
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                tokens.and_then(|n| u64::try_from(n).ok()),
+            ))
+        },
+    )
+    .optional()?)
+}
+
 /// Stores the meeting log line and the frozen snapshot of one meeting. A second
 /// write of the same meeting replaces both, and the line keeps its position.
 pub fn write_meeting_log(

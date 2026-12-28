@@ -201,7 +201,7 @@ fn words(text: &str) -> Vec<String> {
 
 impl Removed {
     /// True when `text` is this text again. From the same source, other words for it count too:
-    /// most of the longer words are the same.
+    /// three or more, and most, of the longer words are the same.
     pub fn is_again(&self, text: &str, sources: &[String]) -> bool {
         let (old, new) = (words(&self.text), words(text));
         if old == new {
@@ -214,8 +214,9 @@ impl Removed {
             all.into_iter().filter(|w| w.chars().count() > 3).collect()
         };
         let (old, new) = (long(old), long(new));
-        let smaller = old.len().min(new.len());
-        smaller > 0 && old.intersection(&new).count() * 5 >= smaller * 3
+        let (smaller, same) = (old.len().min(new.len()), old.intersection(&new).count());
+        // Two or fewer words in common say nothing about two lessons, unless they are all of both.
+        (same > 0 && old == new) || (same >= 3 && same * 5 >= smaller * 3)
     }
 }
 
@@ -235,6 +236,12 @@ mod tests {
             "Always cite the file of the test, never its folder",
             &from("m1")
         ));
+        let short = Removed {
+            text: "Run the tests".into(),
+            ..removed.clone()
+        };
+        assert!(short.is_again("The tests: run all", &from("m1")));
+        assert!(!short.is_again("Name the tests after the bug they catch", &from("m1")));
         assert!(!removed.is_again(
             "Always cite the file of the test, never its folder",
             &from("m9")

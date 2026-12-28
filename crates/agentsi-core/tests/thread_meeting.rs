@@ -39,6 +39,7 @@ esac
 printf '%s' "$prompt" > "$dir/prompt-$who"
 while [ -e "$dir/hold-$who" ]; do sleep 0.02; done
 if [ -e "$dir/fail-$who" ]; then echo "no luck for $who" >&2; exit 1; fi
+if [ $who = synthesis ] && rm "$dir/fail-once" 2>/dev/null; then echo "no card today" >&2; exit 1; fi
 if [ -z "$schema" ]; then
   echo '{"type":"result","subtype":"success","total_cost_usd":0.125,"duration_ms":10,"result":"Plain."}'; exit 0
 fi
@@ -400,6 +401,57 @@ fn the_others_go_on_without_an_agent_that_fails_and_with_none_there_is_no_card()
 }
 
 #[test]
+fn another_agent_writes_the_card_when_the_agent_in_charge_cannot() {
+    let w = World::new(true);
+    let (_core, mut c) = w.start();
+    // It answers, and its call for the card fails. Then it does not even answer.
+    for (step, broken) in ["fail-once", "fail-pm"].into_iter().enumerate() {
+        w.put(broken);
+        let id = new_thread(&mut c);
+        send(&mut c, &id, "@all What now?");
+        until(&mut c, &id, "idle");
+        let t = get(&mut c, &id);
+        assert_eq!(run(&t)["state"], "done", "{broken}");
+        let card = &all(&t, "card")[0]["item"]["card"];
+        assert_eq!(card["summary"], "The team agrees.");
+        assert_eq!(card["missing"].as_array().unwrap().len(), step);
+    }
+}
+
+#[test]
+fn a_crash_after_the_minutes_and_before_the_card_gives_the_card_at_the_next_start() {
+    let w = World::new(true);
+    let (core, mut c) = w.start();
+    let id = new_thread(&mut c);
+    send(&mut c, &id, "@all What now?");
+    until(&mut c, &id, "idle");
+    let before = all(&get(&mut c, &id), "card")[0]["item"].clone();
+    drop(c);
+    drop(core);
+    w.sql(
+        "delete from thread_items where kind in ('card', 'end');
+         update thread_items set body = json_set(body, '$.run.state', 'summing', '$.run.minutes', null)
+           where kind = 'meeting';",
+    );
+    let (_core, mut c) = w.start();
+    let t = get(&mut c, &id);
+    assert_eq!(run(&t)["state"], "done");
+    assert_eq!(all(&t, "card")[0]["item"], before);
+    assert_eq!(all(&t, "end")[0]["item"]["cost_usd"], 0.5);
+    assert_eq!(cell(&w.home, "select count(*) || '' from minutes"), "1");
+
+    // The minutes stay when the conversation goes, with no link to it.
+    c.ok("threads.delete", json!({"thread": id}));
+    assert_eq!(
+        cell(
+            &w.home,
+            "select count(*) || '' from minutes where thread is null and turn is null"
+        ),
+        "1"
+    );
+}
+
+#[test]
 fn a_stop_keeps_what_came_and_writes_no_card() {
     let w = World::new(true);
     w.put("hold-qa");
@@ -500,6 +552,8 @@ fn a_meeting_that_waits_in_the_queue_is_still_a_meeting() {
     let (_core, mut c) = w.start();
     let id = new_thread(&mut c);
     send(&mut c, &id, "@all One?");
+    let r = c.call("threads.send", json!({"thread": id, "text": "@all"}));
+    assert_eq!(error(&r), "invalid", "it would stop the queue");
     assert!(send(&mut c, &id, "@all Two?")["queued"].is_i64());
     w.take("hold-qa");
     within("two cards", || all(&get(&mut c, &id), "card").len() == 2);

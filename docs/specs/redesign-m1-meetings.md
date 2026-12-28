@@ -1,6 +1,6 @@
 # Meetings and learning: the core
 
-**Status:** approved 2026-12-28 · **Source:** decisions reu-1, reu-2, info-3 and nav-4 of `docs/research/redesign-0.3/decisions.md`, R6-2 to R6-6 and R6-8 · **Builds on:** `redesign-c1-threads.md`, `redesign-a1-agents.md`, `redesign-l1-activity.md`, `redesign-v1-voice.md` · **Changes:** `agentsi-mark-wizard.md` (gone), `agentsi-voice-memory.md`, `agentsi-desktop-conversation-views.md`
+**Status:** approved 2026-12-28 · **Source:** decisions reu-1, reu-2, info-3 and nav-4 of `docs/research/redesign-0.3/decisions.md`, R6-2 to R6-6 and R6-8 · **Builds on:** `redesign-c1-threads.md`, `redesign-a1-agents.md`, `redesign-l1-activity.md`, `redesign-v1-voice.md` · **Changes:** `agentsi-mark-wizard.md` (gone), `agentsi-voice-memory.md`, `agentsi-desktop-conversation-views.md`, `agentsi-desktop-protocol.md`, `agentsi-desktop-ui.md`, `agentsi-desktop-actions.md`, `agentsi-desktop-calls.md`
 
 ## Problem
 
@@ -27,7 +27,7 @@ A meeting holds the slot of its conversation as the process of an agent does: it
 
 1. The message and an item `meeting` are stored, with each agent that is on.
 2. The agents answer at the same time, each on its own provider. The sources of an answer are checked on its thread, and the answer comes as an item `answer`. The item `meeting` comes again with the new state of the agent.
-3. The agent `pm` writes the synthesis. Without a `pm` that can run, the first agent that can run does it. The check and one repair are as before.
+3. The agent `pm` writes the synthesis. When `pm` did not answer, or when its call for the synthesis fails, one of the agents that answered does it. The check and one repair are as before.
 4. The minutes, their link to the conversation, the notes for the memory and the log are one transaction, as before.
 5. The `card`, the `end` and the new state of the `meeting` are one transaction.
 
@@ -38,6 +38,7 @@ A meeting holds the slot of its conversation as the process of an agent does: it
 | The synthesis fails | The minutes have the answers. No card, and the reason |
 | Stop | The state `stopped`. The answers stay. No minutes and no card |
 | The core stops or crashes | The state `interrupted`. After a crash, the next open of the database closes the meeting before any client reads it |
+| The core crashes after the minutes and before the card | The next open of the database gives the card |
 
 `@all` wins over another name in the same message. The present front desk screen does not know `@all`: there, the words go to the agent in charge.
 
@@ -53,7 +54,7 @@ Each source of an answer and of a decision has `valid`. A claim or a decision wi
 
 ### The brief
 
-Before the first meeting of a project with no brief and no minutes, the core stores the question of the owner and an item `brief` with three questions. Nothing runs, and nothing waits in the core. `meeting.brief` with the answers makes the brief in code, with no model call, and starts the meeting. Without answers, it skips. The core asks one time for each project. A new `@all` before that starts a meeting at once.
+Before the first meeting of a project with no brief and no minutes, the core stores the question of the owner and an item `brief` with three questions. Nothing runs, and nothing waits in the core. `meeting.brief` with the answers makes the brief in code, with no model call, and starts the meeting. Without answers, it skips. The core asks one time for each project. A new `@all` before that starts a meeting at once. What else is in the queue waits for the answer or for the next message.
 
 ### Verdicts (`crates/agentsi-agency/src/marks/decide.rs`)
 

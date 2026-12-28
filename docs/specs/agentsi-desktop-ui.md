@@ -4,6 +4,8 @@
 
 **Status:** approved 2026-11-02 · **Source:** `docs/specs/agentsi-desktop.md`, P4 report, `prototypes/ui-kit/`, `apps/web/DESIGN.md`
 
+**Changed by** `redesign-m1-meetings.md`: the marks of priorities (`mark.pending`, `mark.set`, Accept, Change, Reject and New) are gone. The desk lists `decision.pending`.
+
 ## Problem
 
 The owner wants the app to feel as good as Zed, Linear and Raycast. P4 found that the sample window paints every 41 ms when nothing changes. A public app also needs one set of tokens and components, so that contributors build each screen the same way.

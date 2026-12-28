@@ -183,7 +183,7 @@ pub fn minutes_text(product: &str, minutes: &[KbRecentMinutes]) -> String {
                 .map(|k| format!("{} {}", k.count, k.status))
                 .collect();
             let decisions = if decisions.is_empty() {
-                "no priorities".to_string()
+                "none".to_string()
             } else {
                 decisions.join(", ")
             };

@@ -3,8 +3,8 @@
 
 use super::{Ctx, Router};
 use crate::state::Core;
-use crate::threads::{known_product, open_store, registry, rpc_store};
-use agentsi_agency::knowledge::index_product;
+use crate::threads::{known_product, open_store, rpc_store};
+use agentsi_agency::knowledge::index_workspace;
 use agentsi_agency::reflect::{self, learned, memory};
 use agentsi_agency::{agents, clock};
 use agentsi_proto::RpcError;
@@ -104,11 +104,8 @@ fn write(
     known(core, product, agent)?;
     let store = open_store(core)?;
     store.try_write(f).map_err(rpc_store)?.map_err(rpc)?;
-    let registry = registry(core)?;
-    if let Ok(product) = registry.product(product)
-        && let Err(e) = index_product(&store, product, false)
-    {
-        eprintln!("core: the index of {} was not updated: {e}", product.id);
+    if let Err(e) = index_workspace(&store, product) {
+        eprintln!("core: the index of {product} was not updated: {e}");
     }
     core.publish::<DataChanged>(&DataChangedParams {
         product: product.to_string(),

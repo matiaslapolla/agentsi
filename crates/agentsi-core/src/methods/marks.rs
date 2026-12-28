@@ -243,12 +243,24 @@ fn apply_later(core: &Arc<Core>, id: i64, due_at: String) {
         };
         let applied = crate::blocking::spawn(move || {
             let store = core.store_or_create().map_err(|e| e.to_string())?;
+            let due = due_at.clone();
             let done = store
-                .try_write(move |tx| decide::apply_delayed(tx, id, &due_at, clock::now_ms()))
-                .map_err(|e| e.to_string())?
+                .try_write(move |tx| decide::apply_delayed(tx, id, &due, clock::now_ms()))
                 .map_err(|e| e.to_string())?;
-            if let Some(done) = done {
-                decided(&core, id, &done);
+            match done {
+                Ok(Some(done)) => decided(&core, id, &done),
+                Ok(None) => {}
+                Err(e) => {
+                    // Its target changed during the delay. The decision waits for the owner again.
+                    let back = store
+                        .try_write(move |tx| decide::drop_delayed(tx, id, &due_at))
+                        .map_err(|e| e.to_string())?
+                        .map_err(|e| e.to_string())?;
+                    if let Some(d) = back {
+                        tell(&core, &d.product, d.minutes_id.as_deref(), false);
+                    }
+                    return Err(e.to_string());
+                }
             }
             Ok::<_, String>(())
         });

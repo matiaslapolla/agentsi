@@ -648,6 +648,7 @@ impl Work<'_> {
         slot.commands = Some(commands);
         slot.launched = Some(self.plan.wanted.clone());
         slot.live = None;
+        slot.meeting = false;
         slot.actors += 1;
         slot.set(ThreadState::Starting, None);
         let spec = Spec {
@@ -997,6 +998,8 @@ fn named(store: &Store, row: &Thread, message: &Message) -> Result<Vec<Agent>, R
     let (agents, mentioned) = meeting::mentioned(store, row, message)?;
     // A meeting has each agent already, in this conversation.
     if mentioned.contains(&Mention::All) {
+        // Before the queue, so no message there can stop it.
+        meeting::question(message)?;
         return Ok(Vec::new());
     }
     let mut found = Vec::new();

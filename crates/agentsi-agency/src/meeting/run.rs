@@ -517,14 +517,26 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         brief: brief.as_ref(),
         owner: &owner,
     };
-    let synth = |role: &str, repair: Option<&Repair>| -> std::result::Result<Value, String> {
+    // The agent in charge writes the card. In a conversation, an agent that answered takes its
+    // place when it did not answer, or when its call for the card fails.
+    let mut writers = vec![&pm];
+    if lenient {
+        writers.retain(|w| !missing.iter().any(|m| m.agent == w.id));
+        let others = agents.iter().map(|a| &a.def);
+        writers.extend(others.filter(|d| d.id != pm.id && answered.contains(&d.id)));
+        writers.truncate(2);
+    }
+    let synth = |role: &str,
+                 writer: &RoleDef,
+                 repair: Option<&Repair>|
+     -> std::result::Result<Value, String> {
         let started = Instant::now();
         env.sink.progress(MeetingProgressParams {
             role: Some(role.into()),
             note: repair.map(|_| "repair".to_string()),
             ..emit.event("synthesis", "start")
         });
-        let result = emit.run(env, role, &synthesis_call(&pm, &synthesis_ctx, repair));
+        let result = emit.run(env, role, &synthesis_call(writer, &synthesis_ctx, repair));
         emit.call_end("synthesis", role, started, &result.as_ref());
         let r = result.map_err(|fault| fault.message)?;
         usage
@@ -543,10 +555,21 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         created_at: clock::iso(now),
     };
 
-    let (mut synthesis, summary_error) = match synth("synthesis", None) {
-        Ok(output) => (Some(output), None),
-        Err(error) => (None, Some(error)),
-    };
+    let mut writer = &pm;
+    let (mut synthesis, mut summary_error) = (None, None);
+    for next in writers {
+        writer = next;
+        match synth("synthesis", writer, None) {
+            Ok(output) => {
+                (synthesis, summary_error) = (Some(output), None);
+                break;
+            }
+            Err(error) => summary_error = Some(error),
+        }
+        if env.cancel.is_set() {
+            break;
+        }
+    }
     if env.cancel.is_set() {
         return Err(Error::Conflict(CANCELED.into()));
     }
@@ -560,7 +583,7 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
             previous: &previous,
             failures: &failures,
         };
-        let repaired = synth("synthesis-repair", Some(&repair)).ok();
+        let repaired = synth("synthesis-repair", writer, Some(&repair)).ok();
         if env.cancel.is_set() {
             return Err(Error::Conflict(CANCELED.into()));
         }

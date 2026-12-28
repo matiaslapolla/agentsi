@@ -202,6 +202,11 @@ pub fn delete(c: &Connection, id: &str) -> Result<bool> {
     ] {
         c.execute(&format!("delete from {table} where thread = ?1"), [id])?;
     }
+    // The minutes of a meeting stay, with no link to what is gone.
+    c.execute(
+        "update minutes set thread = null, turn = null where thread = ?1",
+        [id],
+    )?;
     Ok(c.execute("delete from threads where id = ?1", [id])? == 1)
 }
 

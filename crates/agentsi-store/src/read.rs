@@ -131,15 +131,13 @@ pub struct Priority {
     pub why: Option<String>,
     pub sources: Option<Value>,
     pub owner_role: Option<String>,
-    pub mark: Option<String>,
-    pub is_new: Option<bool>,
     pub objective: Option<String>,
 }
 
 pub fn priorities(c: &Connection, minutes_id: &str) -> Result<Vec<Priority>> {
     all(
         c,
-        "select minutes_id, idx, title, why, sources, owner_role, mark, is_new, objective
+        "select minutes_id, idx, title, why, sources, owner_role, objective
          from priorities where minutes_id = ?1 order by idx",
         [minutes_id],
         |r| {
@@ -150,9 +148,7 @@ pub fn priorities(c: &Connection, minutes_id: &str) -> Result<Vec<Priority>> {
                 why: r.get(3)?,
                 sources: json(r.get(4)?)?,
                 owner_role: r.get(5)?,
-                mark: r.get(6)?,
-                is_new: r.get::<_, Option<i64>>(7)?.map(|v| v != 0),
-                objective: r.get(8)?,
+                objective: r.get(6)?,
             })
         },
     )

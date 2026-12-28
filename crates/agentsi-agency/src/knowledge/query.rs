@@ -8,6 +8,7 @@ use crate::status::decision_counts;
 use agentsi_proto::knowledge_api::{
     KbDecisionCount, KbDoc, KbPendingResult, KbPendingRow, KbRecentMinutes, KbSearchHit,
 };
+use agentsi_store::learning;
 use agentsi_store::read;
 use agentsi_store::search::{self, SearchOptions};
 use rusqlite::Connection;
@@ -32,7 +33,13 @@ pub fn search_with_fallback(
         opts.any_term = true;
         hits = search::search(c, product, query, &opts)?;
     }
-    let hits = hits
+    let mut shown = Vec::new();
+    for h in hits {
+        if readable(c, product, &h.kind, &h.reference)? {
+            shown.push(h);
+        }
+    }
+    let hits = shown
         .into_iter()
         .map(|h| KbSearchHit {
             kind: h.kind,
@@ -46,8 +53,19 @@ pub fn search_with_fallback(
     Ok((hits, any_term))
 }
 
+/// The search is a tool of the agents. So the memory of an agent whose learning is off is not
+/// in it, also before the next index.
+fn readable(c: &Connection, product: &str, kind: &str, reference: &str) -> Result<bool> {
+    Ok(kind != "memory" || !learning::is_off(c, product, reference)?)
+}
+
 pub fn get_doc(c: &Connection, product: &str, kind: &str, reference: &str) -> Result<KbDoc> {
-    search::get_doc(c, product, kind, reference)?
+    let found = if readable(c, product, kind, reference)? {
+        search::get_doc(c, product, kind, reference)?
+    } else {
+        None
+    };
+    found
         .map(|d| KbDoc {
             product: d.product,
             scope: d.scope,

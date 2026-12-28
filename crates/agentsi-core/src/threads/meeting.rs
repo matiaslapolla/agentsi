@@ -77,7 +77,8 @@ struct Asked {
     context: String,
 }
 
-fn asked(core: &Core, store: &Store, row: &Thread, message: &Message) -> Result<Asked, RpcError> {
+/// The question of a message with `@all`. An error says why no meeting can have it.
+pub(super) fn question(message: &Message) -> Result<String, RpcError> {
     let has_image = |a: &Attachment| matches!(a, Attachment::Image { .. });
     if message.attachments.iter().any(has_image) {
         return Err(RpcError::invalid_params(
@@ -90,6 +91,11 @@ fn asked(core: &Core, store: &Store, row: &Thread, message: &Message) -> Result<
             "Write the question for the agents after @all.",
         ));
     }
+    Ok(question)
+}
+
+fn asked(core: &Core, store: &Store, row: &Thread, message: &Message) -> Result<Asked, RpcError> {
+    let question = question(message)?;
     let context = if message.attachments.is_empty() {
         String::new()
     } else {
@@ -303,11 +309,15 @@ fn begin(
         });
     }
     let Some((seq, run)) = meeting else {
-        // The core asked for the brief. The meeting starts with the answer.
+        // The core asked for the brief. The meeting starts with the answer, and what else is in
+        // the queue comes after it.
         let slot = inner.slot(row);
         slot.sending = false;
         slot.set(ThreadState::Idle, None);
         sync(core, &mut inner, id);
+        drop(inner);
+        // This one took a turn and no place, so the next one that waits can have it.
+        next_waiting(core);
         return Ok(Some(Ran::Sent(turn)));
     };
 
@@ -994,14 +1004,31 @@ pub fn close_open(tx: &Connection) -> agentsi_store::Result<()> {
             thread,
             seq,
         };
-        let end = End {
-            state: MeetingState::Interrupted,
-            message: Some(CORE_STOPPED.into()),
-            minutes: None,
+        let stored = agentsi_store::meeting::of_turn(tx, &at.thread, at.turn)?;
+        let done = if let Some((minutes, usd, tokens)) = stored {
+            // The minutes were in the store already, with their decisions. Only the end is missing.
+            let card = card::card(tx, &minutes, 0)?;
+            let written = card.is_some_and(|c| !c.summary.is_empty());
+            let end = End {
+                state: if written {
+                    MeetingState::Done
+                } else {
+                    MeetingState::Failed
+                },
+                message: (!written)
+                    .then(|| "The agents answered, but nobody wrote the card.".to_string()),
+                minutes: Some(minutes),
+            };
+            close(tx, &at, end, Spent { usd, tokens }, 0)
+        } else {
+            let end = End {
+                state: MeetingState::Interrupted,
+                message: Some(CORE_STOPPED.into()),
+                minutes: None,
+            };
+            answered_cost(tx, &at).and_then(|spent| close(tx, &at, end, spent, 0))
         };
-        answered_cost(tx, &at)
-            .and_then(|spent| close(tx, &at, end, spent, 0))
-            .map_err(|e| agentsi_store::Error::Other(e.message))?;
+        done.map_err(|e| agentsi_store::Error::Other(e.message))?;
     }
     Ok(())
 }

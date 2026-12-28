@@ -1058,7 +1058,7 @@ mod tests {
 
     fn call_get(extra: &str) -> super::CallGetResult {
         let mut v = json!({
-            "product": "demo", "minutes_id": "m1", "question": "Q?", "segments": [],
+            "product": "demo", "minutes_id": "m1", "question": "Q?", "segments": [{"idx": 0, "role": "pm", "text": "Hi.", "start": 0.0, "end": 0.0}],
             "timed": true, "heard": false
         });
         v.as_object_mut().unwrap().extend(

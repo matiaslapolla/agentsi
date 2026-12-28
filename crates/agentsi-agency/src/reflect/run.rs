@@ -310,10 +310,12 @@ fn evidence_of(tx: &Transaction, signal: &Signal) -> Result<learning::Evidence> 
     let decision = if signal.kind.starts_with("decision_") {
         read::decisions_of_minutes(tx, &signal.reference)?
             .into_iter()
-            .find(|d| {
+            .filter(|d| {
                 let text = d.text.as_deref().unwrap_or_default();
                 !text.is_empty() && signal.detail.starts_with(text)
             })
+            // One text can start with another one.
+            .max_by_key(|d| d.text.as_deref().map_or(0, str::len))
             .map(|d| d.id)
     } else {
         None
@@ -370,6 +372,16 @@ fn write(tx: &Transaction, w: WriteJob) -> Result<(ReflectionEntry, Vec<String>)
             diff,
         });
     }
+    let mut proposal = w.proposed.proposal;
+    if let Some(found) = &proposal
+        && learning::is_off(tx, p, &found.agent)?
+    {
+        warnings.push(format!(
+            "reflect {}: its learning is off, so its new prompt goes",
+            found.agent
+        ));
+        proposal = None;
+    }
     let candidates = w.proposed.candidates;
     let mut entry = ReflectionEntry {
         id,
@@ -379,7 +391,7 @@ fn write(tx: &Transaction, w: WriteJob) -> Result<(ReflectionEntry, Vec<String>)
         reverts: None,
         signals: w.signals,
         memory,
-        proposal: w.proposed.proposal,
+        proposal,
         candidates: (!candidates.is_empty()).then_some(candidates),
         consumed: Some(w.consumed),
         status: "applied".into(),

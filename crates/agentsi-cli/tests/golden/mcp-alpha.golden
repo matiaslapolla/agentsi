@@ -435,7 +435,7 @@
   "result": {
     "content": [
       {
-        "text": "alpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | decisions: 3 pending\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | decisions: 1 approved\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | decisions: no priorities",
+        "text": "alpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | decisions: 3 pending\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | decisions: 1 approved\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | decisions: none",
         "type": "text"
       }
     ]
@@ -448,7 +448,7 @@
   "result": {
     "content": [
       {
-        "text": "alpha-004 | valid | 2026-10-20 10:00 | An archived meeting | decisions: no priorities | archived\nalpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | decisions: 3 pending\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | decisions: 1 approved\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | decisions: no priorities",
+        "text": "alpha-004 | valid | 2026-10-20 10:00 | An archived meeting | decisions: none | archived\nalpha-003 | invalid | 2026-10-15 10:00 | Should Alpha split the module? | decisions: 1 pending\nalpha-002 | valid | 2026-10-08 10:00 | What blocks the beta? | decisions: 3 pending\nalpha-001 | valid | 2026-10-01 10:00 | What should Alpha do first? | decisions: 1 approved\nalpha-000 | valid | 2026-09-20 10:00 | A meeting with no stored body | decisions: none",
         "type": "text"
       }
     ]

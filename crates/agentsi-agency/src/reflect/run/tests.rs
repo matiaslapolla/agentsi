@@ -954,6 +954,28 @@ fn a_switch_during_the_calls_stops_the_write() {
 }
 
 #[test]
+fn a_switch_during_the_proposal_call_drops_the_proposal() {
+    let w = world();
+    seed_cases(&w, &dev_hash(&w));
+    w.reply("hold-proposal", "");
+    let out = std::thread::scope(|scope| {
+        let run = scope.spawn(|| w.reflect());
+        while !w.bin().join("held").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        off(&w, false);
+        std::fs::remove_file(w.bin().join("hold-proposal")).unwrap();
+        run.join().unwrap()
+    });
+    assert!(out.entry.unwrap().proposal.is_none());
+    assert!(
+        w.dump()["decisions"]
+            .iter()
+            .all(|d| !d.contains("reflection"))
+    );
+}
+
+#[test]
 fn an_item_that_the_owner_changed_or_deleted_does_not_come_back_from_the_same_source() {
     let w = world();
     seed_memory(&w);

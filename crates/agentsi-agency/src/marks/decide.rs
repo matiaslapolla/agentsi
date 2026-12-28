@@ -160,7 +160,8 @@ fn forget_delay(tx: &Transaction, id: i64) -> Result<bool> {
     Ok(tx.execute("delete from decision_delays where decision = ?1", [id])? == 1)
 }
 
-/// Keeps a verdict that applies at `due_ms`, in place of one that waits already.
+/// Keeps a verdict that applies at `due_ms`, in place of one that waits already. A verdict that
+/// cannot apply now is an error at once.
 pub fn delay(
     tx: &Transaction,
     id: i64,
@@ -169,6 +170,10 @@ pub fn delay(
     due_ms: i64,
 ) -> Result<DecideResult> {
     let row = row(tx, id)?;
+    tx.execute_batch("savepoint verdict")?;
+    let tried = decide(tx, id, status, reason, due_ms);
+    tx.execute_batch("rollback to verdict; release verdict")?;
+    let refused = tried?.refused;
     let due_at = clock::iso(due_ms);
     tx.execute(
         "insert into decision_delays (decision, status, reason, due_at) values (?1, ?2, ?3, ?4)
@@ -189,7 +194,7 @@ pub fn delay(
             Verdict::Rejected => Outcome::Rejected,
         },
         action: row.action,
-        refused: None,
+        refused,
         applies_at: Some(due_at),
     })
 }
@@ -199,6 +204,20 @@ pub fn delayed(c: &Connection) -> Result<Vec<(i64, String)>> {
     let mut stmt = c.prepare("select decision, due_at from decision_delays order by due_at")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Drops a verdict that waits until `due_at` and that cannot apply any more. The decision waits
+/// for the owner again.
+pub fn drop_delayed(tx: &Transaction, id: i64, due_at: &str) -> Result<Option<read::Decision>> {
+    let gone = tx.execute(
+        "delete from decision_delays where decision = ?1 and due_at = ?2",
+        params![id, due_at],
+    )?;
+    Ok(if gone == 1 {
+        read::decision_by_id(tx, id)?
+    } else {
+        None
+    })
 }
 
 /// Applies the verdict of a decision that waits until `due_at`. `None`: the owner took it back

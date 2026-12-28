@@ -306,3 +306,46 @@ fn a_delayed_verdict_applies_with_no_client_and_after_a_restart_unless_the_owner
         status(&mut c, 1)["status"] == "approved"
     });
 }
+
+#[test]
+fn a_delayed_verdict_that_cannot_apply_never_hides_its_decision() {
+    let dir = TempDir::new();
+    let home = setup(&dir);
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
+    let mut c = Framed::connect(&core.socket.path);
+    let sql = |text: &str| {
+        let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
+        conn.execute_batch(text).unwrap();
+    };
+    let later = |ms: u32| json!({"decision": 1, "status": "approved", "delay_ms": ms});
+    let waits = |c: &mut Framed| {
+        let r = c.ok("decision.pending", json!({"product": "alpha"}));
+        r["decisions"].to_string().contains("\"go\"")
+    };
+
+    // The body of the minutes goes in the delay. The decision waits for the owner again.
+    c.ok("decision.decide", later(400));
+    assert!(!waits(&mut c));
+    sql("update minutes set data = null");
+    common::wait_until("the decision is back", || waits(&mut c));
+    assert_eq!(status(&mut c, 1)["waiting"], Value::Null);
+    // Now the call says it at once.
+    assert_eq!(kind(&c.call("decision.decide", later(400))), "not_found");
+    assert!(waits(&mut c));
+
+    // An archived decision takes no verdict, also not one that waited.
+    sql(&format!(
+        "update minutes set data = '{}'",
+        MINUTES.replace('\n', "")
+    ));
+    c.ok("decision.decide", later(60_000));
+    c.ok(
+        "archive.archive",
+        json!({"product": "alpha", "kind": "decision", "id": "1"}),
+    );
+    let d = status(&mut c, 1);
+    assert_eq!(
+        (&d["status"], &d["waiting"]),
+        (&json!("pending"), &Value::Null)
+    );
+}
