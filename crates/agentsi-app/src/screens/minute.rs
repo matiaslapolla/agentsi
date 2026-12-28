@@ -1122,7 +1122,7 @@ mod tests {
         assert!(sent(&mut other).is_none());
         assert!(screen.read_with(cx, |s, _| matches!(
             &s.flash,
-            Some(super::Flash::Failed(m)) if m.contains("Priorities tab")
+            Some(super::Flash::Failed(m)) if m.contains("Open Priorities")
         )));
 
         screen.update(cx, |s, cx| s.archive_minutes(true, cx));

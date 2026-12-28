@@ -60,6 +60,8 @@ mod menu_actions;
 mod palette_actions;
 #[cfg(test)]
 mod shots;
+#[cfg(test)]
+mod tests;
 
 pub use centre::Centre;
 pub use palette_actions::keep_settings;

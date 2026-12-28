@@ -123,7 +123,7 @@ impl MinuteScreen {
     /// The priority under the cursor, when the Priorities tab is open.
     fn target(&mut self, cx: &mut Context<Self>) -> Option<PriorityInfo> {
         if self.tab != Tab::Priorities {
-            self.fail("Open the Priorities tab to mark a priority.", cx);
+            self.fail("Open Priorities to mark a priority.", cx);
             return None;
         }
         let found = self.detail().and_then(|m| m.priorities.get(self.selected));

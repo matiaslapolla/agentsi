@@ -74,7 +74,7 @@ fn items() -> Vec<Value> {
     ]
 }
 
-fn one() -> Data {
+pub(super) fn one() -> Data {
     let mut d = Data {
         products: vec![product("lumen", "Lumen")],
         terminals: vec![
@@ -141,12 +141,12 @@ fn ticket(id: &str, state: &str, title: &str) -> Value {
         "created_at": AT, "updated_at": AT, "closed_at": null})
 }
 
-fn decision(id: i64, text: &str) -> Value {
+pub(super) fn decision(id: i64, text: &str) -> Value {
     json!({"id": id, "kind": "product", "minutes_id": null, "reflection_id": null, "text": text,
         "why": null, "action": null, "priorities": []})
 }
 
-fn story(id: &str, title: &str, state: &str) -> Value {
+pub(super) fn story(id: &str, title: &str, state: &str) -> Value {
     json!({"id": id, "type": "story", "slug": id, "title": title, "owner_role": "dev",
         "status": "not_implemented", "approval": "approved", "proposed_by": "owner",
         "created_at": AT, "updated_at": AT, "session": {"state": state, "branch": "b",
@@ -154,7 +154,7 @@ fn story(id: &str, title: &str, state: &str) -> Value {
 }
 
 /// One project where things wait for the owner.
-fn needs() -> Data {
+pub(super) fn needs() -> Data {
     let mut d = one();
     d.terminals[0] = terminal(
         "t1",
@@ -235,7 +235,7 @@ fn long() -> Data {
     d
 }
 
-fn four() -> Data {
+pub(super) fn four() -> Data {
     let mut d = one();
     for (id, title) in [("t3", "tail -f server.log"), ("t4", "zsh")] {
         d.terminals.push(terminal(id, Some("lumen"), title, None));

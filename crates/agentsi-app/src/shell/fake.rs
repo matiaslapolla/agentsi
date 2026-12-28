@@ -75,9 +75,38 @@ pub struct FakeCore {
     pub asked: Vec<Value>,
     channels: u32,
     made: u32,
+    /// The window made the link itself, so an answer goes over the socket.
+    wire: bool,
 }
 
 impl FakeCore {
+    /// The core at the end of `stream`, which the window opened.
+    pub fn over(stream: UnixStream, data: Data) -> FakeCore {
+        stream.set_nonblocking(false).unwrap();
+        let mut core = crate::link::tests::FakeCore(stream);
+        core.hello();
+        core.0.set_nonblocking(true).unwrap();
+        FakeCore {
+            link: Arc::new(Link::off("the window has its own")),
+            socket: core.0,
+            events: mpsc::unbounded().0,
+            data,
+            asked: Vec::new(),
+            channels: 0,
+            made: 0,
+            wire: true,
+        }
+    }
+
+    fn reply(&mut self, message: &Value) {
+        if self.wire {
+            let frame = Frame::message(&message.to_string());
+            self.socket.write_all(&frame.encode()).unwrap();
+        } else {
+            self.link.take(message);
+        }
+    }
+
     pub fn new(data: Data) -> (FakeCore, mpsc::UnboundedReceiver<LinkEvent>) {
         let (end, socket) = UnixStream::pair().unwrap();
         socket.set_nonblocking(true).unwrap();
@@ -90,6 +119,7 @@ impl FakeCore {
             asked: Vec::new(),
             channels: 0,
             made: 0,
+            wire: false,
         };
         (core, rx)
     }
@@ -103,15 +133,6 @@ impl FakeCore {
     /// The link breaks: each open call and stream ends.
     pub fn stop(&self, why: &str) {
         self.link.lose(why, &self.events);
-    }
-
-    /// The methods that came since the last look.
-    pub fn methods(&mut self) -> Vec<String> {
-        let asked = std::mem::take(&mut self.asked);
-        asked
-            .iter()
-            .filter_map(|r| r["method"].as_str().map(String::from))
-            .collect()
     }
 
     /// Answers what came. Gives the number of requests.
@@ -139,13 +160,16 @@ impl FakeCore {
             let Some(result) = self.result(&method, &params) else {
                 continue;
             };
-            self.link
-                .take(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            self.reply(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
             if method == "terminal.attach" {
                 let screen = params["id"].as_str().and_then(|t| self.data.screens.get(t));
                 let bytes = screen.cloned().unwrap_or_default().into_bytes();
-                self.link
-                    .take_frame(Frame::new(self.channels, Kind::DATA, bytes));
+                let frame = Frame::new(self.channels, Kind::DATA, bytes);
+                if self.wire {
+                    self.socket.write_all(&frame.encode()).unwrap();
+                } else {
+                    self.link.take_frame(frame);
+                }
             }
         }
         let _ = self.socket.flush();

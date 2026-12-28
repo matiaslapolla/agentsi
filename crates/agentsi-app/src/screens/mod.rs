@@ -524,15 +524,6 @@ impl ScreenPanel {
         }
     }
 
-    /// The guide screen of this panel, for the tests.
-    #[cfg(test)]
-    pub fn guide(&self) -> Option<Entity<guide::GuideScreen>> {
-        match &self.view {
-            ScreenView::Guide(v) => Some(v.clone()),
-            _ => None,
-        }
-    }
-
     /// Starts the meeting in the question field of a meeting screen.
     pub fn start_meeting(&self, cx: &mut App) {
         if let ScreenView::Meeting(v) = &self.view {
@@ -588,12 +579,6 @@ impl ScreenPanel {
         if let ScreenView::Story(v) = &self.view {
             v.update(cx, |s, cx| s.act(action, cx));
         }
-    }
-
-    /// A story screen that waits for the Confirm of the owner.
-    #[cfg(test)]
-    pub fn story_pending(&self, cx: &App) -> bool {
-        matches!(&self.view, ScreenView::Story(v) if v.read(cx).has_pending())
     }
 
     /// The memory screen of this panel, for the palette actions.

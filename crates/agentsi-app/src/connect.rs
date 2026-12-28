@@ -1,6 +1,7 @@
 //! How the window reaches its core. The window opens before the core answers, so nothing here runs
 //! on the thread of the window, except the short wait of [`Line::open`].
 
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,14 +60,15 @@ impl Dial {
     /// Connects, and with `start` starts a core when none listens. It blocks.
     fn run(&self, start: bool) -> Dialed {
         let socket = self.socket.as_ref().map_err(String::clone)?;
-        let stream = if start {
-            let bin = self
-                .bin
-                .as_ref()
-                .ok_or("The program agentsi-core is missing. Install AgentSI again.")?;
-            connect_or_start(socket, bin)
-        } else {
-            std::os::unix::net::UnixStream::connect(&socket.path)
+        let stream = match UnixStream::connect(&socket.path) {
+            Err(_) if start => {
+                let bin = self
+                    .bin
+                    .as_ref()
+                    .ok_or("The program agentsi-core is missing. Install AgentSI again.")?;
+                connect_or_start(socket, bin)
+            }
+            other => other,
         };
         let stream = stream.map_err(|e| format!("The core does not run: {e}"))?;
         Link::start(stream, "agentsi-app").map_err(|e| format!("The core does not answer: {e}"))

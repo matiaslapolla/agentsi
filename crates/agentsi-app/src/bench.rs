@@ -171,7 +171,7 @@ impl BenchPlan {
         if let Some(kind) = self.screen {
             let product = shell.core().read(cx).products.first().map(|p| p.id.clone());
             let Some(product) = product else {
-                eprintln!("agentsi-app bench: the core has no product to show");
+                eprintln!("agentsi-app bench: the core has no project to show");
                 return;
             };
             if self.kind == BenchKind::Stream {
@@ -370,7 +370,7 @@ async fn drive_open(
             core.update(cx, |s, _| s.put(info));
             let panel = cx.new(|cx| TerminalPanel::new(id, core, Some(b), None, window, cx));
             shell.open().borrow_mut().terminals.push(panel.downgrade());
-            let dock = shell.dock().expect("the panes of the bench");
+            let dock = shell.dock().expect("the terminals of the bench");
             dock.update(cx, |d, cx| {
                 d.add_panel_view(
                     panel_handle(panel.clone()),

@@ -281,12 +281,6 @@ impl StoryScreen {
         })
     }
 
-    /// An action waits for the Confirm of the owner.
-    #[cfg(test)]
-    pub fn has_pending(&self) -> bool {
-        self.pending.is_some()
-    }
-
     /// Starts an action. Approve and Reject (`discard`) wait with Undo. The others that cost,
     /// merge or delete ask first.
     pub fn act(&mut self, action: &str, cx: &mut Context<Self>) {

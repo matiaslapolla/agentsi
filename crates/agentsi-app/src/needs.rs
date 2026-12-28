@@ -3,8 +3,8 @@
 //! The list is a function of what the app knows about the core. So an item leaves when the owner
 //! answers it, here or anywhere else, and nothing has to remove it.
 //!
-//! **To add a source**, keep its data in [`CoreState`] (read it in `Shell::read_all`, and take its
-//! event in `model::take_event`), write a function that gives its items, and add it to
+//! **To add a source**, keep its data in [`CoreState`] (read it in `model::read_facts`, and take
+//! its event in `model::take_event`), write a function that gives its items, and add it to
 //! [`SOURCES`]. The sidebar, its count and the palette need no change.
 
 use std::collections::BTreeSet;

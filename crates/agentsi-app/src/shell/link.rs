@@ -431,15 +431,19 @@ impl Shell {
                     .debug_selector(move || format!("band-data-{i}"))
                     .child(kit::layout::said(Work::NeedsYou, text).flex_1())
                     .child(
-                        kit::Button::icon(("notice-close", i), kit::Icon::Close, "Close")
-                            .small()
-                            .on_press(move |_, cx| {
-                                let _ = me.update(cx, |this, cx| {
-                                    this.seen_notices.push(note.clone());
-                                    this.schedule_save(cx);
-                                    cx.notify();
-                                });
-                            }),
+                        div()
+                            .debug_selector(move || format!("band-data-{i}-close"))
+                            .child(
+                                kit::Button::icon(("notice-close", i), kit::Icon::Close, "Close")
+                                    .small()
+                                    .on_press(move |_, cx| {
+                                        let _ = me.update(cx, |this, cx| {
+                                            this.seen_notices.push(note.clone());
+                                            this.schedule_save(cx);
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
                     )
                     .into_any_element(),
             );
