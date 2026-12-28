@@ -81,15 +81,17 @@ impl Espeak {
         let mut stdin = child.stdin.take().expect("stdin is piped");
         let written = stdin.write_all(text.as_bytes());
         drop(stdin);
-        // A broken pipe means that the program ended first. `finish` has its status and stderr.
-        if let Err(e) = written
-            && e.kind() != ErrorKind::BrokenPipe
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("{}: {e}", self.program.display()));
+        let Err(e) = written else {
+            return Ok(child);
+        };
+        let failed = format!("{}: {e}", self.program.display());
+        // A broken pipe means that the program ended first: its status and stderr say why.
+        if e.kind() == ErrorKind::BrokenPipe {
+            return Err(self.finish(child).err().unwrap_or(failed));
         }
-        Ok(child)
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(failed)
     }
 
     fn finish(&self, child: Child) -> Result<String, String> {

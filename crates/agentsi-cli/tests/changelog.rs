@@ -176,7 +176,23 @@ fn the_check_asks_for_a_fragment_when_the_code_changes() {
     let (ok, err) = run(root, &["check", "main"]);
     assert!(ok, "{err}");
 
+    // A release changes the plugin and deletes the fragments that it folds.
+    git(root, &["switch", "-q", "-c", "release"]);
+    git(root, &["branch", "-q", "-f", "main", "HEAD"]);
+    commit("plugin/x", "0.3.0\n");
+    git(root, &["rm", "-q", "changelog.d/work.md"]);
+    git(root, &["commit", "-q", "-m", "drop"]);
+    let (ok, err) = run(root, &["check", "main"]);
+    assert!(!ok && err.contains("no fragment"), "{err}");
+    commit("CHANGELOG.md", "folded\n");
+    let (ok, err) = run(root, &["check", "main"]);
+    assert!(ok, "{err}");
+
     commit("changelog.d/work.md", "Oops\n\n- A thing.\n");
     let (ok, err) = run(root, &["check", "main"]);
     assert!(!ok && err.contains("first line"), "{err}");
+
+    commit("changelog.d/redesign/b2.md", "Fixed\n\n- A thing.\n");
+    let (ok, err) = run(root, &["check", "main"]);
+    assert!(!ok && err.contains("changelog.d/redesign/"), "{err}");
 }

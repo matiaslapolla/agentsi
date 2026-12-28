@@ -1,6 +1,6 @@
 # Changelog fragments
 
-Each branch adds one file, `changelog.d/<branch-slug>.md`, and does not edit `CHANGELOG.md`. The first line is the section: `Added`, `Changed`, `Fixed`, `Removed` or `Security`. The entry follows, in plain words for a user:
+Each branch adds one file, `changelog.d/<branch-slug>.md` (a `/` of the branch name becomes `-`), and does not edit `CHANGELOG.md`. The first line is the section: `Added`, `Changed`, `Fixed`, `Removed` or `Security`. The entry follows, in plain words for a user:
 
 ```markdown
 Fixed

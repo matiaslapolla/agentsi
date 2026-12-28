@@ -391,8 +391,8 @@ fn a_stop_hook_in_a_terminal_speaks_the_text_above_the_line_and_saves_the_transc
     let log = home.join("logs/hook.log");
     let in_time = dir.0.join("in-time");
     // The child waits for a line, then runs the bridge as Claude Code would. On a loaded
-    // machine the core can answer after the time limit of the bridge (170 ms): the reply is
-    // spoken, but the bridge logs the limit. So the child runs the hook again until one run
+    // machine the core can answer after the time limit of the bridge (170 ms): the bridge
+    // logs the limit, also when the reply is spoken. So the child runs the hook again until one run
     // logs nothing, and that run is the proof of a clean hook.
     let script = format!(
         r#"read go

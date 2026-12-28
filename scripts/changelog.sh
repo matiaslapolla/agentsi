@@ -36,6 +36,9 @@ entry_of() {
 }
 
 validate() {
+  for f in changelog.d/*/; do
+    [ ! -d "$f" ] || die "$f: a fragment is a file of changelog.d/ itself. Write each / of a branch name as -"
+  done
   # A branch name holds no space, so neither does the name of its fragment.
   for f in $(fragments); do
     case " $sections " in
@@ -96,9 +99,15 @@ check() {
   validate
   code=$(git diff --no-renames --name-only "$1...HEAD" -- crates plugin packaging)
   [ -n "$code" ] || return 0
-  added=$(git diff --no-renames --name-only --diff-filter=AM "$1...HEAD" -- 'changelog.d/*.md' ':!changelog.d/README.md')
-  [ -n "$added" ] ||
-    die "this branch changes crates/, plugin/ or packaging/ with no fragment. Add changelog.d/<branch>.md (see changelog.d/README.md), or give the pull request the label no-changelog."
+  # With `glob`, `*` stays in changelog.d/ itself, as in `fragments`.
+  set -- "$1...HEAD" -- ':(glob)changelog.d/*.md' ':!changelog.d/README.md'
+  [ -z "$(git diff --no-renames --name-only --diff-filter=AM "$@")" ] || return 0
+  # A release deletes the fragments that it folds into CHANGELOG.md.
+  if [ -n "$(git diff --no-renames --name-only --diff-filter=D "$@")" ] &&
+    [ -n "$(git diff --name-only "$1" -- CHANGELOG.md)" ]; then
+    return 0
+  fi
+  die "this branch changes crates/, plugin/ or packaging/ with no fragment. Add changelog.d/<branch>.md (see changelog.d/README.md), or give the pull request the label no-changelog."
 }
 
 case "${1:-}" in

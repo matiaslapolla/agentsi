@@ -89,6 +89,19 @@ fn a_program_that_fails_before_it_reads_reports_its_own_error() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_program_that_succeeds_before_it_reads_is_still_an_error() {
+    let _serial = serial();
+    let dir = temp("deaf");
+    let path = dir.join("deaf");
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = "x".repeat(1 << 20);
+    let e = Espeak::with_program(&path, "en-us").ipa(&text).unwrap_err();
+    assert!(e.contains("Broken pipe"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The phonemes of kokoro-onnx 0.6.1 for these lines, from `packages/voice/.venv`, recorded 2026-11-03.
 const KOKORO_ONNX: &[(&str, &str)] = &[
     (

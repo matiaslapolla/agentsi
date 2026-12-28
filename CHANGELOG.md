@@ -69,7 +69,7 @@ The last version before the 0.3 redesign.
 
 - Zones and the top row replace the tab bar with split docks of 0.1.0.
 - Text size is now a number from −2 px to +4 px, in place of Small, Medium and Large. Your choice carries over.
-- `Ctrl+Shift+G` opens the Meetings page, not the Meeting screen.
+- `Ctrl+Shift+G` opens the Meetings page, not the Meeting screen. If `keys.toml` has your own key for `meeting`, rename it to `meetings`.
 - The voice models load when you first use them and leave memory after 5 minutes without use. You can keep them loaded.
 - The core and the app find `claude` and other tools with the `PATH` of your login shell. `AGENTSI_CLAUDE_BIN` names another `claude`.
 - A second run of `install.sh` restarts the services that run. It does not restart the core while the app is open.
