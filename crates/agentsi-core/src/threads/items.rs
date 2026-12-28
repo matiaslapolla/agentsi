@@ -58,9 +58,10 @@ impl<'a> Names<'a> {
 /// The item of a row as a page of the history gives it: a web page has its length in place of
 /// its HTML.
 pub fn entry_of(names: &mut Names, row: &rows::Item) -> ThreadEntry {
+    let entry = whole_entry_of(names, row);
     ThreadEntry {
-        item: short(ThreadItem::read(&row.body)),
-        ..whole_entry_of(names, row)
+        item: short(entry.item),
+        ..entry
     }
 }
 
@@ -70,8 +71,18 @@ pub(super) fn whole_entry_of(names: &mut Names, row: &rows::Item) -> ThreadEntry
         turn: row.turn,
         at: row.at.clone(),
         by: row.by.as_ref().map(|by| names.written_by(by)),
-        item: ThreadItem::read(&row.body),
+        item: now(names.c, ThreadItem::read(&row.body)),
     }
+}
+
+/// A card with what the owner decided up to now. Each other item is as it was stored.
+fn now(c: &Connection, mut item: ThreadItem) -> ThreadItem {
+    if let ThreadItem::Card { card, .. } = &mut item
+        && let Err(e) = agentsi_agency::meeting::card::refresh(c, card)
+    {
+        eprintln!("core: the decisions of a card were not read: {e}");
+    }
+    item
 }
 
 fn short(item: ThreadItem) -> ThreadItem {

@@ -401,15 +401,6 @@ fn stories_section(c: &Connection, product: &str) -> Result<Option<String>> {
     Ok(Some(out.join("\n")))
 }
 
-fn mark_box(mark: Option<&str>) -> &'static str {
-    match mark {
-        Some("accepted") => "[x]",
-        Some("changed") => "[~]",
-        Some("rejected") => "[-]",
-        _ => "[ ]",
-    }
-}
-
 /// The most ticket lines that the snapshot lists.
 const MAX_TICKET_LINES: usize = 30;
 
@@ -470,7 +461,7 @@ fn db_sections_inner(c: &Connection, product: &str, scope: Option<&str>) -> Resu
     let recent: Vec<(String, Option<String>)> = stmt
         .query_map([product], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
-    let mut out = vec!["## Last minutes, priorities and marks".to_string()];
+    let mut out = vec!["## Last minutes and priorities".to_string()];
     for (id, question) in &recent {
         out.extend([
             String::new(),
@@ -479,12 +470,21 @@ fn db_sections_inner(c: &Connection, product: &str, scope: Option<&str>) -> Resu
         ]);
         for p in read::priorities(c, id)? {
             out.push(format!(
-                "- #{} {} {}{}",
+                "- #{} {}",
                 p.idx,
-                mark_box(p.mark.as_deref()),
-                p.title.as_deref().unwrap_or("null"),
-                if p.is_new == Some(true) { " (new)" } else { "" }
+                p.title.as_deref().unwrap_or("null")
             ));
+        }
+        for d in read::decisions_of_minutes(c, id)? {
+            let why = d.reason.map(|r| format!(" ({r})")).unwrap_or_default();
+            match d.status.as_deref() {
+                Some(status @ ("approved" | "rejected")) => out.push(format!(
+                    "- Decision {} {status}{why}: {}",
+                    d.id,
+                    d.text.as_deref().unwrap_or("null")
+                )),
+                _ => {}
+            }
         }
     }
     if recent.is_empty() {

@@ -24,6 +24,7 @@ use agentsi_proto::reflect_api::{
     MemoryChange, Proposal, ProposalCandidate, ReflectionEntry, Signal,
 };
 use agentsi_store::Store;
+use agentsi_store::learning::{self, Removed};
 use agentsi_store::read::{self, MemoryItem};
 use agentsi_store::reflection::{write_memory, write_reflections};
 use rusqlite::{Connection, Transaction};
@@ -71,6 +72,8 @@ struct Evidence {
     /// The agents with memory items that no reflection processed.
     new_sources: Vec<(String, Vec<String>)>,
     ready: Vec<ReadyAgent>,
+    /// The agents whose learning is off. They get no call and no write.
+    off: BTreeSet<String>,
     brief_xml: Option<String>,
 }
 
@@ -87,6 +90,12 @@ fn read_minutes(c: &Connection, product: &str) -> agentsi_store::Result<Vec<Valu
         .collect())
 }
 
+fn learning_off(c: &Connection, product: &str) -> agentsi_store::Result<BTreeSet<String>> {
+    let mut stmt = c.prepare_cached("select agent from learning_off where product = ?1")?;
+    let rows = stmt.query_map([product], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn read_evidence(c: &Connection, product: &Product, now_ms: i64) -> Result<Evidence> {
     let p = &product.id;
     let reflections = read::reflections(c, p)?;
@@ -95,8 +104,12 @@ fn read_evidence(c: &Connection, product: &Product, now_ms: i64) -> Result<Evide
     let signals = collect_signals(&log, &minutes, &reflections);
     let consumed = consumed_by(&reflections);
     let reflection_ids: HashSet<&str> = reflections.iter().map(|e| text(e, "id")).collect();
+    let off = learning_off(c, p)?;
     let mut new_sources = Vec::new();
     for agent in read::memory_agents(c, p)? {
+        if off.contains(&agent) {
+            continue;
+        }
         let items = read::memory(c, p, &agent)?;
         let sources: Vec<String> = active(&items)
             .into_iter()
@@ -108,7 +121,9 @@ fn read_evidence(c: &Connection, product: &Product, now_ms: i64) -> Result<Evide
             .collect();
         new_sources.push((agent, sources));
     }
-    let ready = audit::audit(c, product, now_ms)?.ready_to_reflect;
+    // A better prompt is learning too.
+    let mut ready = audit::audit(c, product, now_ms)?.ready_to_reflect;
+    ready.retain(|r| !off.contains(&r.agent));
     // A brief that does not read counts as none, as `readBriefXml` does.
     let brief_xml = read::brief(c, p).ok().flatten().map(|b| brief_xml(&b));
     Ok(Evidence {
@@ -118,6 +133,7 @@ fn read_evidence(c: &Connection, product: &Product, now_ms: i64) -> Result<Evide
         signals,
         new_sources,
         ready,
+        off,
         brief_xml,
     })
 }
@@ -153,6 +169,7 @@ fn agents_of(e: &Evidence) -> Vec<String> {
             .filter(|(_, sources)| !sources.is_empty())
             .map(|(a, _)| a.clone()),
     );
+    agents.retain(|a| !e.off.contains(a));
     agents.into_iter().collect()
 }
 
@@ -180,6 +197,7 @@ fn diff_of(before: &[MemoryItem], after: &[MemoryItem], label: &str) -> Result<S
 struct Curated {
     agent: String,
     items: Vec<MemoryItem>,
+    removed: Vec<Removed>,
     deltas: Deltas,
     dropped: Vec<String>,
 }
@@ -204,18 +222,20 @@ fn curate(
             return Err(Error::Failed(format!("Invalid agent id \"{agent}\"")));
         }
         let items = read_items(env.store, product, agent)?;
+        let removed = env.store.read(|c| learning::removed(c, product, agent))?;
         let own: Vec<&Signal> = e.signals.iter().filter(|s| s.agent == *agent).collect();
         // The memory of an agent that is gone still gets its lessons.
         let def = env
             .store
             .read(|c| Ok(agents::load(c, product, agent).ok()))?;
-        inputs.push((agent, items, own, def));
+        inputs.push((agent, items, removed, own, def));
     }
     let results: Vec<std::result::Result<Answer, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = inputs
             .iter()
-            .map(|(agent, items, own, def)| {
-                let request = curation_call(agent, items, own, e.brief_xml.as_deref(), env.root);
+            .map(|(agent, items, removed, own, def)| {
+                let brief = e.brief_xml.as_deref();
+                let request = curation_call(agent, items, removed, own, brief, env.root);
                 let request = match def {
                     Some(def) => of_agent(def, request),
                     None => request,
@@ -233,13 +253,14 @@ fn curate(
     }
     let mut curated = Vec::new();
     let mut cost = 0.0;
-    for ((agent, items, own, _), result) in inputs.iter().zip(results) {
+    for ((agent, items, removed, own, _), result) in inputs.iter().zip(results) {
         let done = result.map_err(Error::Failed)?;
         cost += done.usage.cost_usd;
         let (deltas, dropped) = validate_deltas(&done.output, items, own);
         curated.push(Curated {
             agent: (*agent).clone(),
             items: items.clone(),
+            removed: removed.clone(),
             deltas,
             dropped,
         });
@@ -281,6 +302,27 @@ fn discard(proposal: &mut Proposal, error: String, warnings: &mut Vec<String>) {
     proposal.replay.aborted = Some(reason);
 }
 
+/// A signal as the owner sees it later, with the decision that it is about.
+fn evidence_of(tx: &Transaction, signal: &Signal) -> Result<learning::Evidence> {
+    let decision = if signal.kind.starts_with("decision_") {
+        read::decisions_of_minutes(tx, &signal.reference)?
+            .into_iter()
+            .find(|d| {
+                let text = d.text.as_deref().unwrap_or_default();
+                !text.is_empty() && signal.detail.starts_with(text)
+            })
+            .map(|d| d.id)
+    } else {
+        None
+    };
+    Ok(learning::Evidence {
+        reference: signal.reference.clone(),
+        kind: signal.kind.clone(),
+        detail: signal.detail.clone(),
+        decision,
+    })
+}
+
 /// A meeting may add facts during the calls, so the deltas go on a fresh read.
 fn write(tx: &Transaction, w: WriteJob) -> Result<(ReflectionEntry, Vec<String>)> {
     let p = &w.product;
@@ -291,13 +333,25 @@ fn write(tx: &Transaction, w: WriteJob) -> Result<(ReflectionEntry, Vec<String>)
     let mut warnings = Vec::new();
     let mut memory: Vec<MemoryChange> = Vec::new();
     for c in w.curated {
+        // The owner can turn the learning off, or take an item away, during the calls.
+        if learning::is_off(tx, p, &c.agent)? {
+            warnings.push(format!("reflect {}: its learning is off", c.agent));
+            continue;
+        }
+        let removed = learning::removed(tx, p, &c.agent)?;
         let before = read::memory(tx, p, &c.agent)?;
-        let next: Applied = apply_deltas(&before, &c.deltas, &id, &now_iso)?;
+        let next: Applied = apply_deltas(&before, &removed, &c.deltas, &id, &now_iso)?;
         for reason in &next.skipped {
             warnings.push(format!("reflect {}: skipped {reason}", c.agent));
         }
         if next.items != before {
             write_memory(tx, p, &c.agent, &next.items)?;
+        }
+        for (item, signals) in &next.evidence {
+            for signal in signals {
+                let found = evidence_of(tx, signal)?;
+                learning::add_evidence(tx, p, &c.agent, item, &found)?;
+            }
         }
         let diff = diff_of(&before, &next.items, &format!("{p}/memory/{}", c.agent))?;
         let mut dropped = c.dropped;
@@ -372,7 +426,7 @@ pub fn reflect(env: &Env, product_id: &str, o: &Options) -> Result<ReflectOutcom
     let draft_id = new_reflection_id(now_ms, &e.reflections);
     let mut with_deltas: BTreeMap<&str, Vec<MemoryItem>> = BTreeMap::new();
     for c in &curated {
-        let applied = apply_deltas(&c.items, &c.deltas, &draft_id, &now_iso)?;
+        let applied = apply_deltas(&c.items, &c.removed, &c.deltas, &draft_id, &now_iso)?;
         with_deltas.insert(&c.agent, applied.items);
     }
     let items = |agent: &str| -> std::result::Result<Vec<MemoryItem>, String> {

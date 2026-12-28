@@ -46,6 +46,8 @@ pub enum Msg {
         who: &'static str,
         state: ThreadState,
         message: Option<String>,
+        /// The end of a meeting is no answer in the chat: the record has the meeting.
+        meeting: bool,
     },
     /// Something that the line of a project shows changed.
     Line(String),
@@ -189,8 +191,9 @@ fn run(core: Weak<Core>, inbox: Receiver<Msg>, started: i64) {
                 who,
                 state,
                 message,
+                meeting,
             }) => {
-                chat(&core, &product, thread, who, state, message);
+                chat(&core, &product, thread, who, state, message, meeting);
                 lines.insert(product);
             }
             Some(Msg::Line(product)) => {
@@ -312,6 +315,7 @@ fn chat(
     who: &str,
     state: ThreadState,
     message: Option<String>,
+    meeting: bool,
 ) {
     let worked = {
         let mut live = lock(&core.activity.live);
@@ -326,7 +330,7 @@ fn chat(
         }
     };
     let (word, text) = match state {
-        ThreadState::Idle if worked => ("done", format!("{who} answered in the chat")),
+        ThreadState::Idle if worked && !meeting => ("done", format!("{who} answered in the chat")),
         ThreadState::Failed => (
             "error",
             format!("The chat failed: {}", message.unwrap_or_default()),

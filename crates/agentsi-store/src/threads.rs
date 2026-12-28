@@ -357,7 +357,10 @@ pub fn add_item(c: &Connection, thread: &str, item: &NewItem) -> Result<Option<i
         item.sent,
         item.at
     ])?;
-    if matches!(item.kind.as_str(), "owner" | "reply" | "end" | "error") {
+    if matches!(
+        item.kind.as_str(),
+        "owner" | "reply" | "answer" | "card" | "end" | "error"
+    ) {
         c.execute(
             "update threads set updated_at = ?2 where id = ?1",
             [thread, &item.at],
@@ -380,6 +383,36 @@ pub fn set_item(
         params![thread, seq, body, output],
     )?;
     Ok(n == 1)
+}
+
+/// The items of one kind of a run, oldest first.
+pub fn items_of_turn(c: &Connection, thread: &str, turn: i64, kind: &str) -> Result<Vec<Item>> {
+    let mut stmt = c.prepare_cached(&format!(
+        "select {ITEM} from thread_items where thread = ?1 and turn = ?2 and kind = ?3 order by seq"
+    ))?;
+    let rows = stmt.query_map(params![thread, turn, kind], item_of)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The meetings from before `before` that did not end, by conversation and `seq`. A core that
+/// starts finds here what a crash left.
+pub fn open_meetings(c: &Connection, before: &str) -> Result<Vec<(String, i64)>> {
+    let mut stmt = c.prepare(
+        "select thread, seq from thread_items where kind = 'meeting' and at < ?1
+           and json_extract(body, '$.run.state') in ('answering','summing')",
+    )?;
+    let rows = stmt.query_map([before], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// True when a conversation of the project has an item of this kind.
+pub fn has_kind(c: &Connection, product: &str, kind: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "select exists (select 1 from thread_items i join threads t on t.id = i.thread
+           where t.product = ?1 and i.kind = ?2)",
+        [product, kind],
+        |r| r.get(0),
+    )?)
 }
 
 /// A page of items, oldest first: the last ones before `before`, or the first ones after
@@ -452,7 +485,8 @@ pub fn last_messages(
 ) -> Result<Vec<(String, Option<String>, String)>> {
     let mut stmt = c.prepare_cached(
         "select kind, agent, coalesce(json_extract(body, '$.text'), '') from thread_items
-         where thread = ?1 and seq < ?2 and kind in ('owner','reply') order by seq desc limit ?3",
+         where thread = ?1 and seq < ?2 and kind in ('owner','reply','answer','card')
+         order by seq desc limit ?3",
     )?;
     let rows = stmt.query_map(params![thread, before, limit], |r| {
         Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -494,12 +528,16 @@ pub fn gather_notes(c: &Connection, thread: &str) -> Result<Vec<i64>> {
     Ok(seqs)
 }
 
-/// What the agent has not heard of, oldest first: the notes and the links to other
-/// conversations, with their bodies.
+/// What the agent has not heard of, oldest first: the notes, the links to other conversations,
+/// and what a meeting said, which is in its output and comes as a note.
 pub fn unsent(c: &Connection, thread: &str) -> Result<Vec<(i64, String)>> {
     let mut stmt = c.prepare_cached(
-        "select seq, body from thread_items
-         where thread = ?1 and kind in ('note','link') and sent = 0 order by seq",
+        "select seq, case kind when 'meeting' then json_object('kind', 'note', 'text', output)
+             else body end
+         from thread_items
+         where thread = ?1 and sent = 0
+           and (kind in ('note','link') or (kind = 'meeting' and output is not null))
+         order by seq",
     )?;
     let rows = stmt.query_map([thread], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

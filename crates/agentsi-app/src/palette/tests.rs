@@ -203,22 +203,6 @@ pub const OLD_ENTRIES: &[(&str, &[&str])] = &[
         "Archive the pending decision under the cursor (front desk)",
         &["decision", "archive", "hide"],
     ),
-    (
-        "Mark the priority under the cursor accepted (minutes)",
-        &["mark", "priority", "accept"],
-    ),
-    (
-        "Mark the priority under the cursor changed (minutes)",
-        &["mark", "priority", "change"],
-    ),
-    (
-        "Mark the priority under the cursor rejected (minutes)",
-        &["mark", "priority", "reject"],
-    ),
-    (
-        "Flag the priority under the cursor as new, or clear the flag (minutes)",
-        &["mark", "priority", "new"],
-    ),
     ("Archive the open minutes", &["minutes", "archive", "hide"]),
     (
         "Restore the open minutes from the archive",
@@ -622,7 +606,7 @@ fn the_match_reads_the_label_and_the_keywords_with_no_regard_to_case() {
 
 #[test]
 fn each_old_entry_is_still_there_with_its_old_keywords() {
-    assert_eq!(OLD_ENTRIES.len(), 131);
+    assert_eq!(OLD_ENTRIES.len(), 127);
     for (label, keywords) in OLD_ENTRIES {
         let entry = ENTRIES
             .iter()

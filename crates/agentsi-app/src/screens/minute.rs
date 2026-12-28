@@ -1,14 +1,13 @@
 //! One minutes: the header with the check result, the figures, and tabs for the
 //! priorities, the disagreements, the decisions, the answer of each role and the
-//! usage. The marks and the decision status come from the store tables.
+//! usage. The decision status comes from the store tables.
 //!
-//! The owner marks a priority with a button, or with `A`, `C` and `R` on the priority
-//! under the cursor (`N` flips its "new" flag). A button archives or restores the
-//! minutes. The palette has an entry for each action.
+//! A button archives or restores the minutes. The palette has an entry for each action.
 //!
 //! The header has a "Listen" button when the minutes have a call, and a "Make the call" button
-//! when they have none. "Make the call" runs `call.render` and reads `call.get` each second to
-//! show the progress that `meeting.render` reports, as the Call screen does.
+//! when they have none and have a script. "Make the call" runs `call.render` and
+//! reads `call.get` each second to show the progress that `meeting.render` reports, as the Call
+//! screen does.
 
 use agentsi_ui::components::ScrollYExt as _;
 use std::time::Duration;
@@ -16,12 +15,9 @@ use std::time::Duration;
 use agentsi_proto::call_api::{
     CallGet, CallGetParams, CallGetResult, CallRender, CallRenderParams,
 };
-use agentsi_proto::desk_api::{MinutesDetail, MinutesGet, MinutesGetParams, PriorityInfo};
-use agentsi_proto::marks_api::{
-    ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore, Mark, MarkEntry, MarkSet,
-    MarkSetParams,
-};
-use agentsi_ui::components::{Button, Card, Force, neutral_tag, status_tag};
+use agentsi_proto::desk_api::{MinutesDetail, MinutesGet, MinutesGetParams};
+use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore};
+use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
 use agentsi_ui::tokens::{
     Status, control, font, radius, size, space, status, surface, text, weight,
 };
@@ -29,10 +25,9 @@ use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::minutes::cursor_after;
 use super::parts::{
     CallInfo, Flash, Live, Load, Writes, column, decision_tag, first_screen_ready, flash_line,
-    mark_tag, minutes_status, mono, notice, render_name, role_label, stat, stats, write_through,
+    minutes_status, mono, notice, render_name, role_label, stat, stats, write_through,
 };
 use crate::format;
 use crate::model::CoreState;
@@ -83,8 +78,6 @@ pub struct MinuteScreen {
     data: Load<Box<MinutesDetail>>,
     tab: Tab,
     scroll: ScrollHandle,
-    /// The priority under the cursor, as a position in the list.
-    selected: usize,
     focus: FocusHandle,
     /// False while the dock hides this tab.
     shown: bool,
@@ -113,7 +106,6 @@ impl MinuteScreen {
             data: Load::Loading,
             tab: Tab::Priorities,
             scroll: ScrollHandle::new(),
-            selected: 0,
             focus: cx.focus_handle().tab_stop(true),
             stamp: 0,
             shown: true,
@@ -165,64 +157,6 @@ impl MinuteScreen {
         cx.notify();
     }
 
-    /// The priority under the cursor, when the Priorities tab is open.
-    fn target(&mut self, cx: &mut Context<Self>) -> Option<PriorityInfo> {
-        if self.tab != Tab::Priorities {
-            self.fail("Open the Priorities tab to mark a priority.", cx);
-            return None;
-        }
-        let found = self.detail().and_then(|m| m.priorities.get(self.selected));
-        match found {
-            Some(p) => Some(p.clone()),
-            None => {
-                self.fail("This minutes has no priority to mark.", cx);
-                None
-            }
-        }
-    }
-
-    fn set_mark(&mut self, idx: u32, mark: Mark, is_new: bool, cx: &mut Context<Self>) {
-        // The call sends its request when it is made, so the check comes before it.
-        if self.busy {
-            return;
-        }
-        let call = self.core.read(cx).link.call::<MarkSet>(&MarkSetParams {
-            entries: vec![MarkEntry {
-                minutes_id: self.id.clone(),
-                idx,
-                mark,
-                is_new,
-            }],
-            // The owner may change a mark, as `agentsi mark <id> <idx> <mark>` does.
-            unmarked_only: false,
-        });
-        let done = format!(
-            "Priority {} marked {}{}.",
-            idx + 1,
-            mark.as_str(),
-            if is_new { " (new)" } else { "" }
-        );
-        write_through(self, call, done, cx);
-    }
-
-    /// Marks the priority under the cursor. It keeps the "new" flag that the priority has.
-    pub fn mark_selected(&mut self, mark: Mark, cx: &mut Context<Self>) {
-        self.touch(cx);
-        if let Some(p) = self.target(cx) {
-            self.set_mark(p.idx, mark, p.is_new, cx);
-        }
-    }
-
-    /// Flips the "new" flag of the priority under the cursor. The priority needs a mark.
-    pub fn toggle_new_selected(&mut self, cx: &mut Context<Self>) {
-        self.touch(cx);
-        let Some(p) = self.target(cx) else { return };
-        match p.mark.as_deref().and_then(mark_of) {
-            Some(mark) => self.set_mark(p.idx, mark, !p.is_new, cx),
-            None => self.fail("Mark the priority first. Then flag it as new.", cx),
-        }
-    }
-
     /// Archives or restores these minutes. The record stays in the store.
     pub fn archive_minutes(&mut self, archive: bool, cx: &mut Context<Self>) {
         self.touch(cx);
@@ -252,28 +186,6 @@ impl MinuteScreen {
         }
     }
 
-    fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
-        let k = &e.keystroke;
-        if k.modifiers.modified() || self.tab != Tab::Priorities {
-            return;
-        }
-        let len = self.detail().map_or(0, |m| m.priorities.len());
-        self.touch(cx);
-        if let Some(to) = cursor_after(&k.key, self.selected, len) {
-            self.selected = to;
-        } else {
-            match k.key.as_str() {
-                "a" => self.mark_selected(Mark::Accepted, cx),
-                "c" => self.mark_selected(Mark::Changed, cx),
-                "r" => self.mark_selected(Mark::Rejected, cx),
-                "n" => self.toggle_new_selected(cx),
-                _ => return,
-            }
-        }
-        cx.stop_propagation();
-        cx.notify();
-    }
-
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let call = self
             .core
@@ -287,8 +199,6 @@ impl MinuteScreen {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.data.settle(result);
-                let len = this.detail().map_or(0, |m| m.priorities.len());
-                this.selected = this.selected.min(len.saturating_sub(1));
                 first_screen_ready();
                 this.read_call(cx);
                 cx.notify();
@@ -348,6 +258,10 @@ impl MinuteScreen {
         if self.render.is_some() || rendering {
             return;
         }
+        if self.call.as_ref().is_some_and(|c| c.no_script) {
+            self.fail("These minutes have no script for a call.", cx);
+            return;
+        }
         let name = render_name();
         self.render = Some(name.clone());
         self.flash = None;
@@ -374,15 +288,6 @@ impl MinuteScreen {
         .detach();
         self.read_call(cx);
         cx.notify();
-    }
-}
-
-fn mark_of(text: &str) -> Option<Mark> {
-    match text {
-        "accepted" => Some(Mark::Accepted),
-        "changed" => Some(Mark::Changed),
-        "rejected" => Some(Mark::Rejected),
-        _ => None,
     }
 }
 
@@ -417,12 +322,7 @@ fn list(title: &str, items: &[String]) -> Option<Div> {
     })
 }
 
-fn priorities(
-    m: &MinutesDetail,
-    selected: usize,
-    busy: bool,
-    cx: &mut Context<MinuteScreen>,
-) -> Div {
+fn priorities(m: &MinutesDetail) -> Div {
     div()
         .flex()
         .flex_col()
@@ -430,76 +330,21 @@ fn priorities(
         .when(m.priorities.is_empty(), |el| {
             el.child(small("This minutes has no priorities."))
         })
-        .children(m.priorities.iter().enumerate().map(|(pos, p)| {
-            // A button moves the cursor to its priority, then acts on it.
-            let act = |button: Button, mark: Mark| {
-                let idx = p.idx;
-                let is_new = p.is_new;
-                button.on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = pos;
-                    this.touch(cx);
-                    this.set_mark(idx, mark, is_new, cx);
-                }))
-            };
-            let marked = p.mark.as_deref().and_then(mark_of);
-            // The current mark has the filled look. The others stay quiet.
-            let button = |id: &'static str, label: &'static str, mark: Mark| {
-                let b = Button::new((id, p.idx as usize))
-                    .small()
-                    .label(label)
-                    .disabled(busy);
-                act(
-                    if marked == Some(mark) {
-                        b.secondary()
-                    } else {
-                        b.ghost()
-                    },
-                    mark,
-                )
-            };
-            let flag = {
-                let (idx, is_new) = (p.idx, p.is_new);
-                let b = Button::new(("priority-new", p.idx as usize))
-                    .small()
-                    .label("New")
-                    .disabled(busy || marked.is_none());
-                (if is_new { b.secondary() } else { b.ghost() }).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.selected = pos;
-                        this.touch(cx);
-                        if let Some(mark) = marked {
-                            this.set_mark(idx, mark, !is_new, cx);
-                        }
-                    },
-                ))
-            };
+        .children(m.priorities.iter().map(|p| {
             Card::new(("priority", p.idx as usize))
-                .force(if pos == selected {
-                    Force::Hover
-                } else {
-                    Force::None
-                })
                 .child(
                     div()
                         .flex()
                         .items_start()
-                        .justify_between()
                         .gap(space(3))
+                        .child(mono(format!("{}", p.idx + 1)))
                         .child(
                             div()
-                                .flex()
-                                .items_start()
-                                .gap(space(3))
-                                .child(mono(format!("{}", p.idx + 1)))
-                                .child(
-                                    div()
-                                        .text_size(size::md())
-                                        .font_weight(weight::SEMIBOLD)
-                                        .text_color(text::primary())
-                                        .child(p.title.clone()),
-                                ),
-                        )
-                        .child(mark_tag(p.mark.as_deref())),
+                                .text_size(size::md())
+                                .font_weight(weight::SEMIBOLD)
+                                .text_color(text::primary())
+                                .child(p.title.clone()),
+                        ),
                 )
                 .child(
                     div()
@@ -511,8 +356,7 @@ fn priorities(
                         })
                         .when_some(p.objective.as_deref(), |el, o| {
                             el.child(status_tag(format!("objective {o}"), Status::Info))
-                        })
-                        .when(p.is_new, |el| el.child(status_tag("new", Status::Info))),
+                        }),
                 )
                 .child(body(p.why.clone()))
                 .when(!p.sources.is_empty(), |el| {
@@ -524,16 +368,6 @@ fn priorities(
                         ),
                     )
                 })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(2))
-                        .child(button("priority-accept", "Accept", Mark::Accepted))
-                        .child(button("priority-change", "Change", Mark::Changed))
-                        .child(button("priority-reject", "Reject", Mark::Rejected))
-                        .child(flag),
-                )
         }))
 }
 
@@ -736,8 +570,8 @@ fn call_progress(call: &CallInfo, own_render: bool) -> Option<String> {
     }
 }
 
-/// "Listen" with a call, "Make the call" with none, and the progress of a render. Nothing
-/// shows until `call.get` has answered.
+/// "Listen" with a call, "Make the call" with a script and no call, and the progress of a
+/// render. Nothing shows until `call.get` has answered.
 fn call_controls(
     call: Option<&CallInfo>,
     own_render: bool,
@@ -759,7 +593,7 @@ fn call_controls(
         );
     }
     let progress = call_progress(call, own_render);
-    if !call.audio && progress.is_none() {
+    if !call.audio && !call.no_script && progress.is_none() {
         out.push(
             Button::new("minute-make-call")
                 .secondary()
@@ -781,7 +615,6 @@ impl Render for MinuteScreen {
             .id("minute")
             .track_focus(&self.focus)
             .key_context("Minute")
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch(cx)),
@@ -804,7 +637,7 @@ impl Render for MinuteScreen {
             }
             Load::Ready(m) => m,
         };
-        let (selected, busy) = (self.selected, self.busy);
+        let busy = self.busy;
         let flash = self.flash.as_ref().map(flash_line);
         let archived = m.archived;
         let tabs = Tab::of(m);
@@ -813,7 +646,6 @@ impl Render for MinuteScreen {
         } else {
             Tab::Priorities
         };
-        let marked = m.priorities.iter().filter(|p| p.mark.is_some()).count();
         let decided = m.decisions.iter().filter(|d| d.status != "pending").count();
 
         let header = div()
@@ -900,10 +732,7 @@ impl Render for MinuteScreen {
         });
 
         let figures = stats(vec![
-            stat(
-                "Priorities marked",
-                format!("{marked}/{}", m.priorities.len()),
-            ),
+            stat("Priorities", m.priorities.len().to_string()),
             stat(
                 "Decisions decided",
                 format!("{decided}/{}", m.decisions.len()),
@@ -936,7 +765,7 @@ impl Render for MinuteScreen {
             }));
 
         let content = match tab {
-            Tab::Priorities => priorities(m, selected, busy, cx),
+            Tab::Priorities => priorities(m),
             Tab::Disagreements => disagreements(m),
             Tab::Decisions => decisions(m),
             Tab::Roles => roles(m),
@@ -1013,7 +842,7 @@ mod tests {
         let full = detail(
             r#"{"check": {"passed": false, "repaired": true, "failures": ["f1"]},
                 "priorities": [{"idx": 0, "title": "P", "why": "w", "owner_role": "pm", "objective": "o1",
-                                "mark": "accepted", "is_new": true, "sources": [{"type": "url", "ref": "https://x"}]}],
+                                "sources": [{"type": "url", "ref": "https://x"}]}],
                 "disagreements": [{"topic": "T", "positions": [{"role": "pm", "view": "yes"}]}],
                 "decisions": [{"id": null, "text": "D", "why": null, "action": null, "status": "pending"}],
                 "roles": [{"role": "dev.backend", "model": "m", "answer": "a", "concerns": ["c"], "memory_notes": ["n"]}],
@@ -1048,64 +877,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn keys_mark_the_priority_under_the_cursor_and_the_new_flag_needs_a_mark(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::link::Link;
-        use crate::model::CoreState;
-        use gpui_kit::AppContext as _;
-        use serde_json::json;
-        cx.update(agentsi_ui::init);
-        let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
-        let core = cx.new(|_| CoreState::new(std::sync::Arc::new(Link::for_tests(end))));
-        let (screen, cx) =
-            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
-        assert_eq!(sent(&mut other).unwrap()["method"], "minutes.get");
-        let two = detail(
-            r#"{"priorities": [
-                {"idx": 0, "title": "A", "why": "w", "owner_role": "pm", "objective": null,
-                 "mark": null, "is_new": false, "sources": []},
-                {"idx": 1, "title": "B", "why": "w", "owner_role": "pm", "objective": null,
-                 "mark": "accepted", "is_new": false, "sources": []}]}"#,
-        );
-        screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(two));
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.focus_next(cx));
-        assert!(cx.update(|window, cx| screen.read(cx).focus_handle().is_focused(window)));
-
-        // "n" on an unmarked priority sends nothing and says why.
-        cx.simulate_keystrokes("n");
-        assert!(sent(&mut other).is_none());
-        let flash = screen.read_with(cx, |s, _| s.flash.clone());
-        assert!(
-            matches!(flash, Some(super::Flash::Failed(m)) if m.contains("Mark the priority first"))
-        );
-
-        cx.simulate_keystrokes("c");
-        let request = sent(&mut other).expect("a request");
-        assert_eq!(request["method"], "mark.set");
-        assert_eq!(
-            request["params"],
-            json!({"entries": [{"minutes_id": "m1", "idx": 0, "mark": "changed", "is_new": false}],
-                   "unmarked_only": false})
-        );
-        screen.update(cx, |s, _| s.busy = false);
-        // Down to the accepted priority, then "n" flips its flag and keeps its mark.
-        cx.simulate_keystrokes("down n");
-        let request = sent(&mut other).expect("a request");
-        assert_eq!(
-            request["params"]["entries"],
-            json!([{"minutes_id": "m1", "idx": 1, "mark": "accepted", "is_new": true}])
-        );
-    }
-
-    #[gpui::test]
-    fn the_archive_button_archives_and_a_tab_other_than_priorities_marks_nothing(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn the_archive_action_archives_and_restores_the_minutes(cx: &mut gpui::TestAppContext) {
         use crate::link::Link;
         use crate::model::CoreState;
         use gpui_kit::AppContext as _;
@@ -1116,26 +888,13 @@ mod tests {
         let (screen, cx) =
             cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
         sent(&mut other);
-        let one = detail(
-            r#"{"priorities": [{"idx": 0, "title": "A", "why": "w", "owner_role": "pm",
-                "objective": null, "mark": null, "is_new": false, "sources": []}]}"#,
-        );
         screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(one));
-            s.tab = Tab::Decisions;
+            s.data = Load::Ready(Box::new(detail("{}")));
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| window.focus_next(cx));
-        // The keys of the priorities do nothing on another tab.
-        cx.simulate_keystrokes("a");
-        assert!(sent(&mut other).is_none());
-        screen.update(cx, |s, cx| s.mark_selected(super::Mark::Accepted, cx));
-        assert!(sent(&mut other).is_none());
-        assert!(screen.read_with(cx, |s, _| matches!(
-            &s.flash,
-            Some(super::Flash::Failed(m)) if m.contains("Priorities tab")
-        )));
+        assert!(cx.update(|window, cx| screen.read(cx).focus_handle().is_focused(window)));
 
         screen.update(cx, |s, cx| s.archive_minutes(true, cx));
         let request = sent(&mut other).expect("a request");
@@ -1149,29 +908,10 @@ mod tests {
         assert_eq!(sent(&mut other).unwrap()["method"], "archive.restore");
     }
 
-    #[gpui::test]
-    fn a_mark_goes_to_the_core(cx: &mut gpui::TestAppContext) {
-        use crate::model::test_core::{methods, test_core};
-        cx.update(agentsi_ui::init);
-        let mut t = test_core(cx);
-        let core = t.core.clone();
-        let (screen, cx) =
-            cx.add_window_view(|_, cx| super::MinuteScreen::new("m1".into(), core, cx));
-        assert_eq!(methods(&mut t.sent), ["minutes.get"]);
-        let one = detail(
-            r#"{"priorities": [{"idx": 0, "title": "A", "why": "w", "owner_role": "pm",
-                "objective": null, "mark": null, "is_new": false, "sources": []}]}"#,
-        );
-        screen.update(cx, |s, cx| {
-            s.data = Load::Ready(Box::new(one));
-            s.mark_selected(super::Mark::Accepted, cx);
-        });
-        assert_eq!(methods(&mut t.sent), ["mark.set"]);
-    }
-
     fn call_get(extra: &str) -> super::CallGetResult {
         let mut v = json!({
-            "product": "demo", "minutes_id": "m1", "question": "Q?", "segments": [],
+            "product": "demo", "minutes_id": "m1", "question": "Q?",
+            "segments": [{"idx": 0, "role": "pm", "text": "Hi.", "start": 0.0, "end": 0.0}],
             "timed": true, "heard": false
         });
         v.as_object_mut().unwrap().extend(
@@ -1271,12 +1011,30 @@ mod tests {
         assert!(cx.debug_bounds("button:minute-make-call").is_none());
     }
 
+    #[gpui::test]
+    fn minutes_with_no_script_offer_no_render(cx: &mut gpui::TestAppContext) {
+        let (screen, cx, mut other, _requests) = with_minutes(cx);
+        screen.update(cx, |s, cx| {
+            s.call_loaded(Ok(call_get(r#"{"segments": []}"#)), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("button:minute-make-call").is_none());
+        // The palette action says why, and sends nothing.
+        screen.update(cx, |s, cx| s.make_call(cx));
+        assert!(sent(&mut other).is_none());
+        assert!(screen.read_with(cx, |s, _| matches!(
+            &s.flash,
+            Some(super::Flash::Failed(m)) if m.contains("no script")
+        )));
+    }
+
     #[test]
     fn a_running_render_shows_its_segments() {
         use super::{CallInfo, call_progress};
         let info = |render| CallInfo {
             audio: false,
             render,
+            no_script: false,
         };
         assert_eq!(
             call_progress(&info(Some((3, 12))), false).as_deref(),

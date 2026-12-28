@@ -2,11 +2,11 @@
 //! `pending_decisions` and `role_memory`. The rules copy `search.ts`,
 //! `packages/mcp/src/list-minutes.ts` and `pending-decisions.ts`.
 
-use super::memory_text::{MEMORY_MAX_CHARS, render_for_prompt};
 use crate::error::{Error, Result};
-use crate::status::marks;
+use crate::prompt_inputs::memory_for_prompt;
+use crate::status::decision_counts;
 use agentsi_proto::knowledge_api::{
-    KbDoc, KbMarkCount, KbPendingResult, KbPendingRow, KbRecentMinutes, KbSearchHit,
+    KbDecisionCount, KbDoc, KbPendingResult, KbPendingRow, KbRecentMinutes, KbSearchHit,
 };
 use agentsi_store::read;
 use agentsi_store::search::{self, SearchOptions};
@@ -90,10 +90,10 @@ pub fn recent_minutes(
             break;
         }
         shown.push(KbRecentMinutes {
-            marks: marks(c, &m.id)?
+            decisions: decision_counts(c, &m.id)?
                 .into_iter()
-                .map(|(mark, n)| KbMarkCount {
-                    mark,
+                .map(|(status, n)| KbDecisionCount {
+                    status,
                     count: n.max(0) as u64,
                 })
                 .collect(),
@@ -140,10 +140,8 @@ pub fn pending_decisions(c: &Connection, product: &str, limit: u32) -> Result<Kb
     })
 }
 
-/// What one role learned about the product, as the meeting prompt shows it.
+/// What one role learned about the product, as the meeting prompt shows it. Empty when its
+/// learning is off.
 pub fn role_memory(c: &Connection, product: &str, role: &str) -> Result<String> {
-    Ok(render_for_prompt(
-        &read::memory(c, product, role)?,
-        Some(MEMORY_MAX_CHARS),
-    ))
+    Ok(memory_for_prompt(c, product, role)?)
 }

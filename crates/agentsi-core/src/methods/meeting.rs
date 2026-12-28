@@ -13,10 +13,12 @@ use agentsi_agency::meeting::{
 use agentsi_agency::provider::Providers;
 use agentsi_agency::registry::Registry;
 use agentsi_proto::RpcError;
+use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{DataChanged, DataChangedParams, MeetingEvent, MeetingEventParams};
 use agentsi_proto::meeting_api::{
-    MeetingAsk, MeetingAskParams, MeetingAskResult, MeetingCancel, MeetingCancelParams,
-    MeetingCancelResult, MeetingProgress, MeetingProgressParams, MeetingStart, MeetingStartParams,
+    MeetingAsk, MeetingAskParams, MeetingAskResult, MeetingBrief, MeetingBriefParams,
+    MeetingCancel, MeetingCancelParams, MeetingCancelResult, MeetingCardGet, MeetingCardParams,
+    MeetingCardResult, MeetingProgress, MeetingProgressParams, MeetingStart, MeetingStartParams,
     MeetingStartResult, MinutesCheck, MinutesCheckParams, MinutesCheckResult,
 };
 use agentsi_proto::rpc::ErrorKind;
@@ -61,6 +63,8 @@ pub fn register(r: Router) -> Router {
         .add(MeetingAsk, ask)
         .add(MeetingCancel, cancel)
         .add(MinutesCheck, check)
+        .add(MeetingCardGet, card)
+        .add(MeetingBrief, brief)
 }
 
 fn rpc(e: MeetingError) -> RpcError {
@@ -164,8 +168,10 @@ async fn start(ctx: Ctx, p: MeetingStartParams) -> Result<MeetingStartResult, Rp
                 product: p.product.clone(),
                 scope: p.scope,
                 question: p.question,
+                context: String::new(),
                 roles: p.roles.unwrap_or_default(),
                 frozen: p.frozen,
+                thread: None,
             },
         )?;
         core.publish::<DataChanged>(&DataChangedParams {
@@ -217,6 +223,38 @@ async fn cancel(_ctx: Ctx, p: MeetingCancelParams) -> Result<MeetingCancelResult
     Ok(MeetingCancelResult {
         canceled: running::cancel(&p.meeting),
     })
+}
+
+async fn card(ctx: Ctx, p: MeetingCardParams) -> Result<MeetingCardResult, RpcError> {
+    let missing = RpcError::new(
+        ErrorKind::NotFound,
+        format!("There are no minutes \"{}\".", p.minutes),
+        "Use minutes.list for the minutes of a project.",
+    );
+    crate::blocking::spawn(move || {
+        crate::threads::open_store(&ctx.core)?
+            .read(|c| {
+                let Some(card) = meeting::card::card(c, &p.minutes, usize::MAX)? else {
+                    return Ok(None);
+                };
+                let link = agentsi_store::meeting::thread_of(c, &p.minutes)?;
+                let (thread, turn) = link.unzip();
+                Ok(Some(MeetingCardResult { card, thread, turn }))
+            })
+            .map_err(crate::threads::rpc_store)
+    })
+    .await
+    .map_err(|e| RpcError::internal(e.to_string()))??
+    .ok_or(missing)
+}
+
+async fn brief(ctx: Ctx, p: MeetingBriefParams) -> Result<Empty, RpcError> {
+    crate::blocking::spawn(move || {
+        crate::threads::answer_brief(&ctx.core, &p.thread, p.seq, p.answers)
+    })
+    .await
+    .map_err(|e| RpcError::internal(e.to_string()))?
+    .map(|()| Empty {})
 }
 
 async fn check(ctx: Ctx, p: MinutesCheckParams) -> Result<MinutesCheckResult, RpcError> {

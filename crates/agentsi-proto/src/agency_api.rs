@@ -6,6 +6,7 @@
 //! each struct is the key order of the TypeScript output, because the CLI
 //! prints these types as they are.
 
+use crate::marks_api::DecisionShare;
 use crate::method::{Catalog, Method};
 use crate::rpc::ErrorKind;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -273,14 +274,6 @@ pub struct LastRepair {
     pub rounds: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct AuditMarks {
-    pub accepted: u64,
-    pub changed: u64,
-    pub rejected: u64,
-    pub unmarked: u64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentMemoryStats {
     pub agent: String,
@@ -308,7 +301,7 @@ pub struct ReflectionStats {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReadyAgent {
     pub agent: String,
-    /// `failure_class` or `rejected_priorities`.
+    /// `failure_class` or `rejected_decisions`.
     pub reason: String,
     /// `unresolved_source`, `invented_source`, `missing_objective`, `timeout` or `sin_datos`.
     pub failure_class: Option<String>,
@@ -325,8 +318,8 @@ pub struct AuditReport {
     pub repairs: RepairComparison,
     /// The repair rounds of the last 4 meetings, oldest first. Null with fewer than 4 meetings.
     pub last_repairs: Option<Vec<LastRepair>>,
-    /// The marks of each owner role, in the order of first appearance.
-    pub marks: Ordered<AuditMarks>,
+    /// The share of the decisions of each agent that the owner approved.
+    pub decisions: Vec<DecisionShare>,
     pub memory: Vec<AgentMemoryStats>,
     pub reflections: ReflectionStats,
     pub ready_to_reflect: Vec<ReadyAgent>,
@@ -335,7 +328,7 @@ pub struct AuditReport {
 impl Method for DataAudit {
     const NAME: &'static str = "data.audit";
     const DESCRIPTION: &'static str = "Reports the health of a product: its config, its meetings, \
-        its marks, its memory and its reflections. It is deterministic: it calls no model and \
+        its decisions, its memory and its reflections. It is deterministic: it calls no model and \
         writes nothing.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = AuditParams;

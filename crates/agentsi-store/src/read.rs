@@ -71,13 +71,15 @@ pub struct MinutesRow {
     pub status: Option<String>,
     pub created_at: Option<String>,
     pub file: Option<String>,
+    /// The conversation of the meeting.
+    pub thread: Option<String>,
 }
 
 /// The minutes of `product`, newest first.
 pub fn minutes_list(c: &Connection, product: &str) -> Result<Vec<MinutesRow>> {
     all(
         c,
-        "select id, product, scope, question, status, created_at, file from minutes
+        "select id, product, scope, question, status, created_at, file, thread from minutes
          where product = ?1 order by created_at desc, id desc",
         [product],
         |r| {
@@ -89,6 +91,7 @@ pub fn minutes_list(c: &Connection, product: &str) -> Result<Vec<MinutesRow>> {
                 status: r.get(4)?,
                 created_at: r.get(5)?,
                 file: r.get(6)?,
+                thread: r.get(7)?,
             })
         },
     )
@@ -167,9 +170,13 @@ pub struct Decision {
     pub kind: String,
     pub reflection_id: Option<String>,
     pub action: Option<String>,
+    /// The agent that proposed it.
+    pub agent: Option<String>,
+    /// Why the owner approved or rejected it.
+    pub reason: Option<String>,
 }
 
-const DECISION: &str = "select id, product, minutes_id, text, why, status, decided_at, kind, reflection_id, action from decisions";
+const DECISION: &str = "select id, product, minutes_id, text, why, status, decided_at, kind, reflection_id, action, agent, reason from decisions";
 
 fn decision(r: &Row) -> Result<Decision> {
     Ok(Decision {
@@ -183,6 +190,8 @@ fn decision(r: &Row) -> Result<Decision> {
         kind: r.get(7)?,
         reflection_id: r.get(8)?,
         action: r.get(9)?,
+        agent: r.get(10)?,
+        reason: r.get(11)?,
     })
 }
 
@@ -221,6 +230,11 @@ pub fn decisions_by_id(c: &Connection, product: &str, ids: &[i64]) -> Result<Vec
         params![product, format!("[{}]", list.join(","))],
         decision,
     )
+}
+
+/// One decision of any product.
+pub fn decision_by_id(c: &Connection, id: i64) -> Result<Option<Decision>> {
+    Ok(all(c, &format!("{DECISION} where id = ?1"), [id], decision)?.pop())
 }
 
 pub fn decisions_of_minutes(c: &Connection, minutes_id: &str) -> Result<Vec<Decision>> {

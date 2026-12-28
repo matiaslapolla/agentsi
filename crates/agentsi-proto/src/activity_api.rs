@@ -31,6 +31,8 @@ pub enum ActivityType {
     Ticket,
     Story,
     Meeting,
+    /// A decision that an agent proposed, or a verdict of the owner.
+    Decision,
     /// The checks of one commit on GitHub.
     Ci,
     /// A pull request on GitHub.
@@ -38,13 +40,14 @@ pub enum ActivityType {
 }
 
 impl ActivityType {
-    pub const ALL: [ActivityType; 8] = [
+    pub const ALL: [ActivityType; 9] = [
         ActivityType::Commit,
         ActivityType::Branch,
         ActivityType::Agent,
         ActivityType::Ticket,
         ActivityType::Story,
         ActivityType::Meeting,
+        ActivityType::Decision,
         ActivityType::Ci,
         ActivityType::Pr,
     ];
@@ -57,6 +60,7 @@ impl ActivityType {
             ActivityType::Ticket => "ticket",
             ActivityType::Story => "story",
             ActivityType::Meeting => "meeting",
+            ActivityType::Decision => "decision",
             ActivityType::Ci => "ci",
             ActivityType::Pr => "pr",
         }
@@ -119,6 +123,17 @@ pub enum ActivityRef {
     },
     Meeting {
         minutes: String,
+        /// The conversation of the meeting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+    },
+    Decision {
+        id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<String>,
+        /// The conversation of its meeting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
     },
     /// A page on GitHub.
     Url {
@@ -144,7 +159,7 @@ pub struct ActivityEntry {
     /// `open`, `draft`, `merged` or `closed`. `branch`: `created`, `deleted` or `switched`.
     /// `ticket`: the state of the ticket. `story`: `proposed`, `changes_requested`,
     /// `approved`, `running`, `ready`, `failed`, `implemented` or `discarded`. `meeting`:
-    /// `valid` or `invalid`.
+    /// `valid` or `invalid`. `decision`: `pending`, `approved`, `rejected` or `stale`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     pub open: ActivityRef,

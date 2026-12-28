@@ -4,8 +4,8 @@
 //! writes its minutes, memory, log line and snapshot as one.
 
 use crate::error::Result;
-use crate::read;
-use rusqlite::{Transaction, params};
+use crate::{learning, read};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashSet};
@@ -126,8 +126,8 @@ pub fn store_minutes(
     }
     for d in list("decisions") {
         tx.execute(
-            "insert into decisions (product, minutes_id, text, why, action, status, decided_at)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "insert into decisions (product, minutes_id, text, why, action, status, decided_at, agent)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 product,
                 id,
@@ -135,7 +135,8 @@ pub fn store_minutes(
                 text(d, "why"),
                 text(d, "action"),
                 text(d, "status").unwrap_or("pending"),
-                text(d, "decided_at")
+                text(d, "decided_at"),
+                text(d, "agent")
             ],
         )?;
     }
@@ -157,6 +158,25 @@ pub fn store_minutes(
         )?;
     }
     Ok(())
+}
+
+/// Links minutes to the conversation of their meeting: its owner message is `turn`.
+pub fn link_thread(tx: &Transaction, minutes_id: &str, thread: &str, turn: i64) -> Result<()> {
+    tx.execute(
+        "update minutes set thread = ?2, turn = ?3 where id = ?1",
+        params![minutes_id, thread, turn],
+    )?;
+    Ok(())
+}
+
+/// The conversation of minutes and its owner message there.
+pub fn thread_of(c: &Connection, minutes_id: &str) -> Result<Option<(String, i64)>> {
+    Ok(c.query_row(
+        "select thread, turn from minutes where id = ?1 and thread is not null",
+        [minutes_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()?)
 }
 
 /// Stores the meeting log line and the frozen snapshot of one meeting. A second
@@ -201,7 +221,8 @@ pub fn new_item_id(taken: &BTreeSet<String>) -> Result<String> {
 }
 
 /// Adds each note as a `fact` item, and skips a text equal to an active item
-/// after the white space is normalized. Returns the count of new items.
+/// after the white space is normalized, and one that the owner took away. An agent whose
+/// learning is off gets none. Returns the count of new items.
 pub fn append_facts(
     tx: &Transaction,
     product: &str,
@@ -210,6 +231,11 @@ pub fn append_facts(
     source: &str,
     created_at: &str,
 ) -> Result<usize> {
+    if learning::is_off(tx, product, agent)? {
+        return Ok(0);
+    }
+    let removed = learning::removed(tx, product, agent)?;
+    let sources = [source.to_string()];
     let mut items = read::memory(tx, product, agent)?;
     let before = items.len();
     let mut seen: HashSet<String> = items
@@ -220,7 +246,10 @@ pub fn append_facts(
     let mut taken: BTreeSet<String> = items.iter().map(|i| i.id.clone()).collect();
     for note in notes {
         let text = normalize_text(note);
-        if text.is_empty() || !seen.insert(text.clone()) {
+        if text.is_empty()
+            || removed.iter().any(|r| r.is_again(&text, &sources))
+            || !seen.insert(text.clone())
+        {
             continue;
         }
         let id = new_item_id(&taken)?;

@@ -13,8 +13,7 @@ use agentsi_proto::knowledge_api::{KbIndexParams, KnowledgeIndex};
 use agentsi_proto::marks_api::{
     ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore, ArchivedDecision, DecideParams,
     DecideResult, DecisionAdd, DecisionAddParams, DecisionArchived, DecisionArchivedParams,
-    DecisionDecide, Mark, MarkEntry, MarkPending, MarkPendingParams, MarkSet, MarkSetParams,
-    PendingDecisionItem, PendingItem, PendingPriority, Verdict,
+    DecisionDecide, DecisionPending, DecisionPendingParams, PendingDecisionItem, Verdict,
 };
 use agentsi_ui::components::{Button, Card, Force, ListRow, neutral_tag, status_tag};
 use agentsi_ui::tokens::{Status, control, radius, shadow, size, space, surface, text, weight};
@@ -27,8 +26,7 @@ use super::memory::decision_flash;
 use super::minutes::cursor_after;
 use super::parts::{
     Flash, Live, Load, Writes, column, first_screen_ready, flash_line, minutes_meta,
-    minutes_status, mono, notice, role_label, section, stat, stats, write_through,
-    write_through_with,
+    minutes_status, mono, notice, section, stat, stats, write_through, write_through_with,
 };
 use crate::columns::{self, ScreenColumn};
 use crate::format;
@@ -53,8 +51,8 @@ pub struct DeskScreen {
     /// A write waits for the core. The screen starts no second one.
     busy: bool,
     flash: Option<Flash>,
-    /// What waits for the owner, from `mark.pending`, in its order.
-    items: Vec<PendingItem>,
+    /// The decisions that wait for the owner, from `decision.pending`, in its order.
+    items: Vec<PendingDecisionItem>,
     /// The action of the decision that the owner approved last. "Run in Claude" runs it.
     run: Rc<RefCell<Option<String>>>,
     /// Set by the palette: the next draw opens the form "New decision".
@@ -151,18 +149,10 @@ impl DeskScreen {
         self.conversation.update(cx, |c, cx| c.ask(cx));
     }
 
-    /// The decision under the cursor, if the item there is a decision.
-    fn decision_at(&self) -> Option<&PendingDecisionItem> {
-        match self.items.get(self.selected) {
-            Some(PendingItem::Decision(d)) => Some(d),
-            _ => None,
-        }
-    }
-
     /// Approves or rejects the decision under the cursor.
     pub fn decide_selected(&mut self, verdict: Verdict, cx: &mut Context<Self>) {
         self.touch(cx);
-        if let Some(id) = self.decision_at().map(|d| d.id) {
+        if let Some(id) = self.items.get(self.selected).map(|d| d.id) {
             self.decide(id, verdict, cx);
         }
     }
@@ -170,40 +160,9 @@ impl DeskScreen {
     /// Archives the decision under the cursor.
     pub fn archive_selected(&mut self, cx: &mut Context<Self>) {
         self.touch(cx);
-        if let Some(id) = self.decision_at().map(|d| d.id) {
+        if let Some(id) = self.items.get(self.selected).map(|d| d.id) {
             self.archive(id, cx);
         }
-    }
-
-    /// Marks the priority under the cursor. `is_new` flags a priority that the owner did not have
-    /// in mind, and counts as accepted.
-    pub fn mark_selected(&mut self, mark: Mark, is_new: bool, cx: &mut Context<Self>) {
-        self.touch(cx);
-        if let Some(PendingItem::Priority(p)) = self.items.get(self.selected).cloned() {
-            self.mark(&p, mark, is_new, cx);
-        }
-    }
-
-    pub fn mark(&mut self, p: &PendingPriority, mark: Mark, is_new: bool, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let call = self.core.read(cx).link.call::<MarkSet>(&MarkSetParams {
-            entries: vec![MarkEntry {
-                minutes_id: p.minutes_id.clone(),
-                idx: p.idx,
-                mark,
-                is_new,
-            }],
-            unmarked_only: true,
-        });
-        let word = if is_new { "new" } else { mark.as_str() };
-        write_through(
-            self,
-            call,
-            format!("Priority {} of {} marked {word}.", p.idx + 1, p.minutes_id),
-            cx,
-        );
     }
 
     /// `knowledge.index` for the product. The line shows the repos and the time.
@@ -263,6 +222,7 @@ impl DeskScreen {
                 text,
                 why,
                 action: Some(action).filter(|a| !a.is_empty()),
+                agent: None,
             });
         write_through_with(self, call, |r| format!("Decision {} added.", r.id), cx);
         self.close_form(cx);
@@ -369,6 +329,8 @@ impl DeskScreen {
             .call::<DecisionDecide>(&DecideParams {
                 decision: id,
                 status: verdict,
+                reason: None,
+                delay_ms: None,
             });
         let checked = async move {
             let reply = call.await?;
@@ -420,24 +382,15 @@ impl DeskScreen {
         if let Some(to) = cursor_after(&k.key, self.selected, self.items.len()) {
             self.selected = to;
         } else {
-            let priority = matches!(
-                self.items.get(self.selected),
-                Some(PendingItem::Priority(_))
-            );
-            match (k.key.as_str(), priority) {
-                ("a", true) => self.mark_selected(Mark::Accepted, false, cx),
-                ("c", true) => self.mark_selected(Mark::Changed, false, cx),
-                ("r", true) => self.mark_selected(Mark::Rejected, false, cx),
-                ("n", true) => self.mark_selected(Mark::Accepted, true, cx),
-                ("a", false) => self.decide_selected(Verdict::Approved, cx),
-                ("r", false) => self.decide_selected(Verdict::Rejected, cx),
-                ("x", false) => self.archive_selected(cx),
-                ("enter", _) => {
-                    let minutes = match self.items.get(self.selected) {
-                        Some(PendingItem::Priority(p)) => Some(p.minutes_id.clone()),
-                        Some(PendingItem::Decision(d)) => d.minutes_id.clone(),
-                        None => None,
-                    };
+            match k.key.as_str() {
+                "a" => self.decide_selected(Verdict::Approved, cx),
+                "r" => self.decide_selected(Verdict::Rejected, cx),
+                "x" => self.archive_selected(cx),
+                "enter" => {
+                    let minutes = self
+                        .items
+                        .get(self.selected)
+                        .and_then(|d| d.minutes_id.clone());
                     if let Some(m) = minutes {
                         Nav::open(cx, ScreenRequest::minute(&self.product, &m));
                     }
@@ -462,7 +415,7 @@ impl DeskScreen {
             .core
             .read(cx)
             .link
-            .call::<MarkPending>(&MarkPendingParams {
+            .call::<DecisionPending>(&DecisionPendingParams {
                 product: self.product.clone(),
             });
         // The desk asks for its own data first.
@@ -477,7 +430,7 @@ impl DeskScreen {
                 this.busy = false;
                 this.data.settle(result);
                 match pending {
-                    Ok(p) => this.items = p.items,
+                    Ok(p) => this.items = p.decisions,
                     Err(e) => this.flash = Some(Flash::Failed(e.to_string())),
                 }
                 this.selected = this.selected.min(this.items.len().saturating_sub(1));
@@ -493,87 +446,6 @@ impl Writes for DeskScreen {
     fn state(&mut self) -> (&mut bool, &mut Option<Flash>) {
         (&mut self.busy, &mut self.flash)
     }
-}
-
-fn priority_card(
-    i: usize,
-    p: &PendingPriority,
-    selected: bool,
-    busy: bool,
-    cx: &mut Context<DeskScreen>,
-) -> Card {
-    let card = Card::new(("desk-priority", i))
-        .force(if selected { Force::Hover } else { Force::None })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(space(2))
-                .child(neutral_tag("Priority"))
-                .child(mono(format!(
-                    "{} · {}",
-                    p.minutes_id,
-                    role_label(&p.owner_role)
-                ))),
-        )
-        .child(
-            div()
-                .text_size(size::md())
-                .font_weight(weight::SEMIBOLD)
-                .text_color(text::primary())
-                .child(p.title.clone()),
-        )
-        .child(
-            div()
-                .text_size(size::sm())
-                .text_color(text::secondary())
-                .child(p.why.clone()),
-        );
-    let act = |button: Button, mark: Mark, is_new: bool| {
-        let p = p.clone();
-        button
-            .disabled(busy)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected = i;
-                this.touch(cx);
-                this.mark(&p, mark, is_new, cx);
-            }))
-    };
-    card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap(space(2))
-            .child(act(
-                Button::new(("desk-accept", i))
-                    .primary()
-                    .small()
-                    .label("Accept"),
-                Mark::Accepted,
-                false,
-            ))
-            .child(act(
-                Button::new(("desk-change", i))
-                    .secondary()
-                    .small()
-                    .label("Change"),
-                Mark::Changed,
-                false,
-            ))
-            .child(act(
-                Button::new(("desk-reject-priority", i))
-                    .secondary()
-                    .small()
-                    .label("Reject"),
-                Mark::Rejected,
-                false,
-            ))
-            .child(act(
-                Button::new(("desk-new", i)).ghost().small().label("New"),
-                Mark::Accepted,
-                true,
-            )),
-    )
 }
 
 fn decision_card(
@@ -878,7 +750,7 @@ impl DeskScreen {
             });
 
         let mut figures = vec![
-            stat("Pending items", self.items.len().to_string()),
+            stat("Pending decisions", self.items.len().to_string()),
             stat("Minutes", d.minutes_total.to_string()),
             stat(
                 "Index",
@@ -919,7 +791,7 @@ impl DeskScreen {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section("Pending items", Some(self.items.len())))
+                    .child(section("Pending decisions", Some(self.items.len())))
                     .child(
                         div()
                             .flex()
@@ -974,10 +846,12 @@ impl DeskScreen {
                         .on_click(cx.listener(|this, _, _, cx| this.run_in_claude(cx))),
                 )
             })
-            .children(self.items.iter().enumerate().map(|(i, item)| match item {
-                PendingItem::Priority(p) => priority_card(i, p, i == selected, busy, cx),
-                PendingItem::Decision(d) => decision_card(i, d, &product, i == selected, busy, cx),
-            }))
+            .children(
+                self.items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| decision_card(i, d, &product, i == selected, busy, cx)),
+            )
             .when_some(archived_rows, |el, rows| el.child(rows));
 
         let objectives = (!d.objectives.is_empty()).then(|| {
@@ -1103,26 +977,24 @@ mod tests {
         "minutes_total": 1,
         "last_minutes": [{"id": "m1", "question": "What now?", "status": "valid",
              "created_at": "2026-11-02T10:00:00.000Z", "scope": null,
-             "marks": {"accepted": 1, "changed": 0, "rejected": 0, "unmarked": 1}, "heard": true}],
+             "decisions": {"pending": 1, "approved": 1, "rejected": 0}, "heard": true}],
         "usage": {"rows": 2, "input_tokens": 1500, "output_tokens": 20, "cache_read": 0,
                   "cache_write": 0, "cost_usd": 0.5}
     }"#;
 
-    /// Sets the desk data and the pending items: the decisions of `product.desk` as items.
+    /// Sets the desk data and the pending decisions, both from `product.desk`.
     fn load(s: &mut DeskScreen, d: DeskResult) {
-        use agentsi_proto::marks_api::{PendingDecisionItem, PendingItem};
+        use agentsi_proto::marks_api::PendingDecisionItem;
         s.items = d
             .pending_decisions
             .iter()
-            .map(|p| {
-                PendingItem::Decision(PendingDecisionItem {
-                    id: p.id,
-                    minutes_id: p.minutes_id.clone(),
-                    text: p.text.clone(),
-                    why: p.why.clone(),
-                    action: p.action.clone(),
-                    priorities: vec![],
-                })
+            .map(|p| PendingDecisionItem {
+                id: p.id,
+                minutes_id: p.minutes_id.clone(),
+                text: p.text.clone(),
+                why: p.why.clone(),
+                action: p.action.clone(),
+                agent: p.agent.clone(),
             })
             .collect();
         s.data = Load::Ready(d);
@@ -1164,7 +1036,7 @@ mod tests {
     fn is_part_read(method: &str) -> bool {
         matches!(
             method,
-            "ticket.list" | "mark.pending" | "desk.history" | "desk.settings" | "decision.get"
+            "ticket.list" | "decision.pending" | "desk.history" | "desk.settings" | "decision.get"
         )
     }
 
@@ -1271,6 +1143,7 @@ mod tests {
             status,
             action: None,
             refused: None,
+            applies_at: None,
         };
         assert!(super::applied(8, &reply(Outcome::Approved)).is_ok());
         assert!(super::applied(8, &reply(Outcome::Rejected)).is_ok());
@@ -1360,7 +1233,7 @@ mod tests {
         );
     }
 
-    /// A desk with the requests of its first read taken, and two priorities and a decision.
+    /// A desk with the requests of its first read taken, and two decisions.
     fn desk_with_items(
         cx: &mut TestAppContext,
     ) -> (
@@ -1368,65 +1241,26 @@ mod tests {
         std::os::unix::net::UnixStream,
         &mut VisualTestContext,
     ) {
-        use agentsi_proto::marks_api::PendingItem;
-        use serde_json::json;
         cx.update(agentsi_ui::init);
         cx.update(crate::actions::bind);
         let (end, mut other) = std::os::unix::net::UnixStream::pair().unwrap();
         let core = cx.new(|_| CoreState::new(Arc::new(Link::for_tests(end))));
         let (screen, cx) = cx.add_window_view(|_, cx| DeskScreen::new("demo".into(), core, cx));
-        // The desk reads the pending items with its data.
+        // The desk reads the pending decisions with its data.
         other.set_nonblocking(true).unwrap();
         let mut asked = Vec::new();
         while let Some(f) = agentsi_proto::frame::read_frame(&mut other).ok().flatten() {
             let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
             asked.push(v["method"].as_str().unwrap().to_string());
         }
-        assert!(asked.contains(&"mark.pending".to_string()), "{asked:?}");
-        let items: Vec<PendingItem> = serde_json::from_value(json!([
-            {"kind": "priority", "minutes_id": "m1", "idx": 0, "title": "Fix it", "why": "w",
-             "owner_role": "dev", "objective": null, "sources": []},
-            {"kind": "priority", "minutes_id": "m1", "idx": 1, "title": "Ship it", "why": "w",
-             "owner_role": "pm", "objective": null, "sources": []},
-            {"kind": "decision", "id": 7, "minutes_id": "m1", "text": "Go", "why": "y",
-             "action": "do it", "priorities": []}]))
-        .unwrap();
+        assert!(asked.contains(&"decision.pending".to_string()), "{asked:?}");
         screen.update(cx, |s, cx| {
             load(s, serde_json::from_str(DESK).unwrap());
-            s.items = items;
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| window.focus_next(cx));
         (screen, other, cx)
-    }
-
-    #[gpui::test]
-    fn the_keys_mark_a_priority_and_decide_a_decision_in_the_order_of_the_core(
-        cx: &mut TestAppContext,
-    ) {
-        use serde_json::json;
-        let (screen, mut other, cx) = desk_with_items(cx);
-        let mark = |other: &mut std::os::unix::net::UnixStream| sent(other).expect("a request");
-        cx.simulate_keystrokes("c");
-        let r = mark(&mut other);
-        assert_eq!(r["method"], "mark.set");
-        assert_eq!(
-            r["params"]["entries"],
-            json!([{"minutes_id": "m1", "idx": 0, "mark": "changed", "is_new": false}])
-        );
-        screen.update(cx, |s, _| s.busy = false);
-        cx.simulate_keystrokes("down n");
-        let r = mark(&mut other);
-        assert_eq!(
-            r["params"]["entries"],
-            json!([{"minutes_id": "m1", "idx": 1, "mark": "accepted", "is_new": true}])
-        );
-        screen.update(cx, |s, _| s.busy = false);
-        cx.simulate_keystrokes("down a");
-        let r = mark(&mut other);
-        assert_eq!(r["method"], "decision.decide");
-        assert_eq!(r["params"], json!({"decision": 7, "status": "approved"}));
     }
 
     #[gpui::test]

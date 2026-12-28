@@ -1,6 +1,5 @@
-//! The writes of the owner: marks, decisions and (in `archive`) the archive
-//! records. A port of `minutes.ts`, `pending.ts` and `archive.ts` of the
-//! TypeScript core (U20).
+//! The writes of the owner: the verdicts on decisions and (in `archive`) the archive
+//! records.
 //!
 //! Each write takes a `&Transaction`. The caller commits when the function
 //! returns `Ok` and rolls back when it returns `Err`, so a failed write leaves
@@ -8,18 +7,17 @@
 //! because the CLI prints them.
 
 pub mod decide;
-pub mod mark;
 pub mod pending;
 
 use std::fmt;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The product, the minutes, the priority or the decision does not exist.
+    /// The product, the minutes or the decision does not exist.
     NotFound(String),
     /// The input is wrong, for example a bad id.
     Invalid(String),
-    /// The record is already in the wanted state, or another mark came first.
+    /// The record is already in the wanted state, or it changed since.
     Conflict(String),
     /// The store cannot be read or written, or the case is not ported yet.
     Unavailable(String),
@@ -61,7 +59,7 @@ impl From<serde_json::Error> for Error {
 mod tests {
     use super::*;
     use crate::archive;
-    use agentsi_proto::marks_api::{ArchiveKind, Mark, MarkEntry, PendingItem, Verdict};
+    use agentsi_proto::marks_api::{ArchiveKind, Verdict};
     use agentsi_store::Store;
     use rusqlite::Connection;
 
@@ -101,159 +99,131 @@ mod tests {
         (dir, store)
     }
 
-    fn entry(idx: u32, mark: Mark) -> MarkEntry {
-        MarkEntry {
-            minutes_id: "m1".into(),
-            idx,
-            mark,
-            is_new: false,
-        }
-    }
-
-    fn mark_of(store: &Store, idx: i64) -> Option<String> {
+    fn cell(store: &Store, sql: &str) -> Option<String> {
         store
-            .read(|c| {
-                Ok(c.query_row(
-                    "select mark from priorities where minutes_id = 'm1' and idx = ?1",
-                    [idx],
-                    |r| r.get(0),
-                )?)
-            })
+            .read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?))
             .unwrap()
     }
 
-    fn json_mark(store: &Store, idx: usize) -> Option<String> {
-        let text: String = store
-            .read(
-                |c| Ok(c.query_row("select data from minutes where id = 'm1'", [], |r| r.get(0))?),
-            )
-            .unwrap();
-        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        v["priorities"][idx]["mark"].as_str().map(String::from)
-    }
-
-    #[test]
-    fn pending_lists_the_unmarked_priorities_then_their_decisions_and_hides_the_archived() {
-        let (_dir, store) = store();
-        let got = store.read(|c| Ok(pending::pending(c, "p"))).unwrap();
-        assert_eq!(got.decisions_error, None);
-        let shape: Vec<String> = got
-            .items
-            .iter()
-            .map(|i| match i {
-                PendingItem::Priority(p) => format!("priority {}#{}", p.minutes_id, p.idx),
-                PendingItem::Decision(d) => format!("decision {} {:?}", d.id, d.priorities),
-            })
-            .collect();
-        assert_eq!(
-            shape,
-            [
-                "priority m1#0",
-                "priority m1#1",
-                // The linked list drops the marked #2, the repeat of #1 and the out-of-range #9.
-                "decision 1 [0, 1]",
-                "decision 2 []",
-                "decision 3 []",
-                "decision 5 []",
-            ]
-        );
-    }
-
-    #[test]
-    fn marks_change_the_row_and_the_json_together() {
-        let (_dir, store) = store();
-        let marked = store
-            .try_write(|tx| {
-                mark::set(
-                    tx,
-                    &[entry(0, Mark::Changed), entry(1, Mark::Rejected)],
-                    false,
-                )
-            })
+    fn decide(store: &Store, id: i64, status: Verdict, reason: Option<&'static str>) {
+        store
+            .try_write(move |tx| decide::decide(tx, id, status, reason, 1_788_000_000_000))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            (marked.marked, marked.products.as_slice()),
-            (2, ["p".to_string()].as_slice())
-        );
-        assert_eq!(mark_of(&store, 0).as_deref(), Some("changed"));
-        assert_eq!(json_mark(&store, 1).as_deref(), Some("rejected"));
     }
 
     #[test]
-    fn a_bad_batch_is_refused_before_it_writes() {
+    fn pending_lists_what_waits_and_hides_the_archived_and_the_delayed() {
         let (_dir, store) = store();
-        let bad = |entries: Vec<MarkEntry>, unmarked_only| {
+        let ids = |store: &Store| -> Vec<i64> {
+            let found = store.read(|c| Ok(pending::pending(c, "p"))).unwrap();
+            found.unwrap().into_iter().map(|d| d.id).collect()
+        };
+        assert_eq!(ids(&store), [1, 2, 3, 5]);
+        store
+            .try_write(|tx| decide::delay(tx, 2, Verdict::Approved, None, 5_000))
+            .unwrap()
+            .unwrap();
+        assert_eq!(ids(&store), [1, 3, 5]);
+    }
+
+    #[test]
+    fn a_verdict_keeps_its_reason_in_the_row_and_in_the_json_and_an_undo_takes_both_back() {
+        let (_dir, store) = store();
+        let before = cell(&store, "select data from minutes where id = 'm1'");
+        decide(&store, 1, Verdict::Rejected, Some("  Too early "));
+        assert_eq!(
+            cell(&store, "select reason from decisions where id = 1").as_deref(),
+            Some("Too early")
+        );
+        let in_json =
+            "select json_extract(data, '$.decisions[0].reason') from minutes where id = 'm1'";
+        assert_eq!(cell(&store, in_json).as_deref(), Some("Too early"));
+        // A new verdict replaces the old one, with its reason.
+        decide(&store, 1, Verdict::Approved, None);
+        assert_eq!(cell(&store, in_json), None);
+        let waited = store.try_write(|tx| decide::undo(tx, 1, 5)).unwrap();
+        assert_eq!(waited, Ok(false));
+        assert_eq!(
+            cell(&store, "select status from decisions where id = 1").as_deref(),
+            Some("pending")
+        );
+        let json = |text: Option<String>| -> serde_json::Value {
+            serde_json::from_str(&text.unwrap()).unwrap()
+        };
+        assert_eq!(
+            json(cell(&store, "select data from minutes where id = 'm1'")),
+            json(before)
+        );
+        let again = store.try_write(|tx| decide::undo(tx, 1, 6)).unwrap();
+        assert!(matches!(again, Err(Error::Conflict(_))));
+        let info = store.read(|c| Ok(decide::get(c, 1))).unwrap().unwrap();
+        assert_eq!(info.decided_at, None, "nobody sees the time of the undo");
+    }
+
+    #[test]
+    fn a_delayed_verdict_applies_once_and_an_undo_before_it_changes_nothing() {
+        let (_dir, store) = store();
+        let status = |store: &Store| cell(store, "select status from decisions where id = 3");
+        let delay = |ms| {
             store
-                .try_write(move |tx| mark::set(tx, &entries, unmarked_only))
+                .try_write(move |tx| decide::delay(tx, 3, Verdict::Approved, Some("Yes"), ms))
                 .unwrap()
-                .unwrap_err()
-                .to_string()
+                .unwrap()
+                .applies_at
+                .unwrap()
         };
-        assert_eq!(
-            bad(vec![entry(7, Mark::Accepted)], false),
-            "Minutes m1 has no priority #7 (0..2)"
-        );
-        assert_eq!(
-            bad(
-                vec![entry(0, Mark::Accepted), entry(0, Mark::Changed)],
-                false
-            ),
-            "Priority m1#0 appears twice in one batch"
-        );
-        assert_eq!(
-            bad(vec![entry(2, Mark::Rejected)], true),
-            "Priority m1#2 is already marked accepted"
-        );
-        let missing = MarkEntry {
-            minutes_id: "zz".into(),
-            ..entry(0, Mark::Accepted)
+        let apply = |at: String| {
+            store
+                .try_write(move |tx| decide::apply_delayed(tx, 3, &at, 9_000))
+                .unwrap()
+                .unwrap()
         };
-        assert_eq!(bad(vec![missing], false), "Minutes \"zz\" not found");
-        assert_eq!(mark_of(&store, 0), None);
+        let first = delay(5_000);
+        assert_eq!(status(&store).as_deref(), Some("pending"));
+        let info = store.read(|c| Ok(decide::get(c, 3))).unwrap().unwrap();
+        assert_eq!(info.waiting.unwrap().reason.as_deref(), Some("Yes"));
+        assert_eq!(
+            store.try_write(|tx| decide::undo(tx, 3, 1)).unwrap(),
+            Ok(true)
+        );
+        assert!(apply(first.clone()).is_none(), "the owner took it back");
+
+        let second = delay(6_000);
+        assert!(apply(first).is_none(), "another delay took its place");
+        assert!(apply(second.clone()).is_some());
+        assert_eq!(status(&store).as_deref(), Some("approved"));
+        assert!(apply(second).is_none());
+        // A direct verdict ends a delay.
+        delay(7_000);
+        decide(&store, 3, Verdict::Rejected, None);
+        assert_eq!(store.read(|c| Ok(decide::delayed(c))).unwrap().unwrap(), []);
     }
 
     #[test]
-    fn the_same_mark_again_passes_with_unmarked_only() {
+    fn the_share_counts_only_what_the_owner_decided() {
         let (_dir, store) = store();
-        let accepted = entry(2, Mark::Accepted);
-        let marked = store
-            .try_write(move |tx| mark::set(tx, &[accepted], true))
-            .unwrap()
-            .unwrap();
-        assert_eq!(marked.marked, 1);
-    }
-
-    #[test]
-    fn a_failure_in_the_middle_of_a_write_leaves_no_partial_rows() {
-        let (_dir, store) = store();
-        // The JSON says #1 has no mark, but the row says it has one: the second
-        // update fails after the first one wrote its row.
         store
             .with_writer(|c| {
-                c.execute(
-                    "update priorities set mark = 'rejected' where minutes_id = 'm1' and idx = 1",
-                    [],
+                c.execute_batch(
+                    "update decisions set agent = 'dev' where id <= 4;
+                     update decisions set status = 'approved' where id in (1, 2);
+                     update decisions set status = 'rejected' where id = 3;",
                 )?;
                 Ok(())
             })
             .unwrap();
-        let err = store
-            .try_write(|tx| {
-                mark::set(
-                    tx,
-                    &[entry(0, Mark::Accepted), entry(1, Mark::Accepted)],
-                    true,
-                )
-            })
-            .unwrap()
-            .unwrap_err();
+        let shares = store.read(|c| Ok(decide::shares(c, "p")?)).unwrap();
         assert_eq!(
-            err,
-            Error::Conflict("Priority m1#1 is already marked".into())
+            shares.len(),
+            1,
+            "a decision with no agent counts for nobody"
         );
-        assert_eq!(mark_of(&store, 0), None, "the first row was rolled back");
-        assert_eq!(json_mark(&store, 0), None, "the JSON did not change");
+        let dev = &shares[0];
+        assert_eq!((dev.approved, dev.rejected, dev.pending), (2, 1, 1));
+        assert_eq!(dev.share, Some(2.0 / 3.0));
+        let qa = store.read(|c| Ok(decide::share_of(c, "p", "qa")?)).unwrap();
+        assert_eq!((qa.approved, qa.share), (0, None));
     }
 
     #[test]
@@ -261,7 +231,7 @@ mod tests {
         let (_dir, store) = store();
         let at = 1_788_000_000_000;
         let done = store
-            .try_write(move |tx| decide::decide(tx, 2, Verdict::Rejected, at))
+            .try_write(move |tx| decide::decide(tx, 2, Verdict::Rejected, None, at))
             .unwrap()
             .unwrap();
         assert_eq!(done.minutes_id.as_deref(), Some("m1"));
@@ -292,7 +262,7 @@ mod tests {
         let (_dir, store) = store();
         let run = |id| {
             store
-                .try_write(move |tx| decide::decide(tx, id, Verdict::Approved, 0))
+                .try_write(move |tx| decide::decide(tx, id, Verdict::Approved, None, 0))
                 .unwrap()
                 .unwrap_err()
         };
@@ -325,7 +295,7 @@ mod tests {
             })
             .unwrap();
         let err = store
-            .try_write(|tx| decide::decide(tx, 1, Verdict::Approved, 0))
+            .try_write(|tx| decide::decide(tx, 1, Verdict::Approved, None, 0))
             .unwrap()
             .unwrap_err();
         assert_eq!(err, Error::NotFound("Minutes \"m1\" not found".into()));
@@ -345,7 +315,9 @@ mod tests {
     fn a_new_decision_is_pending_and_of_kind_product() {
         let (_dir, store) = store();
         let id = store
-            .try_write(|tx| decide::add(tx, "p", "Pick a name", "It is open", Some("")))
+            .try_write(|tx| {
+                decide::add(tx, "p", "Pick a name", "It is open", Some(""), Some("dev"))
+            })
             .unwrap()
             .unwrap();
         let row: (String, Option<String>, Option<String>) = store
@@ -409,48 +381,5 @@ mod tests {
                 .to_string(),
             "Product p is already archived."
         );
-    }
-
-    #[test]
-    fn a_failed_decisions_read_keeps_the_priorities_and_reports_the_error() {
-        let (_dir, store) = store();
-        store
-            .with_writer(|c| {
-                c.execute_batch("drop table archive_records")?;
-                Ok(())
-            })
-            .unwrap();
-        let got = store.read(|c| Ok(pending::pending(c, "p"))).unwrap();
-        assert!(got.decisions_error.is_some());
-        let kinds: Vec<&str> = got
-            .items
-            .iter()
-            .map(|i| match i {
-                PendingItem::Priority(_) => "priority",
-                PendingItem::Decision(_) => "decision",
-            })
-            .collect();
-        assert_eq!(kinds, ["priority", "priority"]);
-    }
-
-    #[test]
-    fn a_decision_with_no_text_links_no_priorities() {
-        let (_dir, store) = store();
-        store
-            .with_writer(|c| {
-                c.execute_batch(
-                    "update decisions set text = null where id = 1;
-                     update minutes set data = json_set(data, '$.decisions[0].text', null)
-                       where id = 'm1';",
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        let got = store.read(|c| Ok(pending::pending(c, "p"))).unwrap();
-        let linked = got.items.iter().find_map(|i| match i {
-            PendingItem::Decision(d) if d.id == 1 => Some(d.priorities.clone()),
-            _ => None,
-        });
-        assert_eq!(linked, Some(vec![]));
     }
 }

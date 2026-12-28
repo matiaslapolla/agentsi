@@ -235,7 +235,8 @@ fn index_workspace(store: &Store, product: &str) -> Result<(u64, u64)> {
 
         let mut memory = Vec::new();
         for agent in read::memory_agents(tx, &id)? {
-            if !is_agent_id(&agent) {
+            // The search is a tool of the agents, so a memory that is off is not in it.
+            if !is_agent_id(&agent) || agentsi_store::learning::is_off(tx, &id, &agent)? {
                 continue;
             }
             let items = read::memory(tx, &id, &agent)?;

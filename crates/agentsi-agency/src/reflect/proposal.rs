@@ -8,6 +8,7 @@ use super::replay::{
     Budget, COST_RULE, CallFailure, Caller, REPLAY_BUDGET_USD, ReplayCase, ReplayInput, ReplayRun,
     insufficient_cases, replay, replay_cases, split_cases,
 };
+use super::signals::verdict_text;
 use super::{SYNTHESIS_AGENT, list, text, typed_entry, unified_diff};
 use crate::agents::{self, ALL, Agent};
 use crate::knowledge::memory_text::{MEMORY_MAX_CHARS, render_for_prompt};
@@ -23,8 +24,8 @@ use agentsi_proto::reflect_api::{
     Proposal, ProposalCandidate, ProposalTrigger, ReplayReport, SharedLesson,
 };
 use agentsi_proto::roles_api::{RoleDef, RoleSource};
-use agentsi_store::Store;
 use agentsi_store::read::{self, MemoryItem};
+use agentsi_store::{Store, learning};
 use regex::Regex;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
@@ -83,6 +84,9 @@ fn shared_lesson(
     let mut holders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (other, agent) in all_memory_agents(c)? {
         if other == product || agents::role_of(c, &other, &agent) != role {
+            continue;
+        }
+        if learning::is_off(c, &other, &agent)? {
             continue;
         }
         let theirs = read::memory(c, &other, &agent)?;
@@ -300,7 +304,7 @@ pub fn proposal_system(global: bool, owner: &Owner) -> String {
     };
     [
         "You improve the prompt of one AgentSI agent from the traces of its past meetings.".to_string(),
-        format!("Read the traces: the agent's answers, the check failures, the sources that did not resolve, the invented sources and the marks of {name}. Find the one cause behind the repeated failure and change the instructions to remove it."),
+        format!("Read the traces: the agent's answers, the check failures, the sources that did not resolve, the invented sources and what {name} decided. Find the one cause behind the repeated failure and change the instructions to remove it."),
         "Change one thing. Keep the role's voice, its language and every rule that is not the cause.".into(),
         format!("The check is a floor, not a goal. Never weaken a rule about sources or about writing \"{NO_DATA}\" when data is missing. Never tell the agent to cite a file it did not read, or a doc only to pass a check."),
         body,
@@ -344,17 +348,15 @@ fn answer_json(a: &Value) -> String {
 }
 
 fn trace(c: &ReplayCase, agent: &str) -> String {
-    let marks: Vec<String> = list(&c.minutes, "priorities")
+    let decisions: Vec<String> = list(&c.minutes, "decisions")
         .iter()
-        .enumerate()
-        .filter(|(_, p)| !text(p, "mark").is_empty())
-        .map(|(idx, p)| {
-            format!(
-                "#{idx} \"{}\" (owner {}): {}",
-                text(p, "title"),
-                text(p, "owner_role"),
-                text(p, "mark")
-            )
+        .filter(|d| ["approved", "rejected"].contains(&text(d, "status")))
+        .map(|d| {
+            let agent = match text(d, "agent") {
+                "" => String::new(),
+                agent => format!(" (proposed by {agent})"),
+            };
+            format!("{}{agent}: {}", verdict_text(d), text(d, "status"))
         })
         .collect();
     let failures: Vec<String> = list(&c.log["synthesis"]["first_check"], "failures")
@@ -380,7 +382,7 @@ fn trace(c: &ReplayCase, agent: &str) -> String {
             "<invented_sources>{}</invented_sources>",
             sources_text(list(&c.log["synthesis"], "invented_sources"))
         ),
-        format!("<marks>\n{}\n</marks>", bullet_list(&marks)),
+        format!("<decisions>\n{}\n</decisions>", bullet_list(&decisions)),
         "</case>".into(),
     ]
     .join("\n")
@@ -879,7 +881,7 @@ mod tests {
             language: "Spanish".into(),
         };
         let text = proposal_system(false, &owner);
-        assert!(text.contains("the marks of Ada"));
+        assert!(text.contains("what Ada decided"));
         assert!(text.contains("Write both in Spanish: Ada reads them"));
         assert!(text.contains(NO_DATA));
         assert!(text.contains("`new_overlay_body`"));

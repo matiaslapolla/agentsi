@@ -44,8 +44,8 @@ case "$prompt" in
   ok '{"answer":"Dev view.","priorities":[{"title":"Do it","why":"W","sources":[{"type":"path","ref":"docs/vision.md"},{"type":"path","ref":"docs/nothing.md"}]}],"concerns":[],"memory_notes":["The product ships in May."]}' ;;
 *"You are the qa of"*) echo boom >&2; exit 1 ;;
 *"# Repair"*)
-  ok '{"priorities":[{"title":"Do it","why":"W","sources":[{"type":"path","ref":"docs/vision.md"}],"owner_role":"dev"}],"disagreements":[],"decisions":[{"text":"Go","why":"Y","priorities":[0]}],"script":[{"role":"pm","text":"Hello."}]}' ;;
-*) ok '{"priorities":[{"title":"Do it","why":"W","sources":[{"type":"path","ref":"docs/invented.md"}],"owner_role":"dev"}],"disagreements":[],"decisions":[],"script":[]}' ;;
+  ok '{"priorities":[{"title":"Do it","why":"W","sources":[{"type":"path","ref":"docs/vision.md"}],"owner_role":"dev"}],"disagreements":[],"summary":"We go.","decisions":[{"text":"Go","why":"Y","agent":"dev","sources":[{"type":"path","ref":"docs/vision.md"}],"priorities":[0]}]}' ;;
+*) ok '{"priorities":[{"title":"Do it","why":"W","sources":[{"type":"path","ref":"docs/invented.md"}],"owner_role":"dev"}],"disagreements":[],"summary":"","decisions":[]}' ;;
 esac
 "##;
 
@@ -108,8 +108,10 @@ fn options(product: &str) -> MeetingOptions {
         product: product.into(),
         scope: None,
         question: "¿Qué sigue?".into(),
+        context: String::new(),
         roles: Vec::new(),
         frozen: Some("old-1".into()),
+        thread: None,
     }
 }
 
@@ -394,4 +396,122 @@ fn a_general_role_answers_in_a_meeting_and_the_minutes_cite_it() {
     assert_eq!(m["roles"]["designer"]["answer"], "Designer view.");
     assert_eq!(m["priorities"][0]["owner_role"], "designer");
     assert_eq!(m["status"], "valid", "{:?}", m["check"]);
+}
+
+/// Keeps what each agent said, in the order in which it came.
+#[derive(Default)]
+struct Heard(Mutex<Vec<(String, std::result::Result<bool, String>)>>);
+
+impl Sink for Heard {
+    fn progress(&self, _: MeetingProgressParams) {}
+    fn line(&self, _: &str, _: &str) {}
+    fn answered(&self, a: &Answered) {
+        let said = match a.result {
+            // Whether the first source of the first claim is there.
+            Ok((answer, _)) => Ok(answer["priorities"][0]["sources"][0]["valid"] == json!(true)),
+            Err(fault) => Err(fault.message.clone()),
+        };
+        self.0.lock().unwrap().push((a.agent.to_string(), said));
+    }
+}
+
+fn in_thread(w: &World, roles: &[&str]) -> (Heard, Result<MeetingOutcome>) {
+    let heard = Heard::default();
+    let root = w.dir.path().join("root");
+    let env = Env {
+        store: &w.store,
+        root: &root,
+        registry: &w.registry,
+        sink: &heard,
+        cancel: &Cancel::default(),
+        providers: &w.providers,
+    };
+    let out = run_meeting(
+        &env,
+        &MeetingOptions {
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            thread: Some(InThread {
+                thread: "t1".into(),
+                turn: 4,
+            }),
+            ..options("p")
+        },
+    );
+    (heard, out)
+}
+
+#[test]
+fn in_a_conversation_the_others_go_on_and_the_card_says_who_is_missing() {
+    let w = world(REPLIES);
+    let (heard, out) = in_thread(&w, &["dev", "qa", "ghost"]);
+    let out = out.unwrap();
+    let mut heard = heard.0.into_inner().unwrap();
+    heard.sort();
+    assert_eq!(heard[0], ("dev".into(), Ok(true)));
+    assert!(heard[1].1.is_err() && heard[2].1.is_err(), "{heard:?}");
+    assert_eq!(out.minutes["status"], "valid", "{}", out.minutes["check"]);
+    assert!(out.minutes["roles"].get("qa").is_none());
+    let id = out.minutes["id"].as_str().unwrap().to_string();
+    let (card, link) = w
+        .store
+        .read(|c| {
+            Ok((
+                crate::meeting::card::card(c, &id, 3)?.unwrap(),
+                agentsi_store::meeting::thread_of(c, &id)?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(link, Some(("t1".into(), 4)));
+    assert_eq!(card.summary, "We go.");
+    let d = &card.decisions[0];
+    assert_eq!(d.by.as_ref().unwrap().agent, "dev");
+    assert_eq!((d.sources[0].valid, d.unsourced), (Some(true), false));
+    let missing: Vec<&str> = card.missing.iter().map(|m| m.by.agent.as_str()).collect();
+    assert_eq!(missing, ["ghost", "qa"]);
+    assert!(
+        card.missing[1].reason.contains("boom"),
+        "{:?}",
+        card.missing
+    );
+}
+
+#[test]
+fn when_each_agent_fails_there_are_no_minutes_only_the_reason() {
+    let w = world(REPLIES);
+    let (_, out) = in_thread(&w, &["qa"]);
+    let e = out.err().unwrap().to_string();
+    assert!(
+        e.starts_with("No agent answered.") && e.contains("boom"),
+        "{e}"
+    );
+    assert_eq!(count(&w, "minutes"), 0);
+}
+
+#[test]
+fn an_agent_with_no_learning_is_asked_with_no_memory_and_keeps_no_note() {
+    let w = world(REPLIES);
+    let noted = |w: &World| {
+        w.store
+            .read(|c| Ok(read::memory(c, "p", "dev")?.len()))
+            .unwrap()
+    };
+    let set = |on| {
+        w.store
+            .write(move |tx| learning::set(tx, "p", "dev", on, "t"))
+            .unwrap()
+    };
+    set(false);
+    run(&w, &options("p"), &Cancel::default()).unwrap();
+    assert_eq!(noted(&w), 0);
+    set(true);
+    run(&w, &options("p"), &Cancel::default()).unwrap();
+    assert_eq!(noted(&w), 1);
+    let prompt = || {
+        w.store
+            .read(|c| Ok(memory_for_prompt(c, "p", "dev")?))
+            .unwrap()
+    };
+    assert!(prompt().contains("ships in May"));
+    set(false);
+    assert_eq!(prompt(), "");
 }

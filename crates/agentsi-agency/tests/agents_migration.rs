@@ -4,6 +4,7 @@
 
 use agentsi_agency::agents::{self, ALL};
 use agentsi_agency::import::{Sources, run};
+use agentsi_agency::knowledge::memory_text::{MEMORY_MAX_CHARS, render_for_prompt};
 use agentsi_agency::meeting::prompts::{RoleContext, SynthesisContext, role_call, synthesis_call};
 use agentsi_agency::prompt_inputs::memory_for_prompt;
 use agentsi_agency::reflect::{Settled, settle};
@@ -303,7 +304,9 @@ impl Old {
     /// The memory text of each agent, read from the old file.
     fn memory(&self, agent: &str) -> String {
         let c = Connection::open(&self.db).unwrap();
-        memory_for_prompt(&c, "demo", agent).unwrap()
+        // The file has no switch for the learning yet.
+        let items = agentsi_store::read::memory(&c, "demo", agent).unwrap();
+        render_for_prompt(&items, Some(MEMORY_MAX_CHARS))
     }
 }
 
@@ -323,6 +326,7 @@ fn calls(def: &RoleDef, memory: &str) -> Vec<Call> {
         brief: Some(&brief),
         owner: &owner,
         code_graph: &["demo".into()],
+        learns: true,
     };
     let answers = [(def.id.clone(), json!({"answer": "Yes."}))];
     let synthesis = SynthesisContext {

@@ -7,6 +7,7 @@ use crate::marks::decide::decide;
 use crate::meeting::log::sha256;
 use crate::provider::claude::Claude;
 use crate::reflect::proposal::{ProposeInput, propose_for_ready};
+use crate::reflect::{learned, memory};
 use agentsi_proto::marks_api::{Outcome, Verdict};
 use rusqlite::types::ValueRef;
 use serde_json::json;
@@ -91,7 +92,7 @@ impl World {
     fn own_text(&self, id: &str) -> Option<String> {
         self.store
             .read(|c| {
-                let agent = agents::find(c, "p", id)?;
+                let agent = agents::find(c, "p", id)?.filter(|a| a.archived_at.is_none());
                 Ok(agent.map(|a| agents::text_of(c, &a)).transpose()?)
             })
             .unwrap()
@@ -213,7 +214,7 @@ fn item(id: &str, text: &str) -> MemoryItem {
     }
 }
 
-/// Memory of `dev`, and one minutes with a rejected mark, the evidence of a reflection.
+/// Memory of `dev`, and one minutes with a rejected decision, the evidence of a reflection.
 fn seed_memory(w: &World) {
     let items = [item("m-a1", "Old note."), item("m-a2", "Keep this.")];
     w.store
@@ -222,8 +223,8 @@ fn seed_memory(w: &World) {
             let data = json!({
                 "id": "2026-m1", "product": "p", "question": "q",
                 "created_at": "2026-10-02T00:00:00.000Z", "status": "valid", "roles": {},
-                "priorities": [{"title": "A", "owner_role": "dev", "mark": "rejected"}],
-                "decisions": [],
+                "priorities": [{"title": "A", "owner_role": "dev"}],
+                "decisions": [{"text": "A", "agent": "dev", "status": "rejected"}],
             });
             tx.execute(
                 "insert into minutes (id, product, question, status, created_at, data)
@@ -528,7 +529,10 @@ fn a_passing_proposal_is_a_pending_reflection_decision() {
     assert_eq!(p.replay.tuning, ["x", "y"]);
     assert_eq!(p.replay.held_out, ["a", "b"]);
     assert_eq!(p.replay.rows[0].baseline, "stored");
-    assert_eq!(p.replay.verdict.better, ["unresolved_per_case"]);
+    assert_eq!(
+        p.replay.verdict.better,
+        ["first_pass_rate", "unresolved_per_case"]
+    );
     assert_eq!(out.candidates[0].outcome, "proposed");
 
     let id = p.decision_id.unwrap();
@@ -647,7 +651,7 @@ fn a_rejected_text_is_never_proposed_again_even_with_other_punctuation() {
     let first = w.reflect().entry.unwrap();
     let id = first.proposal.unwrap().decision_id.unwrap();
     w.store
-        .try_write(move |tx| decide(tx, id, Verdict::Rejected, 0))
+        .try_write(move |tx| decide(tx, id, Verdict::Rejected, None, 0))
         .unwrap()
         .unwrap();
     // The evidence of the first proposal is consumed, so new evidence must come.
@@ -718,12 +722,12 @@ fn a_replay_writes_no_row() {
 }
 
 #[test]
-fn an_owner_role_that_is_no_agent_id_stops_the_reflection_before_any_call() {
+fn an_agent_that_is_no_agent_id_stops_the_reflection_before_any_call() {
     let w = world();
     seed_memory(&w);
     w.sql(
         "insert into minutes (id, product, question, status, created_at, data) values ('2026-m2', 'p', 'q', 'valid', '2026-10-03T00:00:00.000Z',
-         '{\"id\":\"2026-m2\",\"created_at\":\"2026-10-03T00:00:00.000Z\",\"decisions\":[],\"priorities\":[{\"title\":\"A\",\"owner_role\":\"Dev Lead\",\"mark\":\"rejected\"}]}')",
+         '{\"id\":\"2026-m2\",\"created_at\":\"2026-10-03T00:00:00.000Z\",\"priorities\":[],\"decisions\":[{\"text\":\"A\",\"agent\":\"Dev Lead\",\"status\":\"rejected\"}]}')",
     );
     let rows = w.dump();
     let got = w.reflect_with(&Options::default(), &Cancel::default());
@@ -733,20 +737,6 @@ fn an_owner_role_that_is_no_agent_id_stops_the_reflection_before_any_call() {
     );
     assert_eq!(w.calls(), 0);
     assert_eq!(w.dump(), rows);
-}
-
-#[test]
-fn a_priority_with_no_owner_is_a_signal_of_no_agent() {
-    let w = world();
-    seed_memory(&w);
-    w.sql(
-        "insert into minutes (id, product, question, status, created_at, data) values ('2026-m2', 'p', 'q', 'valid', '2026-10-03T00:00:00.000Z',
-         '{\"id\":\"2026-m2\",\"created_at\":\"2026-10-03T00:00:00.000Z\",\"decisions\":[],\"priorities\":[{\"title\":\"A\",\"mark\":\"rejected\"}]}')",
-    );
-    let e = w.reflect().entry.unwrap();
-    let agents: Vec<&str> = e.memory.iter().map(|m| m.agent.as_str()).collect();
-    assert_eq!(agents, ["dev"]);
-    assert!(w.items("").is_empty());
 }
 
 #[test]
@@ -768,7 +758,7 @@ fn an_edit_during_the_proposal_call_makes_the_proposal_stale() {
     let id = p.decision_id.unwrap();
     let done = w
         .store
-        .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, None, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Stale);
@@ -784,7 +774,7 @@ fn a_revert_during_the_calls_does_not_take_the_id_of_the_reflection() {
     w.reply("curate-dev.json", NOTHING);
     w.sql(
         "insert into minutes (id, product, question, status, created_at, data) values ('2026-m3', 'p', 'q', 'valid', '2099-01-01T00:00:00.000Z',
-         '{\"id\":\"2026-m3\",\"created_at\":\"2099-01-01T00:00:00.000Z\",\"decisions\":[],\"priorities\":[{\"title\":\"B\",\"owner_role\":\"dev\",\"mark\":\"accepted\"}]}')",
+         '{\"id\":\"2026-m3\",\"created_at\":\"2099-01-01T00:00:00.000Z\",\"priorities\":[],\"decisions\":[{\"text\":\"B\",\"agent\":\"dev\",\"status\":\"approved\"}]}')",
     );
     w.reply("hold", "");
     let (second, reverted) = std::thread::scope(|scope| {
@@ -825,7 +815,7 @@ fn a_failed_role_file_rolls_each_row_back() {
     let rows = w.dump();
     let got = w
         .store
-        .try_write(move |tx| decide(tx, 41, Verdict::Approved, 1_000))
+        .try_write(move |tx| decide(tx, 41, Verdict::Approved, None, 1_000))
         .unwrap();
     assert!(got.is_err());
     assert_eq!(w.dump(), rows);
@@ -839,7 +829,7 @@ fn approving_stores_the_overlay_and_records_the_decision() {
     let id = e.proposal.unwrap().decision_id.unwrap();
     let done = w
         .store
-        .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, None, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Approved);
@@ -866,7 +856,7 @@ fn a_target_that_changed_records_a_stale_decision() {
     w.save("dev", "mine");
     let done = w
         .store
-        .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, None, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Stale);
@@ -884,7 +874,7 @@ fn a_decision_with_no_proposal_is_rejected_for_good() {
     );
     let done = w
         .store
-        .try_write(move |tx| decide(tx, 40, Verdict::Approved, 1_000))
+        .try_write(move |tx| decide(tx, 40, Verdict::Approved, None, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Rejected);
@@ -904,14 +894,142 @@ fn a_decision_on_a_settled_proposal_is_refused_and_changes_nothing() {
     let e = w.reflect().entry.unwrap();
     let id = e.proposal.unwrap().decision_id.unwrap();
     w.store
-        .try_write(move |tx| decide(tx, id, Verdict::Rejected, 1_000))
+        .try_write(move |tx| decide(tx, id, Verdict::Rejected, None, 1_000))
         .unwrap()
         .unwrap();
     let rows = w.dump();
     let got = w
         .store
-        .try_write(move |tx| decide(tx, id, Verdict::Approved, 2_000))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, None, 2_000))
         .unwrap();
     assert!(matches!(got, Err(crate::marks::Error::Invalid(m)) if m.contains("already rejected")));
     assert_eq!(w.dump(), rows);
+}
+
+/// The owner took `text` away from `dev`, or turned its learning off, before or during the calls.
+fn off(w: &World, on: bool) {
+    w.store
+        .write(move |tx| agentsi_store::learning::set(tx, "p", "dev", on, "t"))
+        .unwrap();
+}
+
+#[test]
+fn an_agent_with_no_learning_gets_no_call_and_no_new_memory() {
+    let w = world();
+    seed_memory(&w);
+    w.reply("curate-dev.json", DELTAS);
+    off(&w, false);
+    let before = w.items("dev");
+    assert!(w.reflect().entry.is_none());
+    assert_eq!(w.calls(), 0, "the memory reaches no prompt");
+    assert_eq!(w.items("dev"), before);
+
+    off(&w, true);
+    let e = w.reflect().entry.unwrap();
+    assert_eq!(e.memory[0].added.len(), 1, "on again learns again");
+}
+
+#[test]
+fn a_switch_during_the_calls_stops_the_write() {
+    let w = world();
+    seed_memory(&w);
+    w.reply("curate-dev.json", DELTAS);
+    w.reply("hold", "");
+    let before = w.items("dev");
+    let out = std::thread::scope(|scope| {
+        let run = scope.spawn(|| w.reflect());
+        while !w.bin().join("held").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        off(&w, false);
+        std::fs::remove_file(w.bin().join("hold")).unwrap();
+        run.join().unwrap()
+    });
+    assert_eq!(w.items("dev"), before);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|x| x.contains("its learning is off"))
+    );
+}
+
+#[test]
+fn an_item_that_the_owner_changed_or_deleted_does_not_come_back_from_the_same_source() {
+    let w = world();
+    seed_memory(&w);
+    w.reply("curate-dev.json", DELTAS);
+    let first = w.reflect().entry.unwrap();
+    let id = first.memory[0].added[0].clone();
+    let learned = || w.store.read(|c| learned::get(c, "p", "dev")).unwrap();
+    let item = learned().items.into_iter().find(|i| i.id == id).unwrap();
+    assert_eq!(item.text, "Cite what you read.");
+    assert_eq!(item.from[0].minutes.as_deref(), Some("2026-m1"));
+    assert_eq!(
+        item.from[0].text, "A",
+        "it comes from the rejected decision"
+    );
+
+    let edit = id.clone();
+    w.store
+        .try_write(move |tx| memory::edit_item(tx, "p", "dev", &edit, "Cite the file.", "t1"))
+        .unwrap()
+        .unwrap();
+    w.store
+        .try_write(|tx| memory::retire_item(tx, "p", "dev", "m-a2", "Wrong", "t2"))
+        .unwrap()
+        .unwrap();
+    // The owner decides again on the same meeting, so the next reflection reads it again.
+    w.sql(
+        "update minutes set data = json_set(data, '$.decisions[0].reason', 'No sources')
+         where id = '2026-m1'",
+    );
+    w.reply(
+        "curate-dev.json",
+        r#"{"add":[{"text":"cite what you READ","kind":"lesson","evidence":["2026-m1"]},{"text":"Keep this","kind":"lesson","evidence":["2026-m1"]},{"text":"Name the reader of each text.","kind":"lesson","evidence":["2026-m1"]}],"retire":[],"helpful":[],"harmful":[]}"#,
+    );
+    let second = w.reflect().entry.unwrap();
+    assert_eq!(second.memory[0].dropped.len(), 2, "{:?}", second.memory[0]);
+    let now = learned();
+    let texts: Vec<&str> = now.items.iter().map(|i| i.text.as_str()).collect();
+    assert_eq!(texts, ["Name the reader of each text.", "Cite the file."]);
+    let edited = now.items[1].edited.clone().unwrap();
+    assert_eq!(
+        (edited.before.as_str(), edited.author.as_str()),
+        ("Cite what you read.", "owner")
+    );
+    assert_eq!(now.changes.len(), 2);
+    assert_eq!(now.changes[0].after, None);
+}
+
+#[test]
+fn an_undo_of_an_approved_prompt_change_gives_the_old_text_back() {
+    let w = world();
+    seed_cases(&w, &dev_hash(&w));
+    let proposal = w.reflect().entry.unwrap().proposal.unwrap();
+    let id = proposal.decision_id.unwrap();
+    let before = w.own_text("dev");
+    let verdict = |v| {
+        w.store
+            .try_write(move |tx| decide(tx, id, v, None, 1_000))
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    let undo = || {
+        w.store
+            .try_write(move |tx| crate::marks::decide::undo(tx, id, 2_000))
+            .unwrap()
+    };
+    assert_eq!(verdict(Verdict::Approved), Outcome::Approved);
+    assert_ne!(w.own_text("dev"), before);
+    assert_eq!(undo(), Ok(false));
+    assert_eq!(w.own_text("dev"), before);
+    assert_eq!(
+        verdict(Verdict::Approved),
+        Outcome::Approved,
+        "it can be approved again"
+    );
+    // The owner changed the agent after the approval: an undo would lose that.
+    w.save("dev", "mine");
+    assert!(matches!(undo(), Err(crate::marks::Error::Conflict(_))));
 }

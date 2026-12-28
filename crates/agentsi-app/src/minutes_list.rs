@@ -334,7 +334,7 @@ pub(crate) mod tests {
                 serde_json::from_str(&format!(
                     r#"{{"id": "m{i}", "question": "Question {i}?", "status": "valid",
                         "created_at": "2026-11-02T10:00:00.000Z", "scope": null,
-                        "marks": {{"accepted": 1, "changed": 0, "rejected": 0, "unmarked": 1}},
+                        "decisions": {{"pending": 1, "approved": 1, "rejected": 0}},
                         "heard": false}}"#
                 ))
                 .unwrap()
@@ -437,6 +437,7 @@ pub(crate) mod tests {
         let audio = CallInfo {
             audio: true,
             render: None,
+            no_script: false,
         };
         list.update(cx, |s, cx| {
             s.call_loaded("m0".into(), Ok(CallInfo::default()), cx);
