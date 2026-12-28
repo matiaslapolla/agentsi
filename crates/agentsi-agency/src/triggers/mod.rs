@@ -83,6 +83,19 @@ pub fn watched(c: &Connection) -> Result<Vec<Watched>> {
     Ok(found)
 }
 
+/// Turns off each trigger that its agent no longer has, so the same one that comes back with
+/// an old version stays off. Call it after an agent changed.
+pub fn prune(c: &Connection) -> Result<()> {
+    for row in store::on(c)? {
+        let gone = agents::find(c, &row.agent_product, &row.agent)?
+            .is_some_and(|a| !a.content.triggers.iter().any(|t| text_of(t) == row.trigger));
+        if gone {
+            store::turn_off(c, &row.product, &row.agent, Some(&row.trigger))?;
+        }
+    }
+    git::forget_unwatched(c, &watched(c)?)
+}
+
 fn day_names(days: &[Weekday]) -> String {
     use Weekday::*;
     let all = [Mon, Tue, Wed, Thu, Fri, Sat, Sun];
@@ -178,9 +191,12 @@ pub fn offer(
     Ok(added && fresh)
 }
 
-/// Why the last event or schedule of an agent started no run.
+/// Why the last event or schedule of an agent started no run, with the date. It stays after a
+/// later run, until the owner turns a trigger of the agent on or off.
 pub fn note(c: &Connection, product: &str, agent: &str, text: Option<&str>) -> Result<()> {
-    store::set_state(c, product, &format!("note:{agent}"), text)
+    let date = clock::Zone::local(&clock::System, crate::clock::now_ms()).date();
+    let text = text.map(|t| format!("{date}: {t}"));
+    store::set_state(c, product, &format!("note:{agent}"), text.as_deref())
 }
 
 pub fn note_of(c: &Connection, product: &str, agent: &str) -> Result<Option<String>> {

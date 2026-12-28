@@ -485,3 +485,92 @@ fn a_commit_from_while_the_core_was_off_counts_for_12_hours() {
     looked(&c, &repo, false, now + 60_000);
     assert_eq!(waiting(&c).len(), 1);
 }
+
+#[test]
+fn a_trigger_turned_on_again_runs_no_history_and_a_removed_one_stays_off() {
+    let (_dir, c) = db();
+    let (_keep, repo) = repo();
+    let now = crate::clock::now_ms();
+    let commits = Trigger::Commit { branch: None };
+    watching(&c, "reviewer", std::slice::from_ref(&commits), now);
+    looked(&c, &repo, true, now);
+
+    store::turn_off(&c, "app", "reviewer", None).unwrap();
+    prune(&c).unwrap();
+    commit(&repo, "b", "while it was off");
+    let row = store::On {
+        product: "app".into(),
+        agent: "reviewer".into(),
+        trigger: text_of(&commits),
+        agent_product: String::new(),
+        since_ms: now,
+    };
+    store::turn_on(&c, &row).unwrap();
+    looked(&c, &repo, true, now);
+    assert!(waiting(&c).is_empty(), "{:?}", waiting(&c));
+
+    let save = |triggers: Vec<Trigger>| {
+        let agent = agents::get(&c, agents::ALL, "reviewer").unwrap();
+        let mut content = agent.content.clone();
+        content.triggers = triggers;
+        agents::save(&c, &agent, &content, Author::Owner, None).unwrap();
+        prune(&c).unwrap();
+    };
+    save(vec![]);
+    save(vec![commits]);
+    assert!(watched(&c).unwrap().is_empty(), "it comes back off");
+}
+
+/// A repo whose config names programs that git would start for a signature or a fetch.
+#[test]
+fn the_config_of_a_repo_starts_no_program_when_the_core_reads_commits() {
+    let (_dir, c) = db();
+    let (_keep, repo) = repo();
+    let outside = tempfile::tempdir().unwrap();
+    let ran = outside.path().join("ran");
+    let program = outside.path().join("program");
+    // As a signer it gives a signature. In any other call it leaves its mark.
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*-bsau*) cat >/dev/null; \
+         echo '[GNUPG:] SIG_CREATED x' >&2; printf -- '-----BEGIN PGP SIGNATURE-----\\nx\\n\
+         -----END PGP SIGNATURE-----\\n';;\n*) touch '{}';;\nesac\n",
+        ran.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = program.to_str().unwrap();
+    let now = crate::clock::now_ms();
+    watching(&c, "reviewer", &[Trigger::Commit { branch: None }], now);
+    looked(&c, &repo, true, now);
+
+    git(&repo, &["config", "gpg.format", "openpgp"]);
+    git(&repo, &["config", "gpg.program", program]);
+    git(&repo, &["config", "log.showSignature", "true"]);
+    commit(&repo, "b", "old text");
+    std::fs::write(repo.join("b"), "new text").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-S", "-m", "signed"]);
+    // A partial clone that lacks the old file fetches it for the diff.
+    let blob = Command::new("git")
+        .args(["rev-parse", "HEAD~1:b"])
+        .current_dir(&repo)
+        .envs(crate::git_env::env_for_cwd(&repo))
+        .output()
+        .unwrap();
+    let blob = String::from_utf8(blob.stdout).unwrap();
+    let (folder, file) = blob.trim().split_at(2);
+    std::fs::remove_file(repo.join(".git/objects").join(folder).join(file)).unwrap();
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialclone", "far"),
+        ("remote.far.url", "ssh://example.invalid/repo"),
+        ("remote.far.promisor", "true"),
+        ("core.sshCommand", program),
+    ] {
+        git(&repo, &["config", key, value]);
+    }
+    let _ = std::fs::remove_file(&ran);
+    looked(&c, &repo, true, now);
+    assert!(!ran.exists(), "a program of the repo ran");
+    assert_eq!(waiting(&c).len(), 2);
+}

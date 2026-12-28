@@ -15,6 +15,7 @@ The triggers of an agent are a part of its content, so `agents.update` edits the
 
 No trigger adds a poll.
 
+- The core reads commits with no transport, no lazy fetch and no signature check, so the config of a repo starts no program in these reads.
 - A commit counts when the watched branch, local or of `origin`, gets it. So a fast forward of `main` counts, and a commit on another branch does not. The core keeps the heads of each watched branch. Turning a trigger on keeps the present ones, so no history runs. A rewritten commit keeps its author, its time and its subject, and does not count twice.
 - A check is known when the record asks GitHub: when a project opens, after a push and each 60 s while a check runs (L1). With a check trigger on, the core also does the last two with no client. A check that ends on a machine where nothing was pushed is seen the next time the project opens. `agentsi activity github off` also stops these triggers.
 - A project with several repos is watched in each one. A run reads the folder of the first repo.
@@ -22,7 +23,8 @@ No trigger adds a poll.
 ## On, off and which agent
 
 - A trigger is off until `triggers.set` turns it on for one project. An agent for all projects is turned on project by project. It does not need to be on in the meetings of the project.
-- The stored row is the trigger itself. An edited trigger is a new one, and it is off. An archived agent starts nothing. An agent of a project that hides the one for all does not take its switches.
+- The stored row is the trigger itself. An edited trigger is a new one, and it is off. A removed one that comes back with an old version is off too.
+- The note of an agent says why the last event or schedule that started nothing did so, with its date. It stays until the owner turns a trigger of the agent on or off. An archived agent starts nothing. An agent of a project that hides the one for all does not take its switches.
 - One switch stops all triggers (`triggers.switch`). It is on until the owner turns it off. While off, nothing is collected and what waited is dropped. Turned on again, only what happens after counts. A try still runs.
 
 ## Read only

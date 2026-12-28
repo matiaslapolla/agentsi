@@ -256,8 +256,11 @@ async fn set(ctx: Ctx, p: TriggersSetParams) -> Result<TriggersListResult, RpcEr
         let (on, one) = (p.on, p.trigger.as_ref().map(rules::text_of));
         store
             .write(move |tx| {
+                // Heads that nothing watches are old: a trigger must not start on them.
+                rules::prune(tx)?;
                 if !on {
-                    return store::turn_off(tx, &product, &id, one.as_deref());
+                    store::turn_off(tx, &product, &id, one.as_deref())?;
+                    return rules::prune(tx);
                 }
                 for trigger in chosen {
                     store::turn_on(

@@ -917,7 +917,7 @@
             "type": "string"
           },
           "note": {
-            "description": "Why the last event or schedule started no run, such as a limit or an old event.",
+            "description": "Why the last event or schedule that started no run did so, with its date, such as a\nlimit or an old event. It stays until a trigger of the agent is turned on or off.",
             "type": [
               "string",
               "null"

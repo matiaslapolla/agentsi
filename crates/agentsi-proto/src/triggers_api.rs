@@ -96,7 +96,8 @@ pub struct AgentTriggers {
     pub limits: TriggerLimits,
     pub starts_today: u32,
     pub state: AgentTriggerState,
-    /// Why the last event or schedule started no run, such as a limit or an old event.
+    /// Why the last event or schedule that started no run did so, with its date, such as a
+    /// limit or an old event. It stays until a trigger of the agent is turned on or off.
     pub note: Option<String>,
     pub last_run: Option<TriggerRun>,
 }

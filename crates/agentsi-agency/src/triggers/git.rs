@@ -20,9 +20,20 @@ const SHOWN: usize = 5;
 /// The most characters of the changes of one commit.
 const SHOW_MAX: usize = 8_000;
 
+/// The config of a repo must not make these reads start a program: a partial clone fetches a
+/// missing file through the ssh command of the repo, and a signed commit is checked with its
+/// gpg program.
 fn run(repo: &Path, args: &[&str]) -> Option<String> {
-    let env = [("GIT_OPTIONAL_LOCKS".to_string(), "0".to_string())];
-    let out = git_limited(repo, args, &env, LIMIT);
+    let env = [
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_NO_LAZY_FETCH", "1"),
+        // No transport at all, for a git that does not know the variable above.
+        ("GIT_ALLOW_PROTOCOL", ""),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()));
+    let mut all = vec!["-c", "log.showSignature=false"];
+    all.extend_from_slice(args);
+    let out = git_limited(repo, &all, &env, LIMIT);
     out.ok.then_some(out.stdout)
 }
 
@@ -85,20 +96,21 @@ fn changes(repo: &Path, sha: &str) -> String {
     out.chars().take(SHOW_MAX).collect()
 }
 
-fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Vec<Commit> {
+fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Option<Vec<Commit>> {
     let count = format!("--max-count={COMMITS}");
     let mut args = vec![
         "log",
         &count,
         "--ignore-missing",
+        "--no-show-signature",
         "--format=%H%x1f%ae%x1f%at%x1f%ct%x1f%an%x1f%P%x1f%s%x1e",
     ];
     args.extend(heads.iter().map(String::as_str));
     args.push("--not");
     args.extend(known.iter().map(String::as_str));
     args.push("--");
-    let out = run(repo, &args).unwrap_or_default();
-    out.split('\x1e')
+    let commits = run(repo, &args)?
+        .split('\x1e')
         .filter_map(|record| {
             let mut f = record.trim_start_matches('\n').split('\x1f');
             Some(Commit {
@@ -112,7 +124,8 @@ fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Vec<Commit> {
                 changes: String::new(),
             })
         })
-        .collect()
+        .collect();
+    Some(commits)
 }
 
 fn head_key(repo: &Path, branch: &Option<String>) -> String {
@@ -139,8 +152,23 @@ pub fn branches(watched: &[Watched], product: &str) -> Vec<Option<String>> {
     found
 }
 
+/// Drops the kept heads of each branch that no trigger of its project waits for, so a trigger
+/// that is turned on again starts from the present heads.
+pub fn forget_unwatched(c: &Connection, watched: &[Watched]) -> Result<()> {
+    for (product, key) in store::keys(c, "head:")? {
+        // A branch name has no `:`.
+        let branch = key.rsplit_once(':').map(|(_, b)| b).unwrap_or_default();
+        let branch = Some(branch.to_string()).filter(|b| !b.is_empty());
+        if !branches(watched, &product).contains(&branch) {
+            store::set_state(c, &product, &key, None)?;
+        }
+    }
+    Ok(())
+}
+
 /// Reads one branch. `known` gives the heads that the last look kept. The first look keeps
-/// them and finds no commit. `None`: the repo has no such branch.
+/// them and finds no commit. `None`: the repo has no such branch, or git failed, so the kept
+/// heads stay for the next look.
 pub fn look(
     repo: &Path,
     branch: Option<String>,
@@ -156,7 +184,7 @@ pub fn look(
     }
     let key = head_key(repo, &branch);
     let mut commits = match known(&key) {
-        Some(known) if known != heads => new_commits(repo, &heads, &known),
+        Some(known) if known != heads => new_commits(repo, &heads, &known)?,
         _ => Vec::new(),
     };
     for commit in commits.iter_mut().take(SHOWN) {

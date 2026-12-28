@@ -411,6 +411,16 @@ pub fn state(c: &Connection, product: &str, key: &str) -> Result<Option<String>>
     .optional()?)
 }
 
+/// The product and the key of each value of `trigger_state` whose key starts with `prefix`.
+pub fn keys(c: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
+    let mut stmt =
+        c.prepare("select product, key from trigger_state where substr(key, 1, length(?1)) = ?1")?;
+    let rows = stmt
+        .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 pub fn set_state(c: &Connection, product: &str, key: &str, value: Option<&str>) -> Result<()> {
     match value {
         Some(value) => c.execute(

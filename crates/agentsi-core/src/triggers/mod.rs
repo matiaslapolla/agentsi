@@ -172,6 +172,11 @@ fn watched_now(core: &Core) -> Vec<Watched> {
 
 /// Tells the git watcher and the GitHub reads what the triggers wait for.
 pub(crate) fn refresh(core: &Core) {
+    if let Some(db) = db(core)
+        && let Err(e) = db.write(|tx| rules::prune(tx))
+    {
+        eprintln!("core: the triggers were not tidied: {e}");
+    }
     let watched = watched_now(core);
     let has = |w: &Watched, f: fn(&Trigger) -> bool| w.on.iter().any(|(t, _)| f(t));
     let commits = watched
@@ -318,11 +323,24 @@ fn schedules(c: &Connection, watched: &[Watched], now: i64) -> agentsi_store::Re
             let Some(slot) = latest_slot(&System, days, at, now) else {
                 continue;
             };
-            let key = format!("schedule:{}:{}", rules::text_of(trigger), slot.date);
+            let key_of = |date: &str| format!("schedule:{}:{date}", rules::text_of(trigger));
+            let key = key_of(&slot.date);
             if slot.ms < *since || store::has_event(c, &w.product, &w.agent.id, &key)? {
                 continue;
             }
             let words = rules::words(trigger);
+            // The one before this one did not run either: the computer was off for longer.
+            if let Some(before) = latest_slot(&System, days, at, slot.ms - 1)
+                && before.ms >= *since
+                && !store::has_event(c, &w.product, &w.agent.id, &key_of(&before.date))?
+            {
+                let text = format!(
+                    "Starts of \"{words}\" up to {} were missed, for example while the computer \
+                     was off. Only the newest one can run.",
+                    before.date
+                );
+                rules::note(c, &w.product, &w.agent.id, Some(&text))?;
+            }
             let happened = Happened {
                 key,
                 at_ms: slot.ms,
@@ -391,6 +409,14 @@ fn tick(core: &Arc<Core>, seen: &mut HashMap<i64, i64>, quiet: i64) -> Due {
             .into_iter()
             .partition(|e| found.is_none() || now - e.at_ms >= rules::STALE_MS);
         close(&db, &stale, false);
+        if found.is_some() && !stale.is_empty() {
+            keep_note(
+                &db,
+                &product,
+                &agent,
+                "Something waited for more than 12 hours, so it started no run.",
+            );
+        }
         let Some(found) = found.filter(|_| !events.is_empty()) else {
             continue;
         };
@@ -421,26 +447,28 @@ fn tick(core: &Arc<Core>, seen: &mut HashMap<i64, i64>, quiet: i64) -> Due {
             next = Some(next.map_or(at, |n| n.min(at)));
             continue;
         }
-        let note = match begin(core, &db, &product, &found.agent, reasons, false) {
+        match begin(core, &db, &product, &found.agent, reasons, false) {
             Ok(job) => {
                 close(&db, &events, true);
                 spawn(core, job);
-                None
             }
-            Err(Refusal::Busy) => continue,
+            Err(Refusal::Busy) => {}
             Err(refusal) => {
                 close(&db, &events, false);
-                Some(refusal.to_string())
+                keep_note(&db, &product, &agent, &refusal.to_string());
             }
-        };
-        let (p, a) = (product.clone(), agent.clone());
-        if let Err(e) = db.write(move |tx| rules::note(tx, &p, &a, note.as_deref())) {
-            eprintln!("core: the triggers kept no note: {e}");
         }
     }
     Due {
         next_ms: next,
         schedules: !scheduled.is_empty(),
+    }
+}
+
+fn keep_note(db: &Store, product: &str, agent: &str, text: &str) {
+    let (p, a, text) = (product.to_string(), agent.to_string(), text.to_string());
+    if let Err(e) = db.write(move |tx| rules::note(tx, &p, &a, Some(&text))) {
+        eprintln!("core: the triggers kept no note: {e}");
     }
 }
 
