@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es-AR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paletas para AgentSI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+:root {
+  --ui: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --p-bg: #f3f3f3; --p-panel: #ffffff; --p-text: #1b1b1b; --p-soft: #555555;
+  --p-line: #d6d6d6; --p-edge: #808080; --p-on: #1b1b1b; --p-on-text: #ffffff;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --p-bg: #161616; --p-panel: #202020; --p-text: #ededed; --p-soft: #b0b0b0;
+  --p-line: #363636; --p-edge: #858585; --p-on: #ededed; --p-on-text: #161616;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; font-variant-ligatures: none; }
+body { margin: 0; background: var(--p-bg); color: var(--p-text); font: 400 16px/24px var(--ui); }
+h1, h2, h3, p, ol, ul, dl, dd { margin: 0; padding: 0; }
+button, select { font: inherit; color: inherit; }
+.page { max-width: 1440px; margin: 0 auto; padding: 32px 24px 64px; }
+.intro { display: grid; gap: 8px; max-width: 68ch; margin-bottom: 24px; }
+h1 { font-size: 28px; line-height: 36px; font-weight: 600; text-wrap: balance; }
+h2 { font-size: 20px; line-height: 28px; font-weight: 600; }
+.soft { color: var(--p-soft); }
+
+.bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: end; gap: 12px 24px;
+  margin: 0 -24px 16px; padding: 12px 24px; background: var(--p-bg); border-bottom: 1px solid var(--p-line); }
+.bar .answer { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.answer output { font: 400 14px/20px var(--mono); }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend, .field > span { display: block; padding: 0; font-size: 13px; line-height: 16px; color: var(--p-soft); margin-bottom: 4px; }
+.seg { display: inline-flex; border: 1px solid var(--p-edge); border-radius: 6px; overflow: hidden; background: var(--p-panel); }
+.seg button { border: 0; background: none; padding: 0 12px; height: 36px; cursor: pointer; font-size: 15px; }
+.seg button + button { border-left: 1px solid var(--p-line); }
+.seg button[aria-pressed="true"] { background: var(--p-on); color: var(--p-on-text); }
+.field select { height: 38px; padding: 0 8px; border: 1px solid var(--p-edge); border-radius: 6px; background: var(--p-panel); font-size: 15px; max-width: 100%; }
+.main-button, .plain-button { height: 38px; padding: 0 14px; border-radius: 6px; cursor: pointer; font-size: 15px; white-space: nowrap; }
+.main-button { border: 1px solid var(--p-on); background: var(--p-on); color: var(--p-on-text); font-weight: 500; }
+.plain-button { border: 1px solid var(--p-edge); background: var(--p-panel); }
+.page :is(button, select, summary):focus-visible { outline: 2px solid var(--p-text); outline-offset: 2px; }
+.seg button:focus-visible { outline-offset: -4px; outline-color: currentColor; }
+[hidden] { display: none !important; }
+
+.stage { scroll-margin-top: 96px; display: grid; gap: 24px 16px; grid-template-columns: minmax(0, 1fr); }
+.stage.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shot { container-type: inline-size; min-width: 0; }
+.shot-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
+.shot-head p { flex: 1 1 260px; font-size: 15px; line-height: 20px; color: var(--p-soft); }
+.shot-head strong { color: var(--p-text); font-weight: 600; }
+
+/* The AgentSI screen. Only the variables change from one palette to the next. */
+.app { display: grid; grid-template-columns: 208px minmax(0, 1fr) 332px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font: 400 14px/20px var(--ui); }
+.app .side { grid-row: 1 / 3; background: var(--canvas); border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; }
+.app .row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: 6px; min-width: 0; }
+.app .row span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .row:hover, .app .row.over { background: var(--hover); }
+.app .row.on { background: var(--selected); font-weight: 500; }
+.app .row .end { margin-left: auto; font-size: 12px; line-height: 16px; flex: none; }
+.app .row svg, .app .row .dot { flex: none; }
+.app .row svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.app .row svg:not(.mark) { color: var(--text-2); }
+.app .sub { padding-left: 16px; color: var(--text-2); }
+.app .sub.on { color: var(--text); }
+.app .group { color: var(--text-3); font-size: 12px; line-height: 16px; padding: 12px 8px 4px; }
+.app .foot { margin-top: auto; }
+.app .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+.app .mark { width: 12px; height: 12px; flex: none; }
+.app .row svg.mark { width: 12px; height: 12px; stroke-width: 2; }
+.app svg.is-run { fill: currentColor; }
+.app .is-run { color: var(--accent); } .app .is-need { color: var(--warn); }
+.app .is-fail { color: var(--danger); } .app .is-ok { color: var(--ok); } .app .is-idle { color: var(--text-3); }
+.app .talk { grid-column: 2; display: flex; flex-direction: column; min-width: 0; }
+.app .top { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.app .top b { font-weight: 600; font-size: 16px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .top .end { margin-left: auto; font-size: 12px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.app .flow { display: grid; gap: 16px; padding: 16px; font-size: 15px; line-height: 24px; max-width: 680px; }
+.app .mine { justify-self: end; max-width: 88%; background: var(--hover); border-radius: 10px; padding: 8px 12px; }
+.app .who { font-size: 12px; line-height: 16px; color: var(--text-3); margin-bottom: 4px; }
+.app code { font: 400 13px/20px var(--mono); background: var(--canvas); border-radius: 4px; padding: 1px 4px; }
+.app a { color: var(--accent); }
+.app .work { font-size: 14px; line-height: 20px; border-block: 1px solid var(--line); }
+.app .work summary { cursor: pointer; padding: 8px 0; color: var(--text-2); }
+.app .work ul { list-style: none; padding: 0 0 8px 18px; display: grid; gap: 4px; color: var(--text-2); }
+.app .work .miss { padding: 0 0 8px 18px; }
+.app .ask { border-left: 2px solid var(--warn); padding: 4px 0 4px 14px; display: grid; gap: 8px; }
+.app .ask.done { border-left-color: var(--ok); } .app .ask.gone { border-left-color: var(--danger); }
+.app .ask h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.app .ask p { color: var(--text-2); }
+.app .tag { justify-self: start; font-size: 12px; line-height: 16px; font-weight: 500; padding: 2px 8px; border-radius: 6px; background: var(--warn-tint); color: var(--warn); }
+.app .done .tag { background: var(--ok-tint); color: var(--ok); }
+.app .gone .tag { background: var(--danger-tint); color: var(--danger); }
+.app .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.app .btn { height: 32px; padding: 0 14px; border-radius: 6px; font: 500 14px/20px var(--ui); cursor: pointer; background: var(--raised); color: var(--text); border: 1px solid var(--control-border); }
+.app .btn:hover { background: var(--hover); }
+.app .btn.first { background: var(--text); color: var(--surface); border-color: var(--text); }
+.app :is(.btn, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.app .write { margin: 0 16px 16px; border: 1px solid var(--control-border); border-radius: 6px; background: var(--raised); padding: 8px 12px; display: flex; gap: 8px; color: var(--text-3); max-width: 648px; outline: 2px solid var(--accent); outline-offset: 2px; }
+.app .write .end { margin-left: auto; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.app .detail { grid-column: 3; grid-row: 1 / 3; border-left: 1px solid var(--line); min-width: 0; }
+.app .file { display: flex; gap: 8px; padding: 12px 16px 8px; font: 400 12px/16px var(--mono); }
+.app .file span:first-child { margin-right: auto; }
+.app .diff { font: 400 12px/20px var(--mono); overflow-x: auto; }
+.app .diff > div { width: max-content; min-width: 100%; }
+.app .diff .ln { padding: 0 16px 0 8px; white-space: pre; display: block; color: var(--text-2); }
+.app .diff .add { background: var(--ok-tint); color: var(--text); } .app .diff .del { background: var(--danger-tint); color: var(--text); }
+.app .diff .add::before { content: "+ "; color: var(--ok); } .app .diff .del::before { content: "− "; color: var(--danger); }
+.app .diff .same::before { content: "  "; }
+.app .facts { display: grid; gap: 4px 12px; grid-template-columns: auto minmax(0, 1fr); padding: 16px; margin: 12px 0 0; border-top: 1px solid var(--line); }
+.app .facts dt { color: var(--text-3); }
+.app .facts dd { display: flex; align-items: center; gap: 6px; }
+.app .term { grid-column: 2; background: var(--canvas); border-top: 1px solid var(--line); min-width: 0; }
+.app .term pre { margin: 0; padding: 10px 16px; font: 400 12.5px/19px var(--mono); overflow-x: auto; }
+.app .t-head { font-size: 12px; line-height: 16px; padding: 8px 16px 0; color: var(--text-3); }
+.app .ansi { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; padding: 0 16px 12px; max-width: 420px; }
+.app .ansi i { height: 14px; border-radius: 3px; }
+@container (max-width: 1000px) {
+  .app { grid-template-columns: 176px minmax(0, 1fr); }
+  .app .side { grid-row: 1; } .app .talk { grid-column: 2; }
+  .app .term { grid-column: 1 / 3; } .app .detail { grid-column: 1 / 3; grid-row: auto; border-left: 0; border-top: 1px solid var(--line); }
+}
+@container (max-width: 560px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .app .side, .app .talk, .app .term, .app .detail { grid-column: 1; }
+  .app .side { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+.rank { margin-top: 48px; display: grid; gap: 16px; }
+.rank ol { list-style: none; border-top: 1px solid var(--p-line); }
+.rank li { display: grid; grid-template-columns: 32px 190px minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--p-line); }
+.rank .n { font-size: 20px; font-variant-numeric: tabular-nums; color: var(--p-soft); }
+.rank h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.chips { display: flex; margin-top: 4px; border: 1px solid var(--p-line); border-radius: 6px; overflow: hidden; height: 24px; }
+.chips i { flex: 1; }
+.rank .why { max-width: 72ch; }
+.rank .do { display: flex; gap: 8px; }
+.values { margin-top: 40px; }
+.values summary { cursor: pointer; font-weight: 600; font-size: 20px; line-height: 28px; }
+.values .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 16px; margin-top: 16px; }
+.values .val { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; min-width: 0; }
+.values .val i { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--p-line); flex: none; }
+.values .val code { font: 400 13px/20px var(--mono); margin-left: auto; }
+.notes { margin-top: 40px; display: grid; gap: 8px; max-width: 72ch; }
+.notes ul { padding-left: 20px; display: grid; gap: 4px; }
+
+@media (max-width: 760px) {
+  .page { padding: 24px 16px 48px; }
+  .bar { position: static; margin: 0 -16px 16px; padding: 12px 16px; }
+  .bar .answer { margin-left: 0; width: 100%; justify-content: space-between; }
+  .stage.two { grid-template-columns: minmax(0, 1fr); }
+  .rank li { grid-template-columns: 24px minmax(0, 1fr); }
+  .rank .why, .rank .do { grid-column: 2; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="intro">
+    <h1>Elegí la paleta de AgentSI</h1>
+    <p>La pantalla es siempre la misma. Solo cambia el color. La letra ya está aprobada.</p>
+    <p class="soft">Mi recomendación es <strong id="best"></strong>. El orden completo está debajo de la pantalla.</p>
+  </header>
+
+  <div class="bar">
+    <fieldset><legend>Tema</legend><div class="seg" id="theme">
+      <button type="button" data-v="light">Claro</button><button type="button" data-v="dark">Oscuro</button></div></fieldset>
+    <fieldset><legend>Vista</legend><div class="seg" id="view">
+      <button type="button" data-v="one">Una</button><button type="button" data-v="two">Comparar dos</button></div></fieldset>
+    <label class="field"><span id="label-a">Paleta</span><select id="a"></select></label>
+    <label class="field" id="field-b"><span>Segunda paleta</span><select id="b"></select></label>
+    <div class="answer">
+      <output id="answer" aria-live="polite"></output>
+      <button type="button" class="main-button" id="copy">Copiar respuesta</button>
+    </div>
+  </div>
+
+  <main>
+    <div class="stage" id="stage"></div>
+    <section class="rank" aria-labelledby="rank-title">
+      <h2 id="rank-title">Mi orden, y por qué</h2>
+      <ol id="rank"></ol>
+    </section>
+    <details class="values">
+      <summary>Valores de <span id="values-name"></span></summary>
+      <div class="grid" id="values"></div>
+    </details>
+    <section class="notes" aria-labelledby="notes-title">
+      <h2 id="notes-title">Qué se midió</h2>
+      <ul>
+        <li>Todo el texto llega a 4,5:1 en las cinco superficies.</li>
+        <li>Los bordes de los controles y el foco llegan a 3:1.</li>
+        <li>Los cuatro colores de estado se distinguen también con deuteranopía, protanopía y tritanopía. Es una simulación, no una prueba con personas.</li>
+        <li>Ledger es la referencia. No es una de las seis paletas nuevas, pero también la podés elegir. Sus colores de terminal son una propuesta mía.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<template id="screen">
+  <div class="app">
+    <nav class="side" aria-label="Barra lateral de ejemplo">
+      <div class="row"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span>Buscar</span></div>
+      <div class="row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7a4 4 0 0 1 8 0c0 3.5 1.5 4.5 1.5 4.5h-11S4 10.500 4 7M6.800 14h2.400"/></svg><span>Te necesita</span><span class="end is-need" data-need>2</span></div>
+      <div class="group">Proyectos</div>
+      <div class="row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.500V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.500 3H3a1 1 0 0 0-1 1z"/></svg><span>agentsi</span></div>
+      <div class="row sub on"><svg class="mark is-need" viewBox="0 0 12 12" role="img" aria-label="Te necesita"><title>Te necesita</title><path d="M6 1.500v5.500M6 10v.5"/></svg><span>Copia antes de migrar</span></div>
+      <div class="row sub over"><svg class="mark is-run" viewBox="0 0 12 12" role="img" aria-label="En curso"><title>En curso</title><path d="M3 2l6.500 4L3 10z"/></svg><span>Paneles de terminal</span></div>
+      <div class="row sub"><svg class="mark is-fail" viewBox="0 0 12 12" role="img" aria-label="Falló"><title>Falló</title><path d="M2.500 2.500l7 7M9.500 2.500l-7 7"/></svg><span>Revisión de CI</span></div>
+      <div class="row sub"><svg class="mark is-ok" viewBox="0 0 12 12" role="img" aria-label="Listo"><title>Listo</title><path d="M1.500 6.500l3 3 6-7"/></svg><span>Notas de la 0.2.0</span></div>
+      <div class="row sub"><svg class="mark is-idle" viewBox="0 0 12 12" role="img" aria-label="En reposo"><title>En reposo</title><path d="M10 6a4 4 0 1 1-8 0a4 4 0 0 1 8 0z"/></svg><span>Terminal 1</span></div>
+      <div class="row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.500V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.500 3H3a1 1 0 0 0-1 1z"/></svg><span>tienda-web</span></div>
+      <div class="row foot"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h7M13 5h1M2 11h1M7 11h7"/><circle cx="11" cy="5" r="2"/><circle cx="5" cy="11" r="2"/></svg><span>Ajustes</span></div>
+    </nav>
+    <section class="talk">
+      <div class="top"><b>Copia antes de migrar</b><span class="end is-run"><i class="dot"></i>Dev trabaja</span></div>
+      <div class="flow">
+        <div class="mine">Antes de cambiar la base de datos, guardá una copia. Si la copia falla, no migres.</div>
+        <div>
+          <div class="who">Dev</div>
+          <p>Listo. La copia se hace antes de cada migración, y se comprueba. El cambio está en <a href="#stage">store.rs</a>. Si falla, <code>open()</code> devuelve el error y la base queda igual.</p>
+        </div>
+        <details class="work">
+          <summary>40 pasos, 3 min, 2 archivos</summary>
+          <ul><li>Leyó <code>store.rs</code> y <code>backup.rs</code></li><li>Escribió una prueba que falla</li><li class="is-ok">✓ 41 pruebas pasan</li></ul>
+          </details>
+        <div class="is-fail">✕ Un paso falló: no hay espacio para la copia de prueba.</div>
+        <div class="ask">
+          <span class="tag">Te necesita</span>
+          <h3>¿Guardamos estas copias para siempre?</h3>
+          <p>Ocupan unos 12 MB por versión. La limpieza automática no las borra.</p>
+          <div class="acts"><button type="button" class="btn first" data-act="done">Aprobar</button><button type="button" class="btn" data-act="gone">Rechazar</button><button type="button" class="btn" data-act="undo" hidden>Volver a probar</button></div>
+        </div>
+      </div>
+      <div class="write"><span>Escribile a Dev</span><span class="end">Preguntar</span></div>
+    </section>
+    <section class="term">
+      <div class="t-head">Terminal 1</div>
+      <pre data-term></pre>
+      <div class="ansi" role="img" aria-label="Los 16 colores de la terminal"></div>
+    </section>
+    <aside class="detail">
+      <div class="top"><b>Detalle</b><span class="end" style="color:var(--text-2)">Cambios</span></div>
+      <div class="file"><span>core/src/store.rs</span><span class="is-ok">+5</span><span class="is-fail">−2</span></div>
+      <div class="diff" tabindex="0" aria-label="Cambios en store.rs"><div data-diff></div></div>
+      <dl class="facts">
+        <dt>Pruebas</dt><dd class="is-ok"><i class="dot"></i>41 pasan</dd>
+        <dt>CI</dt><dd class="is-run"><i class="dot"></i>En curso</dd>
+        <dt>Decisión</dt><dd class="is-need" data-decision><i class="dot"></i><span>Pendiente</span></dd>
+        <dt>Disco</dt><dd class="is-fail"><i class="dot"></i>Sin espacio</dd>
+        <dt>Rama</dt><dd><code>copia-antes</code></dd>
+      </dl>
+    </aside>
+  </div>
+</template>
+
+<script type="application/json" id="data">{"version":1,"reference":{"id":"ledger","name":"Ledger","idea":"Reference from R7.md: green-grey neutrals, ink buttons, petrol accent.","note":"R7.md defines no terminal colors. The 16 here come from the hues of its states.","light":{"tokens":{"canvas":"#ecf1f1","surface":"#f8fbfa","raised":"#ffffff","hover":"#e2e9e8","selected":"#cce5eb","text":"#182021","text-2":"#475254","text-3":"#596466","line":"#d2d9d9","control-border":"#7e8a8c","accent":"#02657c","ok":"#22683b","warn":"#7f5314","danger":"#b02b27","ok-tint":"#ddf1e1","warn-tint":"#fbebcf","danger-tint":"#fde7e4"},"terminal":{"black":"#272f2f","red":"#ad332d","green":"#036d39","yellow":"#7d5808","blue":"#1c619f","magenta":"#8f4381","cyan":"#0d6877","white":"#646e6e","bright-black":"#515a5a","bright-red":"#951819","bright-green":"#08572d","bright-yellow":"#644601","bright-blue":"#034d88","bright-magenta":"#792e6c","bright-cyan":"#09535f","bright-white":"#818b8b"}},"dark":{"tokens":{"canvas":"#0f1414","surface":"#151b1b","raised":"#1c2324","hover":"#232c2d","selected":"#1b363d","text":"#e7ecec","text-2":"#b2bbbb","text-3":"#96a1a1","line":"#2b3334","control-border":"#697677","accent":"#67c8db","ok":"#75d291","warn":"#edbb64","danger":"#f68880","ok-tint":"#1b3121","warn-tint":"#3a2b16","danger-tint":"#47211e"},"terminal":{"black":"#5b6464","red":"#fc7a6f","green":"#5cb379","yellow":"#c79a4c","blue":"#63a6e8","magenta":"#d886c6","cyan":"#44afc2","white":"#b1bcbb","bright-black":"#788282","bright-red":"#fea89e","bright-green":"#7ad195","bright-yellow":"#e5b769","bright-blue":"#89c3ff","bright-magenta":"#f7a3e5","bright-cyan":"#65cde1","bright-white":"#d7e2e1"}}},"palettes":[{"id":"grafito","name":"Grafito","idea":"Normal work has no color at all: a color on the screen is always a state that you should read.","for":"A person who watches many agents and wants to see the exception first.","light":{"tokens":{"canvas":"#f2f2f2","surface":"#fafafa","raised":"#ffffff","hover":"#e8e8e8","selected":"#dedede","text":"#141414","text-2":"#4c4c4c","text-3":"#606060","line":"#d4d4d4","control-border":"#7b7b7b","accent":"#202020","ok":"#056f43","warn":"#6f4a06","danger":"#c20439","ok-tint":"#dcf2df","warn-tint":"#f8e9d0","danger-tint":"#fde5e2"},"terminal":{"black":"#2e2e2e","red":"#b23631","green":"#167136","yellow":"#7e5d01","blue":"#2663ad","magenta":"#974288","cyan":"#036d77","white":"#6d6d6d","bright-black":"#595959","bright-red":"#9c0912","bright-green":"#065927","bright-yellow":"#624806","bright-blue":"#044c94","bright-magenta":"#812673","bright-cyan":"#0b555c","bright-white":"#8a8a8a"}},"dark":{"tokens":{"canvas":"#141414","surface":"#1c1c1c","raised":"#242424","hover":"#2b2b2b","selected":"#393939","text":"#eeeeee","text-2":"#c0c0c0","text-3":"#a5a5a5","line":"#333333","control-border":"#858585","accent":"#f1f1f1","ok":"#23ba7d","warn":"#d7a30f","danger":"#ff7c6f","ok-tint":"#1c3422","warn-tint":"#3a2b0f","danger-tint":"#422522"},"terminal":{"black":"#636363","red":"#f67b6f","green":"#62b074","yellow":"#bf9b4a","blue":"#68a2ed","magenta":"#d883c6","cyan":"#4eadb7","white":"#bbbbbb","bright-black":"#818181","bright-red":"#feaa9f","bright-green":"#7bd28f","bright-yellow":"#e2ba61","bright-blue":"#93c2ff","bright-magenta":"#ff9fea","bright-cyan":"#67ced9","bright-white":"#e1e1e1"}}},{"id":"marco","name":"Marco","idea":"The frame has the color and the content is neutral: green says \"where you are\", white says \"what you read\".","for":"A person who moves between projects all day and wants the app to have a face without noise.","light":{"tokens":{"canvas":"#d8e8dd","surface":"#f8fbf9","raised":"#ffffff","hover":"#e7efea","selected":"#c3e5d5","text":"#0e1914","text-2":"#434f4a","text-3":"#56625d","line":"#c8d7cf","control-border":"#717e78","accent":"#035941","ok":"#5c6702","warn":"#5f3f02","danger":"#bf1147","ok-tint":"#e1efd4","warn-tint":"#f7e8ca","danger-tint":"#ffe2df"},"terminal":{"black":"#1d2722","red":"#b32f2b","green":"#037032","yellow":"#7b5b02","blue":"#1d60ae","magenta":"#973e88","cyan":"#0a6b74","white":"#5b6761","bright-black":"#48544f","bright-red":"#97050f","bright-green":"#015624","bright-yellow":"#5e4605","bright-blue":"#004891","bright-magenta":"#801e72","bright-cyan":"#02525a","bright-white":"#77847e"}},"dark":{"tokens":{"canvas":"#0b231a","surface":"#161817","raised":"#1f2321","hover":"#222f29","selected":"#184435","text":"#e8eeeb","text-2":"#bcc7c2","text-3":"#a1aca6","line":"#29332e","control-border":"#818c86","accent":"#78ebd5","ok":"#a2b118","warn":"#fec870","danger":"#fe8481","ok-tint":"#26321a","warn-tint":"#392c0f","danger-tint":"#422522"},"terminal":{"black":"#636c68","red":"#fd7e72","green":"#5db673","yellow":"#c79e40","blue":"#64a7fa","magenta":"#e283cf","cyan":"#44b3be","white":"#bcc7c1","bright-black":"#818b86","bright-red":"#feb1a7","bright-green":"#77d98e","bright-yellow":"#ecbe59","bright-blue":"#9ec8fd","bright-magenta":"#fea9eb","bright-cyan":"#5dd5e1","bright-white":"#e3efe9"}}},{"id":"penumbra","name":"Penumbra","idea":"Light and dark meet in the middle: no white, no black, so a change of window or of theme never dazzles.","for":"A person who works at night, or in a room where the light changes.","light":{"tokens":{"canvas":"#dedfd7","surface":"#e7e7df","raised":"#edede6","hover":"#d5d5cd","selected":"#ddcad8","text":"#25281d","text-2":"#4b4c41","text-3":"#56584d","line":"#bbbcb0","control-border":"#707267","accent":"#873b78","ok":"#056335","warn":"#593e03","danger":"#a9222e","ok-tint":"#c7e2c7","warn-tint":"#e8d7b6","danger-tint":"#f6cfc8"},"terminal":{"black":"#202218","red":"#a13b34","green":"#256939","yellow":"#765806","blue":"#2d5e9b","magenta":"#89447c","cyan":"#016770","white":"#616257","bright-black":"#4d4f44","bright-red":"#8e1f1d","bright-green":"#025625","bright-yellow":"#5f4601","bright-blue":"#11498a","bright-magenta":"#772d6a","bright-cyan":"#075259","bright-white":"#7c7e73"}},"dark":{"tokens":{"canvas":"#242520","surface":"#2b2c27","raised":"#33342f","hover":"#393a35","selected":"#4b3749","text":"#dedfd5","text-2":"#b9bcaf","text-3":"#a9ac9f","line":"#404239","control-border":"#898b7f","accent":"#d990d0","ok":"#71cb91","warn":"#efc960","danger":"#fe876c","ok-tint":"#2a402b","warn-tint":"#44371b","danger-tint":"#4e302b"},"terminal":{"black":"#6d7064","red":"#e57f74","green":"#6baa78","yellow":"#b69858","blue":"#6e9fdc","magenta":"#cb85bc","cyan":"#5da7b0","white":"#cacdbf","bright-black":"#8d9083","bright-red":"#fea398","bright-green":"#85cb93","bright-yellow":"#d8b770","bright-blue":"#8cbefd","bright-magenta":"#f1a1df","bright-cyan":"#76c8d1","bright-white":"#f3f6e8"}}},{"id":"faro","name":"Faro","idea":"Nobody has to tell red from green: \"ok\" is blue, danger is vermilion, and each state has its own step of light.","for":"A team in which some people do not see all colors, or a person who does not.","light":{"tokens":{"canvas":"#eef0f4","surface":"#f9fafc","raised":"#ffffff","hover":"#dfe3eb","selected":"#d2daed","text":"#13161d","text-2":"#474a52","text-3":"#5a5d66","line":"#d1d4db","control-border":"#757881","accent":"#22212c","ok":"#015ab4","warn":"#7a5905","danger":"#7e2301","ok-tint":"#deedfe","warn-tint":"#f2ebd3","danger-tint":"#ffe5da"},"terminal":{"black":"#2b2d35","red":"#b03702","green":"#0c6e5c","yellow":"#7b5c0a","blue":"#1961b3","magenta":"#9b3c8a","cyan":"#076c74","white":"#686c75","bright-black":"#555861","bright-red":"#872903","bright-green":"#045445","bright-yellow":"#5e4607","bright-blue":"#004891","bright-magenta":"#831974","bright-cyan":"#095258","bright-white":"#868992"}},"dark":{"tokens":{"canvas":"#13161d","surface":"#1b1e25","raised":"#23262d","hover":"#2a2e37","selected":"#363e51","text":"#edeef3","text-2":"#c3c7d0","text-3":"#a8abb5","line":"#30343d","control-border":"#878b93","accent":"#ffffff","ok":"#67affe","warn":"#f0cd38","danger":"#fd8a78","ok-tint":"#203147","warn-tint":"#3a2f12","danger-tint":"#44281f"},"terminal":{"black":"#61646c","red":"#f97e57","green":"#2db598","yellow":"#c49c3e","blue":"#61a4f7","magenta":"#e080cc","cyan":"#40b0bb","white":"#b8bcc5","bright-black":"#7e828b","bright-red":"#fdae95","bright-green":"#47d7b7","bright-yellow":"#e8bb55","bright-blue":"#97c4fd","bright-magenta":"#ffa2eb","bright-cyan":"#59d2de","bright-white":"#dee3ec"}}},{"id":"tinta","name":"Tinta","idea":"The color is in the letters, not behind them: blue ink on plain white, as with a fountain pen.","for":"A person who reads long answers and wants identity without tinted panels.","light":{"tokens":{"canvas":"#f3f3f5","surface":"#ffffff","raised":"#ffffff","hover":"#e5eaf2","selected":"#d6e4fc","text":"#0d2254","text-2":"#394f79","text-3":"#4c638f","line":"#d2d9e7","control-border":"#677fac","accent":"#0a50e3","ok":"#02542e","warn":"#8a5907","danger":"#a50536","ok-tint":"#ddf6e4","warn-tint":"#faedd3","danger-tint":"#fee9e8"},"terminal":{"black":"#1a2e55","red":"#be2726","green":"#077333","yellow":"#7e5e09","blue":"#1362b9","magenta":"#9f3b8e","cyan":"#096e77","white":"#566e9a","bright-black":"#435a85","bright-red":"#9c000e","bright-green":"#025826","bright-yellow":"#604805","bright-blue":"#044a93","bright-magenta":"#881578","bright-cyan":"#08545a","bright-white":"#738cba"}},"dark":{"tokens":{"canvas":"#161719","surface":"#1d1e1f","raised":"#262628","hover":"#282e38","selected":"#273c64","text":"#dbe9fd","text-2":"#afc6e9","text-3":"#94abcc","line":"#2f343e","control-border":"#758bab","accent":"#73a9fd","ok":"#49e5b0","warn":"#cea60a","danger":"#ff8387","ok-tint":"#1c3726","warn-tint":"#3b2e12","danger-tint":"#442727"},"terminal":{"black":"#516684","red":"#fe7a6e","green":"#56b56e","yellow":"#c69c36","blue":"#5fa4fc","magenta":"#e37fcf","cyan":"#38b1be","white":"#a7bfe1","bright-black":"#6f84a4","bright-red":"#feada3","bright-green":"#6fd788","bright-yellow":"#eabb4d","bright-blue":"#98c5fe","bright-magenta":"#fea4ea","bright-cyan":"#51d3e0","bright-white":"#d3e5fe"}}},{"id":"dos-voces","name":"Dos voces","idea":"Temperature says who acts: your side is warm grey, and cyan marks agent work and the focus, nothing else.","for":"A person who delegates a lot and needs to see at a glance what the machine is doing.","light":{"tokens":{"canvas":"#eeeae7","surface":"#f8f6f4","raised":"#fdfcfc","hover":"#e8e2dc","selected":"#e4d6cb","text":"#1e1916","text-2":"#4f4844","text-3":"#625b56","line":"#d3ceca","control-border":"#7e7671","accent":"#04648b","ok":"#02562d","warn":"#663701","danger":"#ba033b","ok-tint":"#deeed6","warn-tint":"#f2e7cc","danger-tint":"#fde0df"},"terminal":{"black":"#2e2924","red":"#b0332e","green":"#136f35","yellow":"#7b5c08","blue":"#2461ab","magenta":"#954086","cyan":"#0f6b74","white":"#6e6762","bright-black":"#5b544f","bright-red":"#99020e","bright-green":"#005624","bright-yellow":"#5f4603","bright-blue":"#014992","bright-magenta":"#7e2370","bright-cyan":"#065259","bright-white":"#8c847f"}},"dark":{"tokens":{"canvas":"#1c1917","surface":"#24211f","raised":"#2d2927","hover":"#35312d","selected":"#473c33","text":"#eeeae6","text-2":"#cdc6c0","text-3":"#b1aaa4","line":"#3c3733","control-border":"#918a84","accent":"#43c8e7","ok":"#82ba4f","warn":"#ffda8d","danger":"#fe9f93","ok-tint":"#293822","warn-tint":"#3d3117","danger-tint":"#462a29"},"terminal":{"black":"#6c655f","red":"#f67a6f","green":"#62b074","yellow":"#bf9a4a","blue":"#67a2ec","magenta":"#d882c6","cyan":"#4eadb7","white":"#c5beb8","bright-black":"#8b837e","bright-red":"#ffaba0","bright-green":"#7cd390","bright-yellow":"#e3bb62","bright-blue":"#96c3fe","bright-magenta":"#fea2ea","bright-cyan":"#68cfdb","bright-white":"#ede5de"}}}]}</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("data").textContent);
+const words = {"dos-voces":{"idea":"El gris cálido es tuyo. El celeste marca el trabajo del agente y el foco.","who":"Para quien delega mucho y quiere ver de un vistazo qué hace la máquina.","why":"El color responde la pregunta más frecuente en esta app: quién está actuando. Tiene cara propia y sigue siendo tranquila."},"grafito":{"idea":"Lo normal no tiene color. Si ves un color, es un estado.","who":"Para quien mira muchos agentes y quiere ver primero lo que falla.","why":"Es la que mejor sigue la idea de guardar el color para lo que importa. Queda segunda porque varias apps parecidas ya son grises."},"faro":{"idea":"El verde y el rojo no compiten. Lo correcto es azul y el peligro es naranja rojizo.","who":"Para un equipo donde no todos ven los mismos colores.","why":"Con daltonismo, es la que mejor separa lo correcto del peligro. El costo es aprender que azul significa correcto."},"tinta":{"idea":"El color está en las letras. El fondo queda blanco o gris liso.","who":"Para quien lee respuestas largas y quiere identidad sin paneles de color.","why":"Se lee muy bien y se reconoce rápido. Pero el azul es el color más común en las apps de trabajo."},"penumbra":{"idea":"El claro y el oscuro se acercan. No hay blanco puro ni negro.","who":"Para quien trabaja de noche o en un cuarto donde cambia la luz.","why":"Molesta menos al pasar de una ventana a otra. A cambio, el texto tiene menos contraste."},"marco":{"idea":"El marco es verde y el contenido es neutro.","who":"Para quien cambia de proyecto todo el día y quiere una app con cara propia.","why":"Tiene mucha identidad. Pero el verde ocupa mucho lugar y compite con el verde de lo correcto."},"ledger":{"idea":"La referencia: grises verdosos, botones de tinta y acento petróleo."}};
+const all = [...data.palettes, data.reference];
+const byId = new Map(all.map((p) => [p.id, p]));
+const order = Object.keys(words).filter((id) => id !== data.reference.id);
+const $ = (id) => document.getElementById(id);
+const HEX = /^#[0-9a-f]{6}$/;
+const state = {
+  theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  view: "one", a: order[0], b: order[1], pick: order[0], decision: "undo",
+};
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function paint(node, property, color) {
+  if (!HEX.test(color)) throw new Error("Color inválido");
+  node.style.setProperty(property, color);
+}
+
+const DIFF = [
+  ["same", "pub fn open(path: &Path) -> Result<Db> {"],
+  ["del", "    let db = Db::connect(path)?;"],
+  ["del", "    db.migrate()?;"],
+  ["add", "    let mut db = Db::connect(path)?;"],
+  ["add", "    if db.needs_migration()? {"],
+  ["add", "        backup::keep(&db)?;"],
+  ["add", "        db.migrate()?;"],
+  ["add", "    }"],
+  ["same", "    Ok(db)"],
+  ["same", "}"],
+];
+const TERM = [
+  [["green", "dev@taller"], [null, " "], ["blue", "~/src/agentsi"], [null, " "], ["magenta", "copia-antes"], [null, " $ cargo test -p agentsi-core\n"]],
+  [["bright-green", "   Compiling"], [null, " agentsi-core v0.2.0\n"]],
+  [["bright-yellow", "warning"], [null, ": unused variable: "], ["cyan", "`old`"], [null, "\n"]],
+  [["bright-blue", "  --> "], [null, "src/store.rs:88:9\n"]],
+  [[null, "test store::keeps_a_copy ... "], ["green", "ok"], [null, "\n"]],
+  [[null, "test store::disk_full ... "], ["red", "FAILED"], [null, "\n"]],
+  [["bright-black", "41 passed; 1 failed; finished in 2.31s"]],
+];
+
+function screen(id) {
+  const palette = byId.get(id);
+  const { tokens, terminal } = palette[state.theme];
+  const shot = el("article", undefined, "shot");
+  const head = el("div", undefined, "shot-head");
+  const line = el("p");
+  line.append(el("strong", palette.name), " " + words[id].idea);
+  const choose = el("button", state.pick === id ? "Elegida" : "Elegir esta", "plain-button");
+  choose.type = "button";
+  choose.setAttribute("aria-label", (state.pick === id ? "Elegida: " : "Elegir ") + palette.name);
+  choose.dataset.key = "pick-" + id;
+  choose.hidden = state.view === "one";
+  choose.setAttribute("aria-pressed", String(state.pick === id));
+  choose.addEventListener("click", () => { state.pick = id; draw(); });
+  head.append(line, choose);
+  const app = $("screen").content.firstElementChild.cloneNode(true);
+  for (const [name, color] of Object.entries(tokens)) paint(app, "--" + name, color);
+  const diff = app.querySelector("[data-diff]");
+  for (const [kind, text] of DIFF) diff.append(el("span", text, "ln " + kind));
+  const term = app.querySelector("[data-term]");
+  for (const part of TERM.flat()) {
+    const span = el("span", part[1]);
+    if (part[0]) paint(span, "color", terminal[part[0]]);
+    term.append(span);
+  }
+  const strip = app.querySelector(".ansi");
+  for (const color of Object.values(terminal)) { const i = el("i"); paint(i, "background-color", color); strip.append(i); }
+  const ask = app.querySelector(".ask");
+  const open = state.decision === "undo";
+  const answered = state.decision === "done" ? "Aprobada" : "Rechazada";
+  if (!open) {
+    ask.classList.add(state.decision);
+    app.querySelector("[data-need]").textContent = "1";
+    const decision = app.querySelector("[data-decision]");
+    decision.className = state.decision === "done" ? "is-ok" : "is-fail";
+    decision.querySelector("span").textContent = answered;
+  }
+  ask.querySelector(".tag").textContent = open ? "Te necesita" : answered;
+  for (const b of ask.querySelectorAll("[data-act]")) {
+    b.hidden = (b.dataset.act === "undo") === open;
+    b.dataset.key = "act-" + id;
+    b.addEventListener("click", () => { state.decision = b.dataset.act; draw(); });
+  }
+  shot.append(head, app);
+  return shot;
+}
+
+function draw() {
+  const key = document.activeElement?.dataset?.key;
+  const two = state.view === "two";
+  document.documentElement.dataset.theme = state.theme;
+  for (const group of ["theme", "view"])
+    for (const b of $(group).children) b.setAttribute("aria-pressed", String(b.dataset.v === state[group]));
+  $("a").value = state.a;
+  $("b").value = state.b;
+  $("field-b").hidden = !two;
+  $("label-a").textContent = two ? "Primera paleta" : "Paleta";
+  $("stage").classList.toggle("two", two);
+  $("stage").replaceChildren(...(two ? [state.a, state.b] : [state.a]).map(screen));
+  $("answer").textContent = "Paleta: " + byId.get(state.pick).name;
+  $("copy").textContent = "Copiar respuesta";
+  $("best").textContent = byId.get(order[0]).name;
+
+  $("rank").replaceChildren(...order.map((id, i) => {
+    const p = byId.get(id);
+    const li = el("li");
+    const name = el("div");
+    const chips = el("div", undefined, "chips");
+    chips.setAttribute("aria-hidden", "true");
+    for (const t of ["canvas", "surface", "selected", "text", "accent", "ok", "warn", "danger"]) {
+      const c = el("i"); paint(c, "background-color", p[state.theme].tokens[t]); chips.append(c);
+    }
+    name.append(el("h3", p.name), chips);
+    const why = el("div", undefined, "why");
+    why.append(el("p", words[id].why), el("p", words[id].who, "soft"));
+    const acts = el("div", undefined, "do");
+    const see = el("button", "Ver", "plain-button");
+    see.type = "button";
+    see.dataset.key = "see-" + id;
+    see.setAttribute("aria-label", "Ver " + p.name);
+    see.addEventListener("click", () => { choose("a", id); $("stage").scrollIntoView({ block: "start" }); });
+    acts.append(see);
+    li.append(el("span", String(i + 1), "n"), name, why, acts);
+    return li;
+  }));
+
+  const shown = byId.get(state.a);
+  $("values-name").textContent = shown.name + (state.theme === "light" ? ", claro" : ", oscuro");
+  const { tokens, terminal } = shown[state.theme];
+  const rows = [...Object.entries(tokens), ...Object.entries(terminal).map(([k, v]) => ["terminal " + k, v])];
+  $("values").replaceChildren(...rows.map(([k, v]) => {
+    const row = el("div", undefined, "val");
+    const c = el("i"); paint(c, "background-color", v);
+    row.append(c, el("span", k), el("code", v));
+    return row;
+  }));
+  if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]:not([hidden])`)?.focus({ preventScroll: true });
+}
+
+function choose(slot, id) {
+  const other = slot === "a" ? "b" : "a";
+  const before = state[slot];
+  if (state[other] === id) state[other] = before;
+  state[slot] = id;
+  // The answer is always a palette on the screen.
+  if (state.view === "one" || ![state.a, state.b].includes(state.pick)) state.pick = id;
+  draw();
+}
+
+for (const slot of ["a", "b"]) {
+  for (const id of [...order, data.reference.id])
+    $(slot).append(new Option(byId.get(id).name + (id === data.reference.id ? " (referencia)" : ""), id));
+  $(slot).addEventListener("change", (e) => choose(slot, e.target.value));
+}
+for (const group of ["theme", "view"])
+  $(group).addEventListener("click", (e) => {
+    const v = e.target.closest("button")?.dataset.v;
+    if (v) { state[group] = v; if (v === "one") choose("a", state.pick); else draw(); }
+  });
+$("copy").addEventListener("click", async () => {
+  const text = $("answer").textContent;
+  let good = false;
+  try { await navigator.clipboard.writeText(text); good = true; } catch {
+    const area = el("textarea", text);
+    area.style.cssText = "position:fixed;opacity:0";
+    document.body.append(area); area.select();
+    try { good = document.execCommand("copy"); } catch { good = false; }
+    area.remove();
+    $("copy").focus();
+  }
+  if (good) $("copy").textContent = "Copiada";
+  else { getSelection().selectAllChildren($("answer")); $("copy").textContent = "Copiá el texto marcado"; }
+});
+draw();
+</script>
+</body>
+</html>

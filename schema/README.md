@@ -28,7 +28,7 @@ A connection starts in line mode: JSON-RPC 2.0, one message on each line. `socat
 
 ```
 → {"jsonrpc":"2.0","id":1,"method":"core.hello","params":{}}
-← {"jsonrpc":"2.0","id":1,"result":{"features":["core","framed","rpc"],"protocol":1,"version":"0.0.0"}}
+← {"jsonrpc":"2.0","id":1,"result":{"features":["core","framed","rpc"],"protocol":1,"version":"0.2.0"}}
 ```
 
 The protocol takes params by name only. It has no batches. A line takes at most 16 MiB, without the newline. A request without an id gets no reply. In line mode the core answers the requests of one connection in sequence.

@@ -9,7 +9,7 @@
 //! 2. espeak-ng turns each piece into IPA.
 //! 3. The punctuation runs go back between the pieces.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
@@ -81,12 +81,17 @@ impl Espeak {
         let mut stdin = child.stdin.take().expect("stdin is piped");
         let written = stdin.write_all(text.as_bytes());
         drop(stdin);
-        if let Err(e) = written {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("{}: {e}", self.program.display()));
+        let Err(e) = written else {
+            return Ok(child);
+        };
+        let failed = format!("{}: {e}", self.program.display());
+        // A broken pipe means that the program ended first: its status and stderr say why.
+        if e.kind() == ErrorKind::BrokenPipe {
+            return Err(self.finish(child).err().unwrap_or(failed));
         }
-        Ok(child)
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(failed)
     }
 
     fn finish(&self, child: Child) -> Result<String, String> {
