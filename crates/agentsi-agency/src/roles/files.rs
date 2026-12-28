@@ -7,7 +7,7 @@
 //! The build holds the files of `plugin/agents/` of this repo. A program
 //! has no checkout to read, so rule 3 needs no setup.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -45,10 +45,26 @@ pub enum RoleFiles {
 impl RoleFiles {
     pub fn load(c: &Connection) -> agentsi_store::Result<RoleFiles> {
         let mut stmt = c.prepare_cached("select name, body from role_files")?;
-        let stored = stmt
+        let mut stored = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
         if !stored.is_empty() {
+            // A file of the owner that could not be read must not take a role of the build away.
+            let failed: Option<String> = c
+                .query_row(
+                    "select note from imports where source = 'roles' and state = 'failed'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            for (name, text) in BUILTIN {
+                if failed
+                    .as_ref()
+                    .is_some_and(|note| note.contains(&format!("/{name}.md (")))
+                {
+                    stored.entry(name.into()).or_insert_with(|| text.into());
+                }
+            }
             return Ok(RoleFiles::Stored(stored));
         }
         match std::env::var_os("AGENTSI_PLUGIN_DIR").filter(|v| !v.is_empty()) {

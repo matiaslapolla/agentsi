@@ -9,7 +9,7 @@ The settings had 15 sections in the words of the code, on the old components. No
 ## Goal
 
 - Each setting has one place, in plain words, on the kit.
-- A choice applies at once, and a refusal shows under it.
+- A choice applies at once, and a refusal says why.
 - ElevenLabs works from the screen, and its key never leaves the core again.
 
 ## Non-goals
@@ -35,7 +35,7 @@ You, Appearance, Terminal, Voice, ElevenLabs, Dictate and Talk, Alerts, Keys, Gi
 ### Changes
 
 - A section reads the core when it opens. Nothing polls.
-- The settings of the window (`appearance`, `terminal`, `alerts`, `features`, `keys`) go through `shelf.rs`, as before.
+- The settings of the window (`appearance`, `terminal`, `alerts`, `features`, `keys`) go through `shelf.rs`, as before. When the core refuses one, the reason shows at the top of its section and the old value comes back.
 - `SettingsScreen::write` sends the others one after the other, because the core runs two calls at once. The screen shows the new value at once. A refusal shows under the control. After the last change, the screen reads what the core has.
 - A text field applies with Enter and when it loses the focus. The forms that add a thing to a list (a word, a git key, an API key) have a button that names the action.
 
@@ -85,7 +85,7 @@ The states are in `settings/shots.rs`. No test compares an image.
 ## Acceptance criteria
 
 - [x] Each file of the screen is on the kit, and `screens_on_the_kit.rs` checks it.
-- [x] No setting has a Save button. A refusal of the core shows under its control, and the changes arrive in order.
+- [x] No setting has a Save button. A refusal of the core shows in the section, and the changes arrive in order.
 - [x] With a real core and the fake ElevenLabs of the V1 tests: a bad key is refused and not stored, a good one is stored, the lists load, the choices are stored, and a replace and a remove work. The key is in its file with mode 0600 and in no other file of the core.
 - [x] With the switch off, no request goes to ElevenLabs without a press of the owner.
 - [x] A sample of a local voice sends no text to ElevenLabs.

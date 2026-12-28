@@ -666,7 +666,7 @@ The second key, "Talk", starts and stops Talk. It uses the same bind file. [CONT
 
 ## Data
 
-The data root is the folder that holds your data: `~/.local/share/agentsi/data`, or `$XDG_DATA_HOME/agentsi/data` if you set that variable. The section "Data" of the Settings screen shows it.
+The data root is the folder that holds your data: `~/.local/share/agentsi/data`, or `$XDG_DATA_HOME/agentsi/data` if you set that variable. The section "Data" of the Settings screen shows it. To use another disk, stop AgentSI, move the folder, and then set the variable.
 
 | In the data root | What it holds |
 |---|---|
