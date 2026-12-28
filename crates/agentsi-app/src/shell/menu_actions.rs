@@ -433,8 +433,7 @@ impl Shell {
             Cmd::OpenStories => ScreenSpec::stories(&p.id),
             Cmd::OpenMeetings => ScreenSpec::minutes(&p.id),
             Cmd::OpenRunning => ScreenSpec::agents(&p.id),
-            Cmd::OpenAgents => ScreenSpec::roles(&p.id),
-            Cmd::OpenMemory => ScreenSpec::memory(&p.id),
+            Cmd::OpenAgents => ScreenSpec::agent_list(&p.id),
             Cmd::UpdateBrief => ScreenSpec::setup(&p.id),
             _ => return self.product_action(p, cmd, window, cx),
         };

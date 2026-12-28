@@ -34,7 +34,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::memory::decision_flash;
+use super::parts::decision_flash;
 use super::parts::{Flash, Live, Load, failed_text, flash_line, mono, notice};
 use crate::format;
 use crate::link::CallError;

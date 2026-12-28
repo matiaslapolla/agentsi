@@ -13,9 +13,7 @@ use serde::{Deserialize, Serialize};
 pub fn register(c: &mut Catalog) {
     c.method::<ReflectRun>()
         .method::<ReflectRevert>()
-        .method::<ReflectCancel>()
-        .method::<MemoryList>()
-        .method::<MemoryRetire>();
+        .method::<ReflectCancel>();
 }
 
 /// One grounded signal: a failure or a verdict that a reflection can learn from.
@@ -403,79 +401,6 @@ impl Method for ReflectCancel {
     const ERRORS: &'static [ErrorKind] = &[];
     type Params = ReflectCancelParams;
     type Result = ReflectCancelResult;
-}
-
-/// One memory item, as the table holds it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MemoryEntry {
-    pub id: String,
-    pub text: String,
-    /// `fact` or `lesson`.
-    pub kind: String,
-    pub helpful: i64,
-    pub harmful: i64,
-    pub source: String,
-    pub created_at: String,
-    pub retired_at: Option<String>,
-    pub retired_why: Option<String>,
-}
-
-/// The items of one agent, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct AgentMemory {
-    pub agent: String,
-    pub items: Vec<MemoryEntry>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MemoryListParams {
-    pub product: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MemoryListResult {
-    /// The roster first, then each other agent that holds memory.
-    pub agents: Vec<AgentMemory>,
-    /// The reflections of the product, newest first.
-    pub reflections: Vec<ReflectionEntry>,
-}
-
-pub struct MemoryList;
-
-impl Method for MemoryList {
-    const NAME: &'static str = "memory.list";
-    const DESCRIPTION: &'static str =
-        "Returns the memory items of each agent of a product, and its reflections.";
-    const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
-    type Params = MemoryListParams;
-    type Result = MemoryListResult;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MemoryRetireParams {
-    pub product: String,
-    pub agent: String,
-    pub id: String,
-    pub why: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MemoryRetireResult {
-    pub item: MemoryEntry,
-}
-
-pub struct MemoryRetire;
-
-impl Method for MemoryRetire {
-    const NAME: &'static str = "memory.retire";
-    const DESCRIPTION: &'static str = "Retires one active memory item of an agent, with a reason.";
-    const ERRORS: &'static [ErrorKind] = &[
-        ErrorKind::NotFound,
-        ErrorKind::Conflict,
-        ErrorKind::Unavailable,
-    ];
-    type Params = MemoryRetireParams;
-    type Result = MemoryRetireResult;
 }
 
 #[cfg(test)]

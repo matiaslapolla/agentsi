@@ -47,11 +47,21 @@ impl ScreenSpec {
         }
     }
 
-    pub fn roles(product: &str) -> Self {
+    /// The agents of a product.
+    pub fn agent_list(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Roles,
             product: product.into(),
             arg: None,
+        }
+    }
+
+    /// One agent of a product: its id, with the part to open after `#`, or `+new`.
+    pub fn agent(product: &str, arg: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Agent,
+            product: product.into(),
+            arg: Some(arg.into()),
         }
     }
 
@@ -115,14 +125,6 @@ impl ScreenSpec {
     pub fn meeting(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Meeting,
-            product: product.into(),
-            arg: None,
-        }
-    }
-
-    pub fn memory(product: &str) -> Self {
-        ScreenSpec {
-            kind: ScreenKind::Memory,
             product: product.into(),
             arg: None,
         }

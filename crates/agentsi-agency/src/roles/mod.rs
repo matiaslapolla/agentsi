@@ -4,7 +4,6 @@
 //! agent for all projects, and an "overlay" is an agent of one project.
 
 pub mod apply;
-pub mod general;
 pub mod reset;
 
 use crate::agents;
