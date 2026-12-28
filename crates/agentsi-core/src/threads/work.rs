@@ -367,7 +367,9 @@ pub fn apply(core: &Arc<Core>, p: &ThreadsApplyParams) -> Result<ThreadsApplyRes
     let done = {
         let _one = lock(&MERGES);
         let mut copy = open(&folder, &work).map_err(failed)?;
-        let done = copy.apply(&p.version, &p.into, title).map_err(failed)?;
+        let done = copy
+            .apply(&p.version, &p.into, title, &row.agent)
+            .map_err(failed)?;
         work.base = copy.base;
         done
     };

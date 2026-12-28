@@ -21,4 +21,5 @@ pub mod speech;
 pub mod state;
 pub mod terminal;
 pub mod threads;
+pub mod triggers;
 pub mod voice_config;

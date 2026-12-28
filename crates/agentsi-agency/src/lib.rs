@@ -37,6 +37,7 @@ pub mod snapshot;
 pub mod status;
 pub mod story;
 pub mod tickets;
+pub mod triggers;
 pub mod worktrees;
 
 pub use error::{Error, Result};

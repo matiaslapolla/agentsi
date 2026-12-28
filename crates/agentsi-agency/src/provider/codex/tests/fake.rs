@@ -1050,3 +1050,61 @@ fn a_waker_ends_a_wait() {
     assert_eq!(s.next(WAIT), None);
     assert!(begun.elapsed() < WAIT);
 }
+
+/// What a triggered run asks of Codex, whatever the agent may do and the event says.
+#[test]
+fn a_triggered_run_starts_a_read_only_thread() {
+    use crate::meeting::Cancel;
+    use crate::provider::{ProviderId, Providers};
+    use crate::triggers::{run, tests as triggers};
+
+    let fake = Fake::new();
+    fake.on(
+        "mcpServerStatus/list",
+        &[answer(json!({"data": [mcp_status("other", "disabled")]}))],
+    );
+    let mut lines = started("t1").to_vec();
+    lines.extend([
+        message("t1", "NOTHING"),
+        completed("t1", "completed", Value::Null),
+    ]);
+    fake.on("turn/start", &lines);
+    let agent = triggers::agent(ProviderId::Codex, None);
+    let events = triggers::hostile_events();
+    let about = run::About {
+        project: "App",
+        language: "English",
+        cwd: fake.project.path(),
+        memory: "",
+        events: &events,
+    };
+    let providers = Providers {
+        codex: fake.codex(),
+        ..Providers::default()
+    };
+    let call = run::call(&agent, &triggers::limits(), &about);
+    let (end, fault) = run::execute(&providers, &call, &Cancel::default());
+    assert_eq!((end.state, fault), ("nothing", None), "{end:?}");
+
+    let start = &fake.sent("thread/start")[0]["params"];
+    assert_eq!(start["approvalPolicy"], "never");
+    assert_eq!(start["ephemeral"], true);
+    let config = &start["config"];
+    let profile = &config["permissions"]["agentsi-session"];
+    assert_eq!(profile["network"]["enabled"], false);
+    let files = profile["filesystem"].as_object().unwrap();
+    assert!(
+        files.values().all(|v| v == "read" || v == "deny"),
+        "{files:?}"
+    );
+    assert_eq!(config["mcp_servers"], json!({"other": {"enabled": false}}));
+    assert_eq!(config["web_search"], "disabled");
+    assert_eq!(config["agents"]["enabled"], false);
+    assert!(
+        config["features"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|v| v == false)
+    );
+}

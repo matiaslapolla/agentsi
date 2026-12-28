@@ -89,6 +89,7 @@ A script that the owner allowed can change later, for example the tests of `carg
 - A story worktree of a version before 0.3.0 stays in `.worktrees/`: a story keeps its absolute path. `.worktrees/` in `.gitignore` is not necessary any more.
 - `threads.changes` gives a `version`, the tree of git with all the files. `apply`, `discard` and `delete` need it, so a yes is for what the owner saw.
 - `apply` makes the merge with `git merge-tree`, apart from the folder, and then moves the branch forward. A conflict or an open change in the same file changes nothing, and the answer names the files. It needs git 2.38.
+- The two commits of an `apply` have the line `AgentSI-Agent: <id>`, so they start no commit trigger of that agent.
 - `apply` refuses when the copy starts from commits that the present branch does not have, because the merge would bring them too. `threads.changes` says it in `problem`. A merge of the owner by hand, in either direction, counts.
 - An archive or a delete removes a copy only when it has nothing that the branch of the owner does not have. An archive keeps any other one and says so. A delete refuses, until the owner agrees with `discard`. A copy that AgentSI cannot read stays on the disk.
 - A delete of all the data of a project deletes no copy and no branch.
@@ -124,7 +125,7 @@ The sandboxes make `.codex`, `.agents` or `.claude/.cc-writes` to protect the na
 
 `ThreadView` also has `mode`, `permissions` (the number that waits) and `work`. A conversation that waits for the owner has the state `working` with `permissions` above 0. The line of the project says "1 agent needs you".
 
-### Storage (`0009_permissions.sql`)
+### Storage (`0010_permissions.sql`)
 
 `threads.mode`, `thread_permissions`, `thread_allowed`, `thread_work`. Every present conversation gets `read`.
 

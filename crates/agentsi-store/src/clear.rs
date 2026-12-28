@@ -18,7 +18,7 @@ pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backu
 
 /// Each table with the work of the owner, children first. The settings, the agents for all
 /// projects and their old role files stay.
-pub const TABLES: [&str; 30] = [
+pub const TABLES: [&str; 34] = [
     "priorities",
     "usage",
     "documents",
@@ -31,6 +31,10 @@ pub const TABLES: [&str; 30] = [
     "agents",
     "agent_versions",
     "agent_overlays",
+    "trigger_on",
+    "trigger_limits",
+    "trigger_events",
+    "trigger_runs",
     "briefs",
     "meeting_log",
     "snapshots",
@@ -364,6 +368,19 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "agent_overlays",
                     "delete from agent_overlays where product = ?1",
                 ),
+                ("trigger_on", "delete from trigger_on where product = ?1"),
+                (
+                    "trigger_limits",
+                    "delete from trigger_limits where agent_product = ?1",
+                ),
+                (
+                    "trigger_events",
+                    "delete from trigger_events where product = ?1",
+                ),
+                (
+                    "trigger_runs",
+                    "delete from trigger_runs where product = ?1",
+                ),
                 ("briefs", "delete from briefs where product = ?1"),
                 ("meeting_log", "delete from meeting_log where product = ?1"),
                 ("snapshots", "delete from snapshots where product = ?1"),
@@ -414,6 +431,7 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
             // The activity record grows by itself, so a plan does not count it.
             tx.execute("delete from activity where product = ?1", [product])?;
             tx.execute("delete from activity_state where product = ?1", [product])?;
+            tx.execute("delete from trigger_state where product = ?1", [product])?;
             files.extend(sized(root, format!("workspace/{product}")));
         }
         Kind::Meetings => {
@@ -537,6 +555,14 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "agent_overlays",
                     "delete from agent_overlays where product = ?1",
                 ),
+                (
+                    "trigger_on",
+                    "delete from trigger_on where agent_product = ?1",
+                ),
+                (
+                    "trigger_limits",
+                    "delete from trigger_limits where agent_product = ?1",
+                ),
                 ("briefs", "delete from briefs where product = ?1"),
                 ("reflections", "delete from reflections where product = ?1"),
                 (
@@ -586,6 +612,7 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 let kept = match table {
                     // An agent for all projects has no project.
                     "agents" | "agent_versions" => " where product <> ''",
+                    "trigger_limits" => " where agent_product <> ''",
                     _ => "",
                 };
                 let sql = format!("delete from {table}{kept}");
@@ -594,6 +621,7 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
             // The values of the whole machine are settings: they stay.
             tx.execute("delete from activity", [])?;
             tx.execute("delete from activity_state where product <> ''", [])?;
+            tx.execute("delete from trigger_state where product <> ''", [])?;
             for p in names(&root.join("workspace")) {
                 files.extend(sized(root, format!("workspace/{p}")));
             }
@@ -656,6 +684,7 @@ pub fn product_ids(conn: &Connection) -> Result<Vec<String>> {
         "select distinct product from tickets",
         "select distinct product from threads",
         "select distinct product from activity",
+        "select distinct product from trigger_runs",
     ] {
         ids.extend(strings(conn, sql, [])?);
     }
@@ -783,6 +812,12 @@ mod tests {
              insert into agent_versions (product, agent, version, at, author, name, purpose, provider,
                access, triggers, prompt)
                values ('{p}', 'dev', 1, 'x', 'owner', 'n', '', 'claude', 'read', '[]', 'o');
+             insert into trigger_on values ('{p}', 'dev', '{{}}', '{p}', 1);
+             insert into trigger_limits (agent_product, agent) values ('{p}', 'dev');
+             insert into trigger_events (product, agent, key, at_ms, reason, detail, state)
+               values ('{p}', 'dev', 'k', 1, '{{}}', '', 'used');
+             insert into trigger_runs (product, agent_product, agent, name, provider, reasons,
+               started_ms, state) values ('{p}', '{p}', 'dev', 'n', 'claude', '[]', 1, 'done');
              insert into briefs values ('{p}', '{{}}');
              insert into meeting_log values ('{p}', '{m1}', 0, '{{}}'), ('{p}', '{m2}', 1, '{{}}');
              insert into snapshots values ('{p}', '{m1}', 's'), ('{p}', '{m2}', 's');
@@ -805,7 +840,8 @@ mod tests {
                ('{p}', 'x', 'meeting', 'meeting:{m1}', 't', '{{\"minutes\":\"{m1}\"}}'),
                ('{p}', 'x', 'story', 's1', 't', '{{\"id\":\"S001\"}}'),
                ('{p}', 'x', 'commit', 'k', 't', '{{}}');
-             insert into activity_state values ('{p}', 'since', '1');"
+             insert into activity_state values ('{p}', 'since', '1');
+             insert into trigger_state values ('{p}', 'note:dev', 'n');"
         ))
         .unwrap();
     }
@@ -866,6 +902,7 @@ mod tests {
                 let pred = match *t {
                     "priorities" | "usage" => by_minutes,
                     "products" => "id = ?1",
+                    "trigger_limits" => "agent_product = ?1",
                     "thread_images" | "thread_queue" | "thread_items" | "thread_agents"
                     | "thread_permissions" | "thread_allowed" | "thread_work" => {
                         "thread in (select id from threads where product = ?1)"
@@ -920,6 +957,16 @@ mod tests {
                 [],
             )
             .unwrap();
+        // The switch for all triggers and the limits of an agent for all projects.
+        w.conn
+            .execute_batch(
+                "insert into trigger_state values ('', 'enabled', 'off');
+                 insert into trigger_limits (agent_product, agent) values ('', 'pm');",
+            )
+            .unwrap();
+        let triggers = |c: &Connection| {
+            strings(c, "select product from trigger_state order by 1", []).unwrap()
+        };
         let left = |c: &Connection| {
             strings(
                 c,
@@ -936,10 +983,14 @@ mod tests {
         );
         do_clear(&mut w, &[item(Kind::Product, Some("b"), None)]);
         assert_eq!(left(&w.conn), ["a commit"]);
+        assert_eq!(triggers(&w.conn), ["", "a"]);
         do_clear(&mut w, &[item(Kind::Everything, None, None)]);
         assert!(left(&w.conn).is_empty());
         let kept = strings(&w.conn, "select key from activity_state", []).unwrap();
         assert_eq!(kept, ["github"]);
+        assert_eq!(triggers(&w.conn), [""]);
+        let limits = strings(&w.conn, "select agent from trigger_limits", []).unwrap();
+        assert_eq!(limits, ["pm"]);
     }
 
     #[test]
