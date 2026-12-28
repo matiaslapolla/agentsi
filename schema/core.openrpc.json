@@ -8492,6 +8492,14 @@
       },
       "VoicesResult2": {
         "properties": {
+          "choices": {
+            "default": [],
+            "description": "The voices that the local model has for `lang`, each as `engine:voice`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "default": {
             "description": "The voice of a role that has no entry.",
             "type": "string"
@@ -9537,7 +9545,7 @@
       }
     },
     {
-      "description": "Speaks the parts one after the other, one sentence at a time, each part with the voice of its agent. It returns at once, and voice.state follows. A play that runs stops first. Code and tables are named and not read, and a path or a link is \"a file\" or \"a link\". It answers busy while a dictation or Talk runs, unavailable when no pill is subscribed, and invalid when the parts hold nothing to speak. With ElevenLabs on, the text leaves the machine.",
+      "description": "Speaks the parts one after the other, one sentence at a time, each part with the voice of its agent. It returns at once, and voice.state follows. A play that runs stops first. Code and tables are named and not read, and a path or a link is \"a file\" or \"a link\". It answers busy while a dictation or Talk runs, unavailable when no pill is subscribed, and invalid when the parts hold nothing to speak. With ElevenLabs on, the text leaves the machine, unless local is true.",
       "errors": [
         {
           "code": -32602,
@@ -9571,6 +9579,15 @@
       "name": "voice.play",
       "paramStructure": "by-name",
       "params": [
+        {
+          "description": "Speaks with the local voice also when ElevenLabs is on, so no text leaves the machine: a\nsample of a local voice.",
+          "name": "local",
+          "required": false,
+          "schema": {
+            "description": "Speaks with the local voice also when ElevenLabs is on, so no text leaves the machine: a\nsample of a local voice.",
+            "type": "boolean"
+          }
+        },
         {
           "description": "One part for a message or a card. For an `@all` thread, the answers in order, then the card.",
           "name": "parts",
@@ -13669,7 +13686,7 @@
       }
     },
     {
-      "description": "Gives the voice of each role from voices.toml, read only.",
+      "description": "Gives the voice of each role in the language of the owner, and the voices to choose from. The settings voices.* change them.",
       "errors": [
         {
           "code": -32602,

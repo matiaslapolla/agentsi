@@ -27,6 +27,7 @@ impl Type {
     pub(super) const READING: Type = Type::of(15., 24., FontWeight::NORMAL);
     pub(super) const HEADING: Type = Type::of(16., 24., FontWeight::SEMIBOLD);
     pub(super) const TITLE: Type = Type::of(20., 28., FontWeight::SEMIBOLD);
+    pub(super) const UI_SIZE: Pixels = px(14.);
     pub(super) const STRONG: FontWeight = FontWeight::MEDIUM;
 
     const fn of(size: f32, line: f32, weight: FontWeight) -> Type {
@@ -108,8 +109,16 @@ pub(super) mod measure {
     pub const TAB_MAX: Pixels = px(220.);
     /// The label column of the label and value rows.
     pub const LABEL: Pixels = px(140.);
+    /// The height of a sample of a terminal.
+    pub const FRAME: Pixels = px(176.);
+    /// The least width of an error beside its buttons.
+    pub const WORDS: Pixels = px(200.);
     pub const CONVERSATION: Pixels = px(680.);
     pub const PAGE: Pixels = px(880.);
+    /// The column of a form.
+    pub const FORM: Pixels = px(560.);
+    /// The least width for a list of places beside the open place.
+    pub const SIDES: Pixels = px(720.);
     pub const CHART_LABEL: Pixels = px(120.);
     pub const CHART_BAR: Pixels = px(8.);
     /// A line of a loading block.
