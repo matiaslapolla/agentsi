@@ -57,14 +57,14 @@ You approve every change.
 </table>
 
 <details>
-<summary><b>More screens</b>: terminals, search, triggers, activity, health</summary>
+<summary><b>More screens</b>: terminals, search, triggers, activity, settings</summary>
 <br>
 
 | | |
 |---|---|
 | ![Four terminals of one project side by side.](docs/guide/img/terminals.png) | ![The search box with results in groups.](docs/guide/img/search.png) |
 | ![The triggers of an agent.](docs/guide/img/triggers.png) | ![The activity record of a project.](docs/guide/img/activity.png) |
-| ![The section Health of the Settings.](docs/guide/img/health.png) | ![The section ElevenLabs of the Settings.](docs/guide/img/elevenlabs.png) |
+| ![The section ElevenLabs of the Settings.](docs/guide/img/elevenlabs.png) | ![The section Keys of the Settings.](docs/guide/img/keys.png) |
 
 </details>
 

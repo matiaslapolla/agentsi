@@ -26,11 +26,10 @@ macro_rules! images {
     };
 }
 
-const IMAGES: [(&str, &[u8]); 14] = images![
+const IMAGES: [(&str, &[u8]); 13] = images![
     "activity",
     "changes",
     "elevenlabs",
-    "health",
     "keys",
     "meeting",
     "needs-you",
@@ -395,8 +394,22 @@ mod tests {
         let anchors: Vec<String> = headings(PAGE).into_iter().map(|h| h.anchor).collect();
         let links = targets(PAGE);
         assert!(links.len() > 30, "{} links", links.len());
+        // A file of the repo is a web link, so a click in the app opens it.
+        const REPO: &str = "https://github.com/matiaslapolla/agentsi/blob/main/";
         for (_, target) in links {
+            if let Some(file) = target.strip_prefix(REPO) {
+                let path = file.split('#').next().unwrap();
+                assert!(
+                    guide_dir().join("../..").join(path).is_file(),
+                    "{target} is no file of the repo"
+                );
+                continue;
+            }
             assert!(!target.contains("://"), "{target} leaves the repo");
+            assert!(
+                !target.starts_with(".."),
+                "{target} opens nothing in the app"
+            );
             let (path, fragment) = target.split_once('#').unwrap_or((&target, ""));
             if path.is_empty() {
                 assert!(

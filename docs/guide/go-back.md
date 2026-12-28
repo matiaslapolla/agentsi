@@ -10,7 +10,7 @@ Read this first. The old version sees your data as it was at the moment of the u
 
 - **You lose all the work since the update:** chats, meetings, decisions, tickets, stories, the memory of the agents, each project that you added and each setting that you changed.
 - **Your open terminals end**, because the core stops.
-- **You keep** your repos, branches and worktrees, the voice models. AgentSI did not put them in the database.
+- **You keep** your repos, branches, worktrees and voice models. AgentSI did not put them in the database.
 
 The steps delete nothing, and the data of the newer version stays. So you can change your mind.
 

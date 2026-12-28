@@ -24,7 +24,6 @@ story       screens::story::tests::shots_of_work_story                         s
 activity    screens::activity::tests::shots_of_activity                        activity-guide-880-light
 elevenlabs  screens::settings::shots::write_the_images                         elevenlabs-light
 keys        screens::settings::shots::write_the_images                         keys-light
-health      screens::settings::shots::write_the_images                         health-light
 '
 
 die() { echo "guide-shots: $*" >&2; exit 1; }

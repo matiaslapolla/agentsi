@@ -58,6 +58,7 @@ With ElevenLabs on, each text that it speaks uses the credits of your ElevenLabs
 - **OpenAI Codex is experimental.** It gives no cost in dollars, only tokens.
 - Parts of 0.3.0 are tested with stand-ins and not with a real account. This is true for meetings, for the permission cards with both providers, and for images and Stop in a chat.
 - ElevenLabs was not tested with a real account.
+- These are not proven either: the checks and pull requests with a real `gh`, "Resume a copy" with a real Claude or Codex session, a Stop that has to end and resume a session, and the install on a clean Ubuntu desktop.
 - A release is for Linux on x86_64. There is no package for macOS.
 
 ## Install and start
@@ -94,13 +95,13 @@ The command installs the programs in `~/.local/bin`, the systemd user services, 
 - To update, run the same command again. A core that runs stays the old one until you restart it. Choose "Restart the core" in the window. Your terminals end.
 - To remove AgentSI and keep your data, run `agentsi-uninstall`.
 
-To install your own build, follow [CONTRIBUTING.md](../../CONTRIBUTING.md), then run `make release` and `make install`.
+To install your own build, follow [CONTRIBUTING.md](https://github.com/matiaslapolla/agentsi/blob/main/CONTRIBUTING.md), then run `make release` and `make install`.
 
 ## The first project
 
 A project is a folder with your work, for example the repo of an app.
 
-1. Click "Add a project" in the sidebar.
+1. Click "Add a project". At the first start it is in the middle of the window, and later it is in the sidebar.
 2. Click a repo in the list. For any other folder, choose it with "Choose a folder", or write its path.
 
 That is all. The project is in the sidebar, and its first chat opens. AgentSI writes nothing in the folder. The list has the repos of the usual places in your home folder, such as `code`, `src`, `projects` and `Documents`. The repo that changed last is first.
@@ -139,7 +140,7 @@ The window has a sidebar at the left, one thing in the middle, and at most one d
 - **Projects** lists each project with one line about what happens in it now. Under a project are its chats, the newest first, then its terminals and its archived chats.
 - **Settings** is at the bottom.
 
-A mark shows the state of a chat or a terminal: it works, it needs you, it failed or it is done. The first nine projects show their key, for example `Ctrl+1`.
+An icon shows the state of a chat or a terminal: it works, it needs you, it failed or it is done. The first nine projects show their key, for example `Ctrl+1`.
 
 A long list shows its first items and "Show more". The arrow before a project opens or closes it. The menu of a project has "Move up" and "Move down". In a narrow window the sidebar is closed, and it opens over the rest.
 
@@ -166,6 +167,25 @@ The keyboard is enough: `Up` and `Down` move, `Enter` opens, `Left` and `Right` 
 | Agents | The agents of the project |
 | Local sessions | The sessions of Claude Code and Codex that you ran yourself |
 | Name, folders and brief | The name, the folders, the brief and the Stories settings |
+
+### The Files screen
+
+- A name that git sees as changed, new or ignored says so with a word and a color.
+- The arrows move and open or close folders, and `Enter` opens a file.
+- The menu of a folder or a file has New file, New folder, Rename, Move to trash, Copy path and Reveal in system, where they apply.
+- "Move to trash" asks first, and uses the trash of your system.
+
+### The Git screen
+
+The "Git" screen has the tabs Changes, History, Branches and Config.
+
+- **Changes:** see the diff of a file, stage files and commit.
+- **History:** the last 50 commits and the files of each one.
+- **Branches:** switch, make a branch, and see the worktrees. A tree with changes does not switch.
+- The header has Fetch, Pull and Push. Pull only fast-forwards. Push shows what goes out and asks first. AgentSI never forces a push.
+- **Config:** the git config that AgentSI uses, for all projects or for this one. AgentSI never changes `.git/config` or `~/.gitconfig`.
+
+With several folders, the screen uses the first one.
 
 ### Search
 
@@ -353,7 +373,7 @@ Write `@all` and your question in a chat, then press `Enter`. The chat shows the
 
 Before the first meeting of a project, the chat asks for a short brief. "Skip" starts the meeting without it.
 
-The card has a summary, up to 3 decisions, what the agents do not agree on, and the agents that did not answer. When there are more than 3 decisions, "See all of them" shows the rest. A meeting reads your project folder. It does not read changes that a chat has not applied.
+The card has a summary, up to 3 decisions, what the agents do not agree on, and the agents that did not answer. When the meeting has more decisions than the card shows, it says so, and "See all of them" shows the rest. A meeting reads your project folder. It does not read changes that a chat has not applied.
 
 ![The card of a meeting in a chat. It has the answers, the result, one approved decision, a button for the other decisions and a disagreement.](img/meeting.png)
 
@@ -404,41 +424,23 @@ A story is one unit of work with 2 to 5 criteria. After you approve it, a story 
 3. Write the test command. It must hold `{files}`, for example `node --test {files}`.
 4. Write the checks, one command on each line.
 5. Set the most cost of a story session. The default is USD 5.
+6. Press Save.
 
-The sessions run these commands through the shell. Write only commands that you trust. Read [SECURITY.md](../../SECURITY.md) first.
+The sessions run these commands through the shell. Write only commands that you trust. Read [SECURITY.md](https://github.com/matiaslapolla/agentsi/blob/main/SECURITY.md) first.
 
 The agent that owns a story, often Dev, needs the permission Work. A story of type Story also needs a QA agent.
 
 1. Propose: use "New story" or "Suggest" on the "Stories" screen. The PM writes the criteria.
-2. Approve with Approve, or Reject.
+2. Read the criteria, then press Approve or Reject. To change the story, press "Request changes" before the run.
 3. Run: click "Run the story session" on the story. QA writes the tests first, and each test must fail. Then the owner of the story writes the code. A story of type Task has no new tests.
 4. Review: the story shows the diff, the checks and the log. "Reload" reads them again.
-5. Accept and merge, or reject the session. You can also ask for changes.
+5. Press "Accept and merge" or "Reject the session".
 
 The checks run in a sandbox with no network. A story can start more than one session, so it can cost more than one limit. "Accept and merge" merges into the main branch of your project, on your machine. It refuses if that checkout is on another branch or has open changes.
 
 ![A story with a ready session. It has the buttons Accept and merge, Reject the session, Record a merge and Archive, then its criteria, its branch and its commits.](img/story.png)
 
 *A story that is ready to review.*
-
-### The Files screen
-
-- A name that git sees as changed, new or ignored says so with a word and a color.
-- The arrows move and open or close folders, and `Enter` opens a file.
-- The menu of a folder or a file has New file, New folder, Rename, Move to trash, Copy path and Reveal in system, where they apply.
-- "Move to trash" asks first, and uses the trash of your system.
-
-### The Git screen
-
-The "Git" screen has the tabs Changes, History, Branches and Config.
-
-- **Changes:** see the diff of a file, stage files and commit.
-- **History:** the last 50 commits and the files of each one.
-- **Branches:** switch, make a branch, and see the worktrees. A tree with changes does not switch.
-- The header has Fetch, Pull and Push. Pull only fast-forwards. Push shows what goes out and asks first. AgentSI never forces a push.
-- **Config:** the git config that AgentSI uses, for all projects or for this one. AgentSI never changes `.git/config` or `~/.gitconfig`.
-
-With several folders, the screen uses the first one.
 
 ## Activity and GitHub
 
@@ -476,7 +478,7 @@ Each message of an agent, each card and each minutes has a play button. Each age
 
 A bar over the message field has "Next sentence", "Next agent", the speed from 0.75x to 2x, and "Stop". `Escape` also stops. The speed stays for the next time. If the local voice is not there, the chat offers the download.
 
-The local voice speaks English or Spanish. For another language, it speaks English. It reads no code, tables or paths. It says that they are on the screen. Choose the voice of each agent in the section "Voice". [VOICES.md](../../VOICES.md#change-a-voice) says how to change the sound of a word.
+The local voice speaks English or Spanish. For another language, it speaks English. It reads no code, tables or paths. It says that they are on the screen. Choose the voice of each agent in the section "Voice". [VOICES.md](https://github.com/matiaslapolla/agentsi/blob/main/VOICES.md#change-a-voice) says how to change the sound of a word.
 
 ### Dictation
 
@@ -540,10 +542,6 @@ Most choices apply at once. A text field applies when you press `Enter` or leave
 
 "Health" shows first what is missing or does not work, and what that stops. "Check again" runs the checks again.
 
-![The section Health of the Settings. Two things need you: Claude is missing and the last backup is old. Below, git and espeak-ng are present and gh is not.](img/health.png)
-
-*"Health" says what is missing and what it stops.*
-
 You can also read and change a setting with a command:
 
 ```sh
@@ -597,7 +595,7 @@ On Hyprland:
 
 AgentSI never edits your Hyprland config. It writes a file of its own, which that line reads. On another desktop, the section shows the commands to bind in the keyboard settings of the desktop.
 
-The second key, "Talk", starts and stops Talk. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand.
+The second key, "Talk", starts and stops Talk. [CONTRIBUTING.md](https://github.com/matiaslapolla/agentsi/blob/main/CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand.
 
 ## Data and backups
 
@@ -628,10 +626,20 @@ The core makes a backup each day, `backups/agentsi-<date>.db`, and keeps the las
 
 To go back to a daily backup of the same version:
 
-1. Stop the core.
-2. Copy the backup file over `agentsi.db`.
-3. Delete `agentsi.db-wal` and `agentsi.db-shm` if they exist.
-4. Start the core.
+1. Close the AgentSI window, and each Claude Code session that uses the plugin. They can start the core again.
+2. Stop the pill and the core. Your terminals end.
+
+   ```sh
+   systemctl --user stop agentsi-pill agentsi-core
+   ```
+
+3. Copy the backup file over `agentsi.db` in the data root.
+4. Delete `agentsi.db-wal` and `agentsi.db-shm` if they exist.
+5. Start the core and the pill.
+
+   ```sh
+   systemctl --user start agentsi-core agentsi-pill
+   ```
 
 An update can change the form of your data. Before that, the core writes one more backup, `backups/agentsi-schema-<number>-<date>.db`, and checks it. Without this backup, the core does not change your data, and the app says why. AgentSI never deletes these backups.
 
@@ -699,8 +707,8 @@ Run `/agentsi` in the folder of a project. The PM greets you with the state, the
 
 The plugin also gives Claude Code the template agents as subagents, and an MCP server. The server reads the minutes, the memory and the index, and it reads and writes tickets.
 
-Its hooks tell the core what your Claude Code sessions do, for the marks, the replies of Talk and "Running agents". One hook asks before each `git push` and `gh pr create`. It is a prompt, not a security boundary. To turn the plugin off, run `claude plugin disable agentsi@agentsi`.
+Its hooks tell the core what your Claude Code sessions do, for the state of each terminal, the replies of Talk and "Running agents". One hook asks before each `git push` and `gh pr create`. It is a prompt, not a security boundary. To turn the plugin off, run `claude plugin disable agentsi@agentsi`.
 
 ---
 
-Next: the [README](../../README.md) for the project, [CONTRIBUTING.md](../../CONTRIBUTING.md) to build and test, and [CONTEXT.md](../../CONTEXT.md) for the terms.
+Next: the [README](https://github.com/matiaslapolla/agentsi/blob/main/README.md) for the project, [CONTRIBUTING.md](https://github.com/matiaslapolla/agentsi/blob/main/CONTRIBUTING.md) to build and test, and [CONTEXT.md](https://github.com/matiaslapolla/agentsi/blob/main/CONTEXT.md) for the terms.
