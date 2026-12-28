@@ -162,7 +162,7 @@ fn run(core: Weak<Core>, send: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>) {
         let Some((listening, recording)) = core.upgrade().map(|c| {
             (
                 c.has_subscriber(Topic::Git),
-                c.has_subscriber(Topic::Activity),
+                c.has_subscriber(Topic::Activity) || c.triggers.wants_commits(),
             )
         }) else {
             return;
@@ -207,7 +207,7 @@ fn run(core: Weak<Core>, send: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>) {
             return;
         };
         // A polled product has no watch that would tell of its refs.
-        if core.has_subscriber(Topic::Activity) {
+        if core.has_subscriber(Topic::Activity) || core.triggers.wants_commits() {
             for p in products.iter_mut().filter(|p| p.poll) {
                 if p.scanned_at.is_none_or(|t| t.elapsed() >= POLL) {
                     p.refs_dirty.insert(p.root.clone());

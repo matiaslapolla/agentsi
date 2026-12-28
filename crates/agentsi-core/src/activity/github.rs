@@ -123,7 +123,7 @@ struct Worker {
 }
 
 /// The repos of a product, as the git watcher names them.
-fn repos(core: &Core, product: &str) -> Vec<PathBuf> {
+pub(crate) fn repos(core: &Core, product: &str) -> Vec<PathBuf> {
     let Ok(registry) = core.registry() else {
         return Vec::new();
     };
@@ -185,8 +185,9 @@ impl Worker {
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in due {
-                // With no client, no one waits for the check. The next open reads it.
-                if core.has_subscriber(Topic::Activity) {
+                // With no client and no trigger, no one waits for the check. The next open
+                // reads it.
+                if core.has_subscriber(Topic::Activity) || core.triggers.wants_checks(&key.0) {
                     self.fetch(&core, &key.0, &key.1, Why::Poll);
                 } else {
                     self.polls.remove(&key);
