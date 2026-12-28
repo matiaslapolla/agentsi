@@ -74,6 +74,21 @@ fn a_failing_program_is_an_error() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The text is larger than the pipe, so the write fails each time: the program never reads it.
+#[test]
+fn a_program_that_fails_before_it_reads_reports_its_own_error() {
+    let _serial = serial();
+    let dir = temp("fail-early");
+    let path = dir.join("fail");
+    std::fs::write(&path, "#!/bin/sh\necho broken >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = "x".repeat(1 << 20);
+    let e = Espeak::with_program(&path, "en-us").ipa(&text).unwrap_err();
+    assert!(e.contains("broken"), "{e}");
+    assert!(e.contains("exit status: 3"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The phonemes of kokoro-onnx 0.6.1 for these lines, from `packages/voice/.venv`, recorded 2026-11-03.
 const KOKORO_ONNX: &[(&str, &str)] = &[
     (

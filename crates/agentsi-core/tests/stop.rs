@@ -106,16 +106,35 @@ impl World {
         started
     }
 
-    /// A fake `git` that takes `seconds`, with a child of its own, as a slow `git log` does.
-    /// It writes its pids to the file of the fake `claude`.
-    fn slow_git(&self, seconds: u32) {
+    /// A fake `git` that runs `then` in the first `git` of `knowledge.index`, with a child of
+    /// its own, and does nothing in each other call. It writes both pids to the file of the
+    /// fake `claude`. The core also runs `git` when it starts, for its watcher: a test that
+    /// takes that one for the index stops a core that has no work yet, and the core exits.
+    fn index_git(&self, child_seconds: u32, then: &str) {
         script(
             &self.dir.0.join("bin/git"),
             &format!(
-                "sleep {seconds} &\necho $! >> {0}\necho $$ >> {0}\nwait\n",
+                "[ \"$*\" = \"rev-parse HEAD\" ] || exit 0\n\
+                 sleep {child_seconds} &\nchild=$!\necho $child >> {0}\necho $$ >> {0}\n{then}\n",
                 self.pids.display()
             ),
         );
+    }
+
+    /// The `git` of the index takes `seconds`, as a slow `git log` does.
+    fn slow_git(&self, seconds: u32) {
+        self.index_git(seconds, "wait");
+    }
+
+    /// The `git` of the index holds until the returned file exists.
+    fn held_git(&self) -> PathBuf {
+        let release = self.dir.0.join("git-release");
+        let then = format!(
+            "while [ ! -e {} ]; do sleep 0.02; done\nkill $child",
+            release.display()
+        );
+        self.index_git(CLAUDE_SECONDS, &then);
+        release
     }
 
     fn core(&self) -> CoreProc {
@@ -553,16 +572,20 @@ fn a_request_in_flight_gets_its_answer_when_the_core_stops() {
 #[test]
 fn no_second_core_binds_while_an_index_still_runs_after_a_stop() {
     let world = World::new();
-    world.slow_git(4);
+    // The index holds on its first `git` until this test releases it. A fake that sleeps for a
+    // fixed time can end before the second core tries the lock, and it adds its time to the
+    // stop of the first core: two runs of `git` of 4 s took 8 s of the 10 s stop wait.
+    let release = world.held_git();
     let mut core = world.core();
     let _client = request(&core, "knowledge.index", json!({"product": "p"}));
     world.wait_for_claude();
     sigterm(&core);
-    wait_for("the socket goes", Duration::from_secs(2), || {
-        !core.socket.path.exists()
-    });
+    // The two waits below end as soon as their condition holds. They share the 10 s that the
+    // first core waits for its work, so a longer limit would prove nothing. 2 s was too
+    // short for a process start on a loaded machine.
+    wait_for("the socket goes", EXIT_LIMIT, || !core.socket.path.exists());
     let mut second = CoreProc::command(&core.socket).spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + EXIT_LIMIT;
     let code = loop {
         if let Some(status) = second.try_wait().unwrap() {
             break status.code();
@@ -575,6 +598,7 @@ fn no_second_core_binds_while_an_index_still_runs_after_a_stop() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(code, Some(EXIT_ALREADY_RUNNING));
+    std::fs::write(release, "").unwrap();
     assert!(wait_exit(&mut core, EXIT_LIMIT).success());
 }
 
