@@ -1,6 +1,6 @@
 //! `elevenlabs.*`: the settings of the second voice engine. No answer and no error holds the key.
 
-use super::speech::{blocking, changed, unavailable};
+use super::speech::{blocking, unavailable};
 use super::{Ctx, Router};
 use crate::elevenlabs::client::Failure;
 use crate::elevenlabs::keys::KeyError;
@@ -74,14 +74,16 @@ fn failure(e: Failure) -> RpcError {
 
 /// The key for a request that the owner asked for, so a locked keyring may ask for its password.
 fn stored_key(core: &Core) -> Result<ApiKey, RpcError> {
-    let config = voice_config::load().map_err(unavailable)?;
+    let config = voice_config::load(core).map_err(unavailable)?;
     core.elevenlabs
         .key(&config.elevenlabs, true)
         .map_err(key_error)
 }
 
-async fn get(_: Ctx, _: Empty) -> Result<Settings, RpcError> {
-    let config = blocking(voice_config::load).await?.map_err(unavailable)?;
+async fn get(ctx: Ctx, _: Empty) -> Result<Settings, RpcError> {
+    let config = blocking(move || voice_config::load(&ctx.core))
+        .await?
+        .map_err(unavailable)?;
     Ok(settings(&config))
 }
 
@@ -110,7 +112,7 @@ async fn set(ctx: Ctx, p: SetParams) -> Result<Settings, RpcError> {
     }
     let core = ctx.core.clone();
     let config = blocking(move || {
-        let now = voice_config::load().map_err(unavailable)?.elevenlabs;
+        let now = voice_config::load(&core).map_err(unavailable)?.elevenlabs;
         let mut first = None;
         if p.enabled == Some(true) {
             if now.key.is_none() {
@@ -129,7 +131,7 @@ async fn set(ctx: Ctx, p: SetParams) -> Result<Settings, RpcError> {
                 first = Some(voice.id);
             }
         }
-        voice_config::update(|c| {
+        voice_config::update(&core, |c| {
             let c = &mut c.elevenlabs;
             if let Some(model) = p.model {
                 c.model = model;
@@ -151,20 +153,21 @@ async fn set(ctx: Ctx, p: SetParams) -> Result<Settings, RpcError> {
         .map_err(unavailable)
     })
     .await??;
-    changed(&ctx, &config);
     Ok(settings(&config))
 }
 
-/// The settings after a change of the key, for the reply and the event.
+/// The settings after a change of the key.
 async fn after_key(ctx: &Ctx) -> Result<Settings, RpcError> {
-    let config = blocking(voice_config::load).await?.map_err(unavailable)?;
-    changed(ctx, &config);
+    let core = ctx.core.clone();
+    let config = blocking(move || voice_config::load(&core))
+        .await?
+        .map_err(unavailable)?;
     Ok(settings(&config))
 }
 
 async fn key_set(ctx: Ctx, p: KeySetParams) -> Result<Settings, RpcError> {
     let core = ctx.core.clone();
-    blocking(move || core.elevenlabs.store_key(p.key))
+    blocking(move || core.elevenlabs.store_key(&core, p.key))
         .await?
         .map_err(key_error)?;
     after_key(&ctx).await
@@ -172,7 +175,7 @@ async fn key_set(ctx: Ctx, p: KeySetParams) -> Result<Settings, RpcError> {
 
 async fn key_remove(ctx: Ctx, _: Empty) -> Result<Settings, RpcError> {
     let core = ctx.core.clone();
-    let removed = blocking(move || core.elevenlabs.remove_key()).await?;
+    let removed = blocking(move || core.elevenlabs.remove_key(&core)).await?;
     let settings = after_key(&ctx).await?;
     removed.map_err(key_error)?;
     Ok(settings)
@@ -223,7 +226,7 @@ async fn models(ctx: Ctx, _: Empty) -> Result<ModelsResult, RpcError> {
     let core = ctx.core.clone();
     blocking(move || {
         let key = stored_key(&core)?;
-        let lang = Voicing::read().lang;
+        let lang = Voicing::read(&core).lang;
         let models = core.elevenlabs.client.models(&key, lang).map_err(failure)?;
         Ok(ModelsResult { models })
     })

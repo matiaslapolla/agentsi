@@ -7,11 +7,9 @@ use crate::reflect::{Settled, settle};
 use agentsi_proto::marks_api::{DecideResult, Outcome, Verdict};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
-use std::path::Path;
 
 /// Settles the proposal of a reflection decision, then records what came of it on
-/// the decision. A role file comes after the last row, so a failed
-/// write rolls each row back.
+/// the decision.
 ///
 /// A reflection with no proposal rejects the decision. The reason travels in the
 /// result, not as an error, because an error would roll the row back.
@@ -22,26 +20,24 @@ fn settle_reflection(
     reflection: Option<String>,
     status: Verdict,
     now_ms: i64,
-    root: Option<&Path>,
 ) -> Result<DecideResult> {
     let Some(reflection) = reflection else {
         return Err(Error::Unavailable(format!(
             "Decision {id} is a reflection decision without a reflection id"
         )));
     };
-    let root = agentsi_store::paths::data_root(root)?;
     let approve = status == Verdict::Approved;
     let mut refused = None;
-    let (outcome, role_file) = match settle(tx, &root, &product, &reflection, approve)? {
-        Settled::Approved { role_file } => (Outcome::Approved, role_file),
-        Settled::Rejected => (Outcome::Rejected, None),
+    let outcome = match settle(tx, &product, &reflection, approve)? {
+        Settled::Approved => Outcome::Approved,
+        Settled::Rejected => Outcome::Rejected,
         Settled::MissingProposal(reason) => {
             refused = Some(format!(
                 "Decision {id} rejected: {reason} It can never be applied."
             ));
-            (Outcome::Rejected, None)
+            Outcome::Rejected
         }
-        Settled::Stale => (Outcome::Stale, None),
+        Settled::Stale => Outcome::Stale,
         Settled::Refused(reason) => return Err(Error::Invalid(reason)),
     };
     let name = match outcome {
@@ -53,9 +49,6 @@ fn settle_reflection(
         "update decisions set status = ?2, decided_at = ?3 where id = ?1",
         params![id, name, clock::iso(now_ms)],
     )?;
-    if let Some(file) = role_file {
-        file.write(&root).map_err(Error::Unavailable)?;
-    }
     Ok(DecideResult {
         product,
         minutes_id: None,
@@ -69,17 +62,6 @@ fn settle_reflection(
 /// inside the minutes JSON change in the one transaction of the caller. A
 /// reflection decision settles its reflection.
 pub fn decide(tx: &Transaction, id: i64, status: Verdict, now_ms: i64) -> Result<DecideResult> {
-    decide_at(tx, id, status, now_ms, None)
-}
-
-/// `decide` with a data root of its own, for a test. `None` is the root of the core.
-pub(crate) fn decide_at(
-    tx: &Transaction,
-    id: i64,
-    status: Verdict,
-    now_ms: i64,
-    root: Option<&Path>,
-) -> Result<DecideResult> {
     let target: Option<(String, String, Option<String>)> = tx
         .query_row(
             "select kind, product, reflection_id from decisions where id = ?1",
@@ -91,7 +73,7 @@ pub(crate) fn decide_at(
         return Err(Error::NotFound(format!("Decision {id} not found")));
     };
     if kind == "reflection" {
-        return settle_reflection(tx, id, product, reflection, status, now_ms, root);
+        return settle_reflection(tx, id, product, reflection, status, now_ms);
     }
 
     let at = clock::iso(now_ms);

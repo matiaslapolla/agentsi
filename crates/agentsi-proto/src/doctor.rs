@@ -196,7 +196,13 @@ fn run_one(
                     "{} has schema {}, the core needs {}",
                     s.data_root, d.schema_version, d.latest
                 )),
-                Some(d) => ok(format!("{}, schema {}", s.data_root, d.schema_version)),
+                Some(d) => {
+                    let notices: String = s.notices.iter().map(|n| format!(". {n}")).collect();
+                    ok(format!(
+                        "{}, schema {}{notices}",
+                        s.data_root, d.schema_version
+                    ))
+                }
                 None => ok(format!("{}, no database yet", s.data_root)),
             },
         },

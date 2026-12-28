@@ -1,5 +1,5 @@
 //! The Owner section: the name and the language of the owner. `registry.get` reads them and
-//! `registry.update` saves them in `agentsi.config.json`. The prompts of the roles use both.
+//! `registry.update` saves them. The prompts of the roles use both.
 
 use agentsi_proto::agency_api::Owner;
 use agentsi_proto::registry_api::{
@@ -156,7 +156,7 @@ impl SettingsScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("The name and the language that the roles use in their prompts. They are saved in agentsi.config.json on this device."),
+                    .child("The name and the language that the roles use in their prompts. They are saved on this device."),
             )
             .children(state)
             .child(field("Name", &name))

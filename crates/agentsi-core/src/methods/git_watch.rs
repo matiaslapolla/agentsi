@@ -18,7 +18,6 @@ use crate::activity;
 use crate::state::Core;
 use agentsi_agency::files::{ignored, walker};
 use agentsi_agency::gitpanel;
-use agentsi_agency::registry::{self, Registry};
 use agentsi_proto::core_api::Topic;
 use agentsi_proto::events::{GitChanged, GitChangedParams};
 use agentsi_proto::git_api::GitSummaryInfo;
@@ -100,12 +99,10 @@ pub fn start(core: &Arc<Core>) {
     }
 }
 
-/// What the watcher watches besides the repos: the registry file, and each path of a product
-/// that is no repo that git can read yet. A path that does not exist is watched from its
+/// What the watcher watches besides the repos: each path of a product that is no repo that git can read yet. A path that does not exist is watched from its
 /// nearest folder that does.
 #[derive(Default)]
 struct Around {
-    registry: Option<PathBuf>,
     waiting: Vec<PathBuf>,
 }
 
@@ -116,13 +113,10 @@ impl Around {
             return false;
         }
         e.paths.iter().any(|path| {
-            // The file, or a folder on the way to it.
-            let registry = self.registry.as_ref().is_some_and(|f| f.starts_with(path));
-            let repo = self.waiting.iter().any(|root| {
+            self.waiting.iter().any(|root| {
                 let git = root.join(".git");
                 root.starts_with(path) || *path == git || *path == git.join("HEAD")
-            });
-            registry || repo
+            })
         })
     }
 }
@@ -152,10 +146,13 @@ fn run(core: Weak<Core>, send: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>) {
     let mut reload = true;
     loop {
         if reload {
+            let Some(core) = core.upgrade() else {
+                return;
+            };
             reload = false;
             // Once more at most: a repo that git finished while the watches were added.
-            if list(watcher.as_mut(), &mut products, &mut around) {
-                list(watcher.as_mut(), &mut products, &mut around);
+            if list(&core, watcher.as_mut(), &mut products, &mut around) {
+                list(&core, watcher.as_mut(), &mut products, &mut around);
             }
             for p in &mut products {
                 p.refs_dirty.insert(p.root.clone());
@@ -275,11 +272,8 @@ fn next_read(products: &[Product], listening: bool, recording: bool) -> Option<D
 }
 
 /// The id, the first path and the other paths of each product of the registry.
-fn wanted() -> Vec<(String, PathBuf, Vec<PathBuf>)> {
-    let Ok(root) = agentsi_store::paths::data_root(None) else {
-        return Vec::new();
-    };
-    let Ok(registry) = Registry::load(&root) else {
+fn wanted(core: &Core) -> Vec<(String, PathBuf, Vec<PathBuf>)> {
+    let Ok(registry) = core.registry() else {
         return Vec::new();
     };
     let real = |p: String| {
@@ -300,11 +294,12 @@ fn wanted() -> Vec<(String, PathBuf, Vec<PathBuf>)> {
 /// Reads the registry again, and adds the watches around the repos. True when a repo became
 /// readable in the meantime, so the list is old already.
 fn list(
+    core: &Core,
     mut watcher: Option<&mut RecommendedWatcher>,
     products: &mut Vec<Product>,
     around: &mut Around,
 ) -> bool {
-    let wanted = wanted();
+    let wanted = wanted(core);
     let paths: Vec<PathBuf> = wanted
         .iter()
         .flat_map(|(_, root, others)| std::iter::once(root).chain(others))
@@ -314,11 +309,6 @@ fn list(
     let Some(w) = watcher else {
         return false;
     };
-    around.registry = agentsi_store::paths::data_root(None).ok().map(|d| {
-        let d = d.canonicalize().unwrap_or(d);
-        watch_nearest(w, &d);
-        d.join(registry::FILE)
-    });
     around.waiting = paths
         .into_iter()
         .filter(|path| {

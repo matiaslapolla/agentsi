@@ -17,8 +17,8 @@
 # XDG_DATA_HOME and XDG_RUNTIME_DIR in one work folder. A shot is `grim -g` of the app window.
 # Each `hyprctl` call and each key goes to the nested instance only. The core finds a stand-in for `claude` and for `codebase-memory-mcp` first on its PATH
 # (scripts/guide-shots/*-stub.sh). They call no service. A shell with a short prompt runs the terminals.
-# Before the shots, a first run of the app opens the terminals. The script then writes `look.toml` and the
-# tab groups of `layout.json` with the terminal ids, and starts the app again.
+# Before the shots, a first run of the app opens the terminals. The script then writes the labels and the
+# tab groups into the settings with the terminal ids, and starts the app again.
 # The script stops its processes by pid at the end. It needs: Hyprland, hyprctl, grim, wtype, jq, sqlite3, ffmpeg, git.
 set -eu
 
@@ -139,7 +139,6 @@ cat > "$home/data/agentsi.config.json" <<EOF
   ]
 }
 EOF
-echo "$home/data" > "$home/.config/agentsi/home"
 
 # One call of 24 s: a tone, and the times of its 4 segments (the text is in seed.sql).
 call_dir=$home/data/workspace/lumen/audio/lumen-001
@@ -315,49 +314,22 @@ sleep 1
 stop_app
 
 # The terminal ids belong to this run of the core: read them from the saved layout.
-layout=$home/.config/agentsi/layout.json
+layout=$work/layout.json
+sqlite3 "$db" "select json_group_object(substr(key, 8), json(value)) from settings where key like 'layout.%'" > "$layout"
 ids=$(jq -r '[.. | objects | select(.panel_name == "terminal") | .info.panel.terminal] | .[]' "$layout")
 set -- $ids
 [ $# -eq 5 ] || die "expected 5 terminals in $layout, found $#."
 lumen_a=$1 lumen_b=$2 lumen_c=$3 orchard_a=$4 orchard_b=$5
 
-cat > "$home/.config/agentsi/look.toml" <<EOF
-[products.lumen]
-label = "pilot"
-color = "teal"
-
-[products.orchard]
-label = "beta"
-color = "violet"
-
-[products.harbor]
-label = "idea"
-color = "amber"
-
-[panes.$lumen_a]
-label = "history"
-color = "teal"
-
-[panes.$lumen_b]
-label = "vision"
-
-[panes.$lumen_c]
-label = "changes"
-color = "lime"
-
-[panes.$orchard_a]
-label = "docs"
-color = "violet"
-
-[panes.$orchard_b]
-label = "diff"
-
-[[groups]]
-name = "Clinics"
-color = "sky"
-collapsed = false
-products = ["lumen", "orchard"]
-EOF
+# set_json <setting> <json>: the window writes these settings itself, so the CLI refuses them.
+set_json() {
+  sqlite3 "$db" "insert or replace into settings (key, value, updated_at) values ('$1', '$(printf '%s' "$2" | sed "s/'/''/g")', datetime('now'))"
+}
+set_json look.products '{"lumen":{"label":"pilot","color":"teal"},"orchard":{"label":"beta","color":"violet"},"harbor":{"label":"idea","color":"amber"}}'
+set_json look.panes "$(jq -nc --arg a "$lumen_a" --arg b "$lumen_b" --arg c "$lumen_c" --arg d "$orchard_a" --arg e "$orchard_b" \
+  '{($a): {label: "history", color: "teal"}, ($b): {label: "vision"}, ($c): {label: "changes", color: "lime"},
+    ($d): {label: "docs", color: "violet"}, ($e): {label: "diff"}}')"
+set_json look.groups '[{"name":"Clinics","color":"sky","collapsed":false,"products":["lumen","orchard"]}]'
 
 key_of() { printf 'terminal:{"terminal":"%s"}' "$1"; }
 jq --arg a "$(key_of "$lumen_a")" --arg b "$(key_of "$lumen_b")" --arg c "$(key_of "$lumen_c")" \
@@ -368,7 +340,10 @@ jq --arg a "$(key_of "$lumen_a")" --arg b "$(key_of "$lumen_b")" --arg c "$(key_
    | .tab_groups = [
        {"name": "Lumen", "color": "teal", "tabs": [$a, $b, $c]},
        {"name": "Orchard", "color": "violet", "collapsed": true, "tabs": [$d, $e]}
-     ]' "$layout" > "$layout.new" && mv "$layout.new" "$layout"
+     ]' "$layout" > "$layout.new"
+for name in $(jq -r 'keys[]' "$layout.new"); do
+  set_json "layout.$name" "$(jq -c --arg n "$name" '.[$n]' "$layout.new")"
+done
 
 start_app
 park_pointer
@@ -480,7 +455,7 @@ key Escape; sleep 0.5
 
 # The same screens in the Light theme. The pair has the same size and the same content.
 stop_app
-printf 'theme = "light"\n' > "$home/.config/agentsi/appearance.toml"
+(agentsi_env "$bin_dir/agentsi" settings set appearance.theme light)
 start_app
 key ctrl+2
 tracker_shots "-light"
@@ -498,7 +473,7 @@ pkill -f "^/bin/sh $work/stub/claude" 2>/dev/null || true
 
 # The alerts come last, in the Dark theme. They leave a state in the core that no later shot should show.
 stop_app
-printf 'theme = "dark"\n' > "$home/.config/agentsi/appearance.toml"
+(agentsi_env "$bin_dir/agentsi" settings set appearance.theme dark)
 start_app
 key ctrl+2; sleep 1
 key ctrl+shift+d; sleep 3
@@ -518,7 +493,7 @@ key ctrl+shift+d; sleep 2
 desk_py desk lumen; sleep 2
 shot desk-conversation
 stop_app
-printf 'theme = "light"\n' > "$home/.config/agentsi/appearance.toml"
+(agentsi_env "$bin_dir/agentsi" settings set appearance.theme light)
 start_app
 key ctrl+2; sleep 1
 key ctrl+shift+d; sleep 3

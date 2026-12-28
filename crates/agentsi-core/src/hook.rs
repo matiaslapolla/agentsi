@@ -10,12 +10,11 @@
 
 use crate::clock::iso_now;
 use agentsi_proto::client::Client;
-use agentsi_proto::socket::{SOCKET_ENV, socket_path};
+use agentsi_proto::socket::socket_path;
 use agentsi_proto::terminal_api::TERMINAL_ENV;
 use agentsi_proto::voice_api::{HookEvent, HookEventParams, HookKind};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -72,10 +71,7 @@ fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let socket = match std::env::var_os(SOCKET_ENV).filter(|v| !v.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => socket_path()?.path,
-    };
+    let socket = socket_path()?.path;
     let mut client = Client::connect(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     let left = BUDGET
         .saturating_sub(start.elapsed())

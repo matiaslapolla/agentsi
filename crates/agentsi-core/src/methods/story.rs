@@ -61,11 +61,9 @@ fn rpc(e: StoryError) -> RpcError {
             m,
             "Use product.whoami with list: true for the products of the registry.",
         ),
-        StoryError::Agency(AgencyError::Unavailable(m)) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        StoryError::Agency(AgencyError::Unavailable(m)) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
     }
 }
 
@@ -80,7 +78,7 @@ struct Work {
 
 impl Work {
     fn config(&self) -> StoryResult<StoryConfig> {
-        story_config(&self.root, &self.product)
+        read_with(&self.store, |c| story_config(c, &self.product))
     }
 
     fn changed(&self) {
@@ -138,7 +136,7 @@ async fn blocking<T: Send + 'static>(
     crate::blocking::spawn(move || {
         let agency = |e: AgencyError| rpc(StoryError::Agency(e));
         let root = agentsi_store::paths::data_root(None).map_err(|e| agency(e.into()))?;
-        let registry = Registry::load(&root).map_err(agency)?;
+        let registry = core.registry().map_err(agency)?;
         let product = registry.product(&product).map_err(agency)?.clone();
         let store = core.store_or_create().map_err(|e| agency(e.into()))?;
         f(Work {

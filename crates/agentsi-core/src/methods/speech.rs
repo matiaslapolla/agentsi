@@ -2,7 +2,7 @@
 
 use super::{Ctx, Router};
 use crate::speech::Voicing;
-use crate::voice_config::{self, VoiceConfig};
+use crate::voice_config;
 use agentsi_proto::RpcError;
 use agentsi_proto::call_api::encode_pcm;
 use agentsi_proto::core_api::{Empty, Topic};
@@ -10,7 +10,7 @@ use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::speech_api::{
     Engine, Play, PlayParams, PlayResult, Report, ReportParams, SPEED_MAX, SPEED_MIN, Skip,
     SkipParams, SpeakPart, Speed, SpeedParams, SpeedResult, Status, StatusResult, Stop, StopParams,
-    Synthesize, SynthesizeParams, SynthesizeResult, VoiceSettings, VoiceSettingsParams,
+    Synthesize, SynthesizeParams, SynthesizeResult,
 };
 
 pub fn register(r: Router) -> Router {
@@ -32,25 +32,13 @@ pub(super) async fn blocking<T: Send + 'static>(
 }
 
 pub(super) fn unavailable(message: String) -> RpcError {
-    RpcError::new(
-        ErrorKind::Unavailable,
-        message,
-        "Fix or remove voice.toml in the config folder of AgentSI, then try again.",
-    )
-}
-
-/// Tells the clients and the pill about new settings.
-pub(super) fn changed(ctx: &Ctx, config: &VoiceConfig) {
-    ctx.core.publish::<VoiceSettings>(&VoiceSettingsParams {
-        speed: config.speed,
-        engine: config.engine(),
-    });
+    RpcError::new(ErrorKind::Unavailable, message, crate::state::NO_DATA_HINT)
 }
 
 async fn play(ctx: Ctx, p: PlayParams) -> Result<PlayResult, RpcError> {
     let core = ctx.core.clone();
     blocking(move || {
-        let voicing = Voicing::read();
+        let voicing = Voicing::read(&core);
         let parts: Vec<SpeakPart> = p
             .parts
             .into_iter()
@@ -85,7 +73,8 @@ async fn skip(ctx: Ctx, p: SkipParams) -> Result<Empty, RpcError> {
 
 async fn speed(ctx: Ctx, p: SpeedParams) -> Result<SpeedResult, RpcError> {
     let Some(speed) = p.speed else {
-        let config = blocking(voice_config::load_or_default).await?;
+        let core = ctx.core.clone();
+        let config = blocking(move || voice_config::load_or_default(&core)).await?;
         return Ok(SpeedResult {
             speed: config.speed,
         });
@@ -97,10 +86,10 @@ async fn speed(ctx: Ctx, p: SpeedParams) -> Result<SpeedResult, RpcError> {
             "Choose a speed in that range.",
         ));
     }
-    let config = blocking(move || voice_config::update(|c| c.speed = speed))
+    let core = ctx.core.clone();
+    let config = blocking(move || voice_config::update(&core, |c| c.speed = speed))
         .await?
         .map_err(unavailable)?;
-    changed(&ctx, &config);
     Ok(SpeedResult {
         speed: config.speed,
     })
@@ -109,7 +98,7 @@ async fn speed(ctx: Ctx, p: SpeedParams) -> Result<SpeedResult, RpcError> {
 async fn status(ctx: Ctx, _: Empty) -> Result<StatusResult, RpcError> {
     let core = ctx.core.clone();
     blocking(move || {
-        let voicing = Voicing::read();
+        let voicing = Voicing::read(&core);
         StatusResult {
             pill: core.has_subscriber(Topic::Dictation),
             local_voice: core.models.is_downloaded(agentsi_voice::tts::MODEL_ID),
@@ -139,7 +128,7 @@ async fn synthesize(ctx: Ctx, p: SynthesizeParams) -> Result<SynthesizeResult, R
                 "Speak the sentence with the local voice if the play still runs.",
             ));
         };
-        let config = voice_config::load_or_default();
+        let config = voice_config::load_or_default(&core);
         if config.engine() != Engine::Elevenlabs {
             return Err(RpcError::new(
                 ErrorKind::Conflict,

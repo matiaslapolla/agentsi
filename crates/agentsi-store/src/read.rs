@@ -36,21 +36,26 @@ fn all<T>(
 pub struct Product {
     pub id: String,
     pub name: Option<String>,
-    pub paths: Option<Value>,
+    /// The main folder, absolute.
+    pub path: Option<String>,
     pub status: Option<String>,
 }
 
 pub fn products(c: &Connection) -> Result<Vec<Product>> {
     all(
         c,
-        "select id, name, paths, status from products order by id",
+        "select id, name, status,
+           (select path from product_folders where product = id order by position limit 1)
+         from products order by id",
         [],
         |r| {
             Ok(Product {
                 id: r.get(0)?,
                 name: r.get(1)?,
-                paths: json(r.get(2)?)?,
-                status: r.get(3)?,
+                status: r.get(2)?,
+                path: r
+                    .get::<_, Option<String>>(3)?
+                    .map(|p| crate::folders::absolute(&p).display().to_string()),
             })
         },
     )

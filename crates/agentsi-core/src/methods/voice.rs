@@ -8,22 +8,23 @@ use crate::state::Core;
 use crate::terminal::Term;
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::events::{ProgramState, VoiceModels, VoiceModelsParams};
+use agentsi_proto::events::ProgramState;
 use agentsi_proto::voice_api::{
     Converse, ConverseParams, ConverseResult, Dictate, DictateParams, FocusReport,
     FocusReportParams, HookEvent, HookEventParams, HookEventResult, HookKind, ModelsKeep,
     ModelsKeepParams, ModelsKeepResult, Transcript, TranscriptParams, TranscriptResult,
+    Transcripts, TranscriptsParams, TranscriptsResult,
 };
+use agentsi_voice::keep;
 use agentsi_voice::{RULES, spoken_sentences, transcript_entry, transcript_head};
 use serde_json::Value;
-use std::io::Write;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 pub fn register(r: Router) -> Router {
     r.add(Dictate, dictate)
         .add(Converse, converse)
         .add(Transcript, transcript)
+        .add(Transcripts, transcripts)
         .add(ModelsKeep, models_keep)
         .add(HookEvent, hook)
         .add(FocusReport, focus)
@@ -36,6 +37,18 @@ async fn focus(ctx: Ctx, p: FocusReportParams) -> Result<Empty, RpcError> {
     }
     ctx.core.set_focus(p.terminal);
     Ok(Empty {})
+}
+
+/// Runs `f` off the event loop with the store.
+async fn with_store<T: Send + 'static>(
+    core: &Arc<Core>,
+    f: impl FnOnce(&agentsi_store::Store) -> agentsi_store::Result<T> + Send + 'static,
+) -> Result<T, RpcError> {
+    let core = core.clone();
+    crate::blocking::spawn(move || f(&*core.store_or_create()?))
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))?
+        .map_err(|e| crate::settings::unavailable(e.to_string()))
 }
 
 async fn dictate(ctx: Ctx, p: DictateParams) -> Result<Empty, RpcError> {
@@ -54,33 +67,40 @@ async fn transcript(ctx: Ctx, p: TranscriptParams) -> Result<TranscriptResult, R
         .map_err(|e| RpcError::internal(e.to_string()))?
 }
 
-/// Writes the keep time of the voice models in `pill.toml`, and sends it to the pill. One
-/// change at a time, so the file and the last event agree.
+async fn transcripts(ctx: Ctx, p: TranscriptsParams) -> Result<TranscriptsResult, RpcError> {
+    with_store(&ctx.core, move |store| {
+        store.read(|c| {
+            let mut stmt = c.prepare(
+                "select session from voice_transcripts order by updated_at desc, session",
+            )?;
+            let sessions = stmt.query_map([], |r| r.get(0))?;
+            let mut text = c.prepare("select body from voice_transcripts where session = ?1")?;
+            Ok(TranscriptsResult {
+                sessions: sessions.collect::<rusqlite::Result<_>>()?,
+                text: text
+                    .query_map([p.session], |r| r.get(0))?
+                    .next()
+                    .transpose()?,
+            })
+        })
+    })
+    .await
+}
+
+/// Reads or stores the keep time of the voice models. A change goes to the pill.
 async fn models_keep(ctx: Ctx, p: ModelsKeepParams) -> Result<ModelsKeepResult, RpcError> {
-    static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let unavailable = |message: String, hint: &str| {
-        RpcError::new(agentsi_proto::rpc::ErrorKind::Unavailable, message, hint)
-    };
-    let path = crate::pill_config::path().ok_or_else(|| {
-        unavailable(
-            "no config folder: HOME is not set".into(),
-            "Set XDG_CONFIG_HOME or HOME for the core.",
-        )
-    })?;
     let core = ctx.core.clone();
-    crate::blocking::spawn(move || match p.keep {
-        Some(keep) => {
-            let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-            crate::pill_config::write_keep(&path, keep)?;
-            core.publish::<VoiceModels>(&VoiceModelsParams { keep });
-            Ok(keep)
+    crate::blocking::spawn(move || {
+        if let Some(keep) = p.keep {
+            let change = (keep::KEY.to_string(), Some(keep.key().into()));
+            crate::settings::set(&core, vec![change])?;
         }
-        None => Ok(crate::pill_config::read_keep(&path)),
+        Ok(ModelsKeepResult {
+            keep: keep::keep_of(&crate::settings::all(&core)?),
+        })
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?
-    .map(|keep| ModelsKeepResult { keep })
-    .map_err(|e: String| unavailable(e, "Fix or remove pill.toml, then choose again."))
 }
 
 /// The state that a hook event gives, or `None` when it leaves the state as it is.
@@ -180,11 +200,12 @@ async fn talk_turn(
                 p.session.clone()
             };
             let to_save = sentences.clone();
+            let own = core.clone();
             let (saved, voicing) = crate::blocking::spawn(move || {
-                (
-                    save_transcript(&session, prompt.trim(), &reply, &to_save),
-                    Voicing::read(),
-                )
+                let saved = own.store_or_create().and_then(|store| {
+                    save_transcript(&store, &session, prompt.trim(), &reply, &to_save)
+                });
+                (saved, Voicing::read(&own))
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?;
@@ -213,21 +234,14 @@ fn str_field<'a>(payload: &'a Value, key: &str) -> &'a str {
     payload.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn transcripts_dir() -> std::io::Result<PathBuf> {
-    agentsi_store::paths::data_root(None)
-        .map(|root| root.join("voice").join("transcripts"))
-        .map_err(|e| std::io::Error::other(e.to_string()))
-}
-
-/// Appends one turn to `<data root>/voice/transcripts/<session>.md`.
+/// Adds one turn to the transcript of the session.
 fn save_transcript(
+    store: &agentsi_store::Store,
     session: &str,
     prompt: &str,
     reply: &str,
     sentences: &[String],
-) -> std::io::Result<()> {
-    let dir = transcripts_dir()?;
-    std::fs::create_dir_all(&dir)?;
+) -> agentsi_store::Result<()> {
     let name: String = session
         .chars()
         .map(|c| {
@@ -239,15 +253,15 @@ fn save_transcript(
         })
         .take(100)
         .collect();
-    let file = dir.join(format!("{name}.md"));
-    let mut text = String::new();
-    if !file.exists() {
-        text.push_str(&transcript_head(&name));
-    }
-    text.push_str(&transcript_entry(&iso_now(), prompt, reply, sentences));
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)?
-        .write_all(text.as_bytes())
+    let head = transcript_head(&name);
+    let entry = transcript_entry(&iso_now(), prompt, reply, sentences);
+    store.write(move |tx| {
+        tx.execute(
+            "insert into voice_transcripts (session, body, updated_at)
+             values (?1, ?2 || ?3, unixepoch())
+             on conflict (session) do update set body = body || ?3, updated_at = unixepoch()",
+            [name, head, entry],
+        )?;
+        Ok(())
+    })
 }

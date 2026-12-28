@@ -498,7 +498,7 @@ fn propose(
             None => crate::snapshot::snapshot(c, product, None)?,
         };
         Ok((
-            inputs::role(c, &ctx.root, &product.id, "pm")?,
+            inputs::role(c, &product.id, "pm")?,
             agentsi_store::read::brief(c, &product.id)?,
             inputs::compact_snapshot(&snapshot, SNAPSHOT_MAX_CHARS),
             store::list(c, &product.id, false)?,

@@ -1,6 +1,6 @@
 //! The Appearance section: the color theme, the text size and the motion, with a sample row.
 //!
-//! A click applies the choice to the whole app at once and saves it in `appearance.toml`
+//! A click applies the choice to the whole app at once and saves it
 //! (see `crate::appearance`).
 
 use agentsi_ui::appearance::{ColorTheme, Motion, TEXT_OFFSETS};
@@ -150,6 +150,7 @@ fn sample() -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
+    use crate::shelf::Doc;
     use agentsi_ui::appearance::{Appearance, INK_EM};
     use agentsi_ui::tokens::{control, size};
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
@@ -174,7 +175,7 @@ mod tests {
     }
 
     fn appearance_file(t: &Setup) -> std::path::PathBuf {
-        t.file.with_file_name(crate::appearance::FILE_NAME)
+        t.file.with_file_name("appearance.toml")
     }
 
     fn click(cx: &mut VisualTestContext, selector: &str) {
@@ -307,7 +308,7 @@ mod tests {
 
         // The file holds the choice, and a new start reads it.
         assert_eq!(
-            crate::appearance::read(&file),
+            crate::appearance::read(&Doc::file(&file)),
             (
                 crate::appearance::Look {
                     appearance: want,
@@ -319,7 +320,7 @@ mod tests {
         cx.update(|_, cx| {
             Appearance::default().apply(cx);
             assert_eq!(Appearance::get(cx), Appearance::default());
-            crate::appearance::install(cx, Some(file.clone()));
+            crate::appearance::install(cx, Some(Doc::file(&file)));
             assert_eq!(Appearance::get(cx), want);
         });
         draw(cx);
@@ -345,7 +346,7 @@ mod tests {
         click(cx, "button:appearance-motion-2");
         assert!(!cx.update(|_, cx| cx.reduce_motion()));
         let file = appearance_file(&t);
-        let (look, note) = crate::appearance::read(&file);
+        let (look, note) = crate::appearance::read(&Doc::file(&file));
         assert_eq!(
             (look.theme, look.motion, note),
             (ColorTheme::Light, Motion::Full, None)
@@ -391,10 +392,13 @@ mod tests {
     fn restart(cx: &mut VisualTestContext, t: &Setup) -> [f32; 5] {
         let file = appearance_file(t);
         let saved = cx.update(|_, cx| crate::appearance::current(cx));
-        assert_eq!(crate::appearance::read(&file), (saved.clone(), None));
+        assert_eq!(
+            crate::appearance::read(&Doc::file(&file)),
+            (saved.clone(), None)
+        );
         cx.update(|_, cx| {
             crate::appearance::install(cx, None);
-            crate::appearance::install(cx, Some(file));
+            crate::appearance::install(cx, Some(Doc::file(&file)));
             assert_eq!(crate::appearance::current(cx), saved);
         });
         t.screen.update(cx, |_, cx| cx.notify());
@@ -461,8 +465,8 @@ mod tests {
             "no note at first"
         );
         let file = appearance_file(&t);
-        std::fs::write(&file, "theme = \"huge\"\nmotion = full\n").unwrap();
-        cx.update(|_, cx| crate::appearance::install(cx, Some(file.clone())));
+        std::fs::write(&file, "theme = \"huge\"\n").unwrap();
+        cx.update(|_, cx| crate::appearance::install(cx, Some(Doc::file(&file))));
         t.screen.update(cx, |_, cx| cx.notify());
         draw(cx);
         assert_eq!(
@@ -472,7 +476,7 @@ mod tests {
         let note = cx
             .update(|_, cx| crate::appearance::note(cx))
             .expect("a note");
-        assert!(note.contains("does not parse"), "{note}");
+        assert!(note.contains("huge"), "{note}");
         assert!(
             cx.debug_bounds("appearance-note").is_some(),
             "the screen shows the note"
@@ -480,7 +484,7 @@ mod tests {
 
         // A value that is not a choice gives the default for it, with one note, and the rest stays.
         std::fs::write(&file, "text_offset = 9\nmotion = \"full\"\n").unwrap();
-        cx.update(|_, cx| crate::appearance::install(cx, Some(file.clone())));
+        cx.update(|_, cx| crate::appearance::install(cx, Some(Doc::file(&file))));
         let (look, note) = cx.update(|_, cx| {
             let look = crate::appearance::current(cx);
             (look, crate::appearance::note(cx))
@@ -488,18 +492,5 @@ mod tests {
         assert_eq!(look.appearance, Appearance::default());
         assert_eq!(look.motion, agentsi_ui::appearance::Motion::Full);
         assert!(note.unwrap().contains("text_offset must be"));
-
-        // A save on a file that does not parse is refused and keeps the file, and the note says why.
-        std::fs::write(&file, "theme = = x").unwrap();
-        cx.update(|_, cx| crate::appearance::install(cx, Some(file.clone())));
-        draw(cx);
-        click(cx, "button:appearance-text-0");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theme = = x");
-        assert_eq!(
-            cx.update(|_, cx| Appearance::get(cx).text_offset),
-            -2,
-            "the look still applies for this run"
-        );
-        assert!(cx.debug_bounds("appearance-note").is_some());
     }
 }

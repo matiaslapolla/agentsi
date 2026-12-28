@@ -5,7 +5,7 @@
 mod common;
 
 use common::framed::Framed;
-use common::{CoreProc, TempDir};
+use common::{CoreProc, TempDir, cell};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
@@ -64,7 +64,7 @@ fn designer() -> Value {
 }
 
 #[test]
-fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_while_used() {
+fn a_general_role_is_stored_and_two_rosters_add_it_and_it_cannot_be_deleted_while_used() {
     let dir = TempDir::new();
     let root = data_root(&dir);
     let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", root.as_path())]);
@@ -77,16 +77,9 @@ fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_whil
         c.next_event("data.changed"),
         json!({"product": "", "kind": "roles"})
     );
-    let file = root.join("plugin/agents/designer.md");
-    assert!(
-        std::fs::read_to_string(&file)
-            .unwrap()
-            .ends_with("You are the designer.\n")
-    );
-    assert_eq!(
-        git(&root, &["status", "--porcelain", "plugin"]),
-        "?? plugin/\n"
-    );
+    let body = || cell(&root, "select body from role_files where name = 'designer'");
+    assert!(body().ends_with("You are the designer.\n"));
+    assert_eq!(git(&root, &["status", "--porcelain", "plugin"]), "");
 
     let r = c.call(
         "role.general.create",
@@ -125,7 +118,7 @@ fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_whil
     let r = c.call("role.general.delete", json!({"id": "designer"}));
     assert_eq!(kind(&r), "invalid", "{r}");
     assert!(message(&r).contains("alpha, beta"), "{r}");
-    assert!(file.exists());
+    assert!(!body().is_empty());
 
     let mut edited = designer();
     edited["body"] = json!("You review the screens.");
@@ -141,7 +134,7 @@ fn a_general_role_is_a_file_that_two_rosters_add_and_that_cannot_be_deleted_whil
         c.ok("roles.roster", json!({"product": product, "roles": ["pm"]}));
     }
     c.ok("role.general.delete", json!({"id": "designer"}));
-    assert!(!file.exists());
+    assert_eq!(body(), "");
     assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]).trim(), "1");
     assert_eq!(git(&root, &["diff", "--cached", "--name-only"]), "");
 }
@@ -179,7 +172,10 @@ fn make_general_moves_a_custom_role_and_the_roster_keeps_it() {
         c.next_event("data.changed"),
         json!({"product": "alpha", "kind": "roles"})
     );
-    assert!(root.join("plugin/agents/seo.md").exists());
+    assert_ne!(
+        cell(&root, "select body from role_files where name = 'seo'"),
+        ""
+    );
 
     let after = c.ok("roles.list", json!({"product": "alpha"}));
     assert_eq!(after["roster"][1]["id"], "seo");

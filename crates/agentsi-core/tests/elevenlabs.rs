@@ -531,6 +531,13 @@ fn the_key_is_in_its_file_and_in_the_requests_and_nowhere_else() {
     // The database, its WAL, the backup, the logs and the settings are all under this folder.
     assert_eq!(with("9f8e7d6c5b4a"), [rig.key_file()]);
     assert!(with("1a2b3c4d5e6f").is_empty());
-    assert!(with("eleven_flash_v2_5").contains(&rig.dir.0.join("config/agentsi/voice.toml")));
+    // The settings are in the database, so the search above looked at the right files.
+    assert!(with("eleven_flash_v2_5").iter().any(|f| {
+        f.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("agentsi.db")
+    }));
     assert!(!with("ElevenLabs").is_empty(), "the log has the failures");
 }

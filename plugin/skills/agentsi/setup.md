@@ -12,7 +12,7 @@ Run each `agentsi` command alone in its Bash call: no pipes, redirects or `;`.
    - Exit code 0: you have the product. Go to step 2.
    - Exit code 2: the cwd matches no product. Run `agentsi whoami --list` and ask the owner: pick one of those, or register this directory as a new product.
 2. Registering: propose an id (lowercase, from the repo folder name), a display name, and the absolute path of the repo (`pwd`). Wait for the owner's OK. Keep the three values for step 7. `agentsi roles apply --register` writes the registry entry.
-3. Run `agentsi whoami --home`. It prints the data root, the folder that holds `agentsi.config.json` and `workspace/`.
+3. Run `agentsi whoami --home`. It prints the data root, the folder that holds the database and `workspace/`.
 4. Check for a brief: the brief lives in the database (the `briefs` table), not in the data root. Run `agentsi roles validate` for the product: when the product is registered and the roster has a brief, this is **update mode** (section 9). Otherwise it is a first setup.
 
 ## 2. Analyze the repo
@@ -122,7 +122,7 @@ Each specialist needs an overlay. A global role with no change needs no file.
 
 ### Stories block
 
-`stories.json` in the stage dir sets the `stories` block of the product in `agentsi.config.json`:
+`stories.json` in the stage dir sets the stories block of the product in the registry:
 
 ```json
 { "test": "node --import tsx --test {files}", "gate": ["pnpm typecheck", "pnpm lint"] }
@@ -172,7 +172,7 @@ A brief exists.
 
 1. Read the brief and the roster (`agentsi roles`). Analyze the repo as in section 2, but only look for changes: new docs, a new area of code, a stage change, objectives past their date (`agentsi audit` lists them), north-star files that moved.
 2. Run `agentsi audit` and read the config and marks sections. An agent that is often rejected may need a different focus.
-3. Read the `stories` block of the product in `agentsi.config.json` of the data root. Check that each gate command still exists as a script. Check that the test command still matches the runner. Without a block, ask round 5 once.
+3. Run `agentsi story list`. "Stories mode is off" means that the product has no stories block: ask round 5 once. Else ask the owner if the test command and the gate commands are still right, and check that the scripts exist. When the stage changes the block, the dry run of section 7 prints the current one and the new one.
 4. Show a short list of what changed against the brief, the roster and the stories block. Ask only about the changes, in numbered questions with a recommended answer.
 5. Stage a **complete** new set (the brief and roster as they will be, not a patch), plus the overlays that remain. The apply diff shows what is new, changed and removed. To drop an agent, leave it out of `roster.json` and out of `agents/`.
 6. Continue from section 7. Stage `stories.json` only if the block changes.
@@ -180,5 +180,5 @@ A brief exists.
 ## Limits
 
 - No write into the product repo, no push, no publish.
-- Only `agentsi roles apply --yes` changes the workspace and the registry, and only after the owner's yes. Never edit `agentsi.config.json` by hand.
+- Only `agentsi roles apply --yes` changes the workspace and the registry, and only after the owner's yes. Never write into the database.
 - If a command fails, show the error. Do not write workspace files by hand.

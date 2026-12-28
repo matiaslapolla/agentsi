@@ -312,6 +312,7 @@ mod tests {
             (2, "Keys", "keys"),
             (3, "The dictation key", "the-dictation-key"),
             (2, "Data", "data"),
+            (3, "Data from version 0.2.0", "data-from-version-020"),
             (3, "Backups", "backups"),
             (3, "Old data in Postgres", "old-data-in-postgres"),
             (3, "Clear data", "clear-data"),

@@ -9,7 +9,7 @@
 //! It also keeps the pinned tabs of its space: the tabs of the pinned terminals, which the shell
 //! keeps for every space. A pinned tab sits first in its bar and joins no group.
 //!
-//! The groups are layout, not look: `layout.json` keeps them (`layout::TabGroupSave`). There is
+//! The groups are layout, not look: the saved layout keeps them (`layout::TabGroupSave`). There is
 //! one `TabGroups` for each space.
 
 use std::collections::BTreeSet;
@@ -46,7 +46,7 @@ pub enum SpaceId {
 }
 
 impl SpaceId {
-    /// The key of the space in `layout.json`.
+    /// The key of the space in the saved layout.
     pub fn key(&self) -> String {
         match self {
             SpaceId::Home => layout::HOME.to_string(),

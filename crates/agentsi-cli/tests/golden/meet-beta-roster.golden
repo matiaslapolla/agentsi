@@ -2,5 +2,5 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi meet: Unknown role "scout" (no <WORK>/root/plugin/agents/scout.md)
+agentsi meet: Unknown role "scout" (no role file scout.md)
 

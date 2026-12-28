@@ -122,12 +122,11 @@ struct Agent {
 /// It fails before any call is paid.
 fn prepare_agents(
     c: &Connection,
-    root: &Path,
     product: &str,
     ids: &[String],
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<Agent>, RoleDef)> {
-    let files = RoleFiles::at(root);
+    let files = RoleFiles::load(c)?;
     let overlays = roster::read_overlays(c, product).map_err(Error::Agency)?;
     let mut agents = Vec::new();
     for id in ids {
@@ -325,7 +324,7 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
     };
     let mut warnings = Vec::new();
     let (agents, pm) = reading(env.store, |c| {
-        prepare_agents(c, env.root, &product.id, &role_names, &mut warnings)
+        prepare_agents(c, &product.id, &role_names, &mut warnings)
     })?;
     for w in &warnings {
         emit.warn(w);
@@ -625,7 +624,7 @@ pub fn ask_role(
         let def = load_role(
             role,
             &product.id,
-            &RoleFiles::at(env.root),
+            &RoleFiles::load(c)?,
             &overlays,
             &mut warnings,
         )

@@ -343,6 +343,7 @@ struct Job {
 enum Msg {
     Speak(Job),
     Keep(KeepTime),
+    Voices,
 }
 
 /// The speech of the pill. The window thread calls it for each effect.
@@ -400,6 +401,11 @@ impl Speaker {
     /// A new keep time for the voice model. It applies at once.
     pub fn set_keep(&self, keep: KeepTime) {
         self.send(Msg::Keep(keep));
+    }
+
+    /// The voices of the settings changed. The next job uses them.
+    pub fn reload_voices(&self) {
+        self.send(Msg::Voices);
     }
 
     pub fn shared(&self) -> &Arc<Shared> {
@@ -547,6 +553,15 @@ impl Worker {
             Ok(Msg::Speak(job)) => Got::Job(job),
             Ok(Msg::Keep(keep)) => {
                 self.set_keep(keep, engine);
+                Got::Woke
+            }
+            Ok(Msg::Voices) => {
+                if engine.take().is_some() {
+                    self.keeper.dropped();
+                    if self.keeper.keep().loads_at_start() {
+                        let _ = self.load(engine, false);
+                    }
+                }
                 Got::Woke
             }
             Err(RecvTimeoutError::Timeout) => Got::Woke,
@@ -832,9 +847,17 @@ pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 /// Opens the Kokoro voice with the standard folders and `espeak-ng`.
 pub fn open_voice() -> OpenEngine {
     Box::new(|| {
-        agentsi_voice::tts::Voice::open(agentsi_voice::tts::Options::standard())
-            .map(|v| Box::new(v) as Box<dyn Engine>)
-            .map_err(|e| e.to_string())
+        use agentsi_voice::tts::{Options, Voice};
+        let settings = crate::link::settings().unwrap_or_else(|e| {
+            eprintln!("agentsi-pill: the voices of the settings were not read: {e}");
+            Default::default()
+        });
+        Voice::open(Options {
+            settings,
+            ..Options::standard()
+        })
+        .map(|v| Box::new(v) as Box<dyn Engine>)
+        .map_err(|e| e.to_string())
     })
 }
 
@@ -918,9 +941,14 @@ where
         .map_err(|e| e.to_string())
 }
 
-/// Opens the output device that `wanted` names. The stream starts paused.
-pub fn open_cpal(wanted: Option<String>) -> OpenOutput {
+/// Opens the output device that the settings name. The stream starts paused.
+pub fn open_cpal(devices: crate::config::Devices) -> OpenOutput {
     Box::new(move |shared| {
+        let wanted = devices
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .output
+            .clone();
         let device = crate::audio::output_device(wanted.as_deref())?;
         let (config, format) = pick(&device)?;
         let stream = match format {
@@ -1541,6 +1569,27 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(at_start.drops.load(Ordering::SeqCst), 0);
         assert_eq!(at_start.opens.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn new_voices_reach_a_loaded_voice() {
+        let mut rig = rig_with(None, None, Policy::new(KeepTime::Always));
+        rig.open_gate(20);
+        rig.speaker.speak(1, &thread(1));
+        rig.next_event();
+        wait_for(|| {
+            rig.play(2400);
+            rig.reports
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|r| r.state == PlayState::Done)
+        });
+        assert_eq!(rig.opens.load(Ordering::SeqCst), 1);
+        rig.speaker.reload_voices();
+        wait_for(|| rig.drops.load(Ordering::SeqCst) == 1);
+        rig.speaker.speak(2, &thread(2));
+        wait_for(|| rig.opens.load(Ordering::SeqCst) == 2);
     }
 
     #[test]

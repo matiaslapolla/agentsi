@@ -3,7 +3,7 @@
 //! are row comparisons: `dump` prints each table of the database.
 
 use super::*;
-use crate::marks::decide::decide_at;
+use crate::marks::decide::decide;
 use crate::meeting::log::sha256;
 use crate::reflect::proposal::{ProposeInput, propose_for_ready};
 use agentsi_proto::marks_api::{Outcome, Verdict};
@@ -137,17 +137,10 @@ fn world() -> World {
     let root = dir.path().join("root");
     let repo = dir.path().join("repo");
     let bin = dir.path().join("bin");
-    std::fs::create_dir_all(root.join("plugin/agents")).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(repo.join("docs")).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(repo.join("docs/vision.md"), "v").unwrap();
-    for role in ["pm", "dev", "qa"] {
-        std::fs::write(
-            root.join(format!("plugin/agents/{role}.md")),
-            format!("---\nmodel: haiku\n---\nYou are {role}.\n"),
-        )
-        .unwrap();
-    }
     let registry = Registry::parse(
         &json!({
             "owner": {"name": "Ada", "language": "English"},
@@ -157,6 +150,17 @@ fn world() -> World {
     )
     .unwrap();
     let store = Store::open(&root.join("agentsi.db")).unwrap();
+    store
+        .write(|tx| {
+            for role in ["pm", "dev", "qa"] {
+                tx.execute(
+                    "insert into role_files (name, body, updated_at) values (?1, ?2, 'x')",
+                    [role, &format!("---\nmodel: haiku\n---\nYou are {role}.\n")],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
     let file = bin.join("claude");
     std::fs::write(&file, FAKE).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -482,7 +486,8 @@ fn seed_cases(w: &World, prompt_hash: &str) {
 }
 
 fn dev_hash(w: &World) -> String {
-    let text = std::fs::read_to_string(w.root().join("plugin/agents/dev.md")).unwrap();
+    let files = w.store.read(crate::roles::files::RoleFiles::load).unwrap();
+    let text = files.read("dev").unwrap();
     sha256(&crate::roster::parse_agent_file(&text).1)
 }
 
@@ -620,9 +625,8 @@ fn a_rejected_text_is_never_proposed_again_even_with_other_punctuation() {
     seed_cases(&w, &dev_hash(&w));
     let first = w.reflect().entry.unwrap();
     let id = first.proposal.unwrap().decision_id.unwrap();
-    let root = w.root();
     w.store
-        .try_write(move |tx| decide_at(tx, id, Verdict::Rejected, 0, Some(&root)))
+        .try_write(move |tx| decide(tx, id, Verdict::Rejected, 0))
         .unwrap()
         .unwrap();
     // The evidence of the first proposal is consumed, so new evidence must come.
@@ -656,7 +660,7 @@ fn a_replay_writes_no_row() {
     let mut e = None;
     w.store
         .read(|c| {
-            e = Some(read_evidence(c, &root, &product, clock::now_ms()));
+            e = Some(read_evidence(c, &product, clock::now_ms()));
             Ok(())
         })
         .unwrap();
@@ -685,10 +689,6 @@ fn a_replay_writes_no_row() {
         w.calls()
     );
     assert_eq!(w.dump(), rows, "a replay leaves each table as it was");
-    let tree = std::fs::read_dir(root.join("plugin/agents"))
-        .unwrap()
-        .count();
-    assert_eq!(tree, 3, "a replay writes no role file");
 }
 
 #[test]
@@ -740,10 +740,9 @@ fn an_edit_during_the_proposal_call_makes_the_proposal_stale() {
     let p = e.proposal.unwrap();
     assert_eq!(p.target_hash, None, "the proposal saw no overlay");
     let id = p.decision_id.unwrap();
-    let root = w.root();
     let done = w
         .store
-        .try_write(move |tx| decide_at(tx, id, Verdict::Approved, 1_000, Some(&root)))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Stale);
@@ -778,8 +777,11 @@ fn a_revert_during_the_calls_does_not_take_the_id_of_the_reflection() {
 #[test]
 fn a_failed_role_file_rolls_each_row_back() {
     let w = world();
-    // A folder where the file should be: the write fails after the rows.
-    std::fs::create_dir(w.root().join("plugin/agents/new.md")).unwrap();
+    // The write of the role fails after the other rows.
+    w.sql(
+        "create trigger no_role before insert on role_files when new.name = 'new'
+         begin select raise(abort, 'no'); end",
+    );
     w.store
         .write(|tx| {
             tx.execute(
@@ -795,10 +797,9 @@ fn a_failed_role_file_rolls_each_row_back() {
         })
         .unwrap();
     let rows = w.dump();
-    let root = w.root();
     let got = w
         .store
-        .try_write(move |tx| decide_at(tx, 41, Verdict::Approved, 1_000, Some(&root)))
+        .try_write(move |tx| decide(tx, 41, Verdict::Approved, 1_000))
         .unwrap();
     assert!(got.is_err());
     assert_eq!(w.dump(), rows);
@@ -810,10 +811,9 @@ fn approving_stores_the_overlay_and_records_the_decision() {
     seed_cases(&w, &dev_hash(&w));
     let e = w.reflect().entry.unwrap();
     let id = e.proposal.unwrap().decision_id.unwrap();
-    let root = w.root();
     let done = w
         .store
-        .try_write(move |tx| decide_at(tx, id, Verdict::Approved, 1_000, Some(&root)))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Approved);
@@ -832,10 +832,9 @@ fn a_target_that_changed_records_a_stale_decision() {
     let e = w.reflect().entry.unwrap();
     let id = e.proposal.unwrap().decision_id.unwrap();
     w.sql("insert into agent_overlays (product, agent, body) values ('p', 'dev', 'mine')");
-    let root = w.root();
     let done = w
         .store
-        .try_write(move |tx| decide_at(tx, id, Verdict::Approved, 1_000, Some(&root)))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Stale);
@@ -851,10 +850,9 @@ fn a_decision_with_no_proposal_is_rejected_for_good() {
         "insert into decisions (id, product, kind, reflection_id, text, why)
          values (40, 'p', 'reflection', 'r-gone', 'Change it', 'Why')",
     );
-    let root = w.root();
     let done = w
         .store
-        .try_write(move |tx| decide_at(tx, 40, Verdict::Approved, 1_000, Some(&root)))
+        .try_write(move |tx| decide(tx, 40, Verdict::Approved, 1_000))
         .unwrap()
         .unwrap();
     assert_eq!(done.status, Outcome::Rejected);
@@ -873,16 +871,14 @@ fn a_decision_on_a_settled_proposal_is_refused_and_changes_nothing() {
     seed_cases(&w, &dev_hash(&w));
     let e = w.reflect().entry.unwrap();
     let id = e.proposal.unwrap().decision_id.unwrap();
-    let root = w.root();
-    let r2 = root.clone();
     w.store
-        .try_write(move |tx| decide_at(tx, id, Verdict::Rejected, 1_000, Some(&root)))
+        .try_write(move |tx| decide(tx, id, Verdict::Rejected, 1_000))
         .unwrap()
         .unwrap();
     let rows = w.dump();
     let got = w
         .store
-        .try_write(move |tx| decide_at(tx, id, Verdict::Approved, 2_000, Some(&r2)))
+        .try_write(move |tx| decide(tx, id, Verdict::Approved, 2_000))
         .unwrap();
     assert!(matches!(got, Err(crate::marks::Error::Invalid(m)) if m.contains("already rejected")));
     assert_eq!(w.dump(), rows);

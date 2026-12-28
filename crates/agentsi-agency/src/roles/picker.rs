@@ -4,23 +4,15 @@
 
 use super::files::RoleFiles;
 use super::load::load_role;
-use super::registry_edit::{Patch, update_product};
 use super::{Result, invalid};
-use crate::registry::{self, FILE, Product};
+use crate::registry::{self, Product};
 use crate::roster::read_overlays;
 use rusqlite::Transaction;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::Path;
 
-/// Checks `roster` and writes it in `tx`: the brief into the database, then the registry
-/// file as the last step.
-pub fn write_roster(
-    tx: &Transaction,
-    root: &Path,
-    product: &Product,
-    roster: &[String],
-) -> Result<()> {
+/// Checks `roster` and writes it in `tx`, with the brief.
+pub fn write_roster(tx: &Transaction, product: &Product, roster: &[String]) -> Result<()> {
     if roster.is_empty() {
         return invalid("A roster needs one agent at least.");
     }
@@ -28,7 +20,7 @@ pub fn write_roster(
     if let Some(twice) = roster.iter().find(|id| !seen.insert(id.as_str())) {
         return invalid(format!("Agent \"{twice}\" is repeated in the roster."));
     }
-    let files = RoleFiles::at(root);
+    let files = RoleFiles::load(tx)?;
     let overlays = read_overlays(tx, &product.id)?;
     for id in roster {
         load_role(id, &product.id, &files, &overlays, &mut Vec::new())
@@ -55,20 +47,7 @@ pub fn write_roster(
         }
     }
 
-    let file = root.join(FILE);
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| unavailable(format!("cannot read {}: {e}", file.display())))?;
-    let patch = Patch {
-        roles: Some(roster.to_vec()),
-        ..Patch::default()
-    };
-    let edited = update_product(&text, &product.id, &patch).map_err(super::Error::Invalid)?;
-    registry::write_file(root, &edited)
-        .map_err(|e| unavailable(format!("cannot write {}: {e}", file.display())))
-}
-
-fn unavailable(text: String) -> super::Error {
-    super::Error::Agency(crate::error::Error::Unavailable(text))
+    Ok(registry::set_roster(tx, &product.id, roster)?)
 }
 
 #[cfg(test)]
@@ -76,12 +55,17 @@ mod tests {
     use super::*;
     use crate::registry::Registry;
 
-    const REGISTRY: &str = "{\n  \"products\": [\n    { \"id\": \"p\", \"name\": \"P\", \"paths\": [\"/x\"], \"status\": \"active\", \"roles\": [\"pm\", \"dev\"] }\n  ]\n}\n";
-
     fn env() -> (tempfile::TempDir, rusqlite::Connection, Product) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE), REGISTRY).unwrap();
         let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        let product = Product {
+            id: "p".into(),
+            name: "P".into(),
+            paths: vec!["/x".into()],
+            status: "active".into(),
+            roles: vec!["pm".into(), "dev".into()],
+        };
+        registry::add(&conn, &product).unwrap();
         conn.execute(
             "insert into briefs (product, data) values ('p', '{\"roles\":{\"pm\":\"a\",\"dev\":\"b\"}}')",
             [],
@@ -92,19 +76,13 @@ mod tests {
             [],
         )
         .unwrap();
-        let product = Registry::load(dir.path()).unwrap().products[0].clone();
         (dir, conn, product)
     }
 
-    fn set(
-        dir: &tempfile::TempDir,
-        conn: &mut rusqlite::Connection,
-        product: &Product,
-        roster: &[&str],
-    ) -> Result<()> {
+    fn set(conn: &mut rusqlite::Connection, product: &Product, roster: &[&str]) -> Result<()> {
         let roster: Vec<String> = roster.iter().map(|r| r.to_string()).collect();
         let tx = conn.transaction().unwrap();
-        let r = write_roster(&tx, dir.path(), product, &roster);
+        let r = write_roster(&tx, product, &roster);
         if r.is_ok() {
             tx.commit().unwrap();
         }
@@ -113,9 +91,9 @@ mod tests {
 
     #[test]
     fn the_roster_and_the_brief_follow_the_picker() {
-        let (dir, mut conn, product) = env();
-        set(&dir, &mut conn, &product, &["pm", "qa", "seo"]).unwrap();
-        let after = Registry::load(dir.path()).unwrap();
+        let (_dir, mut conn, product) = env();
+        set(&mut conn, &product, &["pm", "qa", "seo"]).unwrap();
+        let after = Registry::load(&conn).unwrap();
         assert_eq!(after.products[0].roles, ["pm", "qa", "seo"]);
         assert_eq!(
             agentsi_store::read::brief(&conn, "p")
@@ -128,18 +106,15 @@ mod tests {
 
     #[test]
     fn a_roster_that_does_not_resolve_writes_nothing() {
-        let (dir, mut conn, product) = env();
+        let (_dir, mut conn, product) = env();
         let message = |r: Result<()>| match r.unwrap_err() {
             super::super::Error::Invalid(m) => m,
             other => panic!("{other:?}"),
         };
-        assert!(message(set(&dir, &mut conn, &product, &[])).contains("one agent"));
-        assert!(message(set(&dir, &mut conn, &product, &["pm", "pm"])).contains("repeated"));
-        assert!(message(set(&dir, &mut conn, &product, &["pm", "ghost"])).contains("ghost"));
-        assert!(message(set(&dir, &mut conn, &product, &["dev.x"])).contains("no overlay"));
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(FILE)).unwrap(),
-            REGISTRY
-        );
+        assert!(message(set(&mut conn, &product, &[])).contains("one agent"));
+        assert!(message(set(&mut conn, &product, &["pm", "pm"])).contains("repeated"));
+        assert!(message(set(&mut conn, &product, &["pm", "ghost"])).contains("ghost"));
+        assert!(message(set(&mut conn, &product, &["dev.x"])).contains("no overlay"));
+        assert_eq!(Registry::load(&conn).unwrap().products, [product]);
     }
 }

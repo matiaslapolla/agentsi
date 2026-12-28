@@ -366,17 +366,20 @@ esac
 #[test]
 fn a_general_role_answers_in_a_meeting_and_the_minutes_cite_it() {
     let w = world(DESIGNER);
-    let root = w.dir.path().join("root");
-    crate::roles::general::create(
-        &root,
-        &agentsi_proto::roles_api::GeneralRole {
-            id: "designer".into(),
-            name: "Designer".into(),
-            description: "Reads the screens.".into(),
-            body: "You read the screens.".into(),
-        },
-    )
-    .unwrap();
+    w.store
+        .try_write(|tx| {
+            crate::roles::general::create(
+                tx,
+                &agentsi_proto::roles_api::GeneralRole {
+                    id: "designer".into(),
+                    name: "Designer".into(),
+                    description: "Reads the screens.".into(),
+                    body: "You read the screens.".into(),
+                },
+            )
+        })
+        .unwrap()
+        .unwrap();
     let mut o = options("p");
     o.roles = vec!["designer".into()];
     let m = run(&w, &o, &Cancel::default()).unwrap().minutes;

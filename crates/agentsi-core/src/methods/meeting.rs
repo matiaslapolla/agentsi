@@ -70,11 +70,9 @@ fn rpc(e: MeetingError) -> RpcError {
             m,
             "Use product.whoami with list: true for the products of the registry.",
         ),
-        MeetingError::Agency(AgencyError::Unavailable(m)) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        MeetingError::Agency(AgencyError::Unavailable(m)) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
         MeetingError::Invalid(m) => RpcError::new(
             ErrorKind::Invalid,
             m,
@@ -98,7 +96,7 @@ struct Work {
 
 fn work(core: &Core) -> meeting::Result<Work> {
     let root = agentsi_store::paths::data_root(None)?;
-    let registry = Registry::load(&root)?;
+    let registry = core.registry()?;
     let store = core.store_or_create()?;
     Ok(Work {
         root,

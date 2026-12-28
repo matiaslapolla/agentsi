@@ -45,7 +45,7 @@ fn work() -> Work {
     let conn = agentsi_store::db::open_writer(&agentsi_store::paths::db_path(&root)).unwrap();
     for p in ["x", "y"] {
         conn.execute_batch(&format!(
-            "insert into products values ('{p}', '{p}', '[]', 'active');
+            "insert into products (id, name, status) values ('{p}', '{p}', 'active');
              insert into minutes (id, product, created_at, data) values ('m-{p}', '{p}', '2026-01-01T00:00:00.000Z', '{{}}');"
         ))
         .unwrap();
@@ -132,11 +132,15 @@ fn clear_with_yes_backs_up_then_deletes_one_product_only() {
             .join("root/workspace/y/audio/m-y/call.opus")
             .exists()
     );
-    let registry = std::fs::read_to_string(w.dir.path().join("root/agentsi.config.json")).unwrap();
-    assert!(
-        !registry.contains("\"x\"") && registry.contains("\"y\""),
-        "{registry}"
-    );
+    let conn = rusqlite::Connection::open(w.dir.path().join("root/agentsi.db")).unwrap();
+    let left: Vec<String> = conn
+        .prepare("select id from products where roster is not null")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(left, ["y"], "the registry");
 }
 
 #[test]

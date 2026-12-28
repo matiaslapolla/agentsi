@@ -2,7 +2,7 @@
 
 **Update (0.3.0):** the SSH hosts are removed (decision red-1). The app talks to the core of this device only, and `agentsi-core connect` is gone. The rest of this record stands.
 
-**Status:** accepted 2026-11-02 · Supersedes the Postgres part of ADR 0003
+**Status:** accepted 2026-11-02 · Supersedes the Postgres part of ADR 0003 · Changed by ADR 0010: the registry and the settings are in the database, and the data has one place
 
 ## Context
 

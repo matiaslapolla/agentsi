@@ -47,11 +47,9 @@ fn rpc(e: Error) -> RpcError {
             m,
             "Add a new ticket, or ask the owner to change this one.",
         ),
-        Error::Unavailable(m) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        Error::Unavailable(m) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
     }
 }
 
@@ -78,9 +76,9 @@ struct Place {
 }
 
 impl Place {
-    fn of(product: &str) -> Result<Place, RpcError> {
+    fn of(core: &crate::state::Core, product: &str) -> Result<Place, RpcError> {
         let root = agentsi_store::paths::data_root(None).map_err(|e| rpc(e.into()))?;
-        let registry = Registry::load(&root).map_err(agency)?;
+        let registry = core.registry().map_err(agency)?;
         let product = registry.product(product).map_err(agency)?.clone();
         Ok(Place {
             root,
@@ -129,7 +127,7 @@ fn changed_kind(ctx: &Ctx, product: &str, kind: &str) {
 
 async fn ticket_list(ctx: Ctx, p: TicketListParams) -> Result<TicketListResult, RpcError> {
     crate::blocking::spawn(move || {
-        Place::of(&p.product)?;
+        Place::of(&ctx.core, &p.product)?;
         let store = open_store(&ctx.core)?;
         let tickets = store
             .read(|c| Ok(tickets::list(c, &p)))
@@ -143,7 +141,7 @@ async fn ticket_list(ctx: Ctx, p: TicketListParams) -> Result<TicketListResult, 
 
 async fn ticket_get(ctx: Ctx, p: TicketGetParams) -> Result<TicketGetResult, RpcError> {
     crate::blocking::spawn(move || {
-        Place::of(&p.product)?;
+        Place::of(&ctx.core, &p.product)?;
         let store = open_store(&ctx.core)?;
         let ticket = store
             .read(|c| Ok(tickets::get(c, &p.product, &p.id)))
@@ -160,7 +158,7 @@ async fn ticket_add(ctx: Ctx, mut p: TicketAddParams) -> Result<TicketResult, Rp
     let core = ctx.core.clone();
     let ticket = crate::blocking::spawn(move || {
         let Place { product, .. } = {
-            let place = Place::of(&p.product)?;
+            let place = Place::of(&core, &p.product)?;
             p.author = place.author(&p.author);
             place
         };
@@ -178,7 +176,7 @@ async fn ticket_update(ctx: Ctx, mut p: TicketUpdateParams) -> Result<TicketResu
     let core = ctx.core.clone();
     let ticket = crate::blocking::spawn(move || {
         let Place { product, .. } = {
-            let place = Place::of(&p.product)?;
+            let place = Place::of(&core, &p.product)?;
             p.by = place.author(&p.by);
             place
         };
@@ -196,7 +194,7 @@ async fn ticket_move(ctx: Ctx, mut p: TicketMoveParams) -> Result<TicketResult, 
     let core = ctx.core.clone();
     let moved = crate::blocking::spawn(move || {
         let Place { product, .. } = {
-            let place = Place::of(&p.product)?;
+            let place = Place::of(&core, &p.product)?;
             p.by = place.author(&p.by);
             place
         };
@@ -217,7 +215,7 @@ async fn ticket_move(ctx: Ctx, mut p: TicketMoveParams) -> Result<TicketResult, 
 async fn ticket_promote(ctx: Ctx, p: TicketPromoteParams) -> Result<TicketPromoteResult, RpcError> {
     let core = ctx.core.clone();
     let (result, kind) = crate::blocking::spawn(move || {
-        let place = Place::of(&p.product)?;
+        let place = Place::of(&core, &p.product)?;
         let by = place.author(&p.by);
         let id = p.id;
         match p.to {
@@ -234,10 +232,13 @@ async fn ticket_promote(ctx: Ctx, p: TicketPromoteParams) -> Result<TicketPromot
                 Ok::<_, RpcError>((result, "decision"))
             }
             PromoteTo::Story => {
-                let config = story_config(&place.root, &place.product)
+                let store = open_store(&core)?;
+                let config = store
+                    .read(|c| Ok(story_config(c, &place.product)))
+                    .map_err(|e| rpc(e.into()))?
                     .map_err(|e| rpc(write::story_error(e)))?;
                 let ctx = ProposeCtx::new(
-                    open_store(&core)?,
+                    store,
                     place.root,
                     place.product,
                     config,

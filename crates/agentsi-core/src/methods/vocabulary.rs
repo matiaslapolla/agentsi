@@ -12,16 +12,14 @@ pub fn register(r: Router) -> Router {
     r.add(VocabularyGet, get).add(VocabularySet, set)
 }
 
-async fn get(_: Ctx, _: Empty) -> Result<VocabularyList, RpcError> {
-    blocking(|| {
-        let (vocab, path) = dictate::load_vocabulary()?;
-        Ok(dictate::list_of(&vocab, &path))
-    })
-    .await
+async fn get(ctx: Ctx, _: Empty) -> Result<VocabularyList, RpcError> {
+    let core = ctx.core.clone();
+    blocking(move || dictate::list_of(&dictate::load_vocabulary(&core)?)).await
 }
 
-async fn set(_: Ctx, p: VocabularySetParams) -> Result<VocabularyList, RpcError> {
-    blocking(move || dictate::save_vocabulary(p.entries)).await
+async fn set(ctx: Ctx, p: VocabularySetParams) -> Result<VocabularyList, RpcError> {
+    let core = ctx.core.clone();
+    blocking(move || dictate::save_vocabulary(&core, p.entries)).await
 }
 
 async fn blocking<T: Send + 'static>(

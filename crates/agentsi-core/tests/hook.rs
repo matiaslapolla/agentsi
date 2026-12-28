@@ -5,10 +5,11 @@
 mod common;
 
 use common::framed::Framed;
-use common::{BIN, CoreProc, TempDir, wait_until, wait_within};
+use common::{BIN, CoreProc, TempDir, cell, wait_until, wait_within};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,7 @@ fn assert_silent_success(out: &Output) {
 /// A core whose data root is `home`.
 fn start_core(dir: &TempDir, home: &std::path::Path) -> CoreProc {
     let socket = dir.socket();
+    std::fs::create_dir_all(home).unwrap();
     let mut c = CoreProc::command(&socket);
     c.env("AGENTSI_HOME", home);
     c.stderr(std::fs::File::create(dir.0.join("core.err")).unwrap());
@@ -72,6 +74,13 @@ fn start_core(dir: &TempDir, home: &std::path::Path) -> CoreProc {
         log: dir.0.join("core.err"),
         socket,
     }
+}
+
+fn transcript_of(home: &Path, session: &str) -> String {
+    cell(
+        home,
+        &format!("select body from voice_transcripts where session = '{session}'"),
+    )
 }
 
 /// A terminal with Talk on it. The connection `c` plays the pill.
@@ -452,7 +461,7 @@ sleep 30"#,
         speak["parts"],
         json!([{"agent": "pm", "sentences": ["The build passes now.", "I fixed two tests."]}])
     );
-    let md = std::fs::read_to_string(home.join("voice/transcripts/s1.md")).unwrap();
+    let md = transcript_of(&home, "s1");
     assert!(md.starts_with("# Voice session s1\n\n## "), "{md}");
     assert!(md.contains("const secret = 1;"), "the full reply is saved");
     assert!(
@@ -507,12 +516,12 @@ fn two_turns_of_a_session_make_one_transcript_with_both_prompts_and_replies() {
         "second prompt from owner",
         "Second answer is short. It has one more line.\n\nOn screen only\n\nSecond-tail-details stay written.",
     );
-    let files: Vec<_> = std::fs::read_dir(home.join("voice/transcripts"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(files, ["two.md"], "one transcript for one session");
-    let md = std::fs::read_to_string(home.join("voice/transcripts/two.md")).unwrap();
+    assert_eq!(
+        cell(&home, "select group_concat(session) from voice_transcripts"),
+        "two",
+        "one transcript for one session"
+    );
+    let md = transcript_of(&home, "two");
     for part in [
         "first prompt from owner",
         "second prompt from owner",
@@ -540,9 +549,14 @@ fn a_transcript_that_cannot_be_written_never_blocks_the_speech() {
     let mut c = Framed::connect(&core.socket.path);
     let sock = &core.socket.path;
     let id = talk(&mut c);
-    // A file where the folder of the transcripts should be: every write fails.
-    std::fs::create_dir_all(home.join("voice")).unwrap();
-    std::fs::write(home.join("voice/transcripts"), "not a folder").unwrap();
+    // Every write of a transcript fails.
+    rusqlite::Connection::open(home.join("agentsi.db"))
+        .unwrap()
+        .execute_batch(
+            "create trigger no_text before insert on voice_transcripts
+             begin select raise(abort, 'no'); end",
+        )
+        .unwrap();
     let p = json!({"session_id": "bad", "prompt": "go"}).to_string();
     let s = json!({"session_id": "bad", "last_assistant_message": "Still spoken."}).to_string();
     bridge("UserPromptSubmit", &p, Some(&id), Some(sock), &home);
@@ -595,7 +609,7 @@ fn a_forced_stop_saves_the_reply_but_does_not_speak() {
     let payload = r#"{"session_id":"s2","stop_hook_active":true,"last_assistant_message":"Journal updated."}"#;
     let (out, _) = bridge("Stop", payload, Some(&id), Some(&core.socket.path), &home);
     assert_silent_success(&out);
-    assert!(home.join("voice/transcripts/s2.md").exists());
+    assert_ne!(transcript_of(&home, "s2"), "");
     // A later reply is still spoken, and it is the first voice event.
     let (out, _) = bridge(
         "Stop",
@@ -711,7 +725,7 @@ fn a_notification_of_an_unknown_type_leaves_the_state_and_a_stale_prompt_is_not_
         "Stop",
         r#"{"session_id":"s3","last_assistant_message":"Reply two."}"#,
     );
-    let md = std::fs::read_to_string(home.join("voice/transcripts/s3.md")).unwrap();
+    let md = transcript_of(&home, "s3");
     assert!(
         md.contains("second prompt") && !md.contains("first prompt"),
         "{md}"

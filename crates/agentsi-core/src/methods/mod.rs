@@ -25,6 +25,7 @@ mod ops;
 mod reflect;
 mod registry;
 mod roles;
+mod settings;
 mod setup;
 mod speech;
 mod story;
@@ -69,6 +70,7 @@ pub fn router() -> Router {
         .group(files::register)
         .group(tickets::register)
         .group(registry::register)
+        .group(settings::register)
         .group(setup::register)
 }
 

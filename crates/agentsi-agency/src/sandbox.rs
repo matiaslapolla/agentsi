@@ -121,12 +121,14 @@ fn holds(path: &str, dir: &str) -> bool {
 /// worktrees stays visible: a worktree reads the git data of `repo` through
 /// its `.git` file.
 pub fn story_mask(repo: &Path, home: &Path, root: &Path) -> Mask {
+    let old = agentsi_store::relocate::old_folder(root).old;
     let repo_s = s(repo);
     let worktrees = s(&repo.join(".worktrees"));
     let hide = SECRET_DIRS
         .iter()
         .map(|d| s(&home.join(d)))
         .chain(std::iter::once(s(root)))
+        .chain(old.iter().map(|o| s(o)))
         .chain(env_files(repo))
         .filter(|p| !holds(p, &repo_s) && !holds(p, &worktrees))
         .collect();

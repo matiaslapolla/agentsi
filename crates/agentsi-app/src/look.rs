@@ -1,4 +1,4 @@
-//! `<config>/agentsi/look.toml`: the labels, the colors and the product groups.
+//! The settings `look.*`, in the form of the old `look.toml`: the labels, the colors and the product groups.
 //!
 //! ```toml
 //! [products.demo]          # a product, by product id
@@ -16,16 +16,16 @@
 //! ```
 //!
 //! - A label is free text of 40 characters or less. A color is one of `tokens::label::Hue`.
-//! - The app reads what it knows. An entry or a key that it does not know stays in the file:
-//!   each write edits the file in place. A file that does not parse is not overwritten.
+//! - The app reads what it knows. An entry or a key that it does not know stays:
+//!   each write changes only what is different.
 //! - At start, the app drops the pane entries of terminals that the core no longer knows
 //!   ([`Look::prune_panes`]), as `layout.rs` prunes panels.
-//! - The state of the open and closed products is in `layout.json`, not here.
+//! - The state of the open and closed products is in the saved layout, not here.
 //! - A file of version 0.2.0 can hold entries of an SSH host: a key `@host/id`, or a group with
-//!   `host`. The app does not read them, and they stay in the file.
+//!   `host`. The app does not read them, and they stay.
 
+use crate::shelf::Doc;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 use agentsi_proto::desk_api::ProductInfo;
 use agentsi_ui::tokens::label::Hue;
@@ -34,14 +34,8 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::layout::of_removed_host;
 
-pub const FILE_NAME: &str = "look.toml";
 /// The longest label, in characters.
 pub const LABEL_MAX: usize = 40;
-
-/// `<config>/agentsi/look.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
 
 /// A label and a color. Both are optional.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -155,9 +149,9 @@ impl LookData {
     }
 }
 
-/// The file and the data, as an entity that the views observe.
+/// The settings and the data, as an entity that the views observe.
 pub struct Look {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     pub data: LookData,
     /// One line about the file when something in it cannot be used or saved.
     pub note: Option<String>,
@@ -177,34 +171,34 @@ impl LookGlobal {
     }
 }
 
-/// Reads the file at `path` and makes it the look of the window. Call it once, at start.
-pub fn install(cx: &mut App, path: Option<PathBuf>) -> Entity<Look> {
-    let look = cx.new(|_| Look::open(path));
+/// Makes the settings of `doc` the look of the window. Call it once, at start.
+pub fn install(cx: &mut App, doc: Option<Doc>) -> Entity<Look> {
+    let look = cx.new(|_| Look::open(doc));
     cx.set_global(LookGlobal(look.clone()));
     look
 }
 
 impl Look {
-    pub fn open(path: Option<PathBuf>) -> Look {
-        let (data, note) = match &path {
-            Some(p) => read(p),
+    pub fn open(doc: Option<Doc>) -> Look {
+        let (data, note) = match &doc {
+            Some(d) => read(d),
             None => (LookData::default(), None),
         };
-        Look { path, data, note }
+        Look { doc, data, note }
     }
 
     /// Reads the file again, for an edit by hand.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        *self = Look::open(self.path.take());
+        *self = Look::open(self.doc.take());
         cx.notify();
     }
 
     /// Writes the data. A failed save keeps the change in memory and says why in `note`.
     fn save(&mut self) {
-        let Some(path) = self.path.clone() else {
+        let Some(doc) = &self.doc else {
             return;
         };
-        self.note = write(&path, &self.data).err();
+        self.note = write(doc, &self.data).err();
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -335,33 +329,9 @@ fn style_of(map: &mut BTreeMap<String, Style>, key: &str, f: impl FnOnce(&mut St
     }
 }
 
-/// The file in `path`, and one line for the owner when something in it cannot be used.
-pub fn read(path: &Path) -> (LookData, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (LookData::default(), None),
-        Err(e) => (
-            LookData::default(),
-            Some(format!("{} cannot be read: {e}.", path.display())),
-        ),
-    }
-}
-
-fn parse(text: &str, path: &Path) -> (LookData, Option<String>) {
-    let doc: DocumentMut = match text.parse() {
-        Ok(d) => d,
-        Err(e) => {
-            let e: toml_edit::TomlError = e;
-            return (
-                LookData::default(),
-                Some(format!(
-                    "{} does not parse: {}. Labels, colors and groups stay off until you fix it.",
-                    path.display(),
-                    e.message()
-                )),
-            );
-        }
-    };
+/// The settings of `from`, and one line for the owner when something in them cannot be used.
+pub fn read(from: &Doc) -> (LookData, Option<String>) {
+    let doc = from.read();
     let mut problems = Vec::new();
     let mut data = LookData {
         products: styles(doc.get("products"), "products", &mut problems),
@@ -390,13 +360,8 @@ fn parse(text: &str, path: &Path) -> (LookData, Option<String>) {
             });
         }
     }
-    let note = (!problems.is_empty()).then(|| {
-        format!(
-            "{}: {} The app skips each of these.",
-            path.display(),
-            problems.join(" ")
-        )
-    });
+    let note = (!problems.is_empty())
+        .then(|| format!("{} The app skips each of these.", problems.join(" ")));
     (data, note)
 }
 
@@ -450,9 +415,9 @@ fn styles(item: Option<&Item>, table: &str, problems: &mut Vec<String>) -> BTree
     out
 }
 
-/// Writes `data` into the file in place: the known keys change, the rest stays.
-fn write(path: &Path, data: &LookData) -> Result<(), String> {
-    crate::keys::edit(path, |doc| {
+/// Writes `data` into the settings: the known keys change, the rest stays.
+fn write(to: &Doc, data: &LookData) -> Result<(), String> {
+    to.edit(|doc| {
         sync_styles(doc, "products", &data.products)?;
         sync_styles(doc, "panes", &data.panes)?;
         sync_groups(doc, &data.groups)
@@ -471,7 +436,7 @@ fn sync_styles(
         .entry(name)
         .or_insert_with(|| Item::Table(implicit()))
         .as_table_like_mut()
-        .ok_or_else(|| format!("`{name}` in look.toml is not a table. Fix it by hand first."))?;
+        .ok_or_else(|| format!("the setting look.{name} is not a table."))?;
     // An entry that the data no longer holds loses its two keys. It goes when nothing else is in it.
     let stale: Vec<String> = root
         .iter()
@@ -533,7 +498,7 @@ fn sync_groups(doc: &mut DocumentMut, groups: &[Group]) -> Result<(), String> {
         None => Vec::new(),
         Some(i) => i
             .as_array_of_tables()
-            .ok_or("`groups` in look.toml is not a list of tables. Fix it by hand first.")?
+            .ok_or("the setting look.groups is not a list of tables.")?
             .iter()
             .cloned()
             .collect(),
@@ -586,7 +551,7 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    fn tempdir(name: &str) -> PathBuf {
+    fn tempdir(name: &str) -> std::path::PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir =
@@ -604,9 +569,9 @@ mod tests {
         }
     }
 
-    fn open(file: &Path, cx: &mut TestAppContext) -> Entity<Look> {
-        let file = file.to_path_buf();
-        cx.new(move |_| Look::open(Some(file)))
+    fn open(file: &std::path::Path, cx: &mut TestAppContext) -> Entity<Look> {
+        let doc = Doc::file(file);
+        cx.new(move |_| Look::open(Some(doc)))
     }
 
     #[test]
@@ -648,7 +613,7 @@ mod tests {
             name = "Remote"
             products = ["demo"]
         "#;
-        let (data, note) = parse(text, Path::new("look.toml"));
+        let (data, note) = read(&Doc::text("look", text));
         assert_eq!(note, None);
         assert_eq!(
             data.product("demo"),
@@ -666,10 +631,10 @@ mod tests {
 
     #[test]
     fn a_bad_color_is_skipped_with_one_note_and_the_rest_stays() {
-        let (data, note) = parse(
+        let (data, note) = read(&Doc::text(
+            "look",
             "[products.a]\nlabel = \"x\"\ncolor = \"mauve\"\n[products.b]\ncolor = \"rose\"\n",
-            Path::new("look.toml"),
-        );
+        ));
         assert_eq!(data.product("a").label.as_deref(), Some("x"));
         assert_eq!(data.product("a").hue, None);
         assert_eq!(data.product("b").hue, Some(Hue::Rose));
@@ -709,7 +674,7 @@ mod tests {
         let file = tempdir("save").join("look.toml");
         std::fs::write(
             &file,
-            "# my notes\ntheme = \"night\"\n\n[products.demo]\nmood = \"calm\"\n\n[future]\nx = 1\n",
+            "theme = \"night\"\n\n[products.demo]\nmood = \"calm\"\n\n[future]\nx = 1\n",
         )
         .unwrap();
         let look = open(&file, cx);
@@ -722,16 +687,10 @@ mod tests {
             l.toggle_group("Work", cx);
         });
         let text = std::fs::read_to_string(&file).unwrap();
-        for kept in [
-            "# my notes",
-            "theme = \"night\"",
-            "mood = \"calm\"",
-            "[future]",
-            "x = 1",
-        ] {
+        for kept in ["theme = \"night\"", "mood = \"calm\"", "[future]", "x = 1"] {
             assert!(text.contains(kept), "{kept} is lost:\n{text}");
         }
-        let (data, note) = read(&file);
+        let (data, note) = read(&Doc::file(&file));
         assert_eq!(note, None);
         assert_eq!(data, look.read_with(cx, |l, _| l.data.clone()));
         assert_eq!(data.product("demo").label.as_deref(), Some("api"));
@@ -768,31 +727,8 @@ mod tests {
             text.contains("@studio/t3-x") && text.contains("@laptop/t4-x"),
             "the entries of a host stay in the file: {text}"
         );
-        let (data, _) = read(&file);
+        let (data, _) = read(&Doc::file(&file));
         assert_eq!(data.pane("t2-run").label.as_deref(), Some("kept"));
-    }
-
-    #[gpui::test]
-    fn a_file_that_does_not_parse_is_not_overwritten(cx: &mut TestAppContext) {
-        let file = tempdir("broken").join("look.toml");
-        std::fs::write(&file, "[products\nlabel = =").unwrap();
-        let look = open(&file, cx);
-        assert!(
-            look.read_with(cx, |l, _| l.note.clone())
-                .unwrap()
-                .contains("does not parse")
-        );
-        look.update(cx, |l, cx| l.set_product_label("demo", "api", cx));
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            "[products\nlabel = ="
-        );
-        assert!(look.read_with(cx, |l, _| l.note.clone()).is_some());
-        // The change still shows in the window.
-        assert_eq!(
-            look.read_with(cx, |l, _| l.data.product("demo").label),
-            Some("api".into())
-        );
     }
 
     #[gpui::test]
@@ -824,7 +760,7 @@ mod tests {
         assert_eq!(names(cx), ["One"]);
         // A product moves to the group of an empty name: out of every group.
         look.update(cx, |l, cx| l.move_product("a", "", cx));
-        let (data, _) = read(&file);
+        let (data, _) = read(&Doc::file(&file));
         assert!(data.group_of("a").is_none());
         // "b" and "c" are no longer in a group: the products stay in the sidebar.
         let ps = [product("a"), product("b"), product("c")];

@@ -3,15 +3,20 @@
 use crate::methods::models::Models;
 use crate::methods::{Router, router};
 use crate::terminal::Terminals;
+use agentsi_agency::registry::Registry;
 use agentsi_proto::Event;
 use agentsi_proto::core_api::Topic;
 use agentsi_proto::events::{DictationTarget, DictationTargetParams, Lagged, LaggedParams};
 use agentsi_proto::rpc::Notification;
 use agentsi_store::Store;
 use std::collections::{BTreeSet, VecDeque};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use tokio::sync::Notify;
+
+/// The hint of an error of the data folder. The message has the reason and the next step.
+pub const NO_DATA_HINT: &str = "The message says what to do.";
 
 /// The events that wait for one connection. Past this number, the core
 /// drops the events of that connection and sends `core.lagged`.
@@ -105,6 +110,8 @@ pub struct Core {
     /// Why the database cannot open until the owner acts, and what to do. A new try at each
     /// request would copy the whole database each time, so only a restart of the core tries again.
     blocked: Mutex<Option<(String, String)>>,
+    /// What the import of the old files left out at this start.
+    notes: Mutex<Vec<String>>,
     /// The terminal of the focused pane of the app, from `focus.report`.
     focus: Mutex<Option<String>>,
     /// A dictation runs: the last `voice.dictate` start has no stop yet. `toggle` reads it.
@@ -142,6 +149,7 @@ impl Core {
             models,
             store: Mutex::default(),
             blocked: Mutex::default(),
+            notes: Mutex::default(),
             focus: Mutex::default(),
             dictating: AtomicBool::new(false),
             activity: Default::default(),
@@ -200,17 +208,16 @@ impl Core {
         features
     }
 
-    /// The store of the data root, made and migrated when the database file does not exist.
-    /// A first install has no file, and its first setup or ticket needs one. The data root
-    /// must hold the registry, so a wrong `AGENTSI_HOME` gets no file.
+    /// The store of the data root. The first call moves the data of an older version to its
+    /// place, updates it and reads the old files, so it can take long.
     /// It blocks: call it off the event loop.
     pub fn store_or_create(&self) -> agentsi_store::Result<Arc<Store>> {
         let opened = self.open_store(true)?;
         Ok(opened.expect("a store that may be made is always open"))
     }
 
-    /// The store of the data root. `Ok(None)` while the database file does not
-    /// exist: a reader shows no rows then, and [`Core::store_or_create`] makes the file.
+    /// The store of the data root. `Ok(None)` for an `AGENTSI_HOME` that does not exist: a
+    /// reader shows no rows then, and a write fails.
     /// It blocks: call it off the event loop.
     pub fn store(&self) -> agentsi_store::Result<Option<Arc<Store>>> {
         self.open_store(false)
@@ -224,28 +231,76 @@ impl Core {
         if let Some((why, next)) = self.blocked() {
             return Err(agentsi_store::Error::Blocked { why, next });
         }
-        let root = agentsi_store::paths::data_root(None)?;
-        let path = agentsi_store::paths::db_path(&root);
-        if !path.exists() {
-            if !make {
-                return Ok(None);
-            }
-            if !root.join(agentsi_agency::registry::FILE).exists() {
-                return Err(agentsi_store::Error::Other(format!(
-                    "{} holds no agentsi.config.json, so it is not a data root",
-                    root.display()
-                )));
-            }
+        let chosen = agentsi_store::paths::chosen_root();
+        if !make && chosen.as_ref().is_some_and(|root| !root.is_dir()) {
+            return Ok(None);
         }
-        let made = !path.exists();
-        let opened =
-            Arc::new(Store::open(&path).inspect_err(|e| *lock(&self.blocked) = e.blocked())?);
-        if made {
-            // The git watcher makes its first read of each repo now.
-            self.git_watch.reload();
+        let (opened, notes) =
+            open_data(chosen.as_deref()).inspect_err(|e| *lock(&self.blocked) = e.blocked())?;
+        for note in &notes {
+            eprintln!("core: {note}");
         }
+        *lock(&self.notes) = notes;
+        let opened = Arc::new(opened);
+        // The git watcher makes its first read of each repo now.
+        self.git_watch.reload();
         *store = Some(opened.clone());
         Ok(Some(opened))
+    }
+
+    /// The registry of the data root.
+    /// It blocks: call it off the event loop.
+    pub fn registry(&self) -> Result<Registry, agentsi_agency::Error> {
+        let Some(store) = self.store()? else {
+            let root = agentsi_store::paths::data_root(None)?;
+            return Err(agentsi_agency::Error::Unavailable(format!(
+                "{} holds no AgentSI data: there is no such folder.",
+                root.display()
+            )));
+        };
+        Ok(store.read(Registry::load)?)
+    }
+
+    /// True when the old file of `source` could not be read, and the next start tries again.
+    pub fn import_failed(&self, source: &str) -> bool {
+        self.store().ok().flatten().is_some_and(|store| {
+            store
+                .read(|c| agentsi_agency::import::failed(c, source))
+                .unwrap_or(false)
+        })
+    }
+
+    /// The lines for the owner about the old data folder and the old files. It blocks.
+    pub fn data_notices(&self) -> Vec<String> {
+        let mut notices = Vec::new();
+        if let Ok(root) = agentsi_store::paths::data_root(None) {
+            notices.extend(agentsi_store::relocate::old_folder(&root).notice);
+        }
+        if let Ok(Some(store)) = self.store() {
+            notices.extend(
+                store
+                    .read(agentsi_agency::import::problems)
+                    .unwrap_or_default(),
+            );
+        }
+        for note in lock(&self.notes).iter() {
+            if !notices.contains(note) {
+                notices.push(note.clone());
+            }
+        }
+        notices
+    }
+
+    /// Reads the git fingerprints of the product folders on a thread of its own.
+    pub fn read_fingerprints(self: &Arc<Self>) {
+        let core = self.clone();
+        drop(crate::blocking::spawn(move || {
+            if let Ok(Some(store)) = core.store()
+                && let Err(e) = agentsi_agency::relink::refresh(&store)
+            {
+                eprintln!("core: the git fingerprints were not read: {e}");
+            }
+        }));
     }
 
     /// Why the database cannot open until the owner acts, and what the owner does next.
@@ -334,6 +389,55 @@ impl Core {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     }
+}
+
+/// Opens the database of `chosen`, or of the one place of the data. The lock of the folder
+/// covers the move, the update and the import, so a second process finds all of it done.
+fn open_data(chosen: Option<&Path>) -> agentsi_store::Result<(Store, Vec<String>)> {
+    use agentsi_agency::import::{self, Sources};
+    use agentsi_store::{Error, paths, relocate};
+    let root = paths::data_root(None)?;
+    if chosen.is_some() && !root.is_dir() {
+        return Err(Error::Other(format!(
+            "AGENTSI_HOME names {}, and there is no such folder.",
+            root.display()
+        )));
+    }
+    let config = paths::config_dir();
+    // Only the one place takes the data of an older version. A test chooses its folder.
+    let home_file = config
+        .as_ref()
+        .filter(|_| chosen.is_none())
+        .map(|c| c.join("home"));
+    let used_file = paths::state_dir()
+        .filter(|_| chosen.is_none())
+        .map(|s| s.join("data-folder"));
+    let _guard = relocate::lock(&root, chosen.is_none())?;
+    let place = relocate::settle(
+        &root,
+        home_file.as_deref(),
+        used_file.as_deref(),
+        std::time::SystemTime::now(),
+        &mut |_| {},
+    )?;
+    let store = Store::open(&paths::db_path(&root))?;
+    let from = Sources {
+        config,
+        data: place.old.unwrap_or(root),
+    };
+    let mut notes = import::run(&store, &from).map_err(|e| match e {
+        e @ Error::Blocked { .. } => e,
+        // Another program holds the database now: the next request tries again.
+        Error::Sqlite(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+            Error::Sqlite(e)
+        }
+        e => Error::Blocked {
+            why: format!("AgentSI could not read your old settings and products into its database: {e}. The old files did not change."),
+            next: "Make sure that the disk has free space, then restart the core. It goes on where it stopped.".into(),
+        },
+    })?;
+    notes.extend(place.notice);
+    Ok((store, notes))
 }
 
 pub struct LinkGuard(Arc<Core>);

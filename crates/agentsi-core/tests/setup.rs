@@ -113,11 +113,9 @@ fn a_first_install_registers_its_first_product_and_gets_its_database() {
     let e = Env { dir, root, tmp };
     let core = start(&e);
     let mut c = Framed::connect(&core.socket.path);
-    let db = e.root.join("agentsi.db");
 
     let listed = c.ok("product.list", json!({}));
     assert_eq!(listed["products"], json!([]), "{listed}");
-    assert!(!db.exists(), "a read made the database");
 
     let path = e.dir.0.join("gamma");
     std::fs::create_dir_all(&path).unwrap();
@@ -127,12 +125,9 @@ fn a_first_install_registers_its_first_product_and_gets_its_database() {
                "register": {"name": "Gamma", "path": path.display().to_string()}}),
     );
     assert_eq!(r["applied"], true, "{r}");
-    assert!(db.exists(), "the setup did not make the database");
-    let registry = std::fs::read_to_string(e.root.join("agentsi.config.json")).unwrap();
-    assert!(
-        registry.contains("\n    { \"id\": \"gamma\", \"name\": \"Gamma\""),
-        "{registry}"
-    );
+    assert!(e.root.join("agentsi.db").exists());
+    let registry = c.ok("registry.get", json!({}));
+    assert_eq!(registry["products"][0]["name"], "Gamma", "{registry}");
     let listed = c.ok("product.list", json!({}));
     assert_eq!(listed["products"][0]["id"], "gamma", "{listed}");
 }
@@ -165,8 +160,8 @@ fn register_writes_the_products_row_and_sends_data_changed_of_kind_product() {
         .cloned()
         .unwrap_or_else(|| panic!("no beta in {listed}"));
     assert_eq!(beta["name"], "Beta");
-    let registry = std::fs::read_to_string(e.root.join("agentsi.config.json")).unwrap();
-    assert!(registry.contains("\"id\": \"beta\""), "{registry}");
+    let registry = c.ok("registry.get", json!({}));
+    assert_eq!(registry["products"][1]["id"], "beta", "{registry}");
 }
 
 #[test]

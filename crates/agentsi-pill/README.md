@@ -59,7 +59,7 @@ The link thread starts the core at the first connect if none runs. After a break
 
 `cpal` lists the devices of the default host. The pill takes the choice of one input and one output from these sources. A later source replaces an earlier one:
 
-1. `<config>/agentsi/pill.toml`, with the keys `input` and `output`.
+1. The settings `pill.input` and `pill.output`.
 2. The variables `AGENTSI_PILL_INPUT` and `AGENTSI_PILL_OUTPUT`.
 3. The flags `--input` and `--output`.
 
@@ -71,7 +71,7 @@ A value is an id, an exact name or a part of a name. If two devices match, the p
 
 - The voice is Kokoro v1.0 on ONNX Runtime (`agentsi-voice::tts`). It reads the catalog files in `<models>/catalog/kokoro/`. The settings screen downloads them. Until then: `cargo run -p agentsi-voice --example fetch -- kokoro`.
 - The phonemes come from the `espeak-ng` program, version 1.52. `AGENTSI_ESPEAK` names another program. Without the program or the model, each reply shows a 3 s error line.
-- `voices.toml` gives the voice of each role in each language, and `lexicon.toml` the spoken form of words. `voice.speak` says the language. The file in the data root replaces the default file of `crates/agentsi-voice/`.
+- The settings `voices.*` give the voice of each role in each language, and `lexicon.*` the spoken form of words. `voice.speak` says the language. The defaults are in `crates/agentsi-voice/`.
 - On `voice.speak`, one thread renders one sentence at a time into a queue, and the output stream plays from the queue. The first sentence plays while the next one renders. Two replies of one terminal play one after the other. Any other play replaces the one that runs.
 - With ElevenLabs on, the thread asks the core for each sentence, at most two ahead of the sound. After an error, the local voice speaks the same sentence and the rest of the play. The local model loads only then.
 - `src/stretch.rs` changes the speed in the output stream and keeps the pitch (WSOLA). So a new speed applies at once, for each engine.

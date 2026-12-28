@@ -135,7 +135,6 @@ pub struct ProposalTarget {
 /// global role when a lesson holds in two or more products.
 pub fn choose_target(
     c: &Connection,
-    root: &Path,
     product: &str,
     def: &RoleDef,
     items: &[MemoryItem],
@@ -145,19 +144,16 @@ pub fn choose_target(
     } else {
         shared_lesson(c, product, &def.role, items)?
     };
-    // Only a root that holds the global roles may change them.
-    let role_file = root
-        .join("plugin")
-        .join("agents")
-        .join(format!("{}.md", def.role));
-    let global = shared.is_some() && role_file.exists();
+    // Only the stored roles can change: the others belong to the build.
+    let files = RoleFiles::load(c)?;
+    let global = shared.is_some() && matches!(files, RoleFiles::Stored(_)) && files.has(&def.role);
     let path = if global {
         format!("plugin/agents/{}.md", def.role)
     } else {
         format!("workspace/{product}/agents/{}.md", def.id)
     };
     let current = if global {
-        std::fs::read_to_string(&role_file).ok()
+        files.read(&def.role)
     } else {
         read::overlay(c, product, &def.id)?
     };
@@ -264,9 +260,9 @@ pub fn render_proposal(t: &ProposalTarget, proposed: &str) -> Result<String, Str
 }
 
 /// The agent as it would load with `content` in its target. It writes nothing that
-/// outlives the call: a global target goes to a folder of this call.
+/// outlives the call.
 fn effective_with(
-    root: &Path,
+    files: &RoleFiles,
     product: &str,
     agent: &str,
     t: &ProposalTarget,
@@ -277,14 +273,9 @@ fn effective_with(
     if !t.global {
         let mut with = overlays.clone();
         with.insert(agent.to_string(), content.to_string());
-        return load_role(agent, product, &RoleFiles::at(root), &with, warnings);
+        return load_role(agent, product, files, &with, warnings);
     }
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let name = Path::new(&t.path)
-        .file_name()
-        .ok_or_else(|| format!("no file name in {}", t.path))?;
-    std::fs::write(dir.path().join(name), content).map_err(|e| e.to_string())?;
-    let files = RoleFiles::Dir(dir.path().to_path_buf());
+    let files = RoleFiles::Stored(BTreeMap::from([(t.role.clone(), content.to_string())]));
     load_role(agent, product, &files, overlays, warnings)
 }
 
@@ -572,12 +563,12 @@ fn propose(
 ) -> Result<Proposal, String> {
     let p = &i.product.id;
     let agent = chosen.ready.agent.as_str();
-    let files = RoleFiles::at(i.root);
     let items = (i.items)(agent)?;
-    let (overlays, current, target, pm, brief) = reading(i.store, |c| {
+    let (files, overlays, current, target, pm, brief) = reading(i.store, |c| {
+        let files = RoleFiles::load(c).map_err(|e| e.to_string())?;
         let overlays = read_overlays(c, p).map_err(|e| e.to_string())?;
         let current = load_role(agent, p, &files, &overlays, warnings)?;
-        let target = choose_target(c, i.root, p, &current, &items).map_err(|e| e.to_string())?;
+        let target = choose_target(c, p, &current, &items).map_err(|e| e.to_string())?;
         let pm = if agent == SYNTHESIS_AGENT {
             current.clone()
         } else {
@@ -585,7 +576,7 @@ fn propose(
         };
         // A brief that does not read counts as none, as `readBriefSafe` does.
         let brief = read::brief(c, p).ok().flatten();
-        Ok::<_, String>((overlays, current, target, pm, brief))
+        Ok::<_, String>((files, overlays, current, target, pm, brief))
     })??;
 
     let history = agent_history(i.reflections, agent);
@@ -682,7 +673,7 @@ fn propose(
         });
     }
 
-    let candidate = effective_with(i.root, p, agent, &target, &content, &overlays, warnings)?;
+    let candidate = effective_with(&files, p, agent, &target, &content, &overlays, warnings)?;
     let sources = reading(i.store, |c| source_context(c, i.product))?;
     let memory = render_for_prompt(&items, Some(MEMORY_MAX_CHARS));
     let run: ReplayRun = replay(&ReplayInput {
@@ -863,24 +854,26 @@ mod tests {
     #[test]
     fn the_target_is_the_overlay_unless_a_lesson_holds_in_two_products() {
         let dir = tempfile::tempdir().unwrap();
-        let agents = dir.path().join("plugin/agents");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(agents.join("dev.md"), "---\nname: dev\n---\nGlobal.\n").unwrap();
         let mut c = open_writer(&dir.path().join("agentsi.db")).unwrap();
         let tx = c.transaction().unwrap();
+        tx.execute(
+            "insert into role_files values ('dev', '---\nname: dev\n---\nGlobal.\n', 'x')",
+            [],
+        )
+        .unwrap();
         write_overlay(&tx, "p", "dev", "---\nextends: dev\n---\nMine.\n").unwrap();
         write_memory(&tx, "q", "dev", &[lesson("m-1", "Cite sources!")]).unwrap();
         tx.commit().unwrap();
 
         let dev = def("dev", RoleSource::Overlay);
         let other = [lesson("m-2", "Check the build.")];
-        let t = choose_target(&c, dir.path(), "p", &dev, &other).unwrap();
+        let t = choose_target(&c, "p", &dev, &other).unwrap();
         assert_eq!(t.path, "workspace/p/agents/dev.md");
         assert_eq!(t.editable, "Mine.");
         assert!(!t.global);
 
         let same = [lesson("m-3", "cite sources")];
-        let t = choose_target(&c, dir.path(), "p", &dev, &same).unwrap();
+        let t = choose_target(&c, "p", &dev, &same).unwrap();
         assert_eq!(t.path, "plugin/agents/dev.md");
         assert_eq!(t.editable, "Global.");
         let shared = t.shared.unwrap();
@@ -888,7 +881,7 @@ mod tests {
         assert_eq!(shared.products, ["p", "q"]);
 
         let custom = def("dev", RoleSource::Custom);
-        let t = choose_target(&c, dir.path(), "p", &custom, &same).unwrap();
+        let t = choose_target(&c, "p", &custom, &same).unwrap();
         assert!(!t.global, "a custom role never changes a global file");
     }
 
@@ -901,7 +894,7 @@ mod tests {
         tx.commit().unwrap();
         let dev = def("dev", RoleSource::Global);
         let same = [lesson("m-3", "cite sources")];
-        let t = choose_target(&c, dir.path(), "p", &dev, &same).unwrap();
+        let t = choose_target(&c, "p", &dev, &same).unwrap();
         assert_eq!(t.path, "workspace/p/agents/dev.md");
         assert!(t.shared.is_none() && t.current.is_none());
     }

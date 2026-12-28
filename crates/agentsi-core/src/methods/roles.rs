@@ -2,7 +2,7 @@
 //! methods of `agentsi roles` and `agentsi reset`. The logic is in
 //! `agentsi-agency::roles`. `list` and `validate` never write. `apply` and
 //! `reset` write only when `yes` is true: the database in one transaction,
-//! then `agentsi.config.json`. The core makes no commit in the data root.
+//! in one transaction.
 
 use super::{Ctx, Router};
 use agentsi_agency::registry::{Product, Registry};
@@ -43,11 +43,9 @@ fn rpc(e: RolesError) -> RpcError {
             m,
             "Use product.whoami with list: true for the products of the registry.",
         ),
-        RolesError::Agency(AgencyError::Unavailable(m)) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        RolesError::Agency(AgencyError::Unavailable(m)) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
     }
 }
 
@@ -57,30 +55,22 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
 
 /// What a handler works with.
 pub(super) struct Work {
-    pub root: PathBuf,
     pub registry: Registry,
     pub store: Arc<Store>,
 }
 
-/// Runs `f` off the event loop, with the data root, the registry and the store.
+/// Runs `f` off the event loop, with the registry and the store.
 pub(super) async fn blocking<T: Send + 'static>(
     ctx: &Ctx,
     f: impl FnOnce(Work) -> roles::Result<T> + Send + 'static,
 ) -> Result<T, RpcError> {
     let core = ctx.core.clone();
     crate::blocking::spawn(move || {
-        let root =
-            agentsi_store::paths::data_root(None).map_err(|e| rpc(AgencyError::from(e).into()))?;
-        let registry = Registry::load(&root).map_err(|e| rpc(e.into()))?;
+        let registry = core.registry().map_err(|e| rpc(e.into()))?;
         let store = core
             .store_or_create()
             .map_err(|e| rpc(AgencyError::from(e).into()))?;
-        f(Work {
-            root,
-            registry,
-            store,
-        })
-        .map_err(rpc)
+        f(Work { registry, store }).map_err(rpc)
     })
     .await
     .map_err(internal)?
@@ -127,7 +117,7 @@ async fn roles_list(ctx: Ctx, p: RolesListParams) -> Result<RolesListResult, Rpc
     blocking(&ctx, move |w| {
         let product = w.registry.product(&p.product)?.clone();
         read(&w.store, |c| {
-            let files = RoleFiles::at(&w.root);
+            let files = RoleFiles::load(c)?;
             let overlays = roster::read_overlays(c, &product.id)?;
             let mut warnings = Vec::new();
             let mut out = RolesListResult {
@@ -242,13 +232,13 @@ async fn roles_validate(ctx: Ctx, p: RolesValidateParams) -> Result<RolesValidat
     blocking(&ctx, move |w| {
         let product = w.registry.product(&p.product)?.clone();
         read(&w.store, |c| {
-            let failures = roster::validate_roster(c, &w.root, &product)?;
+            let failures = roster::validate_roster(c, &product)?;
             let overlays = roster::read_overlays(c, &product.id)?;
             let mut warnings = Vec::new();
             load::describe_roster(
                 &product.roles,
                 &product.id,
-                &RoleFiles::at(&w.root),
+                &RoleFiles::load(c)?,
                 &overlays,
                 &mut warnings,
             );
@@ -319,6 +309,7 @@ async fn roles_apply(ctx: Ctx, p: RolesApplyParams) -> Result<RolesApplyResult, 
             product,
             kind: "product".into(),
         });
+        ctx.core.git_watch.reload();
     }
     Ok(done)
 }
@@ -332,7 +323,7 @@ async fn apply_stage(ctx: &Ctx, p: RolesApplyParams) -> Result<RolesApplyResult,
         };
         let (stage, _inline) = stage_of(&p)?;
         let (planned, warnings) = read(&w.store, |c| {
-            apply::plan_apply(c, &w.root, &stage, &product, registering)
+            apply::plan_apply(c, &stage, &product, registering)
         })?;
         let planned = match planned {
             Ok(planned) => planned,
@@ -354,8 +345,7 @@ async fn apply_stage(ctx: &Ctx, p: RolesApplyParams) -> Result<RolesApplyResult,
                 warnings,
             });
         }
-        let root = w.root.clone();
-        write(&w.store, move |tx| apply::write_plan(tx, &root, &planned))?;
+        write(&w.store, move |tx| apply::write_plan(tx, &planned))?;
         Ok(RolesApplyResult {
             plan: Some(plan),
             failures: Vec::new(),
@@ -370,7 +360,7 @@ async fn roles_reset(ctx: Ctx, p: RolesResetParams) -> Result<RolesResetResult, 
     blocking(&ctx, move |w| {
         let product = w.registry.product(&p.product)?.clone();
         let planned = read(&w.store, |c| {
-            reset::plan_reset(c, &w.root, &product, p.agent.as_deref(), p.memory)
+            reset::plan_reset(c, &product, p.agent.as_deref(), p.memory)
         })?;
         let plan = planned.plan.clone();
         if !p.yes || plan.noop {
@@ -379,8 +369,7 @@ async fn roles_reset(ctx: Ctx, p: RolesResetParams) -> Result<RolesResetResult, 
                 applied: false,
             });
         }
-        let root = w.root.clone();
-        write(&w.store, move |tx| reset::write_reset(tx, &root, &planned))?;
+        write(&w.store, move |tx| reset::write_reset(tx, &planned))?;
         Ok(RolesResetResult {
             plan,
             applied: true,

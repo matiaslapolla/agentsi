@@ -29,13 +29,12 @@ fn unavailable(m: impl ToString) -> RpcError {
     RpcError::new(
         ErrorKind::Unavailable,
         m.to_string(),
-        "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
+        crate::state::NO_DATA_HINT,
     )
 }
 
-fn registry() -> Result<Registry, RpcError> {
-    let root = agentsi_store::paths::data_root(None).map_err(unavailable)?;
-    Registry::load(&root).map_err(unavailable)
+fn registry(core: &Core) -> Result<Registry, RpcError> {
+    core.registry().map_err(unavailable)
 }
 
 fn check_product(registry: &Registry, id: &str) -> Result<(), RpcError> {
@@ -68,7 +67,7 @@ fn cursor(e: &ActivityEntry) -> String {
 
 async fn list(ctx: Ctx, p: ActivityListParams) -> Result<ActivityListResult, RpcError> {
     run(ctx, move |core| {
-        check_product(&registry()?, &p.product)?;
+        check_product(&registry(core)?, &p.product)?;
         let before = match &p.before {
             None => None,
             Some(text) => Some(
@@ -112,7 +111,7 @@ async fn list(ctx: Ctx, p: ActivityListParams) -> Result<ActivityListResult, Rpc
 
 async fn lines(ctx: Ctx, _: Empty) -> Result<ActivityLinesResult, RpcError> {
     run(ctx, |core| {
-        let registry = registry()?;
+        let registry = registry(core)?;
         database(core)?;
         Ok(ActivityLinesResult {
             lines: registry
@@ -127,7 +126,7 @@ async fn lines(ctx: Ctx, _: Empty) -> Result<ActivityLinesResult, RpcError> {
 
 async fn open(ctx: Ctx, p: ActivityOpenParams) -> Result<ActivityOpenResult, RpcError> {
     run(ctx, move |core| {
-        check_product(&registry()?, &p.product)?;
+        check_product(&registry(core)?, &p.product)?;
         let db = database(core)?;
         if !activity::github_on(&db).map_err(unavailable)? {
             return Ok(ActivityOpenResult {

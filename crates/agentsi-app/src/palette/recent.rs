@@ -1,4 +1,4 @@
-//! The recent targets of the palette, saved in `layout.json`, and the tabs that closed in this
+//! The recent targets of the palette, saved in the saved layout, and the tabs that closed in this
 //! run, for "Reopen closed tab".
 
 use gpui_kit::{App, Global};
@@ -125,7 +125,7 @@ impl Recent {
         self.0.iter().map(Opened::save).collect()
     }
 
-    /// The list of `layout.json`. A row that does not read is skipped.
+    /// The list of the saved layout. A row that does not read is skipped.
     pub fn load(saved: &[RecentSave]) -> Recent {
         let mut r = Recent::default();
         for t in saved.iter().rev().filter_map(Opened::load) {

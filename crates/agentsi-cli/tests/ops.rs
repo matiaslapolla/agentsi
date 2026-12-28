@@ -138,12 +138,13 @@ fn migrate_prints_the_schema_version_that_the_core_applied() {
 }
 
 #[test]
-fn migrate_on_a_root_with_no_database_says_so() {
+fn migrate_on_an_empty_root_makes_the_database() {
     let w = work(false);
     let path = w.dir.path().join("bin");
-    let (code, out, _) = agentsi(&w, &["migrate"], &path);
-    assert_eq!(code, 0);
-    assert!(out.starts_with("No database yet."), "{out}");
+    let (code, out, err) = agentsi(&w, &["migrate"], &path);
+    let want = format!("Database up to date, at schema version {}.\n", latest());
+    assert_eq!((code, out.as_str(), err.as_str()), (0, want.as_str(), ""));
+    assert!(db_file(&w).exists());
 }
 
 #[test]
@@ -268,9 +269,11 @@ fn backup_writes_a_database_that_restores_to_the_same_rows() {
     }
     std::fs::write(
         w.dir.path().join("root/agentsi.config.json"),
-        "{\"products\":[]}\n",
+        r#"{"products":[{"id":"alpha","paths":["/nowhere/alpha"],"roles":["qa"]}]}"#,
     )
     .unwrap();
+    let (code, _, err) = agentsi(&w, &["settings", "set", "terminal.font_size", "15"], &path);
+    assert_eq!((code, err.as_str()), (0, ""));
 
     let (code, out, err) = agentsi(&w, &["backup"], &path);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
@@ -287,15 +290,6 @@ fn backup_writes_a_database_that_restores_to_the_same_rows() {
             .is_match(name),
         "{name}"
     );
-    let registry = out
-        .lines()
-        .find_map(|l| l.strip_prefix("Registry: "))
-        .expect("a registry line")
-        .replace("<WORK>", w.dir.path().to_str().unwrap());
-    assert_eq!(
-        std::fs::read_to_string(registry).unwrap(),
-        "{\"products\":[]}\n"
-    );
 
     // The drill of the data spec: open the file and compare the rows.
     let copy = Connection::open(&file).unwrap();
@@ -305,7 +299,17 @@ fn backup_writes_a_database_that_restores_to_the_same_rows() {
         .query_row("select text from probe where n = 37", [], |r| r.get(0))
         .unwrap();
     assert_eq!(sample, "row 37");
-    assert_eq!(out.lines().count(), 2, "{out}");
+    // The registry and the settings are in the same file.
+    let one = |sql: &str| copy.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(
+        one("select roster from products where id = 'alpha'"),
+        "[\"qa\"]"
+    );
+    assert_eq!(
+        one("select value from settings where key = 'terminal.font_size'"),
+        "15"
+    );
+    assert_eq!(out.lines().count(), 1, "{out}");
 }
 
 #[test]
@@ -372,7 +376,7 @@ fn backup_removes_the_backups_over_keep_and_lists_them() {
 }
 
 #[test]
-fn backup_refuses_a_bad_keep_a_stray_word_and_a_missing_database() {
+fn backup_refuses_a_bad_keep_and_a_stray_word() {
     let w = work(false);
     let path = w.dir.path().join("bin");
     for keep in ["0", "x", "1.5"] {
@@ -386,12 +390,33 @@ fn backup_refuses_a_bad_keep_a_stray_word_and_a_missing_database() {
     let (code, _, err) = agentsi(&w, &["backup", "now"], &path);
     assert_eq!(code, 1);
     assert!(err.contains("Usage: agentsi backup [--keep <n>]"), "{err}");
-    let (code, out, err) = agentsi(&w, &["backup"], &path);
-    assert_eq!((code, out.as_str()), (1, ""));
+}
+
+#[test]
+fn transcript_lists_the_sessions_and_prints_one() {
+    let w = work(true);
+    let path = w.dir.path().join("bin");
+    Connection::open(db_file(&w))
+        .unwrap()
+        .execute_batch(
+            "insert into voice_transcripts values ('s-1', '# s-1\n\nHello.\n', 1), ('s-2', 'x', 2);",
+        )
+        .unwrap();
+    let (code, out, _) = agentsi(&w, &["transcript"], &path);
+    assert_eq!(code, 0);
+    let mut sessions: Vec<&str> = out.lines().collect();
+    sessions.sort_unstable();
+    assert_eq!(sessions, ["s-1", "s-2"]);
     assert_eq!(
-        err,
-        "agentsi backup: <WORK>/root/agentsi.db does not exist\n"
+        agentsi(&w, &["transcript", "s-1"], &path).1,
+        "# s-1\n\nHello.\n"
     );
+    let (code, _, err) = agentsi(&w, &["transcript", "none"], &path);
+    assert_eq!(code, 1);
+    assert!(err.contains("there is no transcript of none"), "{err}");
+    let (code, _, err) = agentsi(&w, &["transcript", "--all"], &path);
+    assert_eq!(code, 1);
+    assert!(err.contains("Usage: agentsi transcript"), "{err}");
 }
 
 #[test]
@@ -437,4 +462,66 @@ fn web_opens_the_desktop_app() {
     let (code, _, err) = agentsi(&w, &["web", "--port", "1"], &path);
     assert_eq!(code, 1);
     assert!(err.ends_with("Usage: agentsi web\n"), "{err}");
+}
+
+#[test]
+fn settings_lists_reads_and_changes_the_settings_and_refuses_a_wrong_value() {
+    let w = work(false);
+    let path = w.dir.path().join("bin");
+    let run = |args: &[&str]| agentsi(&w, args, &path);
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "dark\n");
+    assert_eq!(
+        run(&["settings", "set", "appearance.theme", "light"]),
+        (0, "Saved.\n".into(), String::new())
+    );
+    assert_eq!(
+        run(&["settings", "set", "appearance.theme", "light"]).1,
+        "No change.\n"
+    );
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "light\n");
+    assert_eq!(run(&["settings", "set", "alerts.volume", "30"]).0, 0);
+    assert_eq!(
+        run(&["settings", "set", "git.shared.user.name", "Ada"]).0,
+        0
+    );
+    assert_eq!(run(&["settings", "get", "git.shared.user.name"]).1, "Ada\n");
+    let list = run(&["settings", "list"]).1;
+    assert!(
+        list.lines()
+            .any(|l| l.starts_with("* alerts.volume") && l.ends_with("  30")),
+        "{list}"
+    );
+    assert!(
+        list.lines()
+            .any(|l| l.starts_with("  alerts.mute") && l.ends_with("  false")),
+        "{list}"
+    );
+
+    let bad = run(&["settings", "set", "appearance.theme", "purple"]);
+    assert_eq!(bad.0, 1);
+    assert!(
+        bad.2.contains("use one of system, dark, light"),
+        "{}",
+        bad.2
+    );
+    let bad = run(&["settings", "set", "look.groups", "x"]);
+    assert!(
+        bad.0 == 1 && bad.2.contains("only in the window"),
+        "{}",
+        bad.2
+    );
+    let bad = run(&["settings", "get", "theme"]);
+    assert!(
+        bad.0 == 1 && bad.2.contains("there is no setting"),
+        "{}",
+        bad.2
+    );
+    let bad = run(&["settings", "set", "appearance.theme"]);
+    assert!(bad.0 == 1 && bad.2.contains("Usage:"), "{}", bad.2);
+
+    assert_eq!(
+        run(&["settings", "set", "appearance.theme", "--default"]).1,
+        "Saved.\n"
+    );
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "dark\n");
 }

@@ -85,11 +85,9 @@ fn rpc(e: CallError) -> RpcError {
             m,
             "These minutes have nothing to speak. A call needs a script.",
         ),
-        CallError::Unavailable(m) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.db and workspace/.",
-        ),
+        CallError::Unavailable(m) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
         CallError::Canceled => RpcError::new(
             ErrorKind::Conflict,
             "The render was canceled.",
@@ -205,20 +203,24 @@ impl Synth for KokoroSynth {
     }
 }
 
-fn open_voice() -> call::Result<KokoroSynth> {
-    let lang = crate::speech::Voicing::read().spoken();
-    Voice::open(Options::standard())
-        .and_then(|mut voice| voice.set_language(lang).map(|()| voice))
-        .map(KokoroSynth)
-        .map_err(|e| match e {
-            agentsi_voice::tts::Error::NotDownloaded(_) => CallError::Unavailable(
-                "The Kokoro voice is not downloaded. Download it on the settings screen.".into(),
-            ),
-            agentsi_voice::tts::Error::NoEspeak => CallError::Unavailable(
-                "espeak-ng is not installed. Install it, then render the call again.".into(),
-            ),
-            other => CallError::Failed(other.to_string()),
-        })
+fn open_voice(core: &Core) -> call::Result<KokoroSynth> {
+    let settings = crate::settings::all(core).map_err(|e| CallError::Unavailable(e.message))?;
+    let lang = crate::speech::Voicing::read(core).spoken();
+    Voice::open(Options {
+        settings,
+        ..Options::standard()
+    })
+    .and_then(|mut voice| voice.set_language(lang).map(|()| voice))
+    .map(KokoroSynth)
+    .map_err(|e| match e {
+        agentsi_voice::tts::Error::NotDownloaded(_) => CallError::Unavailable(
+            "The Kokoro voice is not downloaded. Download it on the settings screen.".into(),
+        ),
+        agentsi_voice::tts::Error::NoEspeak => CallError::Unavailable(
+            "espeak-ng is not installed. Install it, then render the call again.".into(),
+        ),
+        other => CallError::Failed(other.to_string()),
+    })
 }
 
 /// Kokoro takes about 500 MB. glibc keeps most of it after the model drops, so the core would
@@ -303,7 +305,7 @@ async fn render(ctx: Ctx, p: CallRenderParams) -> Result<CallRenderResult, RpcEr
                 )));
             }
             let script = call::script_of(&minutes)?;
-            let mut synth = open_voice()?;
+            let mut synth = open_voice(&core)?;
             let out = call::audio_dir(&root, &product, &minutes_id);
             let step = |p: Progress| {
                 _marker.progress(p.done as u32, p.of as u32);

@@ -1,25 +1,31 @@
-//! `registry.get` and `registry.update`: the owner block and the products of
-//! `agentsi.config.json`. An update edits the file on the writer thread of the store, as
-//! `roles.apply` and `roles.reset` do, so their edits of the file never cross. It makes
-//! no commit (ADR 0003).
+//! `registry.*`: the owner, the products and their folders.
 
 use super::{Ctx, Router};
 use agentsi_agency::Error as AgencyError;
 use agentsi_agency::registry::{self, Registry};
-use agentsi_agency::roles::registry_edit::{self, Patch};
+use agentsi_agency::relink;
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::registry_api::{
-    OwnerChange, ProductChange, RegistryGet, RegistryProduct, RegistryResult, RegistryUpdate,
-    RegistryUpdateParams,
+    CandidatesResult, FolderParams, FolderState, OwnerChange, ProductChange, RegistryCandidates,
+    RegistryFolder, RegistryGet, RegistryProduct, RegistryRelink, RegistryResult, RegistryUpdate,
+    RegistryUpdateParams, RelinkParams,
 };
 use agentsi_proto::rpc::ErrorKind;
-use rusqlite::Transaction;
+use agentsi_store::{Store, folders, settings};
+use rusqlite::Connection;
 use std::path::Path;
+use std::time::Duration;
+
+/// The longest search for a folder that moved.
+const SEARCH: Duration = Duration::from_secs(10);
 
 pub fn register(r: Router) -> Router {
-    r.add(RegistryGet, get).add(RegistryUpdate, update)
+    r.add(RegistryGet, get)
+        .add(RegistryUpdate, update)
+        .add(RegistryCandidates, candidates)
+        .add(RegistryRelink, relink)
 }
 
 fn agency(e: AgencyError) -> RpcError {
@@ -34,11 +40,7 @@ fn agency(e: AgencyError) -> RpcError {
 }
 
 fn unavailable(m: String) -> RpcError {
-    RpcError::new(
-        ErrorKind::Unavailable,
-        m,
-        "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-    )
+    RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
 }
 
 fn invalid(m: impl Into<String>) -> RpcError {
@@ -53,30 +55,58 @@ fn join(e: tokio::task::JoinError) -> RpcError {
     RpcError::internal(e.to_string())
 }
 
-fn root() -> Result<std::path::PathBuf, RpcError> {
-    agentsi_store::paths::data_root(None).map_err(|e| agency(e.into()))
-}
-
-fn result(r: Registry) -> RegistryResult {
-    RegistryResult {
-        owner: r.owner,
-        products: r
-            .products
+/// The registry with the state of each folder on the disk.
+fn result(c: &Connection) -> agentsi_store::Result<RegistryResult> {
+    let r = Registry::load(c)?;
+    let mut products = Vec::new();
+    for p in r.products {
+        let folders = folders::of(c, &p.id)?
             .into_iter()
-            .map(|p| RegistryProduct {
-                id: p.id,
-                name: p.name,
-                paths: p.paths,
-                status: p.status,
+            .map(|f| {
+                let path = f.absolute();
+                RegistryFolder {
+                    state: if path.is_dir() {
+                        FolderState::Found
+                    } else {
+                        FolderState::NotFound
+                    },
+                    path: path.display().to_string(),
+                    remote: f.remote,
+                    root_commit: f.root_commit,
+                }
             })
-            .collect(),
+            .collect();
+        products.push(RegistryProduct {
+            id: p.id,
+            name: p.name,
+            paths: p.paths,
+            status: p.status,
+            folders,
+        });
     }
+    Ok(RegistryResult {
+        owner: r.owner,
+        products,
+    })
 }
 
-async fn get(_: Ctx, _: Empty) -> Result<RegistryResult, RpcError> {
-    crate::blocking::spawn(|| Ok(result(Registry::load(&root()?).map_err(agency)?)))
+fn internal(e: agentsi_store::Error) -> RpcError {
+    RpcError::internal(e.to_string())
+}
+
+/// Runs `f` off the event loop with the store.
+async fn blocking<T: Send + 'static>(
+    ctx: &Ctx,
+    f: impl FnOnce(&Store) -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    let core = ctx.core.clone();
+    crate::blocking::spawn(move || f(&*core.store_or_create().map_err(|e| agency(e.into()))?))
         .await
         .map_err(join)?
+}
+
+async fn get(ctx: Ctx, _: Empty) -> Result<RegistryResult, RpcError> {
+    blocking(&ctx, |store| store.read(result).map_err(internal)).await
 }
 
 /// A field that must hold text: trimmed, not empty.
@@ -88,7 +118,7 @@ fn text(field: &str, value: &Option<String>) -> Result<Option<String>, RpcError>
     }
 }
 
-/// Checks the change before any read of the file.
+/// Checks the change before any write.
 fn checked(
     p: RegistryUpdateParams,
 ) -> Result<(Option<OwnerChange>, Option<ProductChange>), RpcError> {
@@ -127,65 +157,107 @@ fn checked(
     Ok((owner, product))
 }
 
-/// Edits the file, writes the `products` row in `tx` when there is one, and replaces the
-/// file as the last step. A failed step leaves the file as it was.
 fn edit(
-    root: &Path,
+    c: &Connection,
     owner: &Option<OwnerChange>,
     product: &Option<ProductChange>,
-    tx: Option<&Transaction>,
-) -> Result<Registry, RpcError> {
-    let file = root.join(registry::FILE);
-    let mut text = std::fs::read_to_string(&file)
-        .map_err(|e| unavailable(format!("cannot read {}: {e}", file.display())))?;
+) -> Result<RegistryResult, RpcError> {
     if let Some(o) = owner {
-        text = registry_edit::update_owner(&text, o.name.as_deref(), o.language.as_deref())
-            .map_err(invalid)?;
+        for (key, value) in [("owner.name", &o.name), ("owner.language", &o.language)] {
+            if let Some(v) = value {
+                settings::put(c, key, Some(&v.as_str().into())).map_err(internal)?;
+            }
+        }
     }
-    if let Some(c) = product {
-        Registry::parse(&text)
-            .map_err(agency)?
-            .product(&c.id)
-            .map_err(agency)?;
-        let patch = Patch {
-            name: c.name.clone(),
-            paths: c.paths.clone(),
-            ..Patch::default()
-        };
-        text = registry_edit::update_product(&text, &c.id, &patch).map_err(invalid)?;
+    if let Some(p) = product {
+        let known = Registry::load(c).map_err(internal)?;
+        known.product(&p.id).map_err(agency)?;
+        if let Some(name) = &p.name {
+            registry::set_name(c, &p.id, name).map_err(internal)?;
+        }
+        if let Some(paths) = &p.paths {
+            registry::set_paths(c, &p.id, paths).map_err(internal)?;
+        }
     }
-    let next = Registry::parse(&text).map_err(|e| invalid(e.to_string()))?;
-    if let (Some(tx), Some(c)) = (tx, product) {
-        next.product(&c.id)
-            .map_err(agency)?
-            .store_row(tx)
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-    }
-    registry::write_file(root, &text)
-        .map_err(|e| RpcError::internal(format!("cannot write {}: {e}", file.display())))?;
-    Ok(next)
+    result(c).map_err(internal)
+}
+
+/// Tells the clients that a product changed, and reads the fingerprint of a new folder.
+fn changed(ctx: &Ctx, product: String) {
+    ctx.core.publish::<DataChanged>(&DataChangedParams {
+        product,
+        kind: "product".into(),
+    });
+    ctx.core.git_watch.reload();
+    ctx.core.read_fingerprints();
 }
 
 async fn update(ctx: Ctx, p: RegistryUpdateParams) -> Result<RegistryResult, RpcError> {
     let (owner, product) = checked(p)?;
-    let changed = product.as_ref().map(|c| c.id.clone());
-    let core = ctx.core.clone();
-    let next = crate::blocking::spawn(move || {
-        let root = root()?;
-        match core.store().map_err(|e| agency(e.into()))? {
-            Some(store) => store
-                .try_write(move |tx| edit(&root, &owner, &product, Some(tx)))
-                .map_err(|e| RpcError::internal(e.to_string()))?,
-            None => edit(&root, &owner, &product, None),
-        }
+    let id = product.as_ref().map(|c| c.id.clone());
+    let owner_keys: Vec<String> = owner
+        .iter()
+        .flat_map(|o| {
+            [
+                o.name.as_ref().map(|_| "owner.name".to_string()),
+                o.language.as_ref().map(|_| "owner.language".to_string()),
+            ]
+        })
+        .flatten()
+        .collect();
+    let next = blocking(&ctx, move |store| {
+        store
+            .try_write(move |tx| edit(tx, &owner, &product))
+            .map_err(internal)?
+    })
+    .await?;
+    crate::settings::announce(&ctx.core, &owner_keys);
+    if let Some(product) = id {
+        changed(&ctx, product);
+    }
+    Ok(next)
+}
+
+async fn candidates(ctx: Ctx, p: FolderParams) -> Result<CandidatesResult, RpcError> {
+    blocking(&ctx, move |store| {
+        let (folder, taken) = store
+            .read(|c| Ok((relink::folder(c, &p.product, p.position), relink::taken(c)?)))
+            .map_err(internal)?;
+        let (paths, complete) = relink::candidates(&folder.map_err(agency)?, &taken, SEARCH);
+        Ok(CandidatesResult {
+            paths: paths.iter().map(|p| p.display().to_string()).collect(),
+            complete,
+        })
     })
     .await
-    .map_err(join)??;
-    if let Some(product) = changed {
-        ctx.core.publish::<DataChanged>(&DataChangedParams {
-            product,
-            kind: "product".into(),
-        });
-    }
-    Ok(result(next))
+}
+
+async fn relink(ctx: Ctx, p: RelinkParams) -> Result<RegistryResult, RpcError> {
+    let product = p.product.clone();
+    let next = blocking(&ctx, move |store| {
+        let path = registry::normalize(Path::new(&p.path));
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(invalid(format!(
+                "\"{}\" is not an existing absolute folder.",
+                p.path
+            )));
+        }
+        let folder = store
+            .read(|c| Ok(relink::folder(c, &p.product, p.position)))
+            .map_err(internal)?
+            .map_err(agency)?;
+        let now = relink::fingerprint(&path);
+        if let Some(why) = relink::refusal(&folder, &now) {
+            return Err(invalid(why));
+        }
+        store
+            .write(move |tx| {
+                relink::relink(tx, &p.product, &folder, &path, &now)?;
+                result(tx)
+            })
+            .map_err(internal)
+    })
+    .await?;
+    changed(&ctx, product);
+    Ok(next)
 }

@@ -5,7 +5,6 @@
 use crate::state::{Core, lock};
 use agentsi_agency::activity::{git, github};
 use agentsi_agency::clock;
-use agentsi_agency::registry::Registry;
 use agentsi_proto::activity_api::{ActivityGithubEvent, ActivityGithubParams, GithubState};
 use agentsi_proto::core_api::Topic;
 use std::collections::{BTreeMap, HashMap};
@@ -124,11 +123,8 @@ struct Worker {
 }
 
 /// The repos of a product, as the git watcher names them.
-fn repos(product: &str) -> Vec<PathBuf> {
-    let Some(registry) = agentsi_store::paths::data_root(None)
-        .ok()
-        .and_then(|root| Registry::load(&root).ok())
-    else {
+fn repos(core: &Core, product: &str) -> Vec<PathBuf> {
+    let Ok(registry) = core.registry() else {
         return Vec::new();
     };
     let Ok(product) = registry.product(product) else {
@@ -165,7 +161,7 @@ impl Worker {
             match msg {
                 Some(Msg::Stop) => return,
                 Some(Msg::Open(product)) => {
-                    for repo in repos(&product) {
+                    for repo in repos(&core, &product) {
                         let fresh = self
                             .read
                             .get(&(product.clone(), repo.clone()))

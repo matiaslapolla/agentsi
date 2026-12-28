@@ -4,7 +4,6 @@
 use super::files_watch::Folder;
 use super::{Ctx, Router};
 use agentsi_agency::files::{self, Error, Root};
-use agentsi_agency::registry::Registry;
 use agentsi_proto::RpcError;
 use agentsi_proto::files_api::*;
 use agentsi_proto::rpc::ErrorKind;
@@ -38,11 +37,10 @@ fn rpc(e: Error) -> RpcError {
     }
 }
 
-fn root_of(product: &str) -> Result<Root, RpcError> {
-    let hint = "Set AGENTSI_HOME to the data root. It holds agentsi.config.json.";
+fn root_of(core: &crate::state::Core, product: &str) -> Result<Root, RpcError> {
+    let hint = crate::state::NO_DATA_HINT;
     let unavailable = |m: String| RpcError::new(ErrorKind::Unavailable, m, hint);
-    let data = agentsi_store::paths::data_root(None).map_err(|e| unavailable(e.to_string()))?;
-    let registry = Registry::load(&data).map_err(|e| unavailable(e.to_string()))?;
+    let registry = core.registry().map_err(|e| unavailable(e.to_string()))?;
     let product = registry.product(product).map_err(|e| {
         RpcError::new(
             ErrorKind::NotFound,
@@ -55,17 +53,19 @@ fn root_of(product: &str) -> Result<Root, RpcError> {
 
 /// Runs `f` off the event loop with the folder of the product.
 async fn in_root<T: Send + 'static>(
+    ctx: &Ctx,
     product: String,
     f: impl FnOnce(Root) -> Result<T, Error> + Send + 'static,
 ) -> Result<T, RpcError> {
-    crate::blocking::spawn(move || f(root_of(&product)?).map_err(rpc))
+    let core = ctx.core.clone();
+    crate::blocking::spawn(move || f(root_of(&core, &product)?).map_err(rpc))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
 }
 
 async fn list(ctx: Ctx, p: FilesPathParams) -> Result<FilesListResult, RpcError> {
     let product = p.product.clone();
-    let (result, watch) = in_root(p.product, move |root| {
+    let (result, watch) = in_root(&ctx, p.product, move |root| {
         let result = root.list(&p.path)?;
         let dir = root.folder(&p.path)?;
         let watch = (!files::ignored_within(root.dir(), &dir)).then(|| Folder {
@@ -86,22 +86,22 @@ async fn list(ctx: Ctx, p: FilesPathParams) -> Result<FilesListResult, RpcError>
     Ok(result)
 }
 
-async fn create(_: Ctx, p: FilesCreateParams) -> Result<FilesDone, RpcError> {
-    in_root(p.product, move |root| root.create(&p.path, p.kind)).await?;
+async fn create(ctx: Ctx, p: FilesCreateParams) -> Result<FilesDone, RpcError> {
+    in_root(&ctx, p.product, move |root| root.create(&p.path, p.kind)).await?;
     Ok(FilesDone {})
 }
 
-async fn rename(_: Ctx, p: FilesRenameParams) -> Result<FilesDone, RpcError> {
-    in_root(p.product, move |root| root.rename(&p.from, &p.to)).await?;
+async fn rename(ctx: Ctx, p: FilesRenameParams) -> Result<FilesDone, RpcError> {
+    in_root(&ctx, p.product, move |root| root.rename(&p.from, &p.to)).await?;
     Ok(FilesDone {})
 }
 
-async fn trash(_: Ctx, p: FilesPathParams) -> Result<FilesDone, RpcError> {
-    in_root(p.product, move |root| root.trash(&p.path)).await?;
+async fn trash(ctx: Ctx, p: FilesPathParams) -> Result<FilesDone, RpcError> {
+    in_root(&ctx, p.product, move |root| root.trash(&p.path)).await?;
     Ok(FilesDone {})
 }
 
-async fn find(_: Ctx, p: FilesFindParams) -> Result<FilesFindResult, RpcError> {
+async fn find(ctx: Ctx, p: FilesFindParams) -> Result<FilesFindResult, RpcError> {
     let limit = p.limit.unwrap_or(50);
-    in_root(p.product, move |root| Ok(root.find(&p.query, limit))).await
+    in_root(&ctx, p.product, move |root| Ok(root.find(&p.query, limit))).await
 }

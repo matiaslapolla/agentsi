@@ -5,7 +5,7 @@
 //! A hidden pane keeps its place in its stack and takes no room. A stack with no open pane takes
 //! no room, and a column with no open pane takes no width. Each shown stack has a share of the
 //! height of its column. The panes are global: each space shows the same columns.
-//! `layout.json` keeps them in `panes`.
+//! the saved layout keeps them in `panes`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -65,7 +65,7 @@ impl Side {
     }
 }
 
-/// One stack in `layout.json`.
+/// One stack in the saved layout.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StackSave {
     pub column: Side,
@@ -80,7 +80,7 @@ pub struct StackSave {
     pub front: Option<PaneKind>,
 }
 
-/// One folder of a pane in `layout.json`: a name, the open state, and the keys of its items.
+/// One folder of a pane in the saved layout: a name, the open state, and the keys of its items.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderSave {
     pub name: String,
@@ -90,7 +90,7 @@ pub struct FolderSave {
     pub items: Vec<String>,
 }
 
-/// The field `panes` of `layout.json`. A stack or a value that does not read is dropped, and
+/// The field `panes` of the saved layout. A stack or a value that does not read is dropped, and
 /// `Panes::load` fills its default: a file of a newer app, or one edited by hand, must not cost
 /// the spaces of the rest of the file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -147,7 +147,7 @@ where
     Ok(value.and_then(|v| serde_json::from_value(v).ok()))
 }
 
-/// The field `panes` of `layout.json`, or `None` when it does not read at all.
+/// The field `panes` of the saved layout, or `None` when it does not read at all.
 pub fn read_saved<'de, D>(d: D) -> Result<Option<PanesSave>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -314,7 +314,7 @@ impl Panes {
         }
     }
 
-    /// The panes for `layout.json`. The folders of the Products pane are not part of the panes:
+    /// The panes for the saved layout. The folders of the Products pane are not part of the panes:
     /// the caller adds them.
     pub fn save(&self) -> PanesSave {
         PanesSave {

@@ -18,6 +18,7 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
     (3, include_str!("../sql/0003_desk.sql")),
     (4, include_str!("../sql/0004_desk_model.sql")),
     (5, include_str!("../sql/0005_activity.sql")),
+    (6, include_str!("../sql/0006_one_place.sql")),
 ];
 
 pub const DB_FILE: &str = "agentsi.db";
@@ -67,6 +68,19 @@ pub fn migrate(conn: &mut Connection) -> Result<u32> {
         .unwrap_or(Path::new(""))
         .to_path_buf();
     upgrade::run(conn, &root, MIGRATIONS, SystemTime::now(), &mut |_| {})
+}
+
+/// Reads the database of the data root of this process on a connection of its own, for code with
+/// no store at hand. `None` while there is no database, or when the read fails.
+pub fn peek<T>(f: impl FnOnce(&Connection) -> Result<T>) -> Option<T> {
+    let path = crate::paths::db_path(&crate::paths::data_root(None).ok()?);
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    configure(&conn).ok()?;
+    f(&conn).ok()
 }
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;

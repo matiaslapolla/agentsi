@@ -23,7 +23,7 @@ If you unpacked the package yourself, go into its folder and run `./install.sh`.
 The script lists what it will change and asks before it changes anything. `--yes` skips the question, and `--dry-run` only lists.
 
 - It copies the 4 programs and `agentsi-uninstall` to `~/.local/bin`.
-- On a first install, it makes the data root `~/.local/share/agentsi/data` with an empty registry, and names it in `~/.config/agentsi/home`. Add `--data-root <dir>` to use another folder.
+- It writes no data. The core makes its data folder `~/.local/share/agentsi/data` at its first start. If you have data from version 0.2.0 in another folder, the core copies it there and leaves the old folder as it is.
 - It installs, enables and starts the core and the pill as systemd user services. `--no-enable` only installs them.
 - It adds a desktop entry and an app icon, so the launcher lists AgentSI.
 - It adds the Claude Code plugin from GitHub, at the version of the programs. `--no-plugin` skips it.
@@ -55,7 +55,7 @@ In Claude Code, open the repo of a product and run `/agentsi`. The setup registe
 - **The pill exits and restarts:** the compositor did not import `WAYLAND_DISPLAY` into the systemd user environment. Run `systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR`, then `systemctl --user restart agentsi-pill`.
 - **A program stops at once with a `GLIBC_` error:** the machine has an older glibc than `VERSION` names. Use a tarball of `make dist-portable`.
 - **The window does not open:** check the Vulkan driver of your GPU with `vulkaninfo --summary`.
-- **The core cannot find the data root:** check `~/.config/agentsi/home`. It must hold the path of a folder with `agentsi.config.json`. A path that does not start with `/` starts at your home folder.
+- **The core does not take your data from version 0.2.0:** open AgentSI. It says what is wrong with the old folder and what to do. Until then nothing changes.
 
 ## Go back to the previous version
 

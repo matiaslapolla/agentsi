@@ -17,7 +17,6 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::LazyLock;
 
 /// Meetings that the audit looks at.
@@ -604,8 +603,8 @@ fn read_log(c: &Connection, product: &str) -> Result<Vec<LogEntry>> {
 }
 
 /// Reads the data of the product and reports its health.
-pub fn audit(c: &Connection, root: &Path, product: &Product, now_ms: i64) -> Result<AuditReport> {
-    let roster_failures = roster::validate_roster(c, root, product)?;
+pub fn audit(c: &Connection, product: &Product, now_ms: i64) -> Result<AuditReport> {
+    let roster_failures = roster::validate_roster(c, product)?;
     let brief = read::brief(c, &product.id)?;
 
     let mut agents: BTreeSet<String> = product.roles.iter().cloned().collect();

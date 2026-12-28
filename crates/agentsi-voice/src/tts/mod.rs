@@ -16,6 +16,7 @@ pub use phonemes::{Espeak, G2p};
 use crate::lang::Lang;
 use crate::voices::{self, Lexicon, Voices};
 
+use agentsi_proto::settings::Values;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -58,18 +59,18 @@ impl std::error::Error for Error {}
 pub struct Options {
     /// `<models>/catalog/kokoro/` holds the model. `None` uses `agentsi_models::default_root`.
     pub models: Option<PathBuf>,
-    /// The data root, for `voices.toml` and `lexicon.toml`. `None` uses the default files.
-    pub data_root: Option<PathBuf>,
+    /// The settings of the sections `voices` and `lexicon`.
+    pub settings: Values,
     /// The phonemizer. `None` finds `espeak-ng`.
     pub g2p: Option<Box<dyn G2p + Send>>,
 }
 
 impl Options {
-    /// The default folders and the `espeak-ng` program.
+    /// The default folder, the voices of the build and the `espeak-ng` program.
     pub fn standard() -> Options {
         Options {
             models: None,
-            data_root: voices::data_root(),
+            settings: Values::new(),
             g2p: None,
         }
     }
@@ -81,8 +82,8 @@ pub struct Voice {
     /// The caller gave the phonemizer, so a new language keeps it.
     fixed_g2p: bool,
     lang: Lang,
-    data_root: Option<PathBuf>,
-    /// Each language of `voices.toml`.
+    settings: Values,
+    /// The voices of each language.
     file: Voices,
     /// The voices and the lexicon of `lang`.
     voices: Voices,
@@ -93,10 +94,9 @@ impl Voice {
     /// Loads the model and the settings, and runs the model once. It takes about two
     /// seconds. The voice speaks English until [`Voice::set_language`].
     pub fn open(options: Options) -> Result<Voice, Error> {
-        let root = options.data_root.as_deref();
-        let file = Voices::load(root).map_err(Error::Config)?;
+        let file = Voices::of(&options.settings).map_err(Error::Config)?;
         let voices = file.for_lang(Lang::En);
-        let lexicon = Lexicon::load(root, &voices.lang).map_err(Error::Config)?;
+        let lexicon = Lexicon::of(&options.settings, &voices.lang);
         let fixed_g2p = options.g2p.is_some();
         let g2p: Box<dyn G2p + Send> = match options.g2p {
             Some(g) => g,
@@ -118,7 +118,7 @@ impl Voice {
             g2p,
             fixed_g2p,
             lang: Lang::En,
-            data_root: options.data_root,
+            settings: options.settings,
             file,
             voices,
             lexicon,
@@ -132,8 +132,7 @@ impl Voice {
             return Ok(());
         }
         let voices = self.file.for_lang(lang);
-        let lexicon =
-            Lexicon::load(self.data_root.as_deref(), &voices.lang).map_err(Error::Config)?;
+        let lexicon = Lexicon::of(&self.settings, &voices.lang);
         if !self.fixed_g2p {
             self.g2p = Box::new(Espeak::find(&voices.lang).ok_or(Error::NoEspeak)?);
         }

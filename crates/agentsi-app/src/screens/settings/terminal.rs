@@ -1,5 +1,5 @@
 //! The Terminal section: the font size, the line height, the cursor, the scrollback, the shell,
-//! the palette, the two switches and the link key of `terminal.toml`, with a live sample pane.
+//! the palette, the two switches and the link key, with a live sample pane.
 //!
 //! A change applies to each open pane at once and saves the file (see
 //! `crate::terminal_settings`). The scrollback and the shell are read when a terminal opens.
@@ -376,8 +376,10 @@ mod tests {
     #[gpui::test]
     fn the_section_applies_each_change_at_once_and_saves_it(cx: &mut TestAppContext) {
         let (t, cx) = setup(cx, None);
-        let file = t.file.with_file_name(crate::terminal_settings::FILE_NAME);
-        cx.update(|_, cx| crate::terminal_settings::install(cx, Some(file)));
+        let file = t.file.with_file_name("terminal.toml");
+        cx.update(|_, cx| {
+            crate::terminal_settings::install(cx, Some(crate::shelf::Doc::file(&file)))
+        });
         t.open(cx, Section::Terminal);
         assert!(
             cx.debug_bounds("terminal-sample").is_some(),
@@ -391,8 +393,11 @@ mod tests {
         assert_eq!((now.font_size, now.cursor_style), (15, CursorStyle::Bar));
         assert_eq!(now.link_modifier, LinkModifier::None);
         assert_eq!(agentsi_ui::tokens::size::mono(), gpui::Pixels::from(15.));
-        let file = t.file.with_file_name(crate::terminal_settings::FILE_NAME);
-        assert_eq!(crate::terminal_settings::read(&file), (now, None));
+        let file = t.file.with_file_name("terminal.toml");
+        assert_eq!(
+            crate::terminal_settings::read(&crate::shelf::Doc::file(&file)),
+            (now, None)
+        );
     }
 
     #[gpui::test]
@@ -417,9 +422,11 @@ mod tests {
     #[gpui::test]
     fn a_bad_value_in_the_file_shows_one_note_line(cx: &mut TestAppContext) {
         let (t, cx) = setup(cx, None);
-        let file = t.file.with_file_name(crate::terminal_settings::FILE_NAME);
+        let file = t.file.with_file_name("terminal.toml");
         std::fs::write(&file, "font_size = 99\n").unwrap();
-        cx.update(|_, cx| crate::terminal_settings::install(cx, Some(file)));
+        cx.update(|_, cx| {
+            crate::terminal_settings::install(cx, Some(crate::shelf::Doc::file(&file)))
+        });
         t.open(cx, Section::Terminal);
         assert_eq!(cx.update(|_, cx| TerminalSettings::get(cx).font_size), 13);
         let note = cx.debug_bounds("terminal-note").expect("the note shows");

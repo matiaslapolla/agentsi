@@ -10,8 +10,8 @@ use super::Persist;
 use super::pane_actions::drop_selector;
 use super::tests::{Fixture, at, click, fixture, folder, pick_pane, redraw};
 use crate::alerts::{Alerts, Name};
-use crate::layout;
 use crate::panes::{Drop, PaneKind, Panes, Side};
+use crate::shelf::Doc;
 use agentsi_ui::tokens::control;
 
 const P: PaneKind = PaneKind::Products;
@@ -213,7 +213,7 @@ fn a_column_edge_resizes_within_its_limits_saves_at_the_end_and_a_double_click_r
     let dir = folder("panes-width");
     let file = dir.join("layout.json");
     let _ = std::fs::remove_file(&file);
-    let (f, cx) = fixture(cx, Persist::File(file.clone()), &dir.join("look.toml"));
+    let (f, cx) = fixture(cx, Persist::Save(Doc::file(&file)), &dir.join("look.toml"));
     f.shell.update(cx, |s, _| s.restored = true);
     redraw(cx);
     let width = |cx: &mut VisualTestContext| bounds(cx, "pane-column:left").size.width;
@@ -365,7 +365,7 @@ fn the_panes_survive_a_restart_and_an_old_layout_gives_the_default_panes(cx: &mu
     let (file, look) = (dir.join("layout.json"), dir.join("look.toml"));
     let _ = std::fs::remove_file(&file);
     let saved = {
-        let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&file)), &look);
         f.shell.update(cx, |s, _| s.restored = true);
         // Files stacks with Products.
         pick_pane(cx, F);
@@ -381,13 +381,14 @@ fn the_panes_survive_a_restart_and_an_old_layout_gives_the_default_panes(cx: &mu
         );
         let edge = bounds(cx, "pane-edge:left").center();
         drag_to(cx, edge, Point::new(Pixels::from(320.), edge.y), true);
-        f.shell.read_with(cx, |s, cx| s.save_now(&file, cx));
+        f.shell
+            .read_with(cx, |s, cx| s.save_now(&Doc::file(&file), cx));
         panes(&f, cx)
     };
     assert_eq!(saved.column(Side::Left)[0].tabs, [P, F]);
     assert_eq!(saved.size(Side::Left), 320.);
     assert_eq!(saved.size(Side::Right), 300.);
-    let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
+    let (f, cx) = fixture(cx, Persist::Save(Doc::file(&file)), &look);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
     assert_eq!(panes(&f, cx), saved);
@@ -400,17 +401,13 @@ fn the_panes_survive_a_restart_and_an_old_layout_gives_the_default_panes(cx: &mu
         Pixels::from(300.)
     );
 
-    // A file of version 3 goes to the backup, and the panes are the default.
+    // With a layout of version 3 the panes are the default.
     let old = r#"{"version": 3, "sidebar_mode": "files"}"#;
     std::fs::write(&file, old).unwrap();
-    let (f, cx) = fixture(cx, Persist::File(file.clone()), &look);
+    let (f, cx) = fixture(cx, Persist::Save(Doc::file(&file)), &look);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
     assert_eq!(panes(&f, cx), Panes::default());
-    assert_eq!(
-        std::fs::read_to_string(dir.join(layout::BACKUP)).unwrap(),
-        old
-    );
     assert!(panes(&f, cx).is_open(P));
     assert!(!panes(&f, cx).is_open(F));
 }

@@ -48,8 +48,8 @@ fn store_error(e: agentsi_store::Error) -> RpcError {
     RpcError::internal(e.to_string())
 }
 
-fn known(product: &str) -> Result<(), RpcError> {
-    registry()?
+fn known(core: &crate::state::Core, product: &str) -> Result<(), RpcError> {
+    registry(core)?
         .product(product)
         .map(|_| ())
         .map_err(|_| unknown_product(product))
@@ -57,7 +57,7 @@ fn known(product: &str) -> Result<(), RpcError> {
 
 async fn history(ctx: Ctx, p: DeskHistoryParams) -> Result<DeskHistoryResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&p.product)?;
+        known(&ctx.core, &p.product)?;
         let (mut state, mut message) = ctx.core.desks.status(&p.product);
         // The first desk request checks the login. A check at the start of the core would
         // run `claude` for each core, also for one that never opens the front desk.
@@ -118,7 +118,7 @@ async fn send(ctx: Ctx, p: DeskSendParams) -> Result<DeskSendResult, RpcError> {
 
 async fn stop(ctx: Ctx, p: DeskProductParams) -> Result<DeskStopResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&p.product)?;
+        known(&ctx.core, &p.product)?;
         Ok(DeskStopResult {
             stopped: desk::stop(&ctx.core, &p.product),
         })
@@ -348,7 +348,7 @@ fn stored_item(
 /// `desk.check`: stores the checked items of a checklist and a desk note. No product data.
 async fn check(ctx: Ctx, p: DeskCheckParams) -> Result<DeskSeqResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&p.product)?;
+        known(&ctx.core, &p.product)?;
         let store = open_store(&ctx.core)?;
         let (product, seq) = (p.product.clone(), p.seq);
         let DeskItem::View {
@@ -409,7 +409,7 @@ async fn check(ctx: Ctx, p: DeskCheckParams) -> Result<DeskSeqResult, RpcError> 
 /// `desk.page`: the HTML of a page view.
 async fn page(ctx: Ctx, p: DeskPageParams) -> Result<DeskPageResult, RpcError> {
     crate::blocking::spawn(move || {
-        known(&p.product)?;
+        known(&ctx.core, &p.product)?;
         let store = open_store(&ctx.core)?;
         match stored_item(&store, &p.product, p.seq)? {
             DeskItem::View {

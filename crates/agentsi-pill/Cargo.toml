@@ -18,7 +18,6 @@ gpui_platform = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-toml = { workspace = true }
 
 [dev-dependencies]
 agentsi-core = { path = "../agentsi-core" }

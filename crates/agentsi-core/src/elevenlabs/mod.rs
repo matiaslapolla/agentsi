@@ -4,7 +4,7 @@
 pub mod client;
 pub mod keys;
 
-use crate::state::lock;
+use crate::state::{Core, lock};
 use crate::voice_config::{self, ElevenLabsConfig};
 use agentsi_proto::elevenlabs_api::{ApiKey, KeyPlace};
 use agentsi_proto::speech_api::FallbackReason;
@@ -44,8 +44,8 @@ impl ElevenLabs {
         Ok(key)
     }
 
-    pub fn store_key(&self, key: ApiKey) -> Result<(), KeyError> {
-        let before = voice_config::load()
+    pub fn store_key(&self, core: &Core, key: ApiKey) -> Result<(), KeyError> {
+        let before = voice_config::load(core)
             .map_err(KeyError::Failed)?
             .elevenlabs
             .key;
@@ -58,21 +58,22 @@ impl ElevenLabs {
             ));
         }
         let place = self.keys.store(&key)?;
-        voice_config::update(|c| c.elevenlabs.key = Some(place)).map_err(KeyError::Failed)?;
+        voice_config::update(core, |c| c.elevenlabs.key = Some(place)).map_err(KeyError::Failed)?;
         *lock(&self.cached) = Some(key);
         Ok(())
     }
 
     /// Deletes the key and turns the switch off. When the keyring does not give the key up, the
     /// switch is off anyway, and the error says that the key is still there.
-    pub fn remove_key(&self) -> Result<(), KeyError> {
+    pub fn remove_key(&self, core: &Core) -> Result<(), KeyError> {
         *lock(&self.cached) = None;
-        let config =
-            voice_config::update(|c| c.elevenlabs.enabled = false).map_err(KeyError::Failed)?;
+        let config = voice_config::update(core, |c| c.elevenlabs.enabled = false)
+            .map_err(KeyError::Failed)?;
         if let Some(place) = config.elevenlabs.key {
             let removed = self.keys.remove(place);
             if matches!(removed, Ok(()) | Err(KeyError::NoKeyring)) {
-                voice_config::update(|c| c.elevenlabs.key = None).map_err(KeyError::Failed)?;
+                voice_config::update(core, |c| c.elevenlabs.key = None)
+                    .map_err(KeyError::Failed)?;
             }
             if removed == Err(KeyError::NoKeyring) {
                 return Err(KeyError::Failed(

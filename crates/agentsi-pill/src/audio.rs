@@ -137,6 +137,37 @@ fn describe(device: &cpal::Device, default: &Option<String>) -> Option<DeviceInf
     })
 }
 
+/// Why a device that `config` names cannot be used, or `None`.
+pub fn problem(config: &crate::config::Config) -> Option<String> {
+    let wanted = [
+        (Direction::Input, &config.input),
+        (Direction::Output, &config.output),
+    ];
+    if wanted.iter().all(|(_, w)| w.is_none()) {
+        return None;
+    }
+    let devices = match list() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("agentsi-pill: cannot list the audio devices: {e}");
+            return None;
+        }
+    };
+    let problems: Vec<String> = wanted
+        .into_iter()
+        .filter_map(|(direction, wanted)| {
+            let list = match direction {
+                Direction::Input => &devices.input,
+                Direction::Output => &devices.output,
+            };
+            choose(list, direction, Some(wanted.as_deref()?))
+                .err()
+                .map(|e| e.to_string())
+        })
+        .collect();
+    (!problems.is_empty()).then(|| problems.join(". "))
+}
+
 /// Lists the devices of the default host.
 pub fn list() -> Result<Devices, String> {
     let host = cpal::default_host();

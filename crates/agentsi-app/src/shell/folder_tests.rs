@@ -7,6 +7,7 @@ use super::{Ask, Persist};
 use crate::layout;
 use crate::model::ProductRef;
 use crate::prompt::PromptEvent;
+use crate::shelf::Doc;
 use crate::tree::ItemKey;
 
 const FOLDER: &str = "tree-row:product-a-folder-Build";
@@ -46,7 +47,7 @@ fn a_folder_takes_rows_from_its_prompt_and_by_drag_collapses_and_survives_a_rest
     let dir = folder("folders");
     let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
     {
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         f.shell.update(cx, |s, _| s.restored = true);
         assert!(at(cx, FOLDER).is_none());
 
@@ -77,9 +78,10 @@ fn a_folder_takes_rows_from_its_prompt_and_by_drag_collapses_and_survives_a_rest
         assert!(at(cx, STORY).is_none());
         assert!(at(cx, MEETING).is_none());
         assert!(at(cx, FOLDER).is_some());
-        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+        f.shell
+            .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
     }
-    let saved = layout::read(&layout_file).unwrap().unwrap();
+    let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
     let folders = &saved.panes.as_ref().expect("the panes are saved").folders["a"];
     assert_eq!(folders.len(), 1);
     assert_eq!(
@@ -89,7 +91,7 @@ fn a_folder_takes_rows_from_its_prompt_and_by_drag_collapses_and_survives_a_rest
     assert_eq!(folders[0].items, ["story-S1", "meeting"]);
 
     // A new window over the same files: the folder is back, closed, with its rows.
-    let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+    let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
     assert!(at(cx, FOLDER).is_some());

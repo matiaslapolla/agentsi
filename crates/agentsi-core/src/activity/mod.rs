@@ -218,19 +218,11 @@ fn run(core: Weak<Core>, inbox: Receiver<Msg>, started: i64) {
     }
 }
 
-fn root() -> Option<PathBuf> {
-    agentsi_store::paths::data_root(None).ok()
-}
-
-fn registry() -> Option<Registry> {
-    Registry::load(&root()?).ok()
-}
-
 fn products(core: &Core) -> Vec<String> {
-    if core.store().ok().flatten().is_none() {
-        return Vec::new();
-    }
-    registry().map_or_else(Vec::new, |r| r.products.into_iter().map(|p| p.id).collect())
+    core.registry().map_or_else(
+        |_| Vec::new(),
+        |r| r.products.into_iter().map(|p| p.id).collect(),
+    )
 }
 
 /// Publishes new or changed entries of a project, and lets its line follow.
@@ -246,7 +238,7 @@ pub(crate) fn published(core: &Core, product: &str, entries: Vec<ActivityEntry>)
 
 /// Records the tickets, stories and meetings of a product that changed.
 fn sync(core: &Core, product: &str, started: i64) {
-    let (Ok(Some(db)), Some(registry)) = (core.store(), registry()) else {
+    let (Ok(Some(db)), Some(registry)) = (core.store(), core.registry().ok()) else {
         return;
     };
     let owner = registry.owner.name.clone();
@@ -274,7 +266,12 @@ fn record(core: &Core, db: &Store, product: &str, item: Item) {
 fn agent(core: &Core, report: AgentReport) -> Option<String> {
     let product = match report.product {
         Some(product) => product,
-        None => registry()?.detect(Path::new(&report.cwd))?.id.clone(),
+        None => core
+            .registry()
+            .ok()?
+            .detect(Path::new(&report.cwd))?
+            .id
+            .clone(),
     };
     let before = lock(&core.activity.live)
         .terminals
@@ -349,7 +346,7 @@ fn desk(core: &Core, product: &str, state: DeskState, message: Option<String>) {
 
 /// The head commit of the first repo of a project, from the last read of the git watcher.
 fn head(db: &Store, product: &str) -> Option<String> {
-    let registry = registry()?;
+    let registry = db.read(Registry::load).ok()?;
     let first = PathBuf::from(registry.product(product).ok()?.paths.first()?);
     let repo = first.canonicalize().unwrap_or(first);
     db.read(|c| git::last(c, product, &repo))

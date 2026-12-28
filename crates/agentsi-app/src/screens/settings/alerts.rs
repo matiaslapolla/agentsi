@@ -1,5 +1,5 @@
 //! The Alerts section: the mute, the volume, the tone of Done, the system notifications and
-//! the quiet hours. A click applies the choice and saves it in `alerts.toml` (see
+//! the quiet hours. A click applies the choice and saves it (see
 //! `crate::alerts_file`). A change of the volume plays `attention` once.
 
 use std::time::Instant;

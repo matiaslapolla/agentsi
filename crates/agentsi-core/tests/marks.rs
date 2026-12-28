@@ -22,7 +22,7 @@ fn setup(dir: &TempDir) -> std::path::PathBuf {
     std::fs::write(root.join("agentsi.config.json"), REGISTRY).unwrap();
     let conn = agentsi_store::db::open_writer(&root.join("agentsi.db")).unwrap();
     conn.execute_batch(&format!(
-        "insert into products (id, name, paths, status) values ('alpha', 'Alpha', '[]', 'active');
+        "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
          insert into minutes (id, product, status, created_at, data) values ('m1', 'alpha', 'valid', '2026-10-01T10:00:00.000Z', '{}');
          insert into priorities (minutes_id, idx, title) values ('m1', 0, 'a'), ('m1', 1, 'b');
          insert into decisions (id, product, minutes_id, text, why, status, kind, action)
@@ -229,18 +229,6 @@ fn decision_archived_lists_the_archived_decisions_and_a_restore_removes_one() {
 
     let r = c.call("decision.archived", json!({"product": "nope"}));
     assert_eq!(kind(&r), "not_found", "{r}");
-}
-
-#[test]
-fn a_folder_with_no_registry_gets_no_database() {
-    let dir = TempDir::new();
-    let home = dir.0.join("not-a-root");
-    std::fs::create_dir_all(&home).unwrap();
-    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
-    let mut c = Framed::connect(&core.socket.path);
-    let r = c.call("mark.set", json!({"entries": []}));
-    assert!(r["error"].is_object(), "{r}");
-    assert!(!home.join("agentsi.db").exists());
 }
 
 #[test]

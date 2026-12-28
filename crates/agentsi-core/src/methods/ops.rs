@@ -24,11 +24,7 @@ pub fn register(r: Router) -> Router {
 }
 
 fn unavailable(message: String) -> RpcError {
-    RpcError::new(
-        ErrorKind::Unavailable,
-        message,
-        "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-    )
+    RpcError::new(ErrorKind::Unavailable, message, crate::state::NO_DATA_HINT)
 }
 
 async fn status(ctx: Ctx, _: Empty) -> Result<CoreStatusResult, RpcError> {
@@ -53,9 +49,13 @@ fn status_of(core: &Core) -> Result<CoreStatusResult, RpcError> {
             })
         }
     };
+    // After the store is open: its first use moves the data.
+    let place = agentsi_store::relocate::old_folder(&root);
     Ok(CoreStatusResult {
         version: env!("CARGO_PKG_VERSION").into(),
         data_root: root.display().to_string(),
+        old_data_root: place.old.map(|o| o.display().to_string()),
+        notices: core.data_notices(),
         database,
         pill: core.has_subscriber(Topic::Dictation),
         path: Some(CorePath {
@@ -143,7 +143,6 @@ async fn backup(ctx: Ctx, p: DataBackupParams) -> Result<DataBackupResult, RpcEr
         let text = |p: PathBuf| p.display().to_string();
         Ok(DataBackupResult {
             file: text(done.file),
-            registry: done.registry.map(text),
             removed: done.removed.into_iter().map(text).collect(),
         })
     })

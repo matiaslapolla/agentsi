@@ -29,7 +29,7 @@ pub const DESCRIPTION_TOGGLE: &str = "AgentSI: press to dictate";
 /// The description of the conversation bind.
 pub const DESCRIPTION_CONVERSE: &str = "AgentSI: press to talk to a pane";
 
-/// How the dictation key works. `keys.toml` keeps it as `[dictation] mode`.
+/// How the dictation key works. The setting `keys.dictation.mode` keeps it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     /// The dictation lasts while the owner holds the key.
@@ -1313,7 +1313,7 @@ bindd = SUPER SHIFT, D, AgentSI: press to dictate, exec, AGENTSI_CORE_SOCKET='/r
         s.save("super-f10", &fake).unwrap();
         let active = Fake::new(vec![bind("F10", SUPER, DESCRIPTION_TOGGLE)]);
         assert_eq!(s.state(&active, "super-f10").unwrap(), State::Active);
-        // The owner changes the mode in keys.toml: the file on disk is the other form.
+        // The owner changes the mode: the file on disk is the other form.
         s.mode = Mode::Hold;
         assert_eq!(s.state(&active, "super-f10").unwrap(), State::OutOfDate);
         s.save("super-f10", &fake).unwrap();

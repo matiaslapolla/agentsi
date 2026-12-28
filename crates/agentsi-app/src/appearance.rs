@@ -1,5 +1,5 @@
-//! `<config>/agentsi/appearance.toml`: the color theme, the text size and the motion. The font of
-//! the terminals and the terminal navigation are in the same file.
+//! The settings `appearance.*`, in the form of the old `appearance.toml`: the color theme, the text size and the motion. The font of
+//! the terminals and the terminal navigation are here too.
 //!
 //! ```toml
 //! theme = "light"       # system, dark or light
@@ -15,21 +15,20 @@
 //!   `text_offset` in its place.
 //! - The keys of [`OLD_KEYS`] have no effect. An old file loads with no note, and a save leaves
 //!   them in place, so the version before the redesign still reads them.
-//! - A missing file means the defaults. An unknown key, an unknown value or a file that does
-//!   not parse gives the default for that part and one line in [`note`]. The app starts anyway.
-//! - [`change`] applies a choice at once and saves it. A file that does not parse is not
-//!   overwritten, as `keys.toml` is not.
+//! - No setting means the defaults. An unknown key or an unknown value
+//!   gives the default for that part and one line in [`note`]. The app starts anyway.
+//! - [`change`] applies a choice at once and saves it.
 
-use std::path::{Path, PathBuf};
+use crate::shelf::Doc;
 
 use agentsi_ui::appearance::{
     Appearance, ColorTheme, MonoFont, Motion, TEXT_OFFSETS, text_offset_of_size,
 };
 use agentsi_ui::tokens::font;
 use gpui_kit::{App, Global, SharedString};
-use toml_edit::{DocumentMut, Item, value};
+use toml_edit::{Item, value};
 
-/// Everything that `appearance.toml` holds.
+/// Everything that the settings hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub appearance: Appearance,
@@ -88,46 +87,12 @@ impl Navigation {
     }
 }
 
-pub const FILE_NAME: &str = "appearance.toml";
-
 /// The choices that the redesign removed.
 const OLD_KEYS: [&str; 3] = ["density", "corners", "ui_font"];
 
-/// `<config>/agentsi/appearance.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
-
-/// The file in `path`, and one line for the owner when something in it cannot be used.
-pub fn read(path: &Path) -> (Look, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Look::default(), None),
-        Err(e) => (
-            Look::default(),
-            Some(format!(
-                "{} cannot be read: {e}. The default look stays.",
-                path.display()
-            )),
-        ),
-    }
-}
-
-fn parse(text: &str, path: &Path) -> (Look, Option<String>) {
-    let doc: DocumentMut = match text.parse() {
-        Ok(d) => d,
-        Err(e) => {
-            let e: toml_edit::TomlError = e;
-            return (
-                Look::default(),
-                Some(format!(
-                    "{} does not parse: {}. The default look stays.",
-                    path.display(),
-                    e.message()
-                )),
-            );
-        }
-    };
+/// The settings of `from`, and one line for the owner when something in them cannot be used.
+pub fn read(from: &Doc) -> (Look, Option<String>) {
+    let doc = from.read();
     let mut problems = Vec::new();
     let mut look = Look::default();
     let mut offset_key = false;
@@ -193,8 +158,7 @@ fn parse(text: &str, path: &Path) -> (Look, Option<String>) {
     }
     let note = (!problems.is_empty()).then(|| {
         format!(
-            "{}: {} The default stays for each of these.",
-            path.display(),
+            "{} The default stays for each of these.",
             problems.join(" ")
         )
     });
@@ -244,25 +208,25 @@ fn known_font(font: MonoFont, known: &[SharedString]) -> (MonoFont, Option<Strin
     (default, Some(line))
 }
 
-/// The file and the line about it, kept as a global so the settings screen shows them.
+/// The settings and the line about them, kept as a global so the settings screen shows them.
 #[derive(Clone, Debug, Default)]
 pub struct Setting {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     note: Option<String>,
 }
 
 impl Global for Setting {}
 
-/// Reads the file at `path` and makes it the look of the app. The app calls this once, at start.
-/// Reads the file of `install` again and applies it.
+/// Makes the settings of `doc` the look of the app. The app calls this once, at start.
+/// Reads the settings of `install` again and applies them.
 pub fn reload(cx: &mut App) {
-    let path = cx.try_global::<Setting>().and_then(|s| s.path.clone());
-    install(cx, path);
+    let doc = cx.try_global::<Setting>().and_then(|s| s.doc.clone());
+    install(cx, doc);
 }
 
-pub fn install(cx: &mut App, path: Option<PathBuf>) {
-    let (mut look, mut note) = match &path {
-        Some(p) => read(p),
+pub fn install(cx: &mut App, doc: Option<Doc>) {
+    let (mut look, mut note) = match &doc {
+        Some(d) => read(d),
         None => (Look::default(), None),
     };
     // The bundled families need no list of the system: that list costs time at each start.
@@ -274,13 +238,17 @@ pub fn install(cx: &mut App, path: Option<PathBuf>) {
             (n, p) => n.or(p),
         };
     }
-    cx.set_global(Setting { path, note });
+    cx.set_global(Setting { doc, note });
     apply(cx, look);
 }
 
-/// The line about the file, or none when it is whole.
+/// The line about the settings, or none when they are whole.
 pub fn note(cx: &App) -> Option<String> {
-    cx.try_global::<Setting>().and_then(|s| s.note.clone())
+    cx.try_global::<Setting>().and_then(|s| {
+        s.note
+            .clone()
+            .or_else(|| s.doc.as_ref().and_then(Doc::error))
+    })
 }
 
 /// Applies `f` to the appearance in effect and saves the result. The look changes at once, even
@@ -289,9 +257,9 @@ pub fn change(cx: &mut App, f: impl FnOnce(&mut Look)) -> Result<(), String> {
     let mut next = current(cx);
     f(&mut next);
     apply(cx, next.clone());
-    let saved = match cx.try_global::<Setting>().and_then(|s| s.path.clone()) {
-        Some(path) => write(&path, &next),
-        None => Err("There is no config folder, so the look cannot be saved.".into()),
+    let saved = match cx.try_global::<Setting>().and_then(|s| s.doc.clone()) {
+        Some(doc) => write(&doc, &next),
+        None => Err("The settings are not open, so the look cannot be saved.".into()),
     };
     let mut setting = cx.try_global::<Setting>().cloned().unwrap_or_default();
     setting.note = saved.clone().err();
@@ -318,8 +286,8 @@ fn apply(cx: &mut App, look: Look) {
     look.navigation.apply(cx);
 }
 
-fn write(path: &Path, look: &Look) -> Result<(), String> {
-    crate::keys::edit(path, |doc| {
+fn write(to: &Doc, look: &Look) -> Result<(), String> {
+    to.edit(|doc| {
         doc.remove("text");
         doc["text_offset"] = value(i64::from(look.appearance.text_offset));
         doc["theme"] = value(look.theme.key());
@@ -334,7 +302,7 @@ fn write(path: &Path, look: &Look) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn tempdir(name: &str) -> PathBuf {
+    fn tempdir(name: &str) -> std::path::PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -346,12 +314,19 @@ mod tests {
     }
 
     fn of(text: &str) -> (Look, Option<String>) {
-        parse(text, Path::new("appearance.toml"))
+        read(&Doc::text("appearance", text))
+    }
+
+    #[test]
+    fn the_choices_and_the_defaults_are_the_ones_of_the_cli() {
+        let doc = Doc::text("appearance", "");
+        write(&doc, &Look::default()).unwrap();
+        doc.agrees_with_the_catalogue(|d| read(d).1);
     }
 
     #[test]
     fn no_file_gives_the_default_look_and_no_note() {
-        let (a, note) = read(&tempdir("missing").join(FILE_NAME));
+        let (a, note) = read(&Doc::file(&tempdir("missing").join("appearance.toml")));
         assert_eq!((a, note), (Look::default(), None));
     }
 
@@ -391,12 +366,12 @@ mod tests {
                 navigation: Navigation::Top,
             }
         );
-        let path = tempdir("old-look").join(FILE_NAME);
+        let path = tempdir("old-look").join("appearance.toml");
         std::fs::write(&path, old).unwrap();
-        write(&path, &a).unwrap();
+        write(&Doc::file(&path), &a).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("density = \"compact\""), "{text}");
-        assert_eq!(read(&path), (a, None));
+        assert_eq!(read(&Doc::file(&path)), (a, None));
     }
 
     #[test]
@@ -412,17 +387,10 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_does_not_parse_gives_the_defaults_and_one_note() {
-        let (a, note) = of("theme = = light");
-        assert_eq!(a, Look::default());
-        assert!(note.unwrap().contains("does not parse"));
-    }
-
-    #[test]
-    fn a_saved_choice_reads_back_and_comments_stay() {
-        let path = tempdir("save").join("agentsi").join(FILE_NAME);
+    fn a_saved_choice_reads_back() {
+        let path = tempdir("save").join("agentsi").join("appearance.toml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "# my look\ntheme = \"dark\"\n").unwrap();
+        std::fs::write(&path, "theme = \"dark\"\n").unwrap();
         let a = Look {
             appearance: Appearance { text_offset: 3 },
             theme: ColorTheme::Light,
@@ -430,13 +398,8 @@ mod tests {
             mono_font: MonoFont("Fira Mono".into()),
             navigation: Navigation::Top,
         };
-        write(&path, &a).unwrap();
-        assert_eq!(read(&path), (a, None));
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("# my look")
-        );
+        write(&Doc::file(&path), &a).unwrap();
+        assert_eq!(read(&Doc::file(&path)), (a, None));
     }
 
     #[test]
@@ -450,10 +413,10 @@ mod tests {
         let (a, _) = of("text = \"small\"\ntext_offset = 3\n");
         assert_eq!(a.appearance.text_offset, 3, "in either order");
 
-        let path = tempdir("old").join(FILE_NAME);
+        let path = tempdir("old").join("appearance.toml");
         std::fs::write(&path, "text = \"large\"\n").unwrap();
-        let (look, _) = read(&path);
-        write(&path, &look).unwrap();
+        let (look, _) = read(&Doc::file(&path));
+        write(&Doc::file(&path), &look).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("text ="), "{text}");
         assert!(text.contains("text_offset = 2"), "{text}");
@@ -493,13 +456,5 @@ mod tests {
             note.unwrap()
                 .contains("navigation \"left\" is not a choice (sidebar, top)")
         );
-    }
-
-    #[test]
-    fn a_file_that_does_not_parse_is_not_overwritten() {
-        let path = tempdir("broken").join(FILE_NAME);
-        std::fs::write(&path, "theme = = x").unwrap();
-        assert!(write(&path, &Look::default()).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = = x");
     }
 }

@@ -275,7 +275,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn back_up_now_calls_data_backup_and_shows_both_paths(cx: &mut TestAppContext) {
+    fn back_up_now_calls_data_backup_and_shows_the_path(cx: &mut TestAppContext) {
         let (mut t, cx) = setup(cx, None);
         t.open(cx, crate::screens::settings::Section::Data);
         methods(&mut t);
@@ -283,7 +283,6 @@ mod tests {
         assert_eq!(methods(&mut t), ["data.backup"]);
         let done = DataBackupResult {
             file: "/d/backups/agentsi-2026-11-09.db".into(),
-            registry: Some("/d/backups/agentsi.config-2026-11-09.json".into()),
             removed: vec![],
         };
         t.screen.update(cx, |s, cx| s.finish_backup(Ok(done), cx));
@@ -293,7 +292,7 @@ mod tests {
         let lines = t.screen.read_with(cx, |s, _| s.clear.backup.clone());
         let lines = lines.unwrap().unwrap();
         assert!(lines[0].starts_with("Backup: /d/backups/"));
-        assert!(lines[1].starts_with("Registry: "));
+        assert_eq!(lines.len(), 1);
 
         t.screen.update(cx, |s, cx| {
             s.finish_backup(Err(CallError::Link("closed".into())), cx)

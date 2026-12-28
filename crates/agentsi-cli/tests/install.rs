@@ -320,14 +320,9 @@ fn a_first_install_leaves_no_path_of_the_user_in_a_file() {
         m.read(".local/share/applications/agentsi.desktop")
             .contains("\nExec=agentsi-app\n")
     );
-    assert_eq!(
-        m.read(".config/agentsi/home"),
-        ".local/share/agentsi/data\n"
-    );
-    assert!(
-        m.at(".local/share/agentsi/data/agentsi.config.json")
-            .exists()
-    );
+    // The core makes its data itself, in the one place.
+    assert!(!m.at(".config/agentsi/home").exists());
+    assert!(!m.at(".local/share/agentsi").exists());
     assert_eq!(m.market()["repo"], "matiaslapolla/agentsi");
     assert_eq!(m.market()["ref"], format!("v{VERSION}"));
     assert_eq!(m.plugin()["version"], VERSION);
@@ -381,7 +376,7 @@ fn a_second_run_is_an_update_and_keeps_data_and_edited_files() {
     let out = m.installed();
     assert!(out.contains("Nothing to change"), "{out}");
 
-    let data = ".local/share/agentsi/data/agentsi.config.json";
+    let data = ".local/share/agentsi/data/agentsi.db";
     write(&m.at(data), "mine");
     let unit = ".config/systemd/user/agentsi-core.service";
     let edited = m.read(unit) + "# mine\n";
@@ -552,7 +547,7 @@ fn with_no_wayland_session_the_pill_is_enabled_and_not_started() {
 fn the_uninstall_removes_what_it_wrote_and_keeps_the_data() {
     let m = Machine::new();
     m.installed();
-    let data = ".local/share/agentsi/data/agentsi.config.json";
+    let data = ".local/share/agentsi/data/agentsi.db";
     write(&m.at(data), "mine");
     let pill = ".config/systemd/user/agentsi-pill.service";
     let edited = m.read(pill) + "# mine\n";
@@ -571,7 +566,7 @@ fn the_uninstall_removes_what_it_wrote_and_keeps_the_data() {
     let root = m.at(".local/share/agentsi/data").display().to_string();
     assert!(out.contains(&format!("Your data stays in {root}")), "{out}");
     let left: Vec<String> = m.files().into_iter().map(|(file, _)| file).collect();
-    assert_eq!(left, [".config/agentsi/home", pill, data], "{out}");
+    assert_eq!(left, [pill, data], "{out}");
     assert_eq!(m.read(pill), edited);
     assert_eq!(m.read(data), "mine");
     assert!(m.log("claude").contains("marketplace remove agentsi"));

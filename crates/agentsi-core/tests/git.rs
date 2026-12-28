@@ -176,12 +176,7 @@ fn the_git_config_of_a_product_reaches_a_screen_commit_and_a_new_pane() {
 
     let empty = c.ok("git.config.get", json!({"product": "beta"}));
     assert_eq!(empty["shared"], json!([]));
-    assert!(
-        empty["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("agentsi/git.toml")
-    );
+    assert!(empty["path"].as_str().unwrap().ends_with("agentsi.db"));
 
     let r = c.ok(
         "git.config.set",
@@ -259,7 +254,7 @@ fn the_git_config_of_a_product_reaches_a_screen_commit_and_a_new_pane() {
         std::fs::read_to_string(&out).is_ok_and(|t| t.trim() == "beta@example.invalid")
     });
 
-    // The file is the only place that holds the values.
+    // The database is the only place that holds the values.
     for repo in [&s.alpha, &s.beta] {
         let local = std::fs::read_to_string(repo.join(".git/config")).unwrap();
         assert!(!local.contains("example.invalid"), "{local}");
@@ -268,7 +263,7 @@ fn the_git_config_of_a_product_reaches_a_screen_commit_and_a_new_pane() {
 }
 
 #[test]
-fn the_config_set_keeps_the_comments_and_refuses_a_bad_key() {
+fn the_config_set_keeps_the_other_tables_and_refuses_a_bad_key() {
     let dir = TempDir::new();
     let s = setup(&dir);
     std::fs::create_dir_all(s.config.join("agentsi")).unwrap();
@@ -284,15 +279,12 @@ fn the_config_set_keeps_the_comments_and_refuses_a_bad_key() {
         "git.config.set",
         json!({"product": "alpha", "entries": [{"key": "user.email", "value": "a@x.example"}]}),
     );
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(
-        text.contains("# my notes") && text.contains("# beta is for work"),
-        "{text}"
-    );
-    assert!(
-        text.contains("w@x.example") && text.contains("a@x.example"),
-        "{text}"
-    );
+    for (product, email) in [("alpha", "a@x.example"), ("beta", "w@x.example")] {
+        let r = c.ok("git.config.get", json!({"product": product}));
+        assert_eq!(r["shared"], json!([{"key": "user.name", "value": "Ada"}]));
+        assert_eq!(r["product"], json!([{"key": "user.email", "value": email}]));
+    }
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("a@x"));
     for bad in ["name", "user name.x", ""] {
         let r = c.call(
             "git.config.set",
@@ -307,15 +299,11 @@ fn the_config_set_keeps_the_comments_and_refuses_a_bad_key() {
     assert_eq!(kind(&r), "invalid", "{r}");
     let r = c.call("git.config.get", json!({"product": "nobody"}));
     assert_eq!(kind(&r), "not_found", "{r}");
+    let after = c.ok("git.config.get", json!({"product": "alpha"}));
     assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        text,
+        after["shared"][0]["value"], "Ada",
         "a refused write changes nothing"
     );
-    // A broken file is unavailable, and the core keeps working.
-    std::fs::write(&file, "[shared\n").unwrap();
-    let r = c.call("git.config.get", json!({}));
-    assert_eq!(kind(&r), "unavailable", "{r}");
 }
 
 /// True when no `method` event comes within `quiet`.

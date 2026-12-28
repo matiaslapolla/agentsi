@@ -156,7 +156,7 @@ fn a_play_starts_with_elevenlabs_and_ends_with_the_local_voice_and_a_stop_is_sil
         Policy::new(KeepTime::default()),
         false,
     );
-    link::spawn(tx);
+    link::spawn(tx, link::Follow::default());
     std::thread::spawn(move || {
         let mut model = Model::default();
         while let Some(event) = futures::executor::block_on(futures::StreamExt::next(&mut rx)) {

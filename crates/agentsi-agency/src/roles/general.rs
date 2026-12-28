@@ -1,9 +1,8 @@
-//! General roles: role files of `<data root>/plugin/agents/` that are not one of the five
-//! builtin roles. Every product can add one to its roster. Spec:
+//! General roles: role files that are not one of the five builtin roles. Every product can add one to its roster. Spec:
 //! `docs/specs/agentsi-desktop-global-roles.md`.
 //!
-//! The first write makes the folder, and it copies in the roles that were in effect, so the
-//! builtin roles keep loading: `RoleFiles::at` reads only the folder once it exists.
+//! The first write also stores the roles that were in effect, so the builtin roles keep
+//! loading: `RoleFiles::load` reads only the table once it has a row.
 
 use super::files::{RoleFiles, is_builtin};
 use super::{Error, Result, invalid};
@@ -11,71 +10,32 @@ use crate::registry::{Product, Registry};
 use crate::roster::{is_role_id, parse_agent_file, read_overlays};
 use agentsi_proto::roles_api::GeneralRole;
 use rusqlite::Connection;
-use std::path::{Path, PathBuf};
 
-/// The folder of the role files, relative to the data root.
-pub const FOLDER: &str = "plugin/agents";
-
-/// The path of a role file relative to the data root, as git names it.
-pub fn rel_path(id: &str) -> String {
-    format!("{FOLDER}/{id}.md")
+fn unavailable(e: String) -> Error {
+    Error::Agency(crate::error::Error::Unavailable(e))
 }
 
-fn dir(root: &Path) -> PathBuf {
-    root.join(FOLDER)
-}
-
-fn io(what: &str, path: &Path, e: std::io::Error) -> Error {
-    Error::Agency(crate::error::Error::Unavailable(format!(
-        "cannot {what} {}: {e}",
-        path.display()
-    )))
-}
-
-/// Makes the folder of the data root with the roles in effect, when it does not exist yet.
-fn ensure_dir(root: &Path) -> Result<PathBuf> {
-    let own = dir(root);
-    if own.exists() {
-        return Ok(own);
-    }
-    let before = RoleFiles::at(root);
-    let names = before
-        .names()
-        .map_err(|e| Error::Agency(crate::error::Error::Unavailable(e)))?;
-    // `RoleFiles::at` switches to the folder as soon as it exists, so the folder appears
-    // whole, by one rename, or not at all.
-    let tmp = own.with_file_name(".agents.tmp");
-    let _ = std::fs::remove_dir_all(&tmp);
-    let fill = || -> Result<()> {
-        std::fs::create_dir_all(&tmp).map_err(|e| io("make", &tmp, e))?;
-        for name in names {
+/// Stores a role file, after the files in effect when the table is empty.
+fn store(c: &Connection, id: &str, text: &str) -> Result<()> {
+    let before = RoleFiles::load(c)?;
+    if !matches!(before, RoleFiles::Stored(_)) {
+        for name in before.names().map_err(unavailable)? {
             if let Some(text) = before.read(&name) {
-                write_atomic(&tmp.join(format!("{name}.md")), &text)?;
+                put(c, &name, &text)?;
             }
         }
-        std::fs::rename(&tmp, &own).map_err(|e| io("make", &own, e))
-    };
-    fill().inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&tmp);
-    })?;
-    Ok(own)
+    }
+    put(c, id, text)
 }
 
-/// Writes a temporary file next to `file`, then renames it.
-fn write_atomic(file: &Path, text: &str) -> Result<()> {
-    use std::io::Write;
-    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("role");
-    let tmp = file.with_file_name(format!(".{name}.tmp"));
-    let write = || -> std::io::Result<()> {
-        let mut out = std::fs::File::create(&tmp)?;
-        out.write_all(text.as_bytes())?;
-        out.sync_all()?;
-        std::fs::rename(&tmp, file)
-    };
-    write().map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        io("write", file, e)
-    })
+fn put(c: &Connection, name: &str, text: &str) -> Result<()> {
+    c.execute(
+        "insert into role_files (name, body, updated_at)
+         values (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         on conflict (name) do update set body = excluded.body, updated_at = excluded.updated_at",
+        [name, text],
+    )?;
+    Ok(())
 }
 
 fn one_line(field: &str, value: &str) -> Result<String> {
@@ -183,11 +143,11 @@ fn parse(id: &str, text: &str) -> GeneralRole {
 }
 
 /// The general roles, by id.
-pub fn list(root: &Path) -> Result<Vec<GeneralRole>> {
-    let files = RoleFiles::at(root);
+pub fn list(c: &Connection) -> Result<Vec<GeneralRole>> {
+    let files = RoleFiles::load(c)?;
     let mut roles: Vec<GeneralRole> = files
         .names()
-        .map_err(|e| Error::Agency(crate::error::Error::Unavailable(e)))?
+        .map_err(unavailable)?
         .into_iter()
         .filter(|n| !is_builtin(n))
         .filter_map(|n| Some(parse(&n, &files.read(&n)?)))
@@ -196,30 +156,21 @@ pub fn list(root: &Path) -> Result<Vec<GeneralRole>> {
     Ok(roles)
 }
 
-pub fn create(root: &Path, role: &GeneralRole) -> Result<GeneralRole> {
+pub fn create(c: &Connection, role: &GeneralRole) -> Result<GeneralRole> {
     let role = check(role)?;
-    if RoleFiles::at(root).has(&role.id) {
+    if RoleFiles::load(c)?.has(&role.id) {
         return invalid(format!("A role \"{}\" exists already.", role.id));
     }
-    let dir = ensure_dir(root)?;
-    write_atomic(&dir.join(format!("{}.md", role.id)), &render(&role))?;
+    store(c, &role.id, &render(&role))?;
     Ok(role)
 }
 
-pub fn update(root: &Path, role: &GeneralRole) -> Result<GeneralRole> {
+pub fn update(c: &Connection, role: &GeneralRole) -> Result<GeneralRole> {
     let role = check(role)?;
-    if !RoleFiles::at(root).has(&role.id) {
+    let Some(text) = RoleFiles::load(c)?.read(&role.id) else {
         return Err(not_found(&role.id));
-    }
-    let file = ensure_dir(root)?.join(format!("{}.md", role.id));
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(not_found(&role.id));
-        }
-        Err(e) => return Err(io("read", &file, e)),
     };
-    write_atomic(&file, &edit(&text, &role))?;
+    store(c, &role.id, &edit(&text, &role))?;
     Ok(role)
 }
 
@@ -252,11 +203,11 @@ pub fn used_by(c: &Connection, products: &[Product], id: &str) -> Result<Vec<Str
 }
 
 /// Deletes a general role that no roster uses.
-pub fn delete(c: &Connection, root: &Path, registry: &Registry, id: &str) -> Result<()> {
+pub fn delete(c: &Connection, registry: &Registry, id: &str) -> Result<()> {
     if is_builtin(id) {
         return invalid(format!("\"{id}\" is a builtin role. It cannot be deleted."));
     }
-    if !is_role_id(id) || !RoleFiles::at(root).has(id) {
+    if !is_role_id(id) || !RoleFiles::load(c)?.has(id) {
         return Err(not_found(id));
     }
     let users = used_by(c, &registry.products, id)?;
@@ -266,19 +217,12 @@ pub fn delete(c: &Connection, root: &Path, registry: &Registry, id: &str) -> Res
             users.join(", ")
         ));
     }
-    let file = ensure_dir(root)?.join(format!("{id}.md"));
-    std::fs::remove_file(&file).map_err(|e| io("delete", &file, e))
+    c.execute("delete from role_files where name = ?1", [id])?;
+    Ok(())
 }
 
-/// Moves the custom role `agent` of `product` to a general role. The overlay leaves the
-/// database in `tx`, and the role file is the last write, so a failed write keeps the
-/// overlay.
-pub fn promote(
-    tx: &rusqlite::Transaction,
-    root: &Path,
-    product: &Product,
-    agent: &str,
-) -> Result<GeneralRole> {
+/// Moves the custom role `agent` of `product` to a general role.
+pub fn promote(tx: &rusqlite::Transaction, product: &Product, agent: &str) -> Result<GeneralRole> {
     let overlays = read_overlays(tx, &product.id)?;
     let Some(text) = overlays.get(agent) else {
         return Err(Error::Agency(crate::error::Error::NotFound(format!(
@@ -303,7 +247,7 @@ pub fn promote(
         description: fm.get("description").cloned().unwrap_or_default(),
         body,
     })?;
-    if RoleFiles::at(root).has(agent) {
+    if RoleFiles::load(tx)?.has(agent) {
         return invalid(format!("A global role \"{agent}\" exists already."));
     }
     tx.execute(
@@ -325,8 +269,7 @@ pub fn promote(
             role.id, role.name, role.description, role.body
         )
     };
-    let dir = ensure_dir(root)?;
-    write_atomic(&dir.join(format!("{agent}.md")), &text)?;
+    store(tx, agent, &text)?;
     Ok(role)
 }
 
@@ -344,6 +287,16 @@ mod tests {
             description: "Reads the screens.".into(),
             body: "You are the designer.".into(),
         }
+    }
+
+    fn db() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        (dir, conn)
+    }
+
+    fn body(c: &Connection, name: &str) -> Option<String> {
+        RoleFiles::load(c).unwrap().read(name)
     }
 
     fn message(r: Result<impl std::fmt::Debug>) -> String {
@@ -364,16 +317,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_role_is_a_file_and_the_builtin_roles_still_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let made = create(dir.path(), &role("designer")).unwrap();
+    fn a_new_role_is_stored_and_the_builtin_roles_still_load() {
+        let (_dir, conn) = db();
+        let made = create(&conn, &role("designer")).unwrap();
         assert_eq!(made, role("designer"));
-        let file = dir.path().join("plugin/agents/designer.md");
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = body(&conn, "designer").unwrap();
         assert!(text.starts_with("---\nname: designer\ntitle: Designer\n"));
         assert!(text.ends_with("---\n\nYou are the designer.\n"));
 
-        let files = RoleFiles::at(dir.path());
+        let files = RoleFiles::load(&conn).unwrap();
         assert_eq!(
             files.names().unwrap(),
             ["pm", "social", "dev", "qa", "scout", "designer"]
@@ -391,55 +343,53 @@ mod tests {
             pm.body,
             parse_agent_file(&RoleFiles::Builtin.read("pm").unwrap()).1
         );
-        assert_eq!(list(dir.path()).unwrap(), [role("designer")]);
+        assert_eq!(list(&conn).unwrap(), [role("designer")]);
     }
 
     #[test]
     fn a_builtin_a_taken_or_a_bad_id_is_invalid() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(message(create(dir.path(), &role("dev"))).contains("builtin role"));
-        assert!(!dir.path().join("plugin").exists());
+        let (_dir, conn) = db();
+        assert!(message(create(&conn, &role("dev"))).contains("builtin role"));
+        assert_eq!(RoleFiles::load(&conn).unwrap(), RoleFiles::Builtin);
         for bad in ["Designer", "ux.lead", "ux--lead", ""] {
             assert!(
-                message(create(dir.path(), &role(bad))).contains("not a role id"),
+                message(create(&conn, &role(bad))).contains("not a role id"),
                 "{bad}"
             );
         }
-        create(dir.path(), &role("designer")).unwrap();
-        assert!(message(create(dir.path(), &role("designer"))).contains("exists already"));
+        create(&conn, &role("designer")).unwrap();
+        assert!(message(create(&conn, &role("designer"))).contains("exists already"));
         let mut empty = role("ux");
         empty.body = "  ".into();
-        assert!(message(create(dir.path(), &empty)).contains("cannot be empty"));
+        assert!(message(create(&conn, &empty)).contains("cannot be empty"));
         let mut two = role("ux");
         two.description = "a\nb".into();
-        assert!(message(create(dir.path(), &two)).contains("one line"));
+        assert!(message(create(&conn, &two)).contains("one line"));
     }
 
     #[test]
     fn an_update_keeps_the_other_front_matter_keys() {
-        let dir = tempfile::tempdir().unwrap();
-        let agents = dir.path().join("plugin/agents");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(
-            agents.join("seo.md"),
+        let (_dir, conn) = db();
+        put(
+            &conn,
+            "seo",
             "---\nname: seo\ndescription: old\nmodel: haiku\n---\nOld body.\n",
         )
         .unwrap();
         let mut next = role("seo");
         next.name = "SEO".into();
-        update(dir.path(), &next).unwrap();
+        update(&conn, &next).unwrap();
         assert_eq!(
-            std::fs::read_to_string(agents.join("seo.md")).unwrap(),
+            body(&conn, "seo").unwrap(),
             "---\nname: seo\ntitle: SEO\ndescription: Reads the screens.\nmodel: haiku\n---\n\nYou are the designer.\n"
         );
-        assert!(message(update(dir.path(), &role("ghost"))).starts_with("agency: There is no"));
-        assert!(message(update(dir.path(), &role("qa"))).contains("builtin"));
+        assert!(message(update(&conn, &role("ghost"))).starts_with("agency: There is no"));
+        assert!(message(update(&conn, &role("qa"))).contains("builtin"));
     }
 
     #[test]
     fn a_role_that_a_roster_uses_is_not_deleted() {
-        let dir = tempfile::tempdir().unwrap();
-        let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        let (_dir, conn) = db();
         conn.execute(
             "insert into agent_overlays (product, agent, body) values ('c', 'ux', '---\nextends: designer\n---\nx')",
             [],
@@ -450,7 +400,7 @@ mod tests {
             [],
         )
         .unwrap();
-        create(dir.path(), &role("designer")).unwrap();
+        create(&conn, &role("designer")).unwrap();
         let registry = |products: Vec<Product>| Registry {
             owner: Registry::parse("{}").unwrap().owner,
             products,
@@ -463,25 +413,18 @@ mod tests {
             product("e", &["designer"]),
         ]);
         assert_eq!(
-            message(delete(&conn, dir.path(), &users, "designer")),
+            message(delete(&conn, &users, "designer")),
             "The roster of a, b, c uses \"designer\". Take it out of the roster first."
         );
-        assert!(message(delete(&conn, dir.path(), &users, "dev")).contains("builtin"));
-        assert!(message(delete(&conn, dir.path(), &users, "ghost")).contains("no general role"));
-        delete(
-            &conn,
-            dir.path(),
-            &registry(vec![product("d", &["pm"])]),
-            "designer",
-        )
-        .unwrap();
-        assert!(!dir.path().join("plugin/agents/designer.md").exists());
+        assert!(message(delete(&conn, &users, "dev")).contains("builtin"));
+        assert!(message(delete(&conn, &users, "ghost")).contains("no general role"));
+        delete(&conn, &registry(vec![product("d", &["pm"])]), "designer").unwrap();
+        assert_eq!(body(&conn, "designer"), None);
     }
 
     #[test]
     fn a_custom_role_moves_to_a_general_role_and_the_roster_keeps_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        let (_dir, mut conn) = db();
         for (agent, body) in [
             (
                 "seo",
@@ -498,10 +441,10 @@ mod tests {
         }
         let a = product("a", &["pm", "seo", "dev", "growth.data"]);
         let tx = conn.transaction().unwrap();
-        assert!(message(promote(&tx, dir.path(), &a, "dev")).contains("not a custom role"));
-        assert!(message(promote(&tx, dir.path(), &a, "growth.data")).contains("specialist"));
-        assert!(message(promote(&tx, dir.path(), &a, "ghost")).contains("no custom role"));
-        let made = promote(&tx, dir.path(), &a, "seo").unwrap();
+        assert!(message(promote(&tx, &a, "dev")).contains("not a custom role"));
+        assert!(message(promote(&tx, &a, "growth.data")).contains("specialist"));
+        assert!(message(promote(&tx, &a, "ghost")).contains("no custom role"));
+        let made = promote(&tx, &a, "seo").unwrap();
         tx.commit().unwrap();
         assert_eq!(
             (made.name.as_str(), made.description.as_str()),
@@ -513,16 +456,15 @@ mod tests {
                 .is_none()
         );
 
-        let files = RoleFiles::at(dir.path());
+        let files = RoleFiles::load(&conn).unwrap();
         let overlays = read_overlays(&conn, "a").unwrap();
         let def = load_role("seo", "a", &files, &overlays, &mut Vec::new()).unwrap();
         assert_eq!(
             (def.source, def.model.as_str(), def.body.as_str()),
             (RoleSource::Global, "haiku", "You rank pages.")
         );
-        assert_eq!(list(dir.path()).unwrap()[0].id, "seo");
-        let text = std::fs::read_to_string(dir.path().join("plugin/agents/seo.md")).unwrap();
+        assert_eq!(list(&conn).unwrap()[0].id, "seo");
+        let text = body(&conn, "seo").unwrap();
         assert!(text.contains("maxTurns: 4\n"), "{text}");
-        assert!(!dir.path().join("plugin/.agents.tmp").exists());
     }
 }

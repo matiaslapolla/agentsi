@@ -209,7 +209,7 @@ fn start_pill(
     texts: Arc<Mutex<VecDeque<&'static str>>>,
 ) -> Pill {
     let (tx, mut rx) = unbounded::<LinkEvent>();
-    link::spawn(tx.clone());
+    link::spawn(tx.clone(), link::Follow::default());
     let mic_open = Arc::new(AtomicBool::new(false));
     let mic_opens = Arc::new(AtomicUsize::new(0));
     let (open, opens) = (mic_open.clone(), mic_opens.clone());

@@ -1,4 +1,4 @@
-//! `<config>/agentsi/features.toml`: the feature toggles. A feature page whose toggle is off shows
+//! The settings `features.*`, in the form of the old `features.toml`: the feature toggles. A feature page whose toggle is off shows
 //! nowhere in the layout: no row in the Products tree, no menu entry, no Settings section. The
 //! palette still opens it, under "Pages".
 //!
@@ -7,21 +7,18 @@
 //! git = false
 //! ```
 //!
-//! - A missing file, or a missing key, means off.
-//! - A key that names no feature, a value that is not true or false, or a file that does not parse
+//! - A missing key means off.
+//! - A key that names no feature or a value that is not true or false
 //!   gives off for that part and one line in [`note`]. The app starts anyway.
-//! - [`change`] applies a toggle at once and saves it. A file that does not parse is not
-//!   overwritten, as `keys.toml` is not.
+//! - [`change`] applies a toggle at once and saves it.
 
-use std::path::{Path, PathBuf};
+use crate::shelf::Doc;
 
 use gpui_kit::{App, Global};
-use toml_edit::{DocumentMut, value};
+use toml_edit::value;
 
 use crate::screens::ScreenKind;
 use crate::screens::settings::Section;
-
-pub const FILE_NAME: &str = "features.toml";
 
 /// A feature that is not a priority of the app, with a page of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +43,7 @@ impl Feature {
         Feature::Guide,
     ];
 
-    /// The key in `features.toml`.
+    /// The key of the setting.
     pub fn key(self) -> &'static str {
         match self {
             Feature::Desk => "desk",
@@ -151,41 +148,9 @@ impl Features {
     }
 }
 
-/// `<config>/agentsi/features.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
-
-/// The file in `path`, and one line for the owner when something in it cannot be used.
-pub fn read(path: &Path) -> (Features, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Features::default(), None),
-        Err(e) => (
-            Features::default(),
-            Some(format!(
-                "{} cannot be read: {e}. Each feature page stays off.",
-                path.display()
-            )),
-        ),
-    }
-}
-
-fn parse(text: &str, path: &Path) -> (Features, Option<String>) {
-    let doc: DocumentMut = match text.parse() {
-        Ok(d) => d,
-        Err(e) => {
-            let e: toml_edit::TomlError = e;
-            return (
-                Features::default(),
-                Some(format!(
-                    "{} does not parse: {}. Each feature page stays off.",
-                    path.display(),
-                    e.message()
-                )),
-            );
-        }
-    };
+/// The settings of `from`, and one line for the owner when something in them cannot be used.
+pub fn read(from: &Doc) -> (Features, Option<String>) {
+    let doc = from.read();
     let mut problems = Vec::new();
     let mut features = Features::default();
     for (key, item) in doc.iter() {
@@ -197,18 +162,13 @@ fn parse(text: &str, path: &Path) -> (Features, Option<String>) {
             (None, _) => problems.push(format!("{key}: no feature has this name.")),
         }
     }
-    let note = (!problems.is_empty()).then(|| {
-        format!(
-            "{}: {} Each of these stays off.",
-            path.display(),
-            problems.join(" ")
-        )
-    });
+    let note =
+        (!problems.is_empty()).then(|| format!("{} Each of these stays off.", problems.join(" ")));
     (features, note)
 }
 
-fn write(path: &Path, features: Features) -> Result<(), String> {
-    crate::keys::edit(path, |doc| {
+fn write(to: &Doc, features: Features) -> Result<(), String> {
+    to.edit(|doc| {
         for f in Feature::ALL {
             doc[f.key()] = value(features.on(f));
         }
@@ -216,29 +176,38 @@ fn write(path: &Path, features: Features) -> Result<(), String> {
     })
 }
 
-/// The file and the line about it, kept as a global so the settings screen shows them.
+/// The settings and the line about them, kept as a global so the settings screen shows them.
 #[derive(Clone, Debug, Default)]
 struct Setting {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     note: Option<String>,
 }
 
 impl Global for Setting {}
 
-/// Reads the file at `path` and makes it the toggles of the app. The app calls this once, at
-/// start.
-pub fn install(cx: &mut App, path: Option<PathBuf>) {
-    let (features, note) = match &path {
-        Some(p) => read(p),
+/// Reads the settings of `install` again and applies them.
+pub fn reload(cx: &mut App) {
+    let doc = cx.try_global::<Setting>().and_then(|s| s.doc.clone());
+    install(cx, doc);
+}
+
+/// Makes the settings of `doc` the toggles of the app. The app calls this once, at start.
+pub fn install(cx: &mut App, doc: Option<Doc>) {
+    let (features, note) = match &doc {
+        Some(d) => read(d),
         None => (Features::default(), None),
     };
-    cx.set_global(Setting { path, note });
+    cx.set_global(Setting { doc, note });
     features.apply(cx);
 }
 
-/// The line about the file, or none when it is whole.
+/// The line about the settings, or none when they are whole.
 pub fn note(cx: &App) -> Option<String> {
-    cx.try_global::<Setting>().and_then(|s| s.note.clone())
+    cx.try_global::<Setting>().and_then(|s| {
+        s.note
+            .clone()
+            .or_else(|| s.doc.as_ref().and_then(Doc::error))
+    })
 }
 
 /// Turns `f` on or off and saves the toggles. The layout changes at once, even when the save
@@ -247,9 +216,9 @@ pub fn change(cx: &mut App, f: Feature, on: bool) -> Result<(), String> {
     let mut next = Features::get(cx);
     next.set(f, on);
     next.apply(cx);
-    let saved = match cx.try_global::<Setting>().and_then(|s| s.path.clone()) {
-        Some(path) => write(&path, next),
-        None => Err("There is no config folder, so the feature toggles cannot be saved.".into()),
+    let saved = match cx.try_global::<Setting>().and_then(|s| s.doc.clone()) {
+        Some(doc) => write(&doc, next),
+        None => Err("The settings are not open, so the feature toggles cannot be saved.".into()),
     };
     let mut setting = cx.try_global::<Setting>().cloned().unwrap_or_default();
     setting.note = saved.clone().err();
@@ -261,7 +230,7 @@ pub fn change(cx: &mut App, f: Feature, on: bool) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn tempdir(name: &str) -> PathBuf {
+    fn tempdir(name: &str) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("agentsi-features-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -270,9 +239,16 @@ mod tests {
     }
 
     #[test]
+    fn the_choices_and_the_defaults_are_the_ones_of_the_cli() {
+        let doc = Doc::text("features", "");
+        write(&doc, Features::default()).unwrap();
+        doc.agrees_with_the_catalogue(|d| read(d).1);
+    }
+
+    #[test]
     fn a_missing_features_file_turns_each_of_the_eight_toggles_off() {
         let dir = tempdir("missing");
-        let (features, note) = read(&dir.join(FILE_NAME));
+        let (features, note) = read(&Doc::file(&dir.join("features.toml")));
         assert_eq!(note, None);
         assert_eq!(features, Features::default());
         for f in Feature::ALL {
@@ -282,30 +258,26 @@ mod tests {
     }
 
     #[test]
-    fn the_features_file_round_trips_and_a_bad_line_stays_off_with_a_note() {
+    fn the_features_round_trip_and_a_bad_line_stays_off_with_a_note() {
         let dir = tempdir("round");
-        let file = dir.join(FILE_NAME);
+        let file = dir.join("features.toml");
         let mut want = Features::default();
         want.set(Feature::Git, true);
         want.set(Feature::Guide, true);
-        write(&file, want).unwrap();
-        assert_eq!(read(&file), (want, None));
+        write(&Doc::file(&file), want).unwrap();
+        assert_eq!(read(&Doc::file(&file)), (want, None));
         for f in Feature::ALL {
             assert_eq!(Feature::from_key(f.key()), Some(f));
         }
 
         std::fs::write(&file, "git = true\ndesk = \"yes\"\nchat = true\n").unwrap();
-        let (features, note) = read(&file);
+        let (features, note) = read(&Doc::file(&file));
         assert!(features.on(Feature::Git));
         assert!(!features.on(Feature::Desk));
         let note = note.expect("a note");
         assert!(note.contains("desk must be true or false"), "{note}");
         assert!(note.contains("chat: no feature has this name"), "{note}");
 
-        std::fs::write(&file, "git = ").unwrap();
-        let (features, note) = read(&file);
-        assert_eq!(features, Features::default());
-        assert!(note.unwrap().contains("does not parse"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

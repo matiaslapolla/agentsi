@@ -37,6 +37,12 @@ pub fn up(argv: &[String]) -> Result<i32, Fail> {
     let s = status()?;
     println!("Core running: agentsi-core {}.", s.version);
     println!("Data root: {}", s.data_root);
+    if let Some(old) = &s.old_data_root {
+        println!("Old data folder: {old} (AgentSI does not use it now, and never changes it)");
+    }
+    for notice in &s.notices {
+        eprintln!("Warning: {notice}");
+    }
     println!("{}", database_line(&s));
     Ok(0)
 }
@@ -56,6 +62,8 @@ mod tests {
         CoreStatusResult {
             version: "0.1.0".into(),
             data_root: "/data".into(),
+            old_data_root: None,
+            notices: Vec::new(),
             database: db.map(|(schema_version, latest)| DatabaseStatus {
                 path: "/data/agentsi.db".into(),
                 schema_version,

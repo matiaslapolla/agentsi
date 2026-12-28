@@ -240,7 +240,7 @@ impl Render for StoriesScreen {
             Load::Loading => notice("Reading the stories…", None).into_any_element(),
             Load::Failed(e) => notice(
                 e.clone(),
-                Some("Stories mode needs a stories block in agentsi.config.json.".into()),
+                Some("Stories mode is off. Turn it on in the setup of the product.".into()),
             )
             .into_any_element(),
             Load::Ready(rows) if rows.is_empty() => notice(

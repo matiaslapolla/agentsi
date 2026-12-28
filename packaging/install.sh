@@ -3,8 +3,8 @@
 # It lists what it will change and asks before it changes anything. It never deletes data, and it
 # never replaces or removes a file that AgentSI did not write.
 #
-#   install.sh [--yes] [--dry-run] [--from <dir>] [--bin-dir <dir>] [--data-root <dir>]
-#              [--no-enable] [--no-plugin]
+#   install.sh [--yes] [--dry-run] [--from <dir>] [--bin-dir <dir>] [--no-enable]
+#              [--no-plugin]
 #   install.sh --uninstall [--yes] [--dry-run] [--bin-dir <dir>]
 #   agentsi-uninstall [--yes] [--dry-run]     (this script, as installed next to the programs)
 #
@@ -13,10 +13,6 @@
 #   --from <dir>     Folder with the built programs. Default: bin/ next to this script (a release
 #                    package), else target/release of this checkout.
 #   --bin-dir <dir>  Where the programs go. Default: ~/.local/bin. It must be inside $HOME.
-#   --data-root <dir> The data root for a first install. Default:
-#                    ${XDG_DATA_HOME:-~/.local/share}/agentsi/data. The script names it in
-#                    ~/.config/agentsi/home and makes an empty registry there. It never changes an
-#                    existing data root, home file or registry.
 #   --no-enable      Install the services, but do not enable or start them.
 #   --no-plugin      Leave the Claude Code plugin as it is.
 #   --enable         The default. Kept for older instructions.
@@ -27,6 +23,9 @@
 # systemd user units (macOS: a launchd agent), with the app its desktop entry and icon, and the
 # Claude Code plugin from GitHub. A second run is an update. It never restarts a core that runs,
 # because that ends the open terminals.
+#
+# It writes no data. The core makes its data folder at its first start, in
+# ${XDG_DATA_HOME:-~/.local/share}/agentsi/data, and copies the data of version 0.2.0 there.
 set -eu
 
 self=$(basename "$0")
@@ -37,7 +36,6 @@ from="$here/../target/release"
 # With a trailing /, the pattern "$HOME"/* of guard_home_path matches no path.
 [ "$HOME" = / ] || HOME=${HOME%/}
 bin_dir=""
-data_root=""
 enable=1
 plugin=1
 dry=0
@@ -52,7 +50,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --from) from=${2:?--from needs a folder}; shift 2 ;;
     --bin-dir) bin_dir=${2:?--bin-dir needs a folder}; shift 2 ;;
-    --data-root) data_root=${2:?--data-root needs a folder}; shift 2 ;;
+    --data-root) die "--data-root is gone. The data is in \${XDG_DATA_HOME:-~/.local/share}/agentsi/data. Nothing changed." ;;
     --enable) enable=1; shift ;;
     --no-enable) enable=0; shift ;;
     --no-plugin) plugin=0; shift ;;
@@ -95,7 +93,6 @@ guard_home_path() {
 # All checks come before the first change, so a bad path changes nothing.
 guard_home_path --bin-dir "$bin_dir"
 guard_home_path XDG_CONFIG_HOME "$config_home"
-case "$data_root" in ""|/*) ;; *) die "--data-root must be an absolute path" ;; esac
 bin_rel=${bin_dir#"$HOME"}
 case "$bin_rel" in /*|"") ;; *) bin_rel="/$bin_rel" ;; esac
 # The units and the agent hold this part of the path, inside double quotes and sed commands.
@@ -218,11 +215,12 @@ show_plan() {
   if [ -s "$tmp/notes" ]; then say "Notes:"; cat "$tmp/notes"; fi
 }
 
-# Where the data is, by the rules of the programs.
+# Where the data is, by the rules of the programs. The file of version 0.2.0 names an older folder.
 data_place() {
-  place=${AGENTSI_HOME:-}
-  if [ -z "$place" ] && [ -s "$home_file" ]; then place=$(head -n 1 "$home_file"); fi
-  [ -n "$place" ] || place="$data_home/agentsi/data"
+  new_place=${AGENTSI_HOME:-$data_home/agentsi/data}
+  printf '%s' "$new_place"
+  [ -z "${AGENTSI_HOME:-}" ] && [ -s "$home_file" ] || return 0
+  place=$(head -n 1 "$home_file")
   # shellcheck disable=SC2088 # the file holds a literal ~
   case "$place" in
     "~") place=$HOME ;;
@@ -230,7 +228,7 @@ data_place() {
     /*) ;;
     *) place="$HOME/$place" ;;
   esac
-  printf '%s' "$place"
+  [ "$place" = "$new_place" ] || printf ' and, from version 0.2.0, in %s' "$place"
 }
 
 uninstall() {
@@ -276,7 +274,7 @@ uninstall() {
     say "Nothing to remove. Your data is in $(data_place)."
     return 0
   fi
-  note "Your data stays in $(data_place), and your settings in $config_home/agentsi."
+  note "Your data stays in $(data_place), and the other files of AgentSI in $config_home/agentsi."
   show_plan "AgentSI will be removed. This is what changes:"
   if [ "$dry" = 1 ]; then say "Nothing changed (--dry-run)."; return 0; fi
   confirm
@@ -293,7 +291,7 @@ uninstall() {
   while IFS= read -r f; do rm -f "$f"; say "removed $f"; done < "$tmp/remove"
   rm -f "$manifest"
   if [ "$sd" = 1 ]; then systemctl --user daemon-reload || true; fi
-  say "Removed. Your data stays in $(data_place). Your settings stay in $config_home/agentsi, and the voice models in $data_home/agentsi."
+  say "Removed. Your data stays in $(data_place). The other files of AgentSI stay in $config_home/agentsi, and the voice models in $data_home/agentsi."
   [ -z "$core_running" ] || say "To stop the core now (this ends its open terminals), log out or end the process agentsi-core."
 }
 
@@ -318,12 +316,8 @@ have_pill=0
 for p in agentsi-app agentsi-pill; do
   [ -x "$from/$p" ] || note "warning: $from/$p not found. Skipped."
 done
-# The script writes under XDG_DATA_HOME only for the desktop entry and for the default data root.
-first_root=0
-if [ -z "${AGENTSI_HOME:-}" ] && [ ! -s "$home_file" ]; then first_root=1; fi
-if { [ "$have_app" = 1 ] && [ "$os" = Linux ]; } || { [ "$first_root" = 1 ] && [ -z "$data_root" ]; }; then
-  guard_home_path XDG_DATA_HOME "$data_home"
-fi
+# The script writes under XDG_DATA_HOME only for the desktop entry.
+if [ "$have_app" = 1 ] && [ "$os" = Linux ]; then guard_home_path XDG_DATA_HOME "$data_home"; fi
 
 # Plans one file: plan_file <new content> <target> <kind> <mode>.
 plan_file() {
@@ -379,16 +373,6 @@ if [ "$os" = Linux ]; then
   fi
 else
   plan_file "$(render "$here/launchd/dev.agentsi.core.plist")" "$plist" plist 644
-fi
-
-# The data root of a first install: the home file names it, and it holds an empty registry.
-new_root=""
-if [ -n "${AGENTSI_HOME:-}" ]; then
-  note "AGENTSI_HOME is set ($AGENTSI_HOME). The data root stays as it is."
-elif [ "$first_root" = 1 ]; then
-  new_root=${data_root:-$data_home/agentsi/data}
-  change create "$home_file (data root $new_root)"
-  [ -e "$new_root/agentsi.config.json" ] || change create "$new_root/agentsi.config.json (empty registry)"
 fi
 
 app_pids=$(pids_of agentsi-app)
@@ -504,18 +488,6 @@ while IFS="$tab" read -r what src dst file_mode; do
   printf '%s  %s\n' "$(sum "$dst")" "$rel" >> "$tmp/manifest"
   cp "$tmp/manifest" "$manifest"
 done < "$tmp/files"
-
-if [ -n "$new_root" ]; then
-  mkdir -p "$new_root"
-  # A path under $HOME is written relative to it, so the file holds no user name.
-  case "$new_root/" in "$HOME"/*) under_home "$new_root" ;; *) printf '%s' "$new_root" ;; esac > "$home_file"
-  echo >> "$home_file"
-  say "created $home_file (data root $new_root)"
-  if [ ! -e "$new_root/agentsi.config.json" ]; then
-    printf '%s\n' '{ "owner": { "name": "the owner", "language": "English" }, "products": [] }' > "$new_root/agentsi.config.json"
-    say "created $new_root/agentsi.config.json (empty registry)"
-  fi
-fi
 
 if [ "$os" = Linux ]; then
   if [ "$have_app" = 1 ] && command -v update-desktop-database >/dev/null 2>&1; then

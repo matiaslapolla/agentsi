@@ -223,8 +223,13 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
     for entry in entries {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // The Rust core copies the database and the registry into `backups/` once a day. That is not an effect of a command.
-        if name == ".git" || name == "backups" || name.starts_with("agentsi.db") {
+        // The core copies the database into `backups/` once a day, and makes `move.lock` at each
+        // start. That is not an effect of a command.
+        if name == ".git"
+            || name == "backups"
+            || name == "move.lock"
+            || name.starts_with("agentsi.db")
+        {
             continue;
         }
         if path.is_dir() {
@@ -240,9 +245,75 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// JSON on one line, with the spaces of the registry file.
+fn one_line(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(one_line).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(o) => format!(
+            "{{ {} }}",
+            o.iter()
+                .map(|(k, v)| format!("{}: {}", Value::from(k.as_str()), one_line(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        v => v.to_string(),
+    }
+}
+
+fn registry_text(work: &Path) -> String {
+    use serde_json::Value;
+    let conn = rusqlite::Connection::open(work.join("root/agentsi.db")).unwrap();
+    let json = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+    let owner = |key: &str| {
+        let row = conn.query_row("select value from settings where key = ?1", [key], |r| {
+            r.get::<_, String>(0)
+        });
+        row.map(json).unwrap_or(Value::Null)
+    };
+    let mut products = conn
+        .prepare(
+            "select id, name, status, roster, stories from products
+             where roster is not null order by position",
+        )
+        .unwrap();
+    let mut folders = conn
+        .prepare("select path from product_folders where product = ?1 order by position")
+        .unwrap();
+    let lines: Vec<String> = products
+        .query_map([], |r| {
+            let id: String = r.get(0)?;
+            let paths = folders
+                .query_map([&id], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut o = serde_json::Map::new();
+            o.insert("id".into(), id.into());
+            o.insert("name".into(), r.get::<_, String>(1)?.into());
+            o.insert("paths".into(), paths.into());
+            o.insert("status".into(), r.get::<_, String>(2)?.into());
+            o.insert("roles".into(), json(r.get(3)?));
+            if let Some(stories) = r.get::<_, Option<String>>(4)? {
+                o.insert("stories".into(), json(stories));
+            }
+            Ok(format!("    {}", one_line(&Value::Object(o))))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    format!(
+        "{{\n  \"owner\": {{ \"name\": {}, \"language\": {} }},\n  \"products\": [\n{}\n  ]\n}}\n",
+        owner("owner.name"),
+        owner("owner.language"),
+        lines.join(",\n")
+    )
+}
+
 /// A step of the harness, not of the CLI: it shows a change on disk.
 ///
-/// - `@registry`: the text of `agentsi.config.json`;
+/// - `@registry`: the owner and the registry of the database, in the form of the old `agentsi.config.json`;
 /// - `@commits`: the subjects of the commits of the data root. A command adds none;
 /// - `@story-branch`: makes the branch of the ready story S001 in the repo of `beta`;
 /// - `@tree`: the files under `root` and `repos`, with no `.git`, no `backups` and no database file;
@@ -269,11 +340,7 @@ pub fn harness(work: &Path, step: &str) -> (i32, String, String) {
             meeting_rows_text(work, meeting_sqlite_rows(work)),
             String::new(),
         ),
-        "@registry" => (
-            0,
-            std::fs::read_to_string(work.join("root/agentsi.config.json")).unwrap_or_default(),
-            String::new(),
-        ),
+        "@registry" => (0, registry_text(work), String::new()),
         "@commits" => {
             let out = Command::new("git")
                 .args(["log", "--format=%s"])

@@ -1,5 +1,5 @@
-//! The git config of a product. `<config>/agentsi/git.toml` holds a `[shared]` table and one
-//! `[product.<id>]` table for each override. The agency gives the result to git through the
+//! The git config of a product. The setting `git.shared` holds the keys of each product, and
+//! `git.product` holds the overrides by product id. The agency gives the result to git through the
 //! environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), so it wins
 //! over the repo, global and system files, and AgentSI writes none of them.
 //!
@@ -7,14 +7,17 @@
 //! takes `env_for_cwd` or `env_for_product`. Spec: `docs/specs/agentsi-desktop-git.md`.
 
 use crate::registry::Registry;
+use agentsi_proto::settings::{check_git_key, git_secret};
+use agentsi_store::settings;
+use rusqlite::Connection;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use toml_edit::{DocumentMut, Item, Table, value};
+use std::path::Path;
 
-pub const FILE: &str = "git.toml";
+const SHARED: &str = "git.shared";
+const PRODUCT: &str = "git.product";
 
-/// The tables of the file, with the keys in file order.
+/// The entries of the two settings, in the order of the owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitConfig {
     pub shared: Vec<(String, String)>,
@@ -29,52 +32,28 @@ pub struct Resolved {
     pub from_product: bool,
 }
 
-/// `<config>/agentsi/git.toml`, where `<config>` is `$XDG_CONFIG_HOME` or `~/.config`.
-pub fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|h| PathBuf::from(h).join(".config"))
-        })?;
-    Some(base.join("agentsi").join(FILE))
-}
-
-fn strings(table: &Table) -> Vec<(String, String)> {
-    table
-        .iter()
-        .filter_map(|(k, v)| v.as_str().map(|s| (k.to_string(), s.to_string())))
+fn strings(entries: Option<&Value>) -> Vec<(String, String)> {
+    entries
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
         .collect()
 }
 
 impl GitConfig {
-    pub fn parse(text: &str) -> Result<GitConfig, String> {
-        let doc: DocumentMut = text
-            .parse()
-            .map_err(|e| format!("{FILE} does not parse: {e}"))?;
-        let mut config = GitConfig::default();
-        if let Some(t) = doc.get("shared").and_then(Item::as_table) {
-            config.shared = strings(t);
-        }
-        if let Some(products) = doc.get("product").and_then(Item::as_table) {
-            for (id, item) in products.iter() {
-                if let Some(t) = item.as_table() {
-                    config.products.insert(id.to_string(), strings(t));
-                }
-            }
-        }
-        Ok(config)
-    }
-
-    /// The file at `path`. A missing file gives empty tables.
-    pub fn read(path: &Path) -> Result<GitConfig, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => GitConfig::parse(&text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(GitConfig::default()),
-            Err(e) => Err(format!("cannot read {}: {e}", path.display())),
-        }
+    pub fn load(c: &Connection) -> agentsi_store::Result<GitConfig> {
+        let products = settings::get(c, PRODUCT)?;
+        Ok(GitConfig {
+            shared: strings(settings::get(c, SHARED)?.as_ref()),
+            products: products
+                .as_ref()
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .map(|(id, entries)| (id.clone(), strings(Some(entries))))
+                .collect(),
+        })
     }
 
     pub fn product(&self, id: &str) -> &[(String, String)] {
@@ -161,11 +140,7 @@ fn inherited_count() -> usize {
         .unwrap_or(0)
 }
 
-/// The variables for a product, from the file at `file`.
-pub fn env_in(file: &Path, product: &str) -> Vec<(String, String)> {
-    let Ok(config) = GitConfig::read(file) else {
-        return Vec::new();
-    };
+fn env_of(config: &GitConfig, product: &str) -> Vec<(String, String)> {
     let entries: Vec<(String, String)> = config
         .resolve(product)
         .into_iter()
@@ -174,66 +149,42 @@ pub fn env_in(file: &Path, product: &str) -> Vec<(String, String)> {
     env_pairs(&entries, inherited_count())
 }
 
-/// The variables for a product, from the file of this machine.
+/// The variables for a product, from the database of this process.
 pub fn env_for_product(product: &str) -> Vec<(String, String)> {
-    match path().filter(|p| p.exists()) {
-        Some(file) => env_in(&file, product),
-        None => Vec::new(),
-    }
+    agentsi_store::db::peek(|c| Ok(env_of(&GitConfig::load(c)?, product))).unwrap_or_default()
 }
 
-/// The variables for the product whose folder holds `cwd`. A folder of no product, and a
-/// machine with no `git.toml`, give none.
+/// The variables for the product whose folder holds `cwd`. A folder of no product gives none.
 pub fn env_for_cwd(cwd: &Path) -> Vec<(String, String)> {
-    let Some(file) = path().filter(|p| p.exists()) else {
-        return Vec::new();
-    };
-    let Ok(root) = agentsi_store::paths::data_root(None) else {
-        return Vec::new();
-    };
-    let Ok(registry) = Registry::load(&root) else {
-        return Vec::new();
-    };
-    match registry.detect(cwd) {
-        Some(p) => env_in(&file, &p.id),
-        None => Vec::new(),
-    }
+    agentsi_store::db::peek(|c| {
+        let config = GitConfig::load(c)?;
+        if config == GitConfig::default() {
+            return Ok(Vec::new());
+        }
+        Ok(match Registry::load(c)?.detect(cwd) {
+            Some(p) => env_of(&config, &p.id),
+            None => Vec::new(),
+        })
+    })
+    .unwrap_or_default()
 }
 
-/// `section.name` or `section.subsection.name`.
-pub fn check_key(key: &str) -> Result<(), String> {
-    let bad = |why: &str| Err(format!("\"{key}\" is not a git config key: {why}."));
-    let (Some(a), Some(b)) = (key.find('.'), key.rfind('.')) else {
-        return bad("write section.name");
-    };
-    let (section, name) = (&key[..a], &key[b + 1..]);
-    let word = |s: &str| {
-        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-    };
-    if !word(section) || !word(name) {
-        return bad("the section and the name use letters, digits and dashes");
-    }
-    if a < b && key[a + 1..b].chars().any(|c| c == '\n' || c == '\0') {
-        return bad("the subsection holds a control character");
-    }
-    Ok(())
-}
-
-static WRITE: Mutex<()> = Mutex::new(());
-
-/// Replaces one table of the file and keeps the other tables and their comments. The write
-/// goes through a temporary file. An empty `entries` removes the table.
-pub fn set_table(
-    file: &Path,
+/// Replaces the shared entries, or the ones of `product`. An empty `entries` removes them.
+pub fn set_entries(
+    c: &Connection,
     product: Option<&str>,
     entries: &[(String, String)],
 ) -> Result<(), String> {
     let mut seen: Vec<String> = Vec::new();
     for (k, v) in entries {
-        check_key(k)?;
+        check_git_key(k)?;
         if v.contains('\0') {
             return Err(format!("The value of {k} holds a NUL character."));
+        }
+        if git_secret(k, v) {
+            return Err(format!(
+                "{k} holds a password or a token. AgentSI does not store one. Use the credential helper of git."
+            ));
         }
         if product.is_none() && v.is_empty() {
             return Err(format!(
@@ -246,85 +197,36 @@ pub fn set_table(
         }
         seen.push(n);
     }
-    let _guard = WRITE.lock().unwrap_or_else(|p| p.into_inner());
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+    let table = (!entries.is_empty()).then(|| {
+        Value::Object(
+            entries
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().into()))
+                .collect(),
+        )
+    });
+    let store = |key: &str, value: Option<&Value>| {
+        settings::put(c, key, value)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     };
-    let mut doc: DocumentMut = text
-        .parse()
-        .map_err(|e| format!("{FILE} does not parse: {e}"))?;
-    let table = match product {
+    let Some(id) = product else {
+        return store(SHARED, table.as_ref());
+    };
+    let mut products: Map<String, Value> = settings::get(c, PRODUCT)
+        .map_err(|e| e.to_string())?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    match table {
+        Some(t) => {
+            products.insert(id.into(), t);
+        }
         None => {
-            if entries.is_empty() {
-                doc.remove("shared");
-                None
-            } else {
-                Some(table_of(&mut doc, &["shared"])?)
-            }
-        }
-        Some(id) => {
-            if entries.is_empty() {
-                if let Some(t) = doc.get_mut("product").and_then(Item::as_table_mut) {
-                    t.remove(id);
-                    if t.is_empty() {
-                        doc.remove("product");
-                    }
-                }
-                None
-            } else {
-                Some(table_of(&mut doc, &["product", id])?)
-            }
-        }
-    };
-    if let Some(table) = table {
-        let old: Vec<String> = table.iter().map(|(k, _)| k.to_string()).collect();
-        for k in old {
-            if !entries.iter().any(|(n, _)| *n == k) {
-                table.remove(&k);
-            }
-        }
-        for (k, v) in entries {
-            if table.get(k).and_then(Item::as_str) != Some(v.as_str()) {
-                table.insert(k, value(v.as_str()));
-            }
+            products.shift_remove(id);
         }
     }
-    write_atomic(file, &doc.to_string())
-}
-
-/// The table at `names` inside the document. A table that the code makes stays implicit
-/// above, so only `[shared]` and `[product.<id>]` show in the file.
-fn table_of<'a>(doc: &'a mut DocumentMut, names: &[&str]) -> Result<&'a mut Table, String> {
-    let mut table = doc.as_table_mut();
-    for (depth, name) in names.iter().enumerate() {
-        if !table.contains_key(name) {
-            let mut t = Table::new();
-            t.set_implicit(depth + 1 < names.len());
-            table.insert(name, Item::Table(t));
-        }
-        table = table
-            .get_mut(name)
-            .and_then(Item::as_table_mut)
-            .ok_or_else(|| format!("{name} in {FILE} is not a table."))?;
-    }
-    Ok(table)
-}
-
-fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("cannot write {}: {e}", file.display());
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(fail)?;
-    }
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(format!(".tmp{}", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, text).map_err(fail)?;
-    std::fs::rename(&tmp, file).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        fail(e)
-    })
+    let products = (!products.is_empty()).then_some(Value::Object(products));
+    store(PRODUCT, products.as_ref())
 }
 
 #[cfg(test)]
@@ -337,11 +239,35 @@ mod tests {
             .collect()
     }
 
-    const FILE_TEXT: &str = "# the owner's notes\n[shared]\n\"user.name\" = \"Ada\"\n\"commit.gpgsign\" = \"false\"\n\n[product.alpha]\n\"user.email\" = \"a@work.example\"\n\"commit.gpgsign\" = \"\"\n\n# keep me\n[product.beta]\n\"user.name\" = \"Bo\"\n";
+    fn db() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        (dir, c)
+    }
+
+    /// The shared entries, and the overrides of alpha and beta.
+    fn filled() -> (tempfile::TempDir, Connection) {
+        let (dir, c) = db();
+        for (product, entries) in [
+            (
+                None,
+                vec![("user.name", "Ada"), ("commit.gpgsign", "false")],
+            ),
+            (
+                Some("alpha"),
+                vec![("user.email", "a@work.example"), ("commit.gpgsign", "")],
+            ),
+            (Some("beta"), vec![("user.name", "Bo")]),
+        ] {
+            set_entries(&c, product, &pairs(&entries)).unwrap();
+        }
+        (dir, c)
+    }
 
     #[test]
     fn a_product_table_goes_over_the_shared_one() {
-        let c = GitConfig::parse(FILE_TEXT).unwrap();
+        let (_dir, db) = filled();
+        let c = GitConfig::load(&db).unwrap();
         let alpha: Vec<_> = c
             .resolve("alpha")
             .into_iter()
@@ -395,87 +321,45 @@ mod tests {
     }
 
     #[test]
-    fn a_write_replaces_one_table_and_keeps_the_comments_of_the_rest() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("agentsi").join(FILE);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, FILE_TEXT).unwrap();
-        set_table(
-            &file,
+    fn a_write_replaces_one_table_and_keeps_the_others() {
+        let (_dir, db) = filled();
+        set_entries(
+            &db,
             Some("alpha"),
             &pairs(&[("user.email", "new@work.example")]),
         )
         .unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("# the owner's notes"), "{text}");
-        assert!(text.contains("# keep me"), "{text}");
-        assert!(text.contains("new@work.example"), "{text}");
-        assert!(!text.contains("a@work.example"), "{text}");
-        let c = GitConfig::parse(&text).unwrap();
+        let c = GitConfig::load(&db).unwrap();
         assert_eq!(
             c.product("alpha"),
             pairs(&[("user.email", "new@work.example")])
         );
         assert_eq!(c.product("beta"), pairs(&[("user.name", "Bo")]));
         assert_eq!(c.shared.len(), 2);
-        let leftovers: Vec<_> = std::fs::read_dir(file.parent().unwrap())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
-    }
-
-    #[test]
-    fn a_new_file_gets_the_tables_and_an_empty_list_removes_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("deep").join(FILE);
-        set_table(&file, None, &pairs(&[("user.name", "Ada")])).unwrap();
-        set_table(
-            &file,
-            Some("alpha"),
-            &pairs(&[("user.email", "e@x.example")]),
-        )
-        .unwrap();
-        let c = GitConfig::read(&file).unwrap();
-        assert_eq!(c.shared, pairs(&[("user.name", "Ada")]));
-        assert_eq!(c.product("alpha"), pairs(&[("user.email", "e@x.example")]));
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("[product.alpha]"), "{text}");
-        set_table(&file, Some("alpha"), &[]).unwrap();
-        let c = GitConfig::read(&file).unwrap();
+        set_entries(&db, Some("alpha"), &[]).unwrap();
+        set_entries(&db, Some("beta"), &[]).unwrap();
+        let c = GitConfig::load(&db).unwrap();
         assert!(c.products.is_empty());
-        assert_eq!(c.shared.len(), 1);
+        assert_eq!(c.shared.len(), 2);
     }
 
     #[test]
-    fn a_bad_key_or_an_empty_shared_value_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(FILE);
+    fn a_bad_key_an_empty_shared_value_or_a_secret_is_refused() {
+        let (_dir, db) = db();
         for bad in ["name", "user name.x", ".x", "user.", "a.b c"] {
             assert!(
-                set_table(&file, None, &pairs(&[(bad, "v")])).is_err(),
+                set_entries(&db, None, &pairs(&[(bad, "v")])).is_err(),
                 "{bad}"
             );
         }
-        assert!(set_table(&file, None, &pairs(&[("user.name", "")])).is_err());
-        assert!(
-            set_table(
-                &file,
-                None,
-                &pairs(&[("user.name", "a"), ("User.Name", "b")])
-            )
-            .is_err()
-        );
-        assert!(set_table(&file, Some("p"), &pairs(&[("user.name", "")])).is_ok());
-        assert!(!dir.path().join("x").exists());
-    }
-
-    #[test]
-    fn a_broken_file_gives_no_variables() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(FILE);
-        std::fs::write(&file, "[shared\n").unwrap();
-        assert!(GitConfig::read(&file).is_err());
-        assert!(env_in(&file, "alpha").is_empty());
+        for bad in [
+            vec![("user.name", "")],
+            vec![("user.name", "a"), ("User.Name", "b")],
+            vec![("http.extraHeader", "Authorization: x")],
+        ] {
+            assert!(set_entries(&db, None, &pairs(&bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(GitConfig::load(&db).unwrap(), GitConfig::default());
+        assert!(set_entries(&db, Some("p"), &pairs(&[("user.name", "")])).is_ok());
     }
 }

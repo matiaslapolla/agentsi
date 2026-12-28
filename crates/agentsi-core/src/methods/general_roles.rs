@@ -37,11 +37,10 @@ fn changed(ctx: &Ctx, product: &str) {
 async fn roles_roster(ctx: Ctx, p: RolesRosterParams) -> Result<RolesRosterResult, RpcError> {
     let done = blocking(&ctx, move |w| {
         let product = w.registry.product(&p.product)?.clone();
-        let root = w.root.clone();
         let roster = p.roles.clone();
         let target = product.clone();
         write(&w.store, move |tx| {
-            picker::write_roster(tx, &root, &target, &roster)
+            picker::write_roster(tx, &target, &roster)
         })?;
         Ok(RolesRosterResult {
             product: product.id,
@@ -57,9 +56,8 @@ async fn roles_roster(ctx: Ctx, p: RolesRosterParams) -> Result<RolesRosterResul
 
 async fn general_list(ctx: Ctx, _: GeneralListParams) -> Result<GeneralListResult, RpcError> {
     blocking(&ctx, |w| {
-        let roles = general::list(&w.root)?;
         let roles = read(&w.store, |c| {
-            roles
+            general::list(c)?
                 .into_iter()
                 .map(|role| {
                     let used_by = general::used_by(c, &w.registry.products, &role.id)?;
@@ -80,7 +78,7 @@ async fn general_list(ctx: Ctx, _: GeneralListParams) -> Result<GeneralListResul
 
 async fn general_create(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, RpcError> {
     let done = blocking(&ctx, move |w| {
-        let role = general::create(&w.root, &p)?;
+        let role = write(&w.store, move |tx| general::create(tx, &p))?;
         Ok(GeneralWriteResult { role })
     })
     .await?;
@@ -90,7 +88,7 @@ async fn general_create(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, 
 
 async fn general_update(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, RpcError> {
     let done = blocking(&ctx, move |w| {
-        let role = general::update(&w.root, &p)?;
+        let role = write(&w.store, move |tx| general::update(tx, &p))?;
         let users = read(&w.store, |c| {
             general::used_by(c, &w.registry.products, &role.id)
         })?;
@@ -108,9 +106,8 @@ async fn general_update(ctx: Ctx, p: GeneralRole) -> Result<GeneralWriteResult, 
 
 async fn general_delete(ctx: Ctx, p: GeneralDeleteParams) -> Result<GeneralDeleteResult, RpcError> {
     let done = blocking(&ctx, move |w| {
-        read(&w.store, |c| {
-            general::delete(c, &w.root, &w.registry, &p.id)
-        })?;
+        let (registry, id) = (w.registry, p.id.clone());
+        write(&w.store, move |tx| general::delete(tx, &registry, &id))?;
         Ok(GeneralDeleteResult { id: p.id })
     })
     .await?;
@@ -125,11 +122,8 @@ async fn general_promote(
     let product = p.product.clone();
     let done = blocking(&ctx, move |w| {
         let target = w.registry.product(&p.product)?.clone();
-        let root = w.root.clone();
         let agent = p.agent.clone();
-        let role = write(&w.store, move |tx| {
-            general::promote(tx, &root, &target, &agent)
-        })?;
+        let role = write(&w.store, move |tx| general::promote(tx, &target, &agent))?;
         Ok(GeneralWriteResult { role })
     })
     .await?;

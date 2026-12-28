@@ -6,7 +6,7 @@
 
 use super::{Ctx, Router};
 use agentsi_agency::knowledge::{memory_text, query};
-use agentsi_agency::registry::{Product, Registry};
+use agentsi_agency::registry::Product;
 use agentsi_agency::{Error as AgencyError, knowledge};
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
@@ -40,11 +40,9 @@ fn rpc(e: AgencyError) -> RpcError {
             m,
             "Use product.whoami with list: true for the products, and knowledge.search for the refs.",
         ),
-        AgencyError::Unavailable(m) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        AgencyError::Unavailable(m) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
     }
 }
 
@@ -56,8 +54,7 @@ async fn with_product<T: Send + 'static>(
 ) -> Result<T, RpcError> {
     let core = ctx.core.clone();
     crate::blocking::spawn(move || {
-        let root = agentsi_store::paths::data_root(None).map_err(|e| rpc(e.into()))?;
-        let registry = Registry::load(&root).map_err(rpc)?;
+        let registry = core.registry().map_err(rpc)?;
         let found = registry.product(&product).map_err(rpc)?.clone();
         let store: Arc<Store> = core.store_or_create().map_err(|e| rpc(e.into()))?;
         f(&store, &found).map_err(rpc)

@@ -29,6 +29,7 @@ fn hello_gives_protocol_1_on_the_default_socket_with_modes_700_and_600() {
         .arg("serve")
         .env_remove("AGENTSI_CORE_SOCKET")
         .env("AGENTSI_NO_SHELL_PATH", "1")
+        .env("AGENTSI_HOME", dir.0.join("none"))
         .env("XDG_RUNTIME_DIR", &runtime)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -129,6 +130,7 @@ fn sigterm_stops_the_core_and_removes_the_socket() {
 
 #[test]
 fn a_client_starts_a_core_when_none_runs() {
+    common::own_environment();
     let dir = TempDir::new();
     let socket = dir.socket();
     let core = CoreProc::adopt(socket.clone());

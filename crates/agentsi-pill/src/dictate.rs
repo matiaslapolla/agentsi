@@ -913,7 +913,7 @@ impl Delivery for CoreDelivery {
 /// The microphone through `cpal`. The stream opens at each start and closes at each finish,
 /// so the device is free between two dictations.
 pub struct CpalMic {
-    wanted: Option<String>,
+    devices: crate::config::Devices,
     capture: Option<Capture>,
 }
 
@@ -925,10 +925,10 @@ struct Capture {
 }
 
 impl CpalMic {
-    pub fn open(wanted: Option<String>) -> OpenMic {
+    pub fn open(devices: crate::config::Devices) -> OpenMic {
         Box::new(move || {
             Ok(Box::new(CpalMic {
-                wanted: wanted.clone(),
+                devices: devices.clone(),
                 capture: None,
             }) as Box<dyn Mic>)
         })
@@ -969,7 +969,13 @@ where
 impl Mic for CpalMic {
     fn start(&mut self) -> Result<(), String> {
         self.capture = None;
-        let device = crate::audio::input_device(self.wanted.as_deref())?;
+        let wanted = self
+            .devices
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .input
+            .clone();
+        let device = crate::audio::input_device(wanted.as_deref())?;
         let supported = device.default_input_config().map_err(|e| e.to_string())?;
         let config = supported.config();
         let buffer = Arc::new(Mutex::new(Vec::new()));

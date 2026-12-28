@@ -71,6 +71,7 @@ fn once(core: &Arc<Core>) -> Result<Option<BackupResult>, String> {
 /// Backs up when the core starts, then at 03:00 local time each day. A day that has
 /// a backup is skipped. It writes one line to the log of the core for each check.
 pub async fn daily(core: Arc<Core>) {
+    let mut first = true;
     loop {
         let c = core.clone();
         match crate::blocking::spawn(move || once(&c)).await {
@@ -82,6 +83,9 @@ pub async fn daily(core: Arc<Core>) {
             Ok(Ok(None)) => eprintln!("core: the backup of today exists"),
             Ok(Err(e)) => eprintln!("core: no backup: {e}"),
             Err(e) => eprintln!("core: the backup task failed: {e}"),
+        }
+        if std::mem::take(&mut first) {
+            core.read_fingerprints();
         }
         let wake = next_local_hour(SystemTime::now(), NIGHT_HOUR);
         while let Ok(left) = wake.duration_since(SystemTime::now()) {
@@ -117,9 +121,6 @@ fn run_backup(keep: usize, root: Option<&Path>) -> Result<(), String> {
     let result =
         backup(&conn, &root, keep, std::time::SystemTime::now()).map_err(|e| e.to_string())?;
     println!("backup: {}", result.file.display());
-    if let Some(registry) = result.registry {
-        println!("registry: {}", registry.display());
-    }
     for f in result.removed {
         println!("removed: {}", f.display());
     }

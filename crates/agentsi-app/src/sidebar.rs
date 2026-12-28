@@ -12,7 +12,7 @@
 //!   product, `Left` closes it, and `Enter` selects the row. The rows have no focus handles.
 //! - A product row shows the git summary of its product as meta text (`git_marks.rs`), or its
 //!   folder outside a repo.
-//! - The open and closed state is `layout.json` data: the sidebar keeps it and the shell saves it.
+//! - The open and closed state is the saved layout data: the sidebar keeps it and the shell saves it.
 
 use agentsi_ui::components::ScrollYExt as _;
 use std::cell::RefCell;
@@ -238,23 +238,23 @@ impl Sidebar {
         }
     }
 
-    /// The products that the owner opened or closed, for `layout.json`.
+    /// The products that the owner opened or closed, for the saved layout.
     pub fn open_state(&self) -> BTreeMap<String, bool> {
         self.open.clone()
     }
 
-    /// Takes the state of `layout.json` at start.
+    /// Takes the state of the saved layout at start.
     pub fn set_open_state(&mut self, open: BTreeMap<String, bool>, cx: &mut Context<Self>) {
         self.open = open;
         cx.notify();
     }
 
-    /// The folders of each product, for `layout.json`.
+    /// The folders of each product, for the saved layout.
     pub fn folders(&self) -> BTreeMap<String, Vec<FolderSave>> {
         self.folders.clone()
     }
 
-    /// Takes the folders of `layout.json` at start.
+    /// Takes the folders of the saved layout at start.
     pub fn set_folders(
         &mut self,
         folders: BTreeMap<String, Vec<FolderSave>>,
@@ -1623,7 +1623,7 @@ mod tests {
             cx.update(agentsi_ui::init);
             let file = tempfile(name);
             let _ = std::fs::remove_file(&file);
-            let look = cx.update(|cx| look::install(cx, Some(file.clone())));
+            let look = cx.update(|cx| look::install(cx, Some(crate::shelf::Doc::file(&file))));
             let (end, core_end) = UnixStream::pair().unwrap();
             let feed = cx.new(|_| MeetingFeed(Meetings::default()));
             let core = cx.new(|_| CoreState {
@@ -1854,7 +1854,7 @@ mod tests {
             assert!(at(cx, "tree-row:product-a-pane-t1-a:bar").is_some());
             assert!(at(cx, "tree-row:product-a-pane-t2-a:bar").is_none());
             // The file has them.
-            let (data, note) = look::read(&t.file);
+            let (data, note) = look::read(&crate::shelf::Doc::file(&t.file));
             assert_eq!(note, None);
             assert_eq!(data.product("a").label.as_deref(), Some("api"));
             assert_eq!(data.product("a").hue, Some(Hue::Teal));
@@ -1926,14 +1926,29 @@ mod tests {
             redraw(cx);
             // Product b has no group. Dropping it on the header of "Work" puts it in.
             drag(cx, "tree-row:product-b", "tree-row:group-Work");
-            assert_eq!(look::read(&t.file).0.group_of("b"), Some("Work"));
+            assert_eq!(
+                look::read(&crate::shelf::Doc::file(&t.file))
+                    .0
+                    .group_of("b"),
+                Some("Work")
+            );
             assert!(t.told.borrow().is_empty(), "a drag selects nothing");
             // Dropping it on the header of the products takes it out.
             drag(cx, "tree-row:product-b", "products-header");
-            assert_eq!(look::read(&t.file).0.group_of("b"), None);
+            assert_eq!(
+                look::read(&crate::shelf::Doc::file(&t.file))
+                    .0
+                    .group_of("b"),
+                None
+            );
             // Dropping it on a product of the group puts it in that group.
             drag(cx, "tree-row:product-b", "tree-row:product-a");
-            assert_eq!(look::read(&t.file).0.group_of("b"), Some("Work"));
+            assert_eq!(
+                look::read(&crate::shelf::Doc::file(&t.file))
+                    .0
+                    .group_of("b"),
+                Some("Work")
+            );
         }
 
         #[gpui::test]
@@ -1981,7 +1996,7 @@ mod tests {
             assert!(at(cx, "tree-row:group-Work:square").is_some());
             click(cx, "tree-row:group-Work");
             assert!(at(cx, "tree-row:product-b").is_none());
-            let (data, _) = look::read(&t.file);
+            let (data, _) = look::read(&crate::shelf::Doc::file(&t.file));
             assert!(data.groups[0].collapsed);
             click(cx, "tree-row:group-Work");
             assert!(at(cx, "tree-row:product-b").is_some());

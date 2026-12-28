@@ -267,8 +267,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
- "toml 0.8.23",
- "toml_edit 0.22.27",
  "ureq",
 ]
 
@@ -300,7 +298,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -311,6 +308,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]
@@ -366,7 +364,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 0.8.23",
 ]
 
 [[package]]

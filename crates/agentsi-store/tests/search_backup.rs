@@ -193,7 +193,6 @@ const NOV_2: u64 = 1_793_620_799 - 43_199;
 fn backup_writes_a_sound_file_and_the_restore_drill_gives_the_same_counts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(root.join("agentsi.config.json"), "{\"products\":[]}").unwrap();
     let db = root.join("agentsi.db");
     let store = Store::open(&db).unwrap();
     store
@@ -220,10 +219,6 @@ fn backup_writes_a_sound_file_and_the_restore_drill_gives_the_same_counts() {
         .with_writer(move |c| backup(c, &to, 14, at(NOV_2)))
         .unwrap();
     assert_eq!(result.file, root.join("backups/agentsi-2026-11-02.db"));
-    assert_eq!(
-        std::fs::read_to_string(result.registry.unwrap()).unwrap(),
-        "{\"products\":[]}"
-    );
     assert!(!backup_due(root, at(NOV_2)).unwrap());
 
     let copy = Connection::open(&result.file).unwrap();
@@ -248,11 +243,14 @@ fn backup_writes_a_sound_file_and_the_restore_drill_gives_the_same_counts() {
 }
 
 #[test]
-fn backup_keeps_the_newest_backups_and_their_registry_copies() {
+fn backup_keeps_the_newest_backups_and_drops_the_registry_copies_of_old_ones() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
-    std::fs::write(root.join("agentsi.config.json"), "{}").unwrap();
     std::fs::create_dir_all(root.join("backups")).unwrap();
+    // A backup of version 0.2.0 has a copy of the registry next to it.
+    for name in ["agentsi-2026-11-01.db", "agentsi.config-2026-11-01.json"] {
+        std::fs::write(root.join("backups").join(name), "old").unwrap();
+    }
     std::fs::write(
         root.join("backups/agentsi-2026-10-01-0300.sql.gz"),
         "old dump",
@@ -280,8 +278,6 @@ fn backup_keeps_the_newest_backups_and_their_registry_copies() {
             "agentsi-2026-10-01-0300.sql.gz",
             "agentsi-2026-11-04.db",
             "agentsi-2026-11-05.db",
-            "agentsi.config-2026-11-04.json",
-            "agentsi.config-2026-11-05.json",
         ],
         "the dumps of version 0.2.0 and older stay"
     );

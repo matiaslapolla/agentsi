@@ -34,7 +34,7 @@ pub struct Speech {
     next: AtomicU64,
 }
 
-/// The language and the settings of the next play. It reads two files: call it off the event loop.
+/// The language and the settings of the next play. It blocks: call it off the event loop.
 pub struct Voicing {
     pub config: VoiceConfig,
     /// `None` when the local voice does not speak the language of the owner.
@@ -44,13 +44,12 @@ pub struct Voicing {
 }
 
 impl Voicing {
-    pub fn read() -> Voicing {
-        let words = agentsi_store::paths::data_root(None)
-            .ok()
-            .and_then(|root| agentsi_agency::registry::Registry::load(&root).ok())
-            .map_or_else(|| Lang::En.name().to_owned(), |r| r.owner.language);
+    pub fn read(core: &Core) -> Voicing {
+        let words = core
+            .registry()
+            .map_or_else(|_| Lang::En.name().to_owned(), |r| r.owner.language);
         Voicing {
-            config: voice_config::load_or_default(),
+            config: voice_config::load_or_default(core),
             lang: Lang::of_owner(&words),
             words,
         }

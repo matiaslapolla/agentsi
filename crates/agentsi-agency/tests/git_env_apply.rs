@@ -4,9 +4,11 @@
 
 use agentsi_agency::git_env;
 use agentsi_agency::gitpanel;
+use agentsi_agency::import;
 use agentsi_agency::meeting::claude::{Cancel, claude as meeting_claude};
 use agentsi_agency::story::claude::{Call, run_claude};
 use agentsi_agency::story::git::{commit_files, git, git_out};
+use agentsi_store::Store;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -68,12 +70,22 @@ fn world() -> &'static World {
             {"id": "alpha", "name": "Alpha", "paths": [alpha], "status": "active", "roles": ["pm"]},
             {"id": "beta", "name": "Beta", "paths": [beta], "status": "active", "roles": ["pm"]}]});
         std::fs::write(home.join("agentsi.config.json"), registry.to_string()).unwrap();
-        let file = git_env::path().unwrap();
+        let store = Store::open(&home.join("agentsi.db")).unwrap();
+        import::run(
+            &store,
+            &import::Sources {
+                config: None,
+                data: home.clone(),
+            },
+        )
+        .unwrap();
         let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
             v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
         };
-        git_env::set_table(
-            &file,
+        drop(store);
+        let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
+        git_env::set_entries(
+            &conn,
             None,
             &pairs(&[
                 ("user.name", "Shared Name"),
@@ -82,8 +94,8 @@ fn world() -> &'static World {
             ]),
         )
         .unwrap();
-        git_env::set_table(
-            &file,
+        git_env::set_entries(
+            &conn,
             Some("beta"),
             &pairs(&[("user.email", "beta@example.invalid"), ("core.abbrev", "")]),
         )

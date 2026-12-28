@@ -72,12 +72,12 @@ fn setup(dir: &TempDir, auth: &str) -> World {
     std::fs::write(home.join("agentsi.config.json"), registry).unwrap();
     let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
     conn.execute_batch(
-        "insert into products (id, name, paths, status) values ('alpha', 'Alpha', '[]', 'active');
+        "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
          insert into decisions (id, product, minutes_id, text, why, status, kind, action)
            values (1, 'alpha', null, 'Ship it', 'It is ready', 'pending', 'product', 'Run the release'),
                   (2, 'alpha', null, 'Old one', 'w', 'pending', 'product', null);
          insert into archive_records values ('alpha', 'decision', '2');
-         insert into products (id, name, paths, status) values ('beta', 'Beta', '[]', 'active');
+         insert into products (id, name, status) values ('beta', 'Beta', 'active');
          insert into minutes (id, product, question, status, created_at, data) values
            ('m1', 'alpha', 'What now?', 'valid', '2026-11-02T10:00:00.000Z',
             '{\"id\":\"m1\",\"question\":\"What now?\",\"priorities\":[{\"title\":\"P0\",\"why\":\"w\",\"sources\":[]}]}'),

@@ -1,22 +1,19 @@
 //! `roles apply`: `roster-apply.ts`. A stage is a folder with `brief.json`,
 //! `roster.json`, `agents/<id>.md` and, optionally, `stories.json`. The plan
-//! compares it with the database. `write_plan` stores it: the brief and the
-//! overlays into the database, the roster (and the stories block) into the
-//! registry. The registry write is the last step, so a failed edit rolls the
-//! database back. An inline stage holds the same files as text: `InlineStage`
+//! compares it with the database. `write_plan` stores it: the brief, the
+//! overlays, the roster and the stories block, in one transaction. An inline stage holds the same files as text: `InlineStage`
 //! writes them into a private temporary folder, so the folder rules apply.
 
 use super::files::RoleFiles;
 use super::load::describe_roster;
-use super::registry_edit::{Patch, add_product, update_product};
-use crate::registry::{FILE, Product};
+use crate::registry::{self, Product, Registry};
 use crate::roster::{Brief, check_roster, js_text, read_overlays};
 use agentsi_proto::roles_api::{ApplyPlan, ChangeStatus, FileChange};
 use agentsi_store::read;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// The stage in `stories.json`.
@@ -321,52 +318,30 @@ fn current_files(
     Ok(files)
 }
 
-/// The stories block that the registry holds for a product, if any.
-fn registry_stories(text: &str, id: &str) -> Option<Value> {
-    let doc: Value = serde_json::from_str(text).ok()?;
-    doc.get("products")?
-        .as_array()?
-        .iter()
-        .find(|p| p.get("id").and_then(Value::as_str) == Some(id))?
-        .get("stories")
-        .cloned()
+/// The value as JavaScript holds it: a number such as `5.0` is `5`.
+fn canon(v: &Value) -> Value {
+    match v {
+        Value::Array(items) => items.iter().map(canon).collect(),
+        Value::Object(map) => {
+            Value::Object(map.iter().map(|(k, x)| (k.clone(), canon(x))).collect())
+        }
+        Value::Number(n) if n.is_f64() => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 9e15 => Value::from(f as i64),
+            _ => v.clone(),
+        },
+        other => other.clone(),
+    }
 }
 
 fn stories_changed(before: &Option<Value>, after: &Option<Value>) -> bool {
-    let norm = |s: &Option<Value>| {
-        s.as_ref()
-            .map(|b| super::registry_edit::one_line(&normal_stories(b)))
-    };
+    let norm = |s: &Option<Value>| s.as_ref().map(|b| canon(&normal_stories(b)));
     norm(before) != norm(after)
-}
-
-fn edit_registry(text: &str, planned: &Planned) -> std::result::Result<String, String> {
-    let plan = &planned.plan;
-    if plan.register {
-        let mut p = Map::new();
-        p.insert("id".into(), planned.product.id.clone().into());
-        p.insert("name".into(), planned.product.name.clone().into());
-        p.insert("paths".into(), planned.product.paths.clone().into());
-        p.insert("status".into(), planned.product.status.clone().into());
-        p.insert("roles".into(), plan.roster_after.clone().into());
-        if let Some(s) = &plan.stories_after {
-            p.insert("stories".into(), s.clone());
-        }
-        return add_product(text, &Value::Object(p));
-    }
-    let patch = Patch {
-        roles: Some(plan.roster_after.clone()),
-        stories: plan.stories_changed.then(|| plan.stories_after.clone()),
-        ..Patch::default()
-    };
-    update_product(text, &plan.product, &patch)
 }
 
 /// Validates the stage and compares it with the database. Nothing is written.
 /// `product` is the registered product, or the product to register.
 pub fn plan_apply(
     c: &Connection,
-    root: &Path,
     stage_dir: &Path,
     product: &Product,
     register: bool,
@@ -375,15 +350,11 @@ pub fn plan_apply(
     let Some(stage) = stage else {
         return Ok((Err(failures), Vec::new()));
     };
-    let registry_file = root.join(FILE);
-    let registry_text = std::fs::read_to_string(&registry_file).map_err(|e| {
-        crate::error::Error::Unavailable(format!("cannot read {}: {e}", registry_file.display()))
-    })?;
-    let stories_before = if register {
-        None
-    } else {
-        registry_stories(&registry_text, &product.id)
-    };
+    if register && Registry::load(c)?.product(&product.id).is_ok() {
+        let taken = format!("Product \"{}\" is already registered.", product.id);
+        return Ok((Err(vec![taken]), Vec::new()));
+    }
+    let stories_before = registry::stories(c, &product.id)?.filter(|_| !register);
     let stories_after = match &stage.stories {
         StageStories::Absent => stories_before.clone(),
         StageStories::Off => None,
@@ -395,7 +366,7 @@ pub fn plan_apply(
     };
 
     let brief: Brief = serde_json::from_value(stage.brief.clone()).unwrap_or_default();
-    let files = RoleFiles::at(root);
+    let files = RoleFiles::load(c)?;
     let mut warnings = Vec::new();
     describe_roster(
         &next.roles,
@@ -450,15 +421,11 @@ pub fn plan_apply(
         stage,
         product: next,
     };
-    if let Err(e) = edit_registry(&registry_text, &planned) {
-        return Ok((Err(vec![e]), warnings));
-    }
     Ok((Ok(planned), warnings))
 }
 
-/// Writes a plan in one transaction. The registry is the last step: a failed
-/// edit returns an error, and the caller rolls the database back.
-pub fn write_plan(tx: &Transaction, root: &Path, planned: &Planned) -> super::Result<()> {
+/// Writes a plan in the transaction `tx`.
+pub fn write_plan(tx: &Transaction, planned: &Planned) -> super::Result<()> {
     let id = &planned.plan.product;
     for change in &planned.plan.changes {
         if change.path == "brief.json" {
@@ -488,13 +455,14 @@ pub fn write_plan(tx: &Transaction, root: &Path, planned: &Planned) -> super::Re
             )?;
         }
     }
-    planned.product.store_row(tx)?;
-    let file: PathBuf = root.join(FILE);
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| super::Error::Invalid(format!("cannot read {}: {e}", file.display())))?;
-    let edited = edit_registry(&text, planned).map_err(super::Error::Invalid)?;
-    std::fs::write(&file, edited)
-        .map_err(|e| super::Error::Invalid(format!("cannot write {}: {e}", file.display())))?;
+    if planned.plan.register {
+        registry::add(tx, &planned.product)?;
+    }
+    registry::set_roster(tx, id, &planned.plan.roster_after)?;
+    if planned.plan.stories_changed {
+        let block = planned.plan.stories_after.as_ref().map(canon);
+        registry::set_stories(tx, id, block.as_ref())?;
+    }
     Ok(())
 }
 
@@ -502,23 +470,18 @@ pub fn write_plan(tx: &Transaction, root: &Path, planned: &Planned) -> super::Re
 mod tests {
     use super::*;
 
-    const REGISTRY: &str = "{\n  \"products\": [\n    { \"id\": \"p\", \"name\": \"P\", \"paths\": [\"/x\"], \"status\": \"active\", \"roles\": [\"pm\"] }\n  ]\n}\n";
     const BRIEF: &str = r#"{"version":1,"product":{"what":"w","audience":"a","stage":"idea"},"objectives":[{"id":"o1","text":"t","signal":"s","due":"2030-01-01"}],"north_stars":[],"roles":{"pm":"x","dev":"y","dev.api":"z"}}"#;
 
     struct Env {
         _dir: tempfile::TempDir,
-        root: PathBuf,
-        stage: PathBuf,
+        stage: std::path::PathBuf,
         conn: Connection,
     }
 
     fn env() -> Env {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("root");
         let stage = dir.path().join("stage");
-        std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(stage.join("agents")).unwrap();
-        std::fs::write(root.join(FILE), REGISTRY).unwrap();
         std::fs::write(stage.join("brief.json"), BRIEF).unwrap();
         std::fs::write(stage.join("roster.json"), r#"["pm","dev","dev.api"]"#).unwrap();
         std::fs::write(
@@ -527,8 +490,8 @@ mod tests {
         )
         .unwrap();
         let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        registry::add(&conn, &product()).unwrap();
         Env {
-            root: root.clone(),
             stage,
             conn,
             _dir: dir,
@@ -546,9 +509,7 @@ mod tests {
     }
 
     fn plan(e: &Env) -> Outcome {
-        plan_apply(&e.conn, &e.root, &e.stage, &product(), false)
-            .unwrap()
-            .0
+        plan_apply(&e.conn, &e.stage, &product(), false).unwrap().0
     }
 
     #[test]
@@ -600,11 +561,11 @@ mod tests {
     }
 
     #[test]
-    fn writing_a_plan_stores_the_files_and_edits_one_registry_line() {
+    fn writing_a_plan_stores_the_files_and_the_roster() {
         let mut e = env();
         let p = plan(&e).unwrap();
         let tx = e.conn.transaction().unwrap();
-        write_plan(&tx, &e.root, &p).unwrap();
+        write_plan(&tx, &p).unwrap();
         tx.commit().unwrap();
         assert_eq!(
             read::overlay(&e.conn, "p", "dev.api").unwrap().unwrap(),
@@ -614,8 +575,9 @@ mod tests {
             read::brief(&e.conn, "p").unwrap().unwrap()["product"]["stage"],
             "idea"
         );
-        let text = std::fs::read_to_string(e.root.join(FILE)).unwrap();
-        assert!(text.contains(r#""roles": ["pm", "dev", "dev.api"] }"#));
+        let after = Registry::load(&e.conn).unwrap();
+        assert_eq!(after.products[0].roles, ["pm", "dev", "dev.api"]);
+        assert_eq!(registry::stories(&e.conn, "p").unwrap(), None);
         // The same stage again changes nothing in the database.
         let again = plan(&e).unwrap();
         assert!(again.plan.changes.is_empty());
@@ -626,7 +588,7 @@ mod tests {
         let mut e = env();
         let p = plan(&e).unwrap();
         let tx = e.conn.transaction().unwrap();
-        write_plan(&tx, &e.root, &p).unwrap();
+        write_plan(&tx, &p).unwrap();
         tx.commit().unwrap();
         std::fs::write(
             e.stage.join("agents/dev.api.md"),
@@ -651,7 +613,7 @@ mod tests {
 
     #[test]
     fn stories_are_checked_and_a_registered_product_is_added() {
-        let e = env();
+        let mut e = env();
         std::fs::write(
             e.stage.join("stories.json"),
             r#"{"test":"run","gate":["g"]}"#,
@@ -682,13 +644,29 @@ mod tests {
             status: "active".into(),
             roles: vec![],
         };
-        let p = plan_apply(&e.conn, &e.root, &e.stage, &new, true)
+        let p = plan_apply(&e.conn, &e.stage, &new, true)
             .unwrap()
             .0
             .unwrap();
         assert_eq!(p.plan.roster_before, Vec::<String>::new());
-        let edited = edit_registry(REGISTRY, &p).unwrap();
-        assert!(edited.contains(r#"{ "id": "q", "name": "Q", "paths": ["/q"], "status": "active", "roles": ["pm", "dev", "dev.api"], "stories": { "test": "run {files}", "gate": ["g"], "budget_usd": 2 } }"#));
+        let tx = e.conn.transaction().unwrap();
+        write_plan(&tx, &p).unwrap();
+        tx.commit().unwrap();
+        let after = Registry::load(&e.conn).unwrap();
+        assert_eq!(after.products.len(), 2);
+        assert_eq!(
+            after.products[1],
+            Product {
+                roles: ["pm", "dev", "dev.api"].map(String::from).to_vec(),
+                ..new.clone()
+            }
+        );
+        assert_eq!(
+            registry::stories(&e.conn, "q").unwrap().unwrap(),
+            serde_json::json!({"test": "run {files}", "gate": ["g"], "budget_usd": 2})
+        );
+        let twice = plan_apply(&e.conn, &e.stage, &new, true).unwrap().0;
+        assert_eq!(twice.unwrap_err(), ["Product \"q\" is already registered."]);
     }
 
     #[test]

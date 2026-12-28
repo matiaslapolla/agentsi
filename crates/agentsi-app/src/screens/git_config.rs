@@ -1,4 +1,4 @@
-//! The editor of the git config file (`git.toml`). The git screen shows it in its Config tab
+//! The editor of the git settings. The git screen shows it in its Config tab
 //! with the shared table, the table of the product and the result. The settings screen shows
 //! it as the section "Git" with the shared table only.
 //!

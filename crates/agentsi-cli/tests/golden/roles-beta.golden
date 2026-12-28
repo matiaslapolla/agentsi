@@ -3,7 +3,7 @@ exit: 0
 Roster de beta:
   pm     pm   global  opus  esfuerzo high
   dev    dev  global  sonnet
-  scout  ERROR Unknown role "scout" (no <WORK>/root/plugin/agents/scout.md)
+  scout  ERROR Unknown role "scout" (no role file scout.md)
 
 --- stderr
 

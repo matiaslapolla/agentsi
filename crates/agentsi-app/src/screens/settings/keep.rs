@@ -1,7 +1,7 @@
 //! The keep time of the voice models, in the section "Voice models": how long the pill keeps a
 //! model in memory after its last use, and the memory of the pill now.
 //!
-//! The core writes the choice in `pill.toml` and sends it to the pill (`voice.models.keep`).
+//! The core writes the choice in the settings and sends it to the pill (`voice.models.keep`).
 //! The memory line reads `VmRSS` of the running `agentsi-pill` from `/proc`. It reads when the
 //! section opens and after a change: at once, and once more after [`SETTLE`], when the pill has
 //! dropped or loaded its models. It never reads on a repeating timer.
@@ -29,7 +29,7 @@ pub(super) struct KeepState {
     /// Grows at each click, so a read that started before it does not show an old value.
     clicks: u64,
     /// The change that waits for the core. The core runs two calls at once, so the next change
-    /// waits in `queued`, and `pill.toml` ends with the last click.
+    /// waits in `queued`, and the setting ends with the last click.
     sending: Option<KeepTime>,
     queued: Option<KeepTime>,
 }

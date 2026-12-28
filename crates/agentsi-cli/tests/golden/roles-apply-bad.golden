@@ -5,7 +5,7 @@ exit: 1
 La etapa no es válida:
   - Agent "pm" is repeated in the roster.
   - Agent id "Dev" does not match /^[a-z]+(-[a-z]+)*(\.[a-z]+(-[a-z]+)*)?$/.
-  - Agent "ghost": Unknown role "ghost" (no <WORK>/root/plugin/agents/ghost.md)
+  - Agent "ghost": Unknown role "ghost" (no role file ghost.md)
   - Agent "dev.x": Specialist "dev.x" has no overlay in alpha
   - Overlay "Stray.md" is not named after a valid agent id.
   - Overlay "qa.md" belongs to an agent that is not in the roster.

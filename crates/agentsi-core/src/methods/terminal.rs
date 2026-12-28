@@ -22,6 +22,10 @@ pub fn register(r: Router) -> Router {
 }
 
 async fn create(ctx: Ctx, params: CreateParams) -> Result<TerminalInfo, RpcError> {
+    // The new terminal reads the git config of its product, so the data must be in its place.
+    // Without data it opens too.
+    let core = ctx.core.clone();
+    let _ = crate::blocking::spawn(move || core.store().map(|_| ())).await;
     ctx.core.terminals.create(&ctx.core, params)
 }
 

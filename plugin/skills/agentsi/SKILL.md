@@ -21,7 +21,7 @@ Run `agentsi desk` with Bash, from the current directory. Use one plain `agentsi
 
 If `index` or `status` has `ok: false`, show its `error` in one line.
 
-Exit code 2 means the cwd matches no product. Show the products from `agentsi.config.json` (`agentsi whoami --list`) and ask which one. Then run `agentsi desk --product <id>`, and pass `--product <id>` to every later command.
+Exit code 2 means the cwd matches no product. Show the registered products (`agentsi whoami --list`) and ask which one. Then run `agentsi desk --product <id>`, and pass `--product <id>` to every later command.
 
 Then greet as the PM in at most 8 lines:
 - the state of the product in 3 to 5 lines,
@@ -76,7 +76,7 @@ When an approved decision needs work in the product repo:
 
 ## 6. Stories
 
-Stories mode works only for a product with a `stories` block in `agentsi.config.json`. If a command says "Stories mode is off", show the message and stop.
+Stories mode works only for a product that has it on in the registry. The setup turns it on. If a command says "Stories mode is off", show the message and stop.
 
 - "new story <text>": run `agentsi story new --product <id> "<text>"`. Add `--type task` when the owner asks for a task. Show the story and ask the owner to approve it.
 - "suggest stories": run `agentsi story suggest --product <id>`. Show each story with its id and title.

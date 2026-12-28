@@ -1,18 +1,15 @@
 //! `roles reset`: `reset.ts`. Returns one agent, or the whole product, to the
 //! global roles. It deletes overlays (and the brief and the memory when the
-//! plan says so) and edits the roster in the registry. The registry write is
-//! the last step of the transaction.
+//! plan says so) and changes the roster, in one transaction.
 
 use super::files::RoleFiles;
-use super::registry_edit::{Patch, update_product};
 use super::{Result, invalid};
-use crate::registry::{FILE, Product};
+use crate::registry::{self, Product};
 use crate::roster::read_overlays;
 use agentsi_proto::roles_api::ResetPlan;
 use agentsi_store::read;
 use rusqlite::{Connection, Transaction};
 use serde_json::Value;
-use std::path::Path;
 
 /// A plan with the brief that replaces the stored one.
 #[derive(Debug, Clone)]
@@ -28,12 +25,11 @@ pub struct Planned {
 /// loses its overlay.
 pub fn plan_reset(
     c: &Connection,
-    root: &Path,
     product: &Product,
     agent: Option<&str>,
     memory: bool,
 ) -> Result<Planned> {
-    let files = RoleFiles::at(root);
+    let files = RoleFiles::load(c)?;
     let globals = files
         .names()
         .map_err(|e| super::Error::Agency(crate::error::Error::Unavailable(e)))?;
@@ -135,7 +131,7 @@ pub fn plan_reset(
 }
 
 /// Changes the database and the registry in the transaction `tx`.
-pub fn write_reset(tx: &Transaction, root: &Path, planned: &Planned) -> Result<()> {
+pub fn write_reset(tx: &Transaction, planned: &Planned) -> Result<()> {
     let plan = &planned.plan;
     let id = &plan.product;
     for rel in &plan.removals {
@@ -164,16 +160,7 @@ pub fn write_reset(tx: &Transaction, root: &Path, planned: &Planned) -> Result<(
         )?;
     }
     if plan.roster_before != plan.roster_after {
-        let file = root.join(FILE);
-        let text = std::fs::read_to_string(&file)
-            .map_err(|e| super::Error::Invalid(format!("cannot read {}: {e}", file.display())))?;
-        let patch = Patch {
-            roles: Some(plan.roster_after.clone()),
-            ..Patch::default()
-        };
-        let edited = update_product(&text, id, &patch).map_err(super::Error::Invalid)?;
-        std::fs::write(&file, edited)
-            .map_err(|e| super::Error::Invalid(format!("cannot write {}: {e}", file.display())))?;
+        registry::set_roster(tx, id, &plan.roster_after)?;
     }
     Ok(())
 }
@@ -182,20 +169,14 @@ pub fn write_reset(tx: &Transaction, root: &Path, planned: &Planned) -> Result<(
 mod tests {
     use super::*;
 
-    const REGISTRY: &str = "{\n  \"products\": [\n    { \"id\": \"p\", \"name\": \"P\", \"paths\": [\"/x\"], \"status\": \"active\", \"roles\": [\"pm\", \"dev\", \"dev.api\", \"growth\"] }\n  ]\n}\n";
-
     struct Env {
         _dir: tempfile::TempDir,
-        root: std::path::PathBuf,
         conn: Connection,
         product: Product,
     }
 
     fn env() -> Env {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("root");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(FILE), REGISTRY).unwrap();
         let conn = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
         for sql in [
             "insert into briefs (product, data) values ('p', '{\"roles\":{\"pm\":\"a\",\"growth\":\"b\"}}')",
@@ -215,8 +196,8 @@ mod tests {
                 .map(String::from)
                 .to_vec(),
         };
+        registry::add(&conn, &product).unwrap();
         Env {
-            root,
             conn,
             product,
             _dir: dir,
@@ -224,7 +205,7 @@ mod tests {
     }
 
     fn plan(e: &Env, agent: Option<&str>, memory: bool) -> Result<Planned> {
-        plan_reset(&e.conn, &e.root, &e.product, agent, memory)
+        plan_reset(&e.conn, &e.product, agent, memory)
     }
 
     #[test]
@@ -267,7 +248,7 @@ mod tests {
         assert_eq!(planned.plan.edits, ["brief.json"]);
         assert_eq!(planned.plan.roster_after, ["pm", "dev", "dev.api"]);
         let tx = e.conn.transaction().unwrap();
-        write_reset(&tx, &e.root, &planned).unwrap();
+        write_reset(&tx, &planned).unwrap();
         tx.commit().unwrap();
         assert!(read::overlay(&e.conn, "p", "growth").unwrap().is_none());
         assert!(read::memory_agents(&e.conn, "p").unwrap().is_empty());
@@ -275,8 +256,8 @@ mod tests {
             read::brief(&e.conn, "p").unwrap().unwrap().to_string(),
             r#"{"roles":{"pm":"a"}}"#
         );
-        let text = std::fs::read_to_string(e.root.join(FILE)).unwrap();
-        assert!(text.contains(r#""roles": ["pm", "dev", "dev.api"] }"#));
+        let after = registry::Registry::load(&e.conn).unwrap();
+        assert_eq!(after.products[0].roles, ["pm", "dev", "dev.api"]);
     }
 
     #[test]

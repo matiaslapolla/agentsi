@@ -33,6 +33,8 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                 ("tickets", "kind") => t("note"),
                 ("tickets", "state") => t("open"),
                 ("desk_items", "kind") => t("note"),
+                ("settings", "key") => t("appearance.theme"),
+                ("imports", "state") => t("done"),
                 ("activity", "actor_kind") => t("agent"),
                 _ => match c.kind {
                     Kind::Text => t(&format!("{}-{}", table.name, c.name)),

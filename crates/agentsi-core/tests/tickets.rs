@@ -17,7 +17,7 @@ fn setup(dir: &TempDir) -> std::path::PathBuf {
     std::fs::write(root.join("agentsi.config.json"), REGISTRY).unwrap();
     let conn = agentsi_store::db::open_writer(&root.join("agentsi.db")).unwrap();
     conn.execute_batch(
-        "insert into products (id, name, paths, status) values ('alpha', 'Alpha', '[]', 'active');
+        "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
          insert into stories values ('alpha', 'S001', '{}');",
     )
     .unwrap();

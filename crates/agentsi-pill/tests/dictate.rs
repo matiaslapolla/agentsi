@@ -25,6 +25,7 @@ use agentsi_pill::keep::{KeepTime, Policy};
 use agentsi_pill::link::{self, LinkEvent};
 use agentsi_pill::state::{Model, Phase};
 use agentsi_proto::client::Client;
+use agentsi_proto::settings_api::{SettingChange, SettingsSet, SettingsSetParams};
 use agentsi_proto::socket::SocketPath;
 use agentsi_proto::terminal_api::{Create, CreateParams};
 use agentsi_proto::voice_api::{FocusReport, FocusReportParams};
@@ -173,7 +174,7 @@ fn start_pill_with(
     out: PathBuf,
 ) -> Rig {
     let (tx, mut rx) = unbounded::<LinkEvent>();
-    link::spawn(tx.clone());
+    link::spawn(tx.clone(), link::Follow::default());
     let dictator = Arc::new(Dictator::start_polling(
         poll,
         open_mic,
@@ -607,14 +608,16 @@ fn a_wav_dictated_into_a_pane_arrives_as_text_with_no_return() {
         None => eprintln!("[parakeet] skipped: the model files are not downloaded"),
     }
 
-    // Stage 3 and 4: toggle dictation. The key file names the mode, as the app writes it.
-    let keys = root.join("config/agentsi/keys.toml");
-    std::fs::create_dir_all(keys.parent().unwrap()).unwrap();
-    std::fs::write(
-        &keys,
-        "[dictation]\nkey = \"SUPER + F10\"\nmode = \"toggle\"\n",
-    )
-    .unwrap();
+    // Stage 3 and 4: toggle dictation. A setting names the mode, as the app writes it.
+    Client::connect(&socket.path)
+        .unwrap()
+        .call::<SettingsSet>(&SettingsSetParams {
+            changes: vec![SettingChange {
+                key: "keys.dictation".into(),
+                value: serde_json::json!({"key": "SUPER + F10", "mode": "toggle"}),
+            }],
+        })
+        .unwrap();
     toggle_stage(&socket, root);
     let stt_dir = std::env::var_os("AGENTSI_STT_DIR")
         .map(PathBuf::from)
@@ -630,7 +633,6 @@ fn a_wav_dictated_into_a_pane_arrives_as_text_with_no_return() {
             "[real toggle] skipped: the speech-in or the voice detector files are missing"
         ),
     }
-    std::fs::remove_file(&keys).unwrap();
 }
 
 struct Parakeet(Transcriber);

@@ -5,7 +5,9 @@
 //! so only a call of the owner may open that question, and each call has a time limit.
 
 use agentsi_proto::elevenlabs_api::{ApiKey, KeyPlace};
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyError {
@@ -40,7 +42,9 @@ impl Keys {
     pub fn standard() -> Keys {
         Keys::new(
             Box::new(system::System),
-            crate::voice_config::config_file("elevenlabs.key"),
+            agentsi_store::paths::config_dir()
+                .map(|dir| dir.join("elevenlabs.key"))
+                .ok_or_else(|| "no config folder: HOME is not set".into()),
         )
     }
 
@@ -57,8 +61,9 @@ impl Keys {
                 Ok(KeyPlace::Keyring)
             }
             Err(KeyError::NoKeyring) => {
-                crate::pill_config::write(self.file()?, key.expose(), Some(0o600))
-                    .map_err(KeyError::Failed)?;
+                let path = self.file()?;
+                write_private(path, key.expose())
+                    .map_err(|e| KeyError::Failed(format!("{}: {e}", path.display())))?;
                 Ok(KeyPlace::File)
             }
             Err(e) => Err(e),
@@ -101,6 +106,31 @@ impl Keys {
             _ => Ok(()),
         }
     }
+}
+
+/// Writes `text` next to `path` with mode 0600, then renames it over `path`, so a reader never
+/// sees half a key. A failure leaves no temporary file.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("key.tmp");
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut file| {
+            // An old temporary file keeps its own mode.
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            file.write_all(text.as_bytes())
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// The Secret Service of the desktop: GNOME Keyring, KWallet or KeePassXC.

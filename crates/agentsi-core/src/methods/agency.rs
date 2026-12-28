@@ -30,11 +30,9 @@ fn rpc(e: AgencyError) -> RpcError {
             m,
             "Use product.whoami with list: true for the products of the registry.",
         ),
-        AgencyError::Unavailable(m) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        AgencyError::Unavailable(m) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
     }
 }
 
@@ -44,11 +42,13 @@ fn root() -> Result<PathBuf, RpcError> {
 
 /// Runs `f` off the event loop, with the data root and the registry.
 async fn blocking<T: Send + 'static>(
+    ctx: &Ctx,
     f: impl FnOnce(&Path, &Registry) -> Result<T, AgencyError> + Send + 'static,
 ) -> Result<T, RpcError> {
+    let core = ctx.core.clone();
     crate::blocking::spawn(move || {
         let root = root()?;
-        let registry = Registry::load(&root).map_err(rpc)?;
+        let registry = core.registry().map_err(rpc)?;
         f(&root, &registry).map_err(rpc)
     })
     .await
@@ -63,7 +63,7 @@ async fn with_store<T: Send + 'static>(
     f: impl FnOnce(&Connection, &Path, &registry::Product) -> Result<T, AgencyError> + Send + 'static,
 ) -> Result<T, RpcError> {
     let core = ctx.core.clone();
-    blocking(move |root, registry| {
+    blocking(ctx, move |root, registry| {
         let found = registry.product(&product)?.clone();
         let store: Arc<agentsi_store::Store> = core.store_or_create()?;
         store
@@ -87,7 +87,7 @@ async fn whoami(ctx: Ctx, p: WhoamiParams) -> Result<WhoamiResult, RpcError> {
         });
     }
     let core = ctx.core.clone();
-    blocking(move |_, registry| {
+    blocking(&ctx, move |_, registry| {
         if p.list {
             // With no database, nothing is archived.
             let store = core.store().ok().flatten();
@@ -147,8 +147,8 @@ async fn data_snapshot(ctx: Ctx, p: SnapshotParams) -> Result<SnapshotResult, Rp
 }
 
 async fn data_audit(ctx: Ctx, p: AuditParams) -> Result<AuditReport, RpcError> {
-    with_store(&ctx, p.product, |c, root, product| {
-        audit::audit(c, root, product, clock::now_ms())
+    with_store(&ctx, p.product, |c, _, product| {
+        audit::audit(c, product, clock::now_ms())
     })
     .await
 }

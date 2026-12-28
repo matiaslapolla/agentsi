@@ -72,7 +72,7 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
    ```
 
 2. Open AgentSI from the launcher, or run `agentsi-app`.
-3. Write your products in `agentsi.config.json` in the data root, or add one on the Setup screen. See [Products](#products).
+3. Add your first product on the Setup screen. See [Products](#products).
 4. Run `agentsi doctor`. It checks each tool and names the feature that a missing tool blocks.
 
 The command installs the programs in `~/.local/bin`, the systemd user services, the desktop entry and the Claude Code plugin. It changes nothing outside your home folder, and it never replaces a file that AgentSI did not write.
@@ -104,7 +104,7 @@ Each product opens like a folder. Under it you see what runs or stays open:
 
 A closed page has no row. A click on a row shows the open thing, or opens it. A closed product shows a count of its running items. The tree stays open or closed after a restart.
 
-You give a label and a color to a product, a pane or a tab. You put products into named groups. The look file `look.toml` in the config folder keeps them.
+You give a label and a color to a product, a pane or a tab. You put products into named groups. AgentSI keeps them in its database.
 
 ![The app window. The sidebar lists the products Harbor, Lumen and Orchard. Lumen and Orchard sit in the group Clinics with labels and colors. Under Lumen, three terminals, a running meeting and a story session show. The tab bar has a colored tab group for Lumen and a collapsed group for Orchard.](img/window-tree.png)
 
@@ -222,7 +222,7 @@ The app binds no key that a terminal program needs, such as `Ctrl+C` or `Ctrl+W`
 
 The Settings screen lists its sections at the left. A click shows one section at the right. When the list has the focus, `Up` and `Down` move in it. The palette has one entry for each section, for example "Settings: Terminal". The app opens the section that you opened last.
 
-The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start, and `features.toml` keeps it. The change applies at once.
+The section "Features" has one switch for each feature page: Desk, Git, Voice, Setup, Roles, Memory and Guide. Each switch is off at the first start. The change applies at once.
 
 - When a feature page is off, its rows go from the Products tree, its entries go from the menus, and its sections go from Settings. Voice has the sections Voice models, Vocabulary, Voices and Dictation key.
 - A tab of the page that is open stays open until you close it.
@@ -236,11 +236,22 @@ The section "Appearance" has these choices, and each applies at once:
 
 The section "Fonts" picks the font family of the terminals and the code. The list shows the bundled fonts first, then the fonts of your system, with a search field.
 
-The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line. AgentSI keeps the values in `<config>/agentsi/terminal.toml`.
+The section "Terminal" sets the font size, the line height, the cursor, the colors, the scrollback, the shell and two switches of the terminal panes. A sample pane shows the result. A change applies to each open pane at once. The scrollback and the shell apply to new terminals. If the shell is not a program, a new terminal uses `$SHELL`, else `/bin/sh`, and the section shows one note line.
 
 The Settings screen also has the sections "Owner" with your name and language, the voice models, the vocabulary, the keys, the Git config, Health and Data. The section "Guide" shows this page in place.
 
-The Health section shows one row for each check of `agentsi doctor`: the tool, its status and what a failed check blocks. "Check again" runs the checks again. In the Data section, "Back up now" copies the database and the registry into the backups folder, and shows the paths of both copies.
+The Health section shows one row for each check of `agentsi doctor`: the tool, its status and what a failed check blocks. "Check again" runs the checks again. In the Data section, "Back up now" copies the database into the backups folder, and shows the path of the copy.
+
+AgentSI keeps each setting in its database. You can also change one with a command, and the window shows the change at once:
+
+```sh
+agentsi settings list
+agentsi settings get terminal.font_size
+agentsi settings set terminal.font_size 15
+agentsi settings set terminal.font_size --default
+```
+
+`agentsi settings list` prints each name and its value. A star marks a value that differs from the default. `set` refuses a value that the setting cannot have, and says which values it takes. The labels, the colors, the groups, the favorites, the layout and the dictation key change only in the window.
 
 ![The Settings screen. The section Owner shows the name and the language, and the section Appearance shows Density, Corners and Text size below it.](img/settings.png)
 
@@ -264,32 +275,21 @@ The section "Git" of the Settings screen sets the git config for all products. A
 
 ## Products
 
-A product is one front that you run: a web app, a mobile app, a landing page or AgentSI itself. AgentSI knows a product by its paths in the registry.
+A product is one front that you run: a web app, a mobile app, a landing page or AgentSI itself. AgentSI knows a product by its folders in the registry.
 
 ### The registry
 
-The registry is the file `agentsi.config.json` in the data root. It names the owner, the products and the roles that attend each meeting.
+The registry is the list of your products in the database. For each product it holds:
 
-```json
-{
-  "owner": { "name": "Ana", "language": "English" },
-  "products": [
-    {
-      "id": "myapp",
-      "name": "MyApp",
-      "paths": ["/home/ana/dev/myapp"],
-      "status": "active",
-      "roles": ["pm", "dev", "qa", "scout"]
-    }
-  ]
-}
-```
+- its name, its status and the roles that attend each meeting,
+- its folders. A product can have several, for example an app and its site,
+- the Stories mode of the product, if you turn it on. See [Stories](#stories).
 
-- `owner.language` is the language of the prompts and the minutes. The default is English.
-- `paths` are absolute paths of the repos of the product.
-- The optional `stories` block turns on Stories mode. See [Stories](#stories).
+AgentSI saves a folder inside your home as a path from your home. So the registry still fits when your home has another name. It also saves the address of the git remote and the first commit of the repo, with no user name and no password. They let AgentSI know a repo again after you move it. AgentSI never changes a folder of a product by itself.
 
-The file `agentsi.config.example.json` in the checkout is a full example. Keep the registry private. Do not put the data root in a shared or synced folder.
+Your name and your language are settings. The language is the one of the prompts and the minutes. The default is English.
+
+Do not put the data root in a shared or synced folder.
 
 ### Find the product of a folder
 
@@ -310,11 +310,7 @@ The Setup screen writes nothing into your repo. In the Claude Code plugin, `/age
 
 To change a product later, open the product menu and click "Update the brief". You can also edit the owner name and language in the section "Owner" of the Settings.
 
-You can also add the product by hand:
-
-1. Add the product to `agentsi.config.json`.
-2. Run `agentsi whoami` in its repo to check the match.
-3. Open Claude Code in the repo and run `/agentsi setup`. The PM interviews you and writes the brief and the roster.
+You can also add the product in Claude Code: open a session in the repo and run `/agentsi setup`. The PM interviews you and writes the brief and the roster. Then run `agentsi whoami` in the repo to check the match.
 
 ![The front desk of the product Lumen. It shows the pending decisions, the number of minutes, the index and the cost, with Approve and Reject buttons.](img/front-desk.png)
 
@@ -572,7 +568,7 @@ The choice applies at once, with no restart of the pill. The line under the choi
 
 After a drop, the first dictation opens the microphone at once, and the model loads while you speak. No audio is lost. The text can come about 2 seconds later than usual. The first reply after a drop starts about 1 second later.
 
-The choice lives in `pill.toml` in the config folder, as `keep` in the `[models]` table.
+The setting is `pill.models.keep`.
 
 ### Dictation
 
@@ -593,7 +589,7 @@ Talk lets you speak with one Claude pane with no hands. Each spoken turn goes to
 
 The pill shows a small mark when the microphone is open with no key held.
 
-The pill speaks only the short text above the line "On screen only". Each turn is also saved as a Markdown transcript in the `voice/transcripts/` folder of the data root.
+The pill speaks only the short text above the line "On screen only". Each turn is also saved as text. `agentsi transcript` lists the sessions, and `agentsi transcript <session>` prints one.
 
 ### The language and the voices
 
@@ -607,7 +603,7 @@ To change a voice, see [VOICES.md](../../VOICES.md#change-a-voice).
 
 No speech model knows the names of your products. The vocabulary fixes them. It is a list of terms, each with the forms that the model hears. The core replaces a heard form with its term in each transcript.
 
-Edit it in Settings, section "Vocabulary", or in `vocabulary.toml` in the config folder. The core seeds it once from your product names.
+Edit it in Settings, section "Vocabulary". The core seeds it once from your product names.
 
 ## Keys
 
@@ -620,7 +616,7 @@ The editor refuses a key and says why in these cases:
 - the key is `Ctrl` with one letter, which terminal programs read,
 - another action has the key. The message names that action.
 
-A new key works at once. The file `keys.toml` in the config folder keeps only the keys that differ from the defaults.
+A new key works at once. AgentSI saves only the keys that differ from the defaults.
 
 ![The Settings screen scrolled to the section Keys. A filter field and a list of actions show, each with its key and a Change button.](img/settings-keys.png)
 
@@ -648,23 +644,32 @@ The second row, "Conversation key", starts and stops Talk. It uses the same bind
 
 ## Data
 
-The data root is the folder that holds your registry and your data. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. The install script makes `~/.local/share/agentsi/data` and names it there, relative to your home folder.
+The data root is the folder that holds your data: `~/.local/share/agentsi/data`, or `$XDG_DATA_HOME/agentsi/data` if you set that variable. The section "Data" of the Settings screen shows it. To use another disk, stop AgentSI, move the folder, and then set the variable.
 
 | In the data root | What it holds |
 |---|---|
-| `agentsi.config.json` | The registry |
-| `agentsi.db` | The SQLite file: minutes, marks, decisions, stories, memory and the index |
+| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, marks, decisions, stories, memory, transcripts of Talk and the index |
 | `workspace/` | The audio of the calls |
-| `voice/` | The transcripts of Talk |
-| `backups/` | The daily backups |
+| `logs/` | The log files |
+| `backups/` | The backups |
 
 AgentSI never makes a git commit in the data root. If you keep the folder in a git repo, that repo and its history stay as they are, and you make the commits. Only the core opens the SQLite file.
 
-The config folder (`~/.config/agentsi`) holds the files of this device: `keys.toml`, the bind file, `vocabulary.toml`, `appearance.toml`, `git.toml`, `look.toml` and `layout.json`.
+The config folder (`~/.config/agentsi`) holds only what the system reads, for example the bind file of the dictation key.
+
+### Data from version 0.2.0
+
+Version 0.2.0 could keep its data in any folder, and its settings in files. The first start of this version copies the data to the data root and checks the copy. It reads each settings file once. It never changes or deletes the old folder and the old files.
+
+- The section "Data" of the Settings screen names the old folder. You can delete it when you are sure that you do not go back.
+- If an old settings file cannot be read, the app names the file and uses the default. Correct the file, and the next start reads it.
+- A change in an old file has no effect after the first start.
+- A file `voices.toml`, `lexicon.toml` or a role file that you changed in the old folder is in the database too.
+- A secret does not go into the database. If the old `git.toml` holds a password or a token, the app says so and leaves that key out. Give it to git itself, for example with a credential helper.
 
 ### Backups
 
-The core makes a backup each day. It writes `backups/agentsi-<date>.db` and a copy of the registry, and it keeps the last 14. Run `agentsi backup` to make one now.
+The core makes a backup each day. It writes `backups/agentsi-<date>.db`, and it keeps the last 14. The backup holds all that the database holds: also your settings, your registry and the roles that you changed. The audio of the calls is not in it. Run `agentsi backup` to make one now.
 
 To go back to a daily backup of the same version, stop the core. Copy the backup file over `agentsi.db`, and delete `agentsi.db-wal` and `agentsi.db-shm` if they exist. Then start the core.
 
@@ -726,6 +731,7 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi audit` | Checks the health of a product, with no model call |
 | `agentsi render` | Renders the call of a meeting |
 | `agentsi archive`, `agentsi restore` | Hide an item from the lists, bring it back |
+| `agentsi settings` | Lists, reads and changes the settings |
 | `agentsi backup`, `agentsi clear` | Back up the data, delete data |
 | `agentsi web` | Opens the desktop app |
 | `agentsi mcp` | Runs the MCP server on stdio |

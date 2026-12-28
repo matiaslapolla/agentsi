@@ -91,7 +91,7 @@ const ROWS: [Row; 9] = [
         kind: ClearKind::VoiceTranscripts,
         id: "voice-transcripts",
         title: "Voice transcripts",
-        note: "The files of voice/transcripts. A date keeps the newer ones.",
+        note: "The text of what you said and heard with Talk. A date keeps the newer ones.",
         scope: Scope::Nothing,
         date: true,
     },
@@ -107,7 +107,7 @@ const ROWS: [Row; 9] = [
         kind: ClearKind::Backups,
         id: "backups",
         title: "Backups",
-        note: "Every daily backup but the newest, with the registry copies. The backups from before an update stay.",
+        note: "Every daily backup but the newest. The backups from before an update stay.",
         scope: Scope::Nothing,
         date: false,
     },
@@ -157,6 +157,8 @@ struct Dates {
 pub(super) struct ClearState {
     /// The data root and its size, from the last read.
     root: Option<(String, u64)>,
+    /// The folder that AgentSI used before, if the data moved.
+    old_root: Option<String>,
     checked: Vec<ClearKind>,
     /// The product choice of each row, by row index.
     choice: Vec<Choice>,
@@ -173,6 +175,7 @@ impl Default for ClearState {
     fn default() -> Self {
         ClearState {
             root: None,
+            old_root: None,
             checked: Vec::new(),
             choice: vec![Choice::Default; ROWS.len()],
             dates: None,
@@ -259,6 +262,7 @@ impl SettingsScreen {
     ) {
         if let Ok(plan) = result {
             self.clear.root = Some((plan.data_root, plan.root_bytes));
+            self.clear.old_root = plan.old_data_root;
             cx.notify();
         }
     }
@@ -526,13 +530,7 @@ impl SettingsScreen {
     ) {
         self.clear.backing_up = false;
         self.clear.backup = Some(match result {
-            Ok(done) => {
-                let mut lines = vec![format!("Backup: {}", done.file)];
-                if let Some(r) = done.registry {
-                    lines.push(format!("Registry: {r}"));
-                }
-                Ok(lines)
-            }
+            Ok(done) => Ok(vec![format!("Backup: {}", done.file)]),
             Err(e) => Err(e.to_string()),
         });
         cx.notify();
@@ -705,9 +703,6 @@ impl SettingsScreen {
                     .debug_selector(|| "clear-backup".into())
                     .child(mono(format!("Backup: {}", done.backup))),
             )
-            .when_some(done.registry_backup.clone(), |el, r| {
-                el.child(mono(format!("Registry backup: {r}")))
-            })
             .children(done.failed.iter().map(|f| {
                 div()
                     .debug_selector(|| "clear-failed".into())
@@ -749,6 +744,15 @@ impl SettingsScreen {
                     .child("Select what to delete, review what the delete removes, then delete. A backup runs before each delete. Repos, branches and models stay."),
             )
             .child(div().debug_selector(|| "clear-root".into()).child(mono(head)))
+            .when_some(self.clear.old_root.clone(), |el, old| {
+                el.child(
+                    div()
+                        .debug_selector(|| "clear-old-root".into())
+                        .text_size(size::sm())
+                        .text_color(text::secondary())
+                        .child(format!("The data moved here from {old}. AgentSI does not use that folder now and never changes it.")),
+                )
+            })
             .children(rows)
             .child(
                 div()
@@ -994,7 +998,7 @@ mod tests {
         assert_eq!(del["params"]["items"], asked["params"]["items"]);
         let backup = "/data/root/backups/agentsi-2026-11-07.db";
         let done: DataClearResult = serde_json::from_value(json!({
-            "backup": backup, "registry_backup": null, "rows": 41, "files": 0, "bytes": 2048,
+            "backup": backup, "rows": 41, "files": 0, "bytes": 2048,
             "registry_removed": [],
             "failed": [{"path": "workspace/alpha/audio/m1", "error": "denied"}]}))
         .unwrap();

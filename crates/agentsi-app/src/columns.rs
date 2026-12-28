@@ -2,7 +2,7 @@
 //!
 //! A drag works like the edge of a pane column: the same handle, the same limits and a double
 //! click that gives the first width again. One width is kept for each screen column, in the
-//! global [`ScreenColumns`], and `layout.json` saves it.
+//! global [`ScreenColumns`], and the saved layout saves it.
 
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ impl ScreenColumn {
         ScreenColumn::DeskConversation,
     ];
 
-    /// The key in the field `columns` of `layout.json`.
+    /// The key in the field `columns` of the saved layout.
     pub fn key(self) -> &'static str {
         match self {
             ScreenColumn::SettingsNav => "settings-nav",
@@ -76,7 +76,7 @@ pub struct ScreenColumns {
 impl Global for ScreenColumns {}
 
 impl ScreenColumns {
-    /// The widths of `layout.json`. A key that is not a screen column, or a width that is not
+    /// The widths of the saved layout. A key that is not a screen column, or a width that is not
     /// a positive number, is dropped.
     pub fn load(saved: &BTreeMap<String, f32>) -> ScreenColumns {
         let widths = saved
@@ -123,7 +123,7 @@ impl ScreenColumns {
     }
 }
 
-/// The field `columns` of `layout.json`. A value that is not a number is dropped, and a field
+/// The field `columns` of the saved layout. A value that is not a number is dropped, and a field
 /// that is not a map reads as empty. An edit by hand costs only the widths, never the layout.
 pub fn read_saved<'de, D>(d: D) -> Result<BTreeMap<String, f32>, D::Error>
 where

@@ -11,6 +11,7 @@ pub fn register(c: &mut Catalog) {
     c.method::<Dictate>()
         .method::<Converse>()
         .method::<Transcript>()
+        .method::<Transcripts>()
         .method::<ModelsKeep>()
         .method::<HookEvent>()
         .method::<FocusReport>();
@@ -120,8 +121,32 @@ impl Method for Transcript {
     type Result = TranscriptResult;
 }
 
-/// How long a voice model stays in memory after its last use. `pill.toml` keeps it as
-/// `[models] keep`.
+pub struct Transcripts;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TranscriptsParams {
+    /// The session to read. Absent: only the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TranscriptsResult {
+    /// The sessions with a transcript, the newest first.
+    pub sessions: Vec<String>,
+    /// The Markdown of the session of the request. Null when it has no transcript.
+    pub text: Option<String>,
+}
+
+impl Method for Transcripts {
+    const NAME: &'static str = "voice.transcripts";
+    const DESCRIPTION: &'static str = "Lists the transcripts of voice mode, and reads one.";
+    const ERRORS: &'static [ErrorKind] = &[ErrorKind::Unavailable];
+    type Params = TranscriptsParams;
+    type Result = TranscriptsResult;
+}
+
+/// How long a voice model stays in memory after its last use: the setting `pill.models.keep`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum KeepTime {
     #[serde(rename = "1m")]
@@ -151,7 +176,7 @@ impl KeepTime {
         KeepTime::Start,
     ];
 
-    /// The word in `pill.toml`.
+    /// The word in the setting.
     pub const fn key(self) -> &'static str {
         match self {
             KeepTime::OneMinute => "1m",

@@ -1,4 +1,4 @@
-//! `<config>/agentsi/alerts.toml`: the mute, the volume, the tone of Done, the system
+//! The settings `alerts.*`, in the form of the old `alerts.toml`: the mute, the volume, the tone of Done, the system
 //! notifications and the quiet hours.
 //!
 //! ```toml
@@ -9,18 +9,15 @@
 //! quiet = ["22:00", "08:00"]  # absent: no quiet hours
 //! ```
 //!
-//! - A missing file means the defaults. An invalid key gives its default and one line in
-//!   [`note`]. An unknown key is kept in the file and noted.
-//! - [`change`] applies a choice at once and saves it, with the comments and unknown keys
-//!   of the file. A file that does not parse is not overwritten.
+//! - No setting means the defaults. An invalid key gives its default and one line in
+//!   [`note`]. An unknown key is kept and noted.
+//! - [`change`] applies a choice at once and saves it, with the unknown keys.
 
-use std::path::{Path, PathBuf};
+use crate::shelf::Doc;
 use std::time::SystemTime;
 
 use gpui_kit::{App, Global};
-use toml_edit::{Array, DocumentMut, Item, value};
-
-pub const FILE_NAME: &str = "alerts.toml";
+use toml_edit::{Array, Item, value};
 
 /// A time of day, in minutes after midnight.
 pub type Minute = u16;
@@ -93,41 +90,9 @@ pub fn local_minute(at: SystemTime) -> Minute {
     (tm.tm_hour.clamp(0, 23) * 60 + tm.tm_min.clamp(0, 59)) as Minute
 }
 
-/// `<config>/agentsi/alerts.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
-
-/// The file in `path`, and one line for the owner when something in it cannot be used.
-pub fn read(path: &Path) -> (AlertsConfig, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (AlertsConfig::default(), None),
-        Err(e) => (
-            AlertsConfig::default(),
-            Some(format!(
-                "{} cannot be read: {e}. The default alerts stay.",
-                path.display()
-            )),
-        ),
-    }
-}
-
-fn parse(text: &str, path: &Path) -> (AlertsConfig, Option<String>) {
-    let doc: DocumentMut = match text.parse() {
-        Ok(d) => d,
-        Err(e) => {
-            let e: toml_edit::TomlError = e;
-            return (
-                AlertsConfig::default(),
-                Some(format!(
-                    "{} does not parse: {}. The default alerts stay.",
-                    path.display(),
-                    e.message()
-                )),
-            );
-        }
-    };
+/// The settings of `from`, and one line for the owner when something in them cannot be used.
+pub fn read(from: &Doc) -> (AlertsConfig, Option<String>) {
+    let doc = from.read();
     let mut problems = Vec::new();
     let mut config = AlertsConfig::default();
     let flag = |key: &str, item: &Item, slot: &mut bool, problems: &mut Vec<String>| match item
@@ -156,8 +121,7 @@ fn parse(text: &str, path: &Path) -> (AlertsConfig, Option<String>) {
     }
     let note = (!problems.is_empty()).then(|| {
         format!(
-            "{}: {} The default stays for each of these.",
-            path.display(),
+            "{} The default stays for each of these.",
             problems.join(" ")
         )
     });
@@ -171,34 +135,38 @@ fn quiet_of(item: &Item) -> Option<(Minute, Minute)> {
     times.next().is_none().then_some((from, to))
 }
 
-/// The file and the line about it, kept as a global so the settings screen shows them.
+/// The settings and the line about them, kept as a global so the settings screen shows them.
 #[derive(Clone, Debug, Default)]
 pub struct Setting {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     note: Option<String>,
     config: AlertsConfig,
 }
 
 impl Global for Setting {}
 
-/// Reads the file at `path` and makes it the alerts of the app. The app calls this once.
-/// Reads the file of `install` again and applies it.
+/// Makes the settings of `doc` the alerts of the app. The app calls this once.
+/// Reads the settings of `install` again and applies them.
 pub fn reload(cx: &mut App) {
-    let path = cx.try_global::<Setting>().and_then(|s| s.path.clone());
-    install(cx, path);
+    let doc = cx.try_global::<Setting>().and_then(|s| s.doc.clone());
+    install(cx, doc);
 }
 
-pub fn install(cx: &mut App, path: Option<PathBuf>) {
-    let (config, note) = match &path {
-        Some(p) => read(p),
+pub fn install(cx: &mut App, doc: Option<Doc>) {
+    let (config, note) = match &doc {
+        Some(d) => read(d),
         None => (AlertsConfig::default(), None),
     };
-    cx.set_global(Setting { path, note, config });
+    cx.set_global(Setting { doc, note, config });
 }
 
-/// The line about the file, or none when it is whole.
+/// The line about the settings, or none when they are whole.
 pub fn note(cx: &App) -> Option<String> {
-    cx.try_global::<Setting>().and_then(|s| s.note.clone())
+    cx.try_global::<Setting>().and_then(|s| {
+        s.note
+            .clone()
+            .or_else(|| s.doc.as_ref().and_then(Doc::error))
+    })
 }
 
 /// The settings in effect.
@@ -213,17 +181,17 @@ pub fn current(cx: &App) -> AlertsConfig {
 pub fn change(cx: &mut App, f: impl FnOnce(&mut AlertsConfig)) -> Result<(), String> {
     let mut setting = cx.try_global::<Setting>().cloned().unwrap_or_default();
     f(&mut setting.config);
-    let saved = match &setting.path {
-        Some(path) => write(path, setting.config),
-        None => Err("There is no config folder, so the alerts cannot be saved.".into()),
+    let saved = match &setting.doc {
+        Some(doc) => write(doc, setting.config),
+        None => Err("The settings are not open, so the alerts cannot be saved.".into()),
     };
     setting.note = saved.clone().err();
     cx.set_global(setting);
     saved
 }
 
-fn write(path: &Path, config: AlertsConfig) -> Result<(), String> {
-    crate::keys::edit(path, |doc| {
+fn write(to: &Doc, config: AlertsConfig) -> Result<(), String> {
+    to.edit(|doc| {
         doc["mute"] = value(config.mute);
         doc["volume"] = value(i64::from(config.volume));
         doc["done"] = value(config.done);
@@ -247,7 +215,7 @@ fn write(path: &Path, config: AlertsConfig) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn tempdir(name: &str) -> PathBuf {
+    fn tempdir(name: &str) -> std::path::PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -259,12 +227,19 @@ mod tests {
     }
 
     fn of(text: &str) -> (AlertsConfig, Option<String>) {
-        parse(text, Path::new("alerts.toml"))
+        read(&Doc::text("alerts", text))
+    }
+
+    #[test]
+    fn the_choices_and_the_defaults_are_the_ones_of_the_cli() {
+        let doc = Doc::text("alerts", "");
+        write(&doc, AlertsConfig::default()).unwrap();
+        doc.agrees_with_the_catalogue(|d| read(d).1);
     }
 
     #[test]
     fn a_missing_file_gives_the_defaults_and_no_note() {
-        let (c, note) = read(&tempdir("missing").join(FILE_NAME));
+        let (c, note) = read(&Doc::file(&tempdir("missing").join("alerts.toml")));
         assert_eq!((c, note), (AlertsConfig::default(), None));
         assert_eq!(c.volume, 50);
         assert!(c.system && !c.mute && !c.done && c.quiet.is_none());
@@ -305,41 +280,23 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_does_not_parse_gives_the_defaults_and_one_note() {
-        let (c, note) = of("mute = = true");
-        assert_eq!(c, AlertsConfig::default());
-        assert!(note.unwrap().contains("does not parse"));
-    }
-
-    #[test]
-    fn a_write_keeps_the_comments_and_the_unknown_keys() {
-        let path = tempdir("write").join(FILE_NAME);
-        std::fs::write(&path, "# my alerts\nmine = 1\nvolume = 10\n").unwrap();
+    fn a_write_keeps_the_unknown_keys() {
+        let path = tempdir("write").join("alerts.toml");
+        std::fs::write(&path, "mine = 1\nvolume = 10\n").unwrap();
         let config = AlertsConfig {
             mute: true,
             volume: 35,
             quiet: Some((60, 120)),
             ..AlertsConfig::default()
         };
-        write(&path, config).unwrap();
+        write(&Doc::file(&path), config).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            text.contains("# my alerts") && text.contains("mine = 1"),
-            "{text}"
-        );
-        assert_eq!(read(&path).0, config);
-        write(&path, AlertsConfig::default()).unwrap();
+        assert!(text.contains("mine = 1"), "{text}");
+        assert_eq!(read(&Doc::file(&path)).0, config);
+        write(&Doc::file(&path), AlertsConfig::default()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("quiet"), "{text}");
         assert!(text.contains("mine = 1"));
-    }
-
-    #[test]
-    fn a_file_that_does_not_parse_is_not_overwritten() {
-        let path = tempdir("broken").join(FILE_NAME);
-        std::fs::write(&path, "mute = = x").unwrap();
-        assert!(write(&path, AlertsConfig::default()).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mute = = x");
     }
 
     #[test]

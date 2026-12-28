@@ -2,5 +2,5 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi story: Stories mode is off for alpha: add a stories block to agentsi.config.json
+agentsi story: Stories mode is off for alpha: turn it on in the setup of the product
 

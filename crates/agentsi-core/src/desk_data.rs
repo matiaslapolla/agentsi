@@ -6,6 +6,7 @@
 //! pages `/p/[product]` and `/p/[product]/m/[id]`: archived minutes and decisions
 //! are left out, and the marks and the decision status come from the tables.
 
+use agentsi_agency::registry::Registry;
 use agentsi_proto::desk_api::{
     DeskResult, Disagreement, IndexSummary, LastCommit, MarkCounts, MinutesCheck, MinutesDecision,
     MinutesDetail, MinutesRow, Objective, PendingDecision, Position, PriorityInfo, ProductInfo,
@@ -25,7 +26,7 @@ const ROLE_ORDER: [&str; 5] = ["pm", "dev", "qa", "scout", "social"];
 
 pub fn product_info(p: Product) -> ProductInfo {
     ProductInfo {
-        path: first_path(p.paths.as_ref()),
+        path: p.path,
         name: p
             .name
             .filter(|n| !n.is_empty())
@@ -33,34 +34,6 @@ pub fn product_info(p: Product) -> ProductInfo {
         id: p.id,
         archived: false,
     }
-}
-
-/// The first folder of the `paths` JSON array of a product.
-pub fn first_path(paths: Option<&Value>) -> Option<String> {
-    paths?
-        .as_array()?
-        .iter()
-        .find_map(|p| p.as_str().filter(|s| !s.is_empty()))
-        .map(String::from)
-}
-
-/// The entry of `product` in the registry text of the data root.
-fn registry_entry(registry: &str, product: &str) -> Option<Value> {
-    let Ok(Value::Object(doc)) = serde_json::from_str::<Value>(registry) else {
-        return None;
-    };
-    doc.get("products")?
-        .as_array()?
-        .iter()
-        .find(|p| p.get("id").and_then(Value::as_str) == Some(product))
-        .cloned()
-}
-
-/// The agent ids that the registry of the data root lists for `product`.
-pub fn registry_roles(registry: &str, product: &str) -> Vec<String> {
-    registry_entry(registry, product)
-        .map(|p| texts(&p, "roles"))
-        .unwrap_or_default()
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -322,22 +295,22 @@ fn product_usage(c: &Connection, product: &str) -> Result<UsageTotals> {
 }
 
 /// The front desk of `product`, or `None` when the store does not know it.
-/// `registry` is the text of `agentsi.config.json`, when the data root has one.
-pub fn desk(c: &Connection, product: &str, registry: Option<&str>) -> Result<Option<DeskResult>> {
+pub fn desk(c: &Connection, product: &str) -> Result<Option<DeskResult>> {
     let Some(found) = read::products(c)?.into_iter().find(|p| p.id == product) else {
         return Ok(None);
     };
-    // The registry holds the status of a product, as `agentsi status` shows it.
-    let entry = registry.and_then(|r| registry_entry(r, product));
-    let status = entry
-        .as_ref()
-        .and_then(|e| text(e, "status"))
-        .or_else(|| found.status.clone());
+    let roles = Registry::load(c)?
+        .products
+        .into_iter()
+        .find(|p| p.id == product)
+        .map(|p| p.roles)
+        .unwrap_or_default();
+    let status = found.status.clone();
     let (minutes_total, minutes) = minutes_page(c, product, LAST_MINUTES)?;
     Ok(Some(DeskResult {
         product: product_info(found),
         status,
-        roles: entry.map(|e| texts(&e, "roles")).unwrap_or_default(),
+        roles,
         index: index_summary(c, product)?,
         objectives: objectives(c, product)?,
         pending_decisions: pending_decisions(c, product)?,
@@ -537,37 +510,21 @@ mod tests {
         (dir, conn)
     }
 
-    const PRODUCT: &str = "insert into products (id, name, paths, status) values
-        ('demo', 'Demo', '[\"/src/demo\"]', 'active'), ('other', 'Other', '[]', 'active');";
-
-    #[test]
-    fn the_path_is_the_first_folder_of_the_array() {
-        assert_eq!(first_path(Some(&json!(["/a", "/b"]))), Some("/a".into()));
-        assert_eq!(first_path(Some(&json!(["", "/b"]))), Some("/b".into()));
-        assert_eq!(first_path(Some(&json!([]))), None);
-        assert_eq!(first_path(Some(&json!("/a"))), None);
-        assert_eq!(first_path(None), None);
-    }
-
-    #[test]
-    fn the_registry_gives_the_roles_of_one_product() {
-        let registry = r#"{"products":[{"id":"a","roles":["pm","dev.backend"]},{"id":"b"}]}"#;
-        assert_eq!(registry_roles(registry, "a"), ["pm", "dev.backend"]);
-        assert!(registry_roles(registry, "b").is_empty());
-        assert!(registry_roles(registry, "c").is_empty());
-        assert!(registry_roles("not json", "a").is_empty());
-    }
+    const PRODUCT: &str = "insert into products (id, name, status) values
+        ('demo', 'Demo', 'active'), ('other', 'Other', 'active');
+        insert into product_folders (product, position, path) values ('demo', 0, '/src/demo');";
 
     #[test]
     fn an_unknown_product_has_no_desk() {
         let (_d, c) = db(PRODUCT);
-        assert!(desk(&c, "nope", None).unwrap().is_none());
+        assert!(desk(&c, "nope").unwrap().is_none());
     }
 
     #[test]
     fn the_desk_leaves_out_archived_decisions_and_archived_minutes_as_status_does() {
         let (_d, c) = db(&format!(
             "{PRODUCT}
+            update products set status = 'planned', roster = '[\"pm\",\"dev\"]' where id = 'demo';
             insert into minutes (id, product, question, status, created_at, data) values
               ('m1', 'demo', 'First?', 'valid', '2026-11-01T10:00:00.000Z', '{{}}'),
               ('m2', 'demo', 'Second?', 'valid', '2026-11-02T10:00:00.000Z', '{{}}'),
@@ -597,16 +554,9 @@ mod tests {
             insert into briefs (product, data) values
               ('demo', '{{\"objectives\":[{{\"id\":\"o1\",\"text\":\"Ship\",\"signal\":\"s\",\"due\":\"2026-12-01\"}}]}}');"
         ));
-        let d = desk(
-            &c,
-            "demo",
-            Some(r#"{"products":[{"id":"demo","status":"planned","roles":["pm","dev"]}]}"#),
-        )
-        .unwrap()
-        .unwrap();
+        let d = desk(&c, "demo").unwrap().unwrap();
         assert_eq!(d.product.name, "Demo");
         assert_eq!(d.product.path.as_deref(), Some("/src/demo"));
-        // The registry wins over the store.
         assert_eq!(d.status.as_deref(), Some("planned"));
         assert_eq!(d.roles, ["pm", "dev"]);
         let pending: Vec<(i64, &str)> = d
@@ -659,7 +609,7 @@ mod tests {
               (4, 'demo', 'm-bad', 'of an invalid minutes', 'pending', 'minutes'),
               (5, 'demo', 'm-b', 'of b, second id', 'pending', 'minutes');"
         ));
-        let d = desk(&c, "demo", None).unwrap().unwrap();
+        let d = desk(&c, "demo").unwrap().unwrap();
         let ids: Vec<i64> = d.pending_decisions.iter().map(|p| p.id).collect();
         assert_eq!(ids, [3, 1, 5, 2, 4]);
     }
@@ -676,7 +626,7 @@ mod tests {
               values (1, 'demo', 'm-a', 'link', 'pending', 'minutes');",
             data.replace('\n', " ")
         ));
-        let d = desk(&c, "demo", None).unwrap().unwrap();
+        let d = desk(&c, "demo").unwrap().unwrap();
         // The accepted priority and the index out of range are left out. An empty mark is no mark.
         assert_eq!(d.pending_decisions[0].priorities, [0, 2, 3]);
     }
@@ -710,7 +660,7 @@ mod tests {
         assert_eq!(marks("m03").accepted, 1);
         assert_eq!(marks("m00"), MarkCounts::default());
         // The desk takes 3 rows with the same marks.
-        let d = desk(&c, "demo", None).unwrap().unwrap();
+        let d = desk(&c, "demo").unwrap().unwrap();
         assert_eq!(d.minutes_total, 12);
         assert_eq!(d.last_minutes[0].marks, marks("m11"));
     }
@@ -744,7 +694,7 @@ mod tests {
     #[test]
     fn a_product_with_no_data_has_an_empty_desk() {
         let (_d, c) = db(PRODUCT);
-        let d = desk(&c, "other", None).unwrap().unwrap();
+        let d = desk(&c, "other").unwrap().unwrap();
         assert!(d.pending_decisions.is_empty() && d.last_minutes.is_empty());
         assert_eq!(d.minutes_total, 0);
         assert!(d.index.indexed_at.is_none() && d.index.last_commit.is_none());
