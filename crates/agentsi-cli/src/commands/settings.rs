@@ -5,7 +5,7 @@ use super::Fail;
 use crate::args::{self, Kind};
 use crate::core::Core;
 use agentsi_proto::core_api::Empty;
-use agentsi_proto::settings::{self, Rule};
+use agentsi_proto::settings;
 use agentsi_proto::settings_api::{
     SettingChange, SettingInfo, SettingsList, SettingsSet, SettingsSetParams,
 };
@@ -67,7 +67,7 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
 fn set(key: &str, value: Value) -> Result<i32, Fail> {
     let setting = settings::split(key).and_then(|(stored, _)| settings::find(stored));
     if let Some(s) = setting
-        && matches!(s.rule, Rule::Window)
+        && s.rule.is_window()
     {
         return Err(Fail::Error(format!(
             "{key} changes only in the window. {}",

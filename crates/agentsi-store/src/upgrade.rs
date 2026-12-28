@@ -390,8 +390,8 @@ fn upgrade_backup(name: &str) -> Option<(String, u32)> {
 }
 
 /// The newest sound backup that a program of schema `known` can open. The copy of a damaged
-/// database has the same damage, so each one is checked. On one date, the backup of
-/// an upgrade is newer than the daily one.
+/// database has the same damage, so each one is checked. On one date, a newer
+/// schema is newer, and in one schema the backup of an upgrade is newer than the daily one.
 pub fn newest_backup(root: &Path, known: u32) -> Option<PathBuf> {
     let mut found: Vec<_> = std::fs::read_dir(backup_dir(root))
         .ok()?
@@ -404,7 +404,7 @@ pub fn newest_backup(root: &Path, known: u32) -> Option<PathBuf> {
                 None => upgrade_backup(name).map(|(date, n)| (date, Some(n)))?,
             };
             let version = version_of(&entry.path()).filter(|v| *v <= known)?;
-            Some(((date, upgrade.is_some(), version, upgrade), entry.path()))
+            Some(((date, version, upgrade.is_some(), upgrade), entry.path()))
         })
         .collect();
     found.sort();

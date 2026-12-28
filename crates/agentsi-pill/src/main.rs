@@ -141,50 +141,55 @@ fn run(args: Args) -> ExitCode {
     } else {
         link::spawn(tx.clone(), follow.clone());
     }
-    let (hook, keep_hook): (view::EffectHook, view::KeepHook) = if args.show.is_some() {
-        (
-            Arc::new(|effect: &Effect| eprintln!("agentsi-pill: {effect:?}")),
-            Arc::new(|_| {}),
-        )
-    } else {
-        // The link sends the keep time of the settings when it has them.
-        let keep = KeepTime::default();
-        let speaker = Arc::new(speak::Speaker::start(
-            speak::open_voice(),
-            speak::open_cpal(follow.devices.clone()),
-            link::remote(),
-            link::reporter(),
-            tx.clone(),
-            Policy::new(keep),
-            agentsi_pill::stats_enabled(),
-        ));
-        let dictator = Arc::new(dictate::Dictator::start(
-            dictate::CpalMic::open(follow.devices.clone()),
-            dictate::open_recognizer(),
-            dictate::open_detector(),
-            Box::new(dictate::CoreDelivery),
-            tx.clone(),
-            Policy::new(keep),
-            agentsi_pill::stats_enabled(),
-        ));
-        let (s, d) = (speaker.clone(), dictator.clone());
-        (
-            Arc::new(move |effect: &Effect| {
-                speaker.effect(effect);
-                dictator.effect(effect);
-            }),
-            Arc::new(move |keep: KeepTime| {
-                s.set_keep(keep);
-                d.set_keep(keep);
-            }),
-        )
-    };
+    let (hook, keep_hook, voices): (view::EffectHook, view::KeepHook, view::VoicesHook) =
+        if args.show.is_some() {
+            (
+                Arc::new(|effect: &Effect| eprintln!("agentsi-pill: {effect:?}")),
+                Arc::new(|_| {}),
+                Arc::new(|| {}),
+            )
+        } else {
+            // The link sends the keep time of the settings when it has them.
+            let keep = KeepTime::default();
+            let speaker = Arc::new(speak::Speaker::start(
+                speak::open_voice(),
+                speak::open_cpal(follow.devices.clone()),
+                link::remote(),
+                link::reporter(),
+                tx.clone(),
+                Policy::new(keep),
+                agentsi_pill::stats_enabled(),
+            ));
+            let dictator = Arc::new(dictate::Dictator::start(
+                dictate::CpalMic::open(follow.devices.clone()),
+                dictate::open_recognizer(),
+                dictate::open_detector(),
+                Box::new(dictate::CoreDelivery),
+                tx.clone(),
+                Policy::new(keep),
+                agentsi_pill::stats_enabled(),
+            ));
+            let (s, d) = (speaker.clone(), dictator.clone());
+            let v = speaker.clone();
+            (
+                Arc::new(move |effect: &Effect| {
+                    speaker.effect(effect);
+                    dictator.effect(effect);
+                }),
+                Arc::new(move |keep: KeepTime| {
+                    s.set_keep(keep);
+                    d.set_keep(keep);
+                }),
+                Arc::new(move || v.reload_voices()),
+            )
+        };
     view::run(view::Options {
         start,
         link: tx,
         events,
         hook,
         keep: keep_hook,
+        voices,
         lifetime,
     });
     if agentsi_pill::stats_enabled() {
