@@ -1,11 +1,12 @@
 //! Claude Code behind the provider interface. A conversation is one long-lived `claude -p` with
 //! stream-json on both sides. One question and a story session are a `claude -p` that ends.
 
-use super::steps::Steps;
+use super::leftovers::{self, Leftovers};
+use super::steps::{Steps, title};
 use super::{
-    Access, Answer, Decision, Event, Fault, FaultKind, Health, INTERRUPT_GRACE, Image, Limit,
-    Model, Outcome, Provider, Session, Spec, Step, StepKind, StepStatus, TurnEnd, Usage, Waker,
-    Watch, dotted, version,
+    Access, Action, Answer, Approval, Decision, Event, Fault, FaultKind, FileAsk, FileChange,
+    Health, INTERRUPT_GRACE, Image, Limit, Model, Outcome, Provider, Session, Spec, Step, StepKind,
+    StepStatus, TurnEnd, Usage, Waker, Watch, dotted, version,
 };
 use crate::desk::args::{READ_TOOLS, user_line};
 use crate::desk::auth::{AUTH_TIMEOUT, check};
@@ -13,7 +14,10 @@ use crate::desk::process::{DeskProcess, ProcEvent, first_line};
 use crate::desk::stream::{is_auth_error, is_show_tool, saved_total, tool_line};
 use crate::desk::{new_session_id, session_lost};
 use crate::meeting::claude::claude;
-use crate::story::claude::{Call, SessionCall, SessionResult, error_text, run_call, run_session};
+use crate::reflect::diff::unified_diff;
+use crate::story::claude::{
+    Call, SessionCall, SessionResult, error_text, run_call, run_session, sandbox_settings,
+};
 use agentsi_proto::desk_session_api::{AuthState, DESK_EFFORTS, DESK_MODELS};
 use agentsi_proto::doctor::{CLAUDE_FRESH_PROMPT, claude_version, run_tool};
 use agentsi_proto::path;
@@ -110,11 +114,15 @@ impl Provider for Claude {
     }
 
     fn open(&self, spec: &Spec) -> Result<Box<dyn Session>, Fault> {
-        if spec.access != Access::Read {
-            return Err(Fault::new(
-                FaultKind::Unsupported,
-                "Claude can only read in this version of AgentSI.",
-            ));
+        match spec.access {
+            Access::Read => {}
+            Access::Ask => sandbox_is_there()?,
+            Access::Work => {
+                return Err(Fault::new(
+                    FaultKind::Unsupported,
+                    "Claude cannot work in a conversation without questions.",
+                ));
+            }
         }
         if matches!(spec.limit, Some(Limit::TurnTokens(_))) {
             return Err(Fault::new(
@@ -137,7 +145,29 @@ impl Provider for Claude {
             0.0
         };
         let args = args(spec, &session, version);
-        let process = DeskProcess::start(&program, &args, &spec.cwd, &[]).map_err(|e| {
+        let asks = spec.access == Access::Ask;
+        // The sandbox also protects the names next to the git data of the project.
+        let project = spec
+            .protected
+            .iter()
+            .find_map(|p| p.parent().filter(|_| p.ends_with(".git")));
+        let leftovers = asks.then(|| {
+            let dirs: Vec<&Path> = std::iter::once(spec.cwd.as_path()).chain(project).collect();
+            Leftovers::watch(&dirs, &leftovers::CLAUDE)
+        });
+        let env: Vec<(String, String)> = if asks {
+            // Each command starts in the folder, and none goes on after its answer: a card then
+            // says all that a command does.
+            [
+                "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
+                "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+            ]
+            .map(|name| (name.to_string(), "1".to_string()))
+            .to_vec()
+        } else {
+            Vec::new()
+        };
+        let process = DeskProcess::start(&program, &args, &spec.cwd, &env).map_err(|e| {
             let kind = match e.kind() {
                 std::io::ErrorKind::NotFound => FaultKind::Missing,
                 _ => FaultKind::Failed,
@@ -149,10 +179,12 @@ impl Provider for Claude {
             reader: Reader {
                 limit: spec.limit,
                 total_usd,
+                cwd: spec.cwd.clone(),
                 ..Reader::default()
             },
             stop: None,
             closed: false,
+            _leftovers: leftovers,
         }))
     }
 
@@ -233,6 +265,22 @@ fn signed_out() -> Fault {
     Fault::new(FaultKind::SignedOut, "Claude is not signed in.")
 }
 
+/// Claude Code starts its sandbox with these programs on Linux. Without them it would stop with
+/// an error that names its own settings.
+fn sandbox_is_there() -> Result<(), Fault> {
+    if !cfg!(target_os = "linux") || (crate::sandbox::works() && path::which("socat").is_some()) {
+        return Ok(());
+    }
+    Err(Fault::new(
+        FaultKind::Unsafe,
+        "The modes Ask and Auto-edit need a sandbox for the commands of Claude, and this computer \
+         has none. Install the packages bubblewrap and socat, then send the message again.",
+    ))
+}
+
+/// The tools of a session that changes files. Each use that is not a plain read asks.
+const WORK_TOOLS: [&str; 6] = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"];
+
 /// The arguments of one session. `--restricted` keeps the file tools inside the project folder.
 /// It never takes `--bare`, because bare mode does not read the login of the owner.
 pub(crate) fn args(spec: &Spec, session: &str, version: Option<[u32; 3]>) -> Vec<String> {
@@ -247,16 +295,43 @@ pub(crate) fn args(spec: &Spec, session: &str, version: Option<[u32; 3]>) -> Vec
         "--strict-mcp-config",
         "--restricted",
         "--disable-slash-commands",
-        "--permission-mode",
-        "dontAsk",
-        "--permission-prompts",
-        "none",
         "--system-prompt",
         &spec.instructions,
     ]
     .map(String::from)
     .to_vec();
-    args.push(format!("--tools={}", READ_TOOLS.join(",")));
+    if spec.access == Access::Read {
+        args.extend(
+            [
+                "--permission-mode",
+                "dontAsk",
+                "--permission-prompts",
+                "none",
+            ]
+            .map(String::from),
+        );
+        args.push(format!("--tools={}", READ_TOOLS.join(",")));
+    } else {
+        // The questions come on stdout and the answers go to stdin, so no tool that the model
+        // sees can answer them, and none waits with a time limit.
+        args.extend(
+            [
+                "--permission-mode",
+                "default",
+                "--permission-prompt-tool",
+                "stdio",
+                "--settings",
+            ]
+            .map(String::from),
+        );
+        let deny: Vec<String> = spec
+            .protected
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        args.push(sandbox_settings(&deny, &spec.hidden, true).to_string());
+        args.push(format!("--tools={}", WORK_TOOLS.join(",")));
+    }
     let mut allowed: Vec<String> = READ_TOOLS.map(String::from).to_vec();
     if let Some(mcp) = &spec.mcp {
         let env: serde_json::Map<String, Value> = mcp
@@ -306,9 +381,19 @@ struct ClaudeSession {
     /// When the owner stopped the turn that runs.
     stop: Option<Instant>,
     closed: bool,
+    /// After `process`, so the program is gone when it cleans up.
+    _leftovers: Option<Leftovers>,
 }
 
 impl ClaudeSession {
+    fn reply(&mut self, id: &str, answer: Value) -> Result<(), Fault> {
+        let line = json!({"type": "control_response", "response":
+            {"subtype": "success", "request_id": id, "response": answer}});
+        self.process
+            .send(&format!("{line}\n"))
+            .map_err(|_| Fault::new(FaultKind::Crashed, "Claude stopped."))
+    }
+
     fn close(&mut self, outcome: Outcome, fault: Fault) {
         self.closed = true;
         self.reader.end(outcome, Usage::default(), None);
@@ -364,8 +449,18 @@ impl Session for ClaudeSession {
         }
     }
 
-    fn answer(&mut self, _id: &str, _decision: Decision) -> Result<(), Fault> {
-        Err(Fault::new(FaultKind::Failed, "This question is closed."))
+    fn answer(&mut self, id: &str, decision: Decision) -> Result<(), Fault> {
+        let at = self.reader.asks.iter().position(|a| a.0 == id);
+        let Some(at) = at.filter(|_| !self.closed) else {
+            return Err(Fault::new(FaultKind::Failed, "This question is closed."));
+        };
+        let (id, input) = self.reader.asks.remove(at);
+        let answer = match decision {
+            // The input that the owner saw, and no rule for a later use.
+            Decision::Allow => json!({"behavior": "allow", "updatedInput": input}),
+            Decision::Deny(why) => json!({"behavior": "deny", "message": why}),
+        };
+        self.reply(&id, answer)
     }
 
     fn interrupt(&mut self) -> Result<(), Fault> {
@@ -410,6 +505,10 @@ struct Reader {
     /// When the usage window that stopped the turn starts again.
     resets_at: Option<i64>,
     unreadable: bool,
+    /// The folder of the session.
+    cwd: PathBuf,
+    /// The questions without an answer, each with its input.
+    asks: Vec<(String, Value)>,
 }
 
 impl Reader {
@@ -457,9 +556,40 @@ impl Reader {
                     self.resets_at = info["resetsAt"].as_i64();
                 }
             }
+            Some("control_request") if v["request"]["subtype"] == "can_use_tool" => self.asked(&v),
+            Some("control_cancel_request") => {
+                let id = v["request_id"].as_str().unwrap_or_default().to_string();
+                if let Some(at) = self.asks.iter().position(|a| a.0 == id) {
+                    self.asks.remove(at);
+                    self.out.push_back(Event::ApprovalGone { id });
+                }
+            }
             Some("result") => self.result(&v),
             _ => {}
         }
+    }
+
+    fn asked(&mut self, v: &Value) {
+        let request = &v["request"];
+        let id = v["request_id"].as_str().unwrap_or_default().to_string();
+        let input = request["input"].clone();
+        let text = |v: &Value| {
+            v.as_str()
+                .map(String::from)
+                .filter(|t| !t.trim().is_empty())
+        };
+        let action = action(
+            &self.cwd,
+            request["tool_name"].as_str().unwrap_or_default(),
+            &input,
+        );
+        self.asks.push((id.clone(), input.clone()));
+        self.out.push_back(Event::Approval(Approval {
+            id,
+            step: text(&request["tool_use_id"]),
+            action,
+            reason: text(&input["description"]),
+        }));
     }
 
     fn said(&mut self, block: &Value) {
@@ -475,14 +605,22 @@ impl Reader {
                 if is_show_tool(name) || name == ANSWER_TOOL {
                     return;
                 }
+                let input = |key: &str| block["input"][key].as_str().map(String::from);
+                let kind = kind(name);
                 let event = self.steps.put(Step {
                     id: block["id"].as_str().unwrap_or_default().to_string(),
-                    kind: kind(name),
-                    title: tool_line(name, &block["input"]),
+                    kind,
+                    title: match input("command").filter(|_| kind == StepKind::Command) {
+                        Some(command) => title(&command),
+                        None => tool_line(name, &block["input"]),
+                    },
                     status: StepStatus::Running,
                     ms: None,
                     output: None,
-                    files: Vec::new(),
+                    files: input("file_path")
+                        .filter(|_| kind == StepKind::Edit)
+                        .into_iter()
+                        .collect(),
                 });
                 self.out.push_back(event);
             }
@@ -611,11 +749,83 @@ impl Reader {
             usage.ms = started.elapsed().as_millis() as u64;
         }
         self.out.extend(self.steps.stop());
+        let gone = std::mem::take(&mut self.asks).into_iter();
+        self.out
+            .extend(gone.map(|(id, _)| Event::ApprovalGone { id }));
         self.out.push_back(Event::TurnEnd(TurnEnd {
             outcome,
             usage,
             output,
         }));
+    }
+}
+
+/// What a use of a tool does. A tool or an input that AgentSI does not know gets a no.
+fn action(cwd: &Path, tool: &str, input: &Value) -> Action {
+    let refused = |why: String| Action::Refused { why };
+    let text = |key: &str| input[key].as_str();
+    // An input with a name that no card shows could do more than the card says.
+    let known: &[&str] = match tool {
+        "Bash" => &[
+            "command",
+            "description",
+            "timeout",
+            "dangerouslyDisableSandbox",
+        ],
+        "Write" => &["file_path", "content"],
+        "Edit" => &["file_path", "old_string", "new_string", "replace_all"],
+        _ => return refused(format!("AgentSI does not permit the tool {tool} here.")),
+    };
+    let unknown = input
+        .as_object()
+        .and_then(|o| o.keys().find(|k| !known.contains(&k.as_str())));
+    if let Some(name) = unknown {
+        return refused(format!("AgentSI does not permit `{name}` for {tool}."));
+    }
+    if tool == "Bash" {
+        return Action::Command {
+            command: text("command").unwrap_or_default().to_string(),
+            cwd: None,
+            inside: matches!(
+                input["dangerouslyDisableSandbox"],
+                Value::Null | Value::Bool(false)
+            ),
+        };
+    }
+    let Some(path) = text("file_path").map(PathBuf::from) else {
+        return refused("The edit names no file.".into());
+    };
+    let whole = cwd.join(&path);
+    let before = match std::fs::read(&whole) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(_) => None,
+    };
+    let old = before.clone().unwrap_or_default();
+    let after = match (text("content"), text("old_string"), text("new_string")) {
+        (Some(content), ..) => content.to_string(),
+        (None, Some(""), Some(to)) => format!("{to}{old}"),
+        (None, Some(from), Some(to)) if input["replace_all"] == true => old.replace(from, to),
+        (None, Some(from), Some(to)) => old.replacen(from, to, 1),
+        _ => return refused("AgentSI cannot read this edit.".into()),
+    };
+    let label = path.strip_prefix(cwd).unwrap_or(&path).to_string_lossy();
+    let trim = |t: &str| t.strip_suffix('\n').unwrap_or(t).to_string();
+    let diff = unified_diff(&trim(&old), &trim(&after), &label).unwrap_or_default();
+    let diff = if diff.is_empty() && old != after {
+        format!("{label}: only the end of the last line changes.")
+    } else {
+        diff
+    };
+    Action::Files {
+        diff,
+        files: vec![FileAsk {
+            change: if before.is_some() {
+                FileChange::Edit
+            } else {
+                FileChange::Add
+            },
+            path,
+        }],
     }
 }
 
@@ -629,9 +839,14 @@ fn kind(tool: &str) -> StepKind {
     match tool {
         "Read" => StepKind::Read,
         "Grep" | "Glob" => StepKind::Search,
+        "Bash" => StepKind::Command,
+        "Edit" | "Write" => StepKind::Edit,
         _ => StepKind::Tool,
     }
 }
+
+#[cfg(test)]
+mod real;
 
 #[cfg(test)]
 mod tests {
@@ -683,6 +898,7 @@ mod tests {
             keep: true,
             access: Access::Read,
             protected: Vec::new(),
+            hidden: Default::default(),
             mcp: Some(McpServer {
                 name: "agentsi".into(),
                 command: "/opt/agentsi".into(),
@@ -830,7 +1046,7 @@ mod tests {
         }
         let fault = |spec: Spec| Claude::installed().open(&spec).err().unwrap().kind;
         let ask = Spec {
-            access: Access::Ask,
+            access: Access::Work,
             ..spec()
         };
         let tokens = Spec {
@@ -839,6 +1055,160 @@ mod tests {
         };
         assert_eq!(fault(ask), FaultKind::Unsupported);
         assert_eq!(fault(tokens), FaultKind::Unsupported);
+    }
+
+    fn ask_spec(cwd: &Path) -> Spec {
+        Spec {
+            cwd: cwd.into(),
+            access: Access::Ask,
+            protected: vec!["/repo/.git".into()],
+            limit: None,
+            ..spec()
+        }
+    }
+
+    #[test]
+    fn a_session_that_works_asks_on_stdio_and_runs_commands_in_the_sandbox() {
+        let args = args(&ask_spec(Path::new("/w")), "s1", Some([2, 1, 257]));
+        let at = |name: &str| {
+            let i = args.iter().position(|a| a == name).expect(name);
+            args[i + 1].as_str()
+        };
+        assert_eq!(at("--permission-prompt-tool"), "stdio");
+        assert_eq!(at("--permission-mode"), "default");
+        // An edit and a command are not in the list, so each one asks.
+        assert_eq!(at("--allowedTools"), "Read,Grep,Glob,mcp__agentsi__search");
+        assert!(args.iter().any(|a| a == "--restricted"));
+        assert!(!args.iter().any(|a| a == "--permission-prompts"));
+        let settings: Value = serde_json::from_str(at("--settings")).unwrap();
+        let sandbox = &settings["sandbox"];
+        assert_eq!(sandbox["enabled"], true);
+        assert_eq!(sandbox["failIfUnavailable"], true);
+        assert_eq!(sandbox["autoAllowBashIfSandboxed"], false);
+        assert_eq!(sandbox["network"]["allowedDomains"], json!([]));
+        assert_eq!(sandbox["filesystem"]["denyWrite"], json!(["/repo/.git"]));
+    }
+
+    fn asked(id: &str, tool: &str, input: Value) -> String {
+        json!({"type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": "t1",
+            "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits"}]}})
+        .to_string()
+    }
+
+    #[test]
+    fn a_question_says_exactly_what_the_tool_does() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\none\n").unwrap();
+        let act = |tool: &str, input: Value| action(dir.path(), tool, &input);
+        let inside = |input: Value| match act("Bash", input) {
+            Action::Command { inside, .. } => inside,
+            other => panic!("{other:?}"),
+        };
+        assert!(inside(
+            json!({"command": "ls", "description": "x", "timeout": 5})
+        ));
+        assert!(inside(
+            json!({"command": "ls", "dangerouslyDisableSandbox": false})
+        ));
+        for odd in [json!(true), json!("true"), json!(1), json!("false")] {
+            assert!(!inside(
+                json!({"command": "ls", "dangerouslyDisableSandbox": odd})
+            ));
+        }
+        let file = dir.path().join("a.txt");
+        let edit = |more: Value| {
+            let mut input = json!({"file_path": file, "old_string": "one", "new_string": "1"});
+            for (k, v) in more.as_object().unwrap() {
+                input[k] = v.clone();
+            }
+            match act("Edit", input) {
+                Action::Files { files, diff } => (files[0].change.clone(), diff),
+                other => panic!("{other:?}"),
+            }
+        };
+        let (change, diff) = edit(json!({}));
+        assert_eq!(change, FileChange::Edit);
+        assert!(diff.starts_with("--- a/a.txt\n") && diff.contains("-one\n+1\n two\n one\n"));
+        assert_eq!(
+            edit(json!({"replace_all": true})).1.matches("+1\n").count(),
+            2
+        );
+        let Action::Files { files, diff } =
+            act("Write", json!({"file_path": "new.txt", "content": "x\n"}))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (&files[0].change, diff.contains("+x\n")),
+            (&FileChange::Add, true)
+        );
+        for (tool, input) in [
+            ("WebFetch", json!({"url": "https://a.example"})),
+            ("mcp__other__write", json!({})),
+            ("Bash", json!({"command": "ls", "run_in_background": true})),
+            ("Edit", json!({"file_path": "a.txt", "old_string": "x"})),
+            ("Write", json!({"content": "x"})),
+        ] {
+            let got = act(tool, input);
+            assert!(matches!(got, Action::Refused { .. }), "{tool}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_question_waits_for_one_answer_and_ends_with_its_turn() {
+        let ask = |id: &str| {
+            asked(
+                id,
+                "Bash",
+                json!({"command": "make", "description": "Build it"}),
+            )
+        };
+        let cancel = json!({"type": "control_cancel_request", "request_id": "q2"}).to_string();
+        let result = json!({"type": "result", "is_error": false}).to_string();
+        let dir = fake(&[
+            &[&ask("q1"), &ask("q2"), &cancel, &ask("q3"), &ask("q4")],
+            &[r#"{"type":"keep_alive"}"#],
+            &[&result],
+        ]);
+        let mut spec = ask_spec(dir.path());
+        spec.access = Access::Read;
+        let mut s = Claude::at(dir.path().join("claude")).open(&spec).unwrap();
+        s.send("hi").unwrap();
+        let mut seen = Vec::new();
+        while seen.len() < 5 {
+            seen.push(s.next(WAIT).unwrap());
+        }
+        let Event::Approval(first) = &seen[0] else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(first.reason.as_deref(), Some("Build it"));
+        assert_eq!(first.step.as_deref(), Some("t1"));
+        assert!(seen.contains(&Event::ApprovalGone { id: "q2".into() }));
+        assert!(
+            s.answer("q2", Decision::Allow).is_err(),
+            "nobody waits for it"
+        );
+        s.answer("q1", Decision::Allow).unwrap();
+        assert!(s.answer("q1", Decision::Allow).is_err(), "one answer");
+        s.answer("q3", Decision::Deny("not now".into())).unwrap();
+        let events = until_end(&mut s);
+        assert_eq!(events[0], Event::ApprovalGone { id: "q4".into() });
+        assert!(s.answer("q4", Decision::Allow).is_err());
+        let stdin = std::fs::read_to_string(dir.path().join("stdin")).unwrap();
+        let lines: Vec<Value> = stdin
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            lines[1]["response"]["response"],
+            json!({"behavior": "allow", "updatedInput": {"command": "make", "description": "Build it"}})
+        );
+        assert_eq!(
+            lines[2]["response"]["response"],
+            json!({"behavior": "deny", "message": "not now"})
+        );
     }
 
     /// A program that prints the file `<n>` for the line `<n>` of stdin, then stops when there

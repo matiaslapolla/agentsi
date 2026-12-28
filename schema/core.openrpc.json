@@ -1120,6 +1120,28 @@
         ],
         "type": "object"
       },
+      "Allowed": {
+        "description": "One thing that the owner allowed for the rest of a conversation.",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "description": "The sentence of `in_chat`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "at"
+        ],
+        "type": "object"
+      },
       "ApiKey": {
         "description": "An API key. `Debug` hides it.",
         "type": "string"
@@ -1128,7 +1150,7 @@
         "properties": {
           "changes": {
             "items": {
-              "$ref": "#/components/schemas/FileChange"
+              "$ref": "#/components/schemas/FileChange2"
             },
             "type": "array"
           },
@@ -1832,6 +1854,46 @@
           "removed"
         ],
         "type": "string"
+      },
+      "ChangedFile": {
+        "properties": {
+          "added": {
+            "description": "The lines. Null for a binary file.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/FileChange"
+          },
+          "from": {
+            "description": "The old path of a renamed file.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "From the root of the repo.",
+            "type": "string"
+          },
+          "removed": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "change"
+        ],
+        "type": "object"
       },
       "ChartKind": {
         "description": "The kind of a chart view.",
@@ -3126,6 +3188,15 @@
         "type": "string"
       },
       "FileChange": {
+        "enum": [
+          "added",
+          "changed",
+          "deleted",
+          "renamed"
+        ],
+        "type": "string"
+      },
+      "FileChange2": {
         "description": "A file of the stage that differs from what the database holds.",
         "properties": {
           "diff": {
@@ -3271,6 +3342,49 @@
           "path",
           "entries",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "Folder": {
+        "description": "The state of a project folder.",
+        "properties": {
+          "branch": {
+            "description": "The branch, or null for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "The same as one sentence. Null for 0.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missing_lockfiles": {
+            "items": {
+              "$ref": "#/components/schemas/MissingLockfile"
+            },
+            "type": "array"
+          },
+          "problem": {
+            "description": "Why an agent cannot work on a copy of it, as one sentence. Null: it can.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uncommitted": {
+            "description": "The files with changes that are not committed. A work copy does not have them.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "uncommitted",
+          "missing_lockfiles"
         ],
         "type": "object"
       },
@@ -4830,6 +4944,50 @@
         ],
         "type": "object"
       },
+      "LocalSession": {
+        "description": "One session of a program on this computer.",
+        "properties": {
+          "at": {
+            "description": "The last change of its file. ISO 8601 UTC.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The folder where it ran. Null when the file does not say it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id for `sessions.resume`.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why it cannot be read or resumed, as one sentence. Null: it can.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderName",
+            "description": "Show its `name` as it is: it carries \"Experimental\"."
+          },
+          "title": {
+            "description": "The title of the program, else the first message. Null when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "at"
+        ],
+        "type": "object"
+      },
       "Manifest": {
         "description": "The commands that the manifest of the folder proposes for Stories mode.",
         "properties": {
@@ -5483,6 +5641,92 @@
         ],
         "type": "object"
       },
+      "MissingLockfile": {
+        "description": "A manifest with no lockfile. The tests in a work copy may need it.",
+        "properties": {
+          "command": {
+            "description": "The command that creates it, for that folder. AgentSI does not run it.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The folder from the root of the repo. Empty: the root.",
+            "type": "string"
+          },
+          "lockfile": {
+            "description": "The file that is missing, such as `package-lock.json`.",
+            "type": "string"
+          },
+          "manifest": {
+            "description": "Such as `package.json`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "All of this as one sentence for the owner.",
+            "type": "string"
+          },
+          "not_in_git": {
+            "description": "True: the file is in the project folder but not in git, so a work copy does not have it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder",
+          "manifest",
+          "lockfile",
+          "command",
+          "not_in_git",
+          "message"
+        ],
+        "type": "object"
+      },
+      "Mode": {
+        "description": "What the agent of a conversation may do, from the strictest to the widest.",
+        "oneOf": [
+          {
+            "const": "read",
+            "description": "It reads the project and changes nothing.",
+            "type": "string"
+          },
+          {
+            "const": "ask",
+            "description": "It works in a copy of the project, and asks before each change and each command.",
+            "type": "string"
+          },
+          {
+            "const": "auto_edit",
+            "description": "It works in a copy of the project, changes files there, and asks for the rest.",
+            "type": "string"
+          }
+        ]
+      },
+      "ModeView": {
+        "description": "The mode of a conversation, in its row of the list.",
+        "properties": {
+          "can": {
+            "description": "The modes that the owner can choose, the strictest first.",
+            "items": {
+              "$ref": "#/components/schemas/Mode"
+            },
+            "type": "array"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Mode",
+            "description": "What counts now: the stricter one of the choice of the owner and of the agent."
+          },
+          "why": {
+            "description": "Why the owner cannot choose the other ones, as one sentence. Null: all are there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "now",
+          "can"
+        ],
+        "type": "object"
+      },
       "Model": {
         "properties": {
           "description": {
@@ -6059,6 +6303,160 @@
           "sources"
         ],
         "type": "object"
+      },
+      "Permission": {
+        "description": "A question of an agent to the owner.",
+        "properties": {
+          "agent": {
+            "description": "The id and the name of the agent that asks.",
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "at": {
+            "description": "ISO 8601 UTC.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "The exact command, or the diff. Show it as code, all of it.",
+            "type": "string"
+          },
+          "ended": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "in_chat": {
+            "description": "What \"Allow in this chat\" covers, as a sentence. Null: do not offer it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PermissionKind"
+          },
+          "not_in_copy": {
+            "default": 0,
+            "description": "The changes of the project folder that are not in the work copy.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "product": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the agent asks, in its own words. Show it as a quote: the agent can be wrong, and a\ntext that it read can have put the words there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/PermissionState"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "title": {
+            "description": "The action in plain words, written by AgentSI.",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What the owner must know before a yes, one sentence each. Written by AgentSI.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "product",
+          "thread",
+          "agent",
+          "agent_name",
+          "at",
+          "kind",
+          "title",
+          "detail",
+          "state"
+        ],
+        "type": "object"
+      },
+      "PermissionAnswer": {
+        "oneOf": [
+          {
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "allow_in_chat",
+            "description": "Only for a request with `in_chat`.",
+            "type": "string"
+          }
+        ]
+      },
+      "PermissionKind": {
+        "oneOf": [
+          {
+            "const": "command",
+            "description": "`detail` is the exact command.",
+            "type": "string"
+          },
+          {
+            "const": "edit",
+            "description": "`detail` is the diff.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "`detail` says what it is.",
+            "type": "string"
+          }
+        ]
+      },
+      "PermissionResult": {
+        "properties": {
+          "permission": {
+            "$ref": "#/components/schemas/Permission"
+          }
+        },
+        "required": [
+          "permission"
+        ],
+        "type": "object"
+      },
+      "PermissionState": {
+        "oneOf": [
+          {
+            "enum": [
+              "allowed",
+              "allowed_in_chat",
+              "denied"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "waiting",
+            "description": "The agent waits for the owner. No time limit turns this into a yes.",
+            "type": "string"
+          },
+          {
+            "const": "ended",
+            "description": "It ended with no answer, and nothing was done. `ended` says why.",
+            "type": "string"
+          }
+        ]
       },
       "PlayPart": {
         "properties": {
@@ -7755,6 +8153,36 @@
         ],
         "type": "object"
       },
+      "SessionsListResult": {
+        "properties": {
+          "next": {
+            "description": "For `before` of the next page. Null when this page is the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problems": {
+            "description": "Why the sessions of a program are not here, one sentence each.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sessions": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LocalSession"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions",
+          "problems"
+        ],
+        "type": "object"
+      },
       "SettingChange": {
         "properties": {
           "key": {
@@ -8631,7 +9059,7 @@
             ]
           },
           "worktree": {
-            "description": "`<repo>/.worktrees/<id>-<slug>`",
+            "description": "`$XDG_STATE_HOME/agentsi/worktrees/<product>/<id>-<slug>`. A session of a version before\n0.3.0 has `<repo>/.worktrees/<id>-<slug>`, and stays there.",
             "type": "string"
           }
         },
@@ -9271,6 +9699,23 @@
             "type": "object"
           },
           {
+            "description": "A question of the agent to the owner. The same item comes again with the answer.",
+            "properties": {
+              "kind": {
+                "const": "permission",
+                "type": "string"
+              },
+              "permission": {
+                "$ref": "#/components/schemas/Permission"
+              }
+            },
+            "required": [
+              "kind",
+              "permission"
+            ],
+            "type": "object"
+          },
+          {
             "description": "The end of a run.",
             "properties": {
               "cost_usd": {
@@ -9437,6 +9882,9 @@
               "null"
             ]
           },
+          "mode": {
+            "$ref": "#/components/schemas/ModeView"
+          },
           "model": {
             "description": "The model that the owner chose for this conversation. Null: the one of the agent.",
             "type": [
@@ -9450,6 +9898,12 @@
               "string",
               "null"
             ]
+          },
+          "permissions": {
+            "description": "The permission requests that wait for the owner. The run waits with them.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "product": {
             "type": "string"
@@ -9473,6 +9927,17 @@
           "updated_at": {
             "description": "The time of the last message. ISO 8601 UTC.",
             "type": "string"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The work copy, once a message made it."
           }
         },
         "required": [
@@ -9482,7 +9947,182 @@
           "state",
           "created_at",
           "updated_at",
-          "queued"
+          "queued",
+          "mode",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "ThreadsAllowedResult": {
+        "properties": {
+          "allowed": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Allowed"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "ThreadsApplyResult": {
+        "oneOf": [
+          {
+            "description": "The branch has the changes now, as a merge commit. The work copy goes on from there.",
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "result": {
+                "const": "applied",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result",
+              "commit",
+              "branch"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Both sides changed the same lines. Nothing changed in the project folder.",
+            "properties": {
+              "files": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "result": {
+                "const": "conflict",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result",
+              "files"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "These files have changes in the project folder that are not committed. Nothing changed\nthere.",
+            "properties": {
+              "files": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "result": {
+                "const": "not_committed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result",
+              "files"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ThreadsArchiveResult": {
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          },
+          "work": {
+            "$ref": "#/components/schemas/WorkLeft",
+            "description": "What happened with the work copy. Only a copy with nothing to lose goes."
+          }
+        },
+        "required": [
+          "thread",
+          "work"
+        ],
+        "type": "object"
+      },
+      "ThreadsChangesResult": {
+        "properties": {
+          "diff": {
+            "description": "All files as one unified diff.",
+            "type": "string"
+          },
+          "diff_cut": {
+            "description": "True: the diff is longer than what is here. The files are complete.",
+            "type": "boolean"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ChangedFile"
+            },
+            "type": "array"
+          },
+          "into": {
+            "description": "The branch of the project folder that `threads.apply` changes. Null: the folder is on no\nbranch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why `threads.apply` cannot work now, as one sentence: do not offer it. With an empty\n`version`, somebody deleted the folder and the branch of the copy, and `threads.discard`\nwith that empty version starts again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "It names exactly this state of the files. `threads.apply` and `threads.discard` need\nit. Empty without a work copy.",
+            "type": "string"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: the conversation has no work copy, so it changed nothing."
+          }
+        },
+        "required": [
+          "version",
+          "files",
+          "diff",
+          "diff_cut"
+        ],
+        "type": "object"
+      },
+      "ThreadsDeleteResult": {
+        "properties": {
+          "work": {
+            "$ref": "#/components/schemas/WorkLeft",
+            "description": "What happened with the work copy. `kept`: AgentSI could not read it, so it stays on the\ndisk with its branch."
+          }
+        },
+        "required": [
+          "work"
+        ],
+        "type": "object"
+      },
+      "ThreadsDiscardResult": {
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        },
+        "required": [
+          "thread"
         ],
         "type": "object"
       },
@@ -9611,6 +10251,43 @@
         },
         "required": [
           "threads"
+        ],
+        "type": "object"
+      },
+      "ThreadsModeResult": {
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Folder"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The project folder now, for a mode that works in a copy: the changes that the copy does\nnot have, and the lockfiles that are missing. Null for `read`."
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ThreadView"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "type": "object"
+      },
+      "ThreadsPermissionsResult": {
+        "properties": {
+          "permissions": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "permissions"
         ],
         "type": "object"
       },
@@ -10579,6 +11256,82 @@
           }
         },
         "type": "object"
+      },
+      "WorkCopy": {
+        "description": "The work copy of a conversation: a git worktree on a branch of its own.",
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "not_in_copy": {
+            "description": "The changes in the project folder that were not committed when the copy was made, so\nthey are not in it. 0: none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "The absolute folder. It is outside the project.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "branch",
+          "not_in_copy"
+        ],
+        "type": "object"
+      },
+      "WorkLeft": {
+        "description": "What an archive or a delete did with the work copy.",
+        "oneOf": [
+          {
+            "description": "There was none.",
+            "properties": {
+              "result": {
+                "const": "none",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It had no change that the branch of the owner does not have, so it is gone.",
+            "properties": {
+              "result": {
+                "const": "removed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It has changes, so the folder and the branch stay. `message` says it to the owner.",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "result": {
+                "const": "kept",
+                "type": "string"
+              },
+              "work": {
+                "$ref": "#/components/schemas/WorkCopy"
+              }
+            },
+            "required": [
+              "result",
+              "work",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "WrittenBy": {
         "description": "Who wrote an item.",
@@ -13418,7 +14171,7 @@
       }
     },
     {
-      "description": "Moves a conversation to the archive. `busy` while it runs. In the archive it can be read and found, and it takes no message.",
+      "description": "Moves a conversation to the archive. `busy` while it runs. In the archive it can be read and found, and it takes no message. A work copy with changes stays, and the answer says so.",
       "errors": [
         {
           "code": -32602,
@@ -13477,7 +14230,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/ThreadResult"
+          "$ref": "#/components/schemas/ThreadsArchiveResult"
         }
       }
     },
@@ -13532,7 +14285,7 @@
       }
     },
     {
-      "description": "Deletes a conversation with its messages, its queue, its draft and its images, and stops its run. Nothing brings it back. The client asks first.",
+      "description": "Deletes a conversation with its messages, its queue, its draft and its images, and stops its run. Nothing brings it back. The client asks first. `conflict` when its work copy has changes that `discard` does not name: then nothing is deleted, and the message says how many files it is about.",
       "errors": [
         {
           "code": -32602,
@@ -13581,6 +14334,18 @@
       "paramStructure": "by-name",
       "params": [
         {
+          "description": "`version` of the `threads.changes` that the owner saw and agreed to lose. Without it, a\nconversation with changes in its work copy stays.",
+          "name": "discard",
+          "required": false,
+          "schema": {
+            "description": "`version` of the `threads.changes` that the owner saw and agreed to lose. Without it, a\nconversation with changes in its work copy stays.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "thread",
           "required": true,
           "schema": {
@@ -13591,7 +14356,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/Empty"
+          "$ref": "#/components/schemas/ThreadsDeleteResult"
         }
       }
     },
@@ -14621,6 +15386,778 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ThreadsImageResult"
+        }
+      }
+    },
+    {
+      "description": "Chooses the mode of a conversation. A wider mode counts from the next message. A stricter one counts at once, also for a run, and `read` denies each request that waits. `conflict` for a mode that is not in `mode.can`.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.mode",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Mode"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsModeResult"
+        }
+      }
+    },
+    {
+      "description": "The permission requests that wait for the owner.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.permissions",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Null: all projects.",
+          "name": "product",
+          "required": false,
+          "schema": {
+            "description": "Null: all projects.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Only the ones of this conversation.",
+          "name": "thread",
+          "required": false,
+          "schema": {
+            "description": "Only the ones of this conversation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsPermissionsResult"
+        }
+      }
+    },
+    {
+      "description": "Answers a permission request. `conflict` when it has an answer already, when it ended, or for `allow_in_chat` on a request that does not offer it.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.permission_answer",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "answer",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PermissionAnswer"
+          }
+        },
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PermissionResult"
+        }
+      }
+    },
+    {
+      "description": "What the owner allowed for the rest of a conversation.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.allowed",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsAllowedResult"
+        }
+      }
+    },
+    {
+      "description": "Takes back one thing of `threads.allowed`. The agent asks for it again.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.allowed_remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "What a conversation changed in its work copy and what is not in the branch of the owner yet. It reads git each time, so call it when somebody looks and at the end of a run.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.changes",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsChangesResult"
+        }
+      }
+    },
+    {
+      "description": "Merges the changes of a conversation into the branch of the project folder. The client asks the owner first, in each mode: no agent can call this. `conflict` when the changes or the branch are not the ones of `version` and `into`, and `busy` during a run.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.apply",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "`into` of the same answer.",
+          "name": "into",
+          "required": true,
+          "schema": {
+            "description": "`into` of the same answer.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "`version` of the `threads.changes` that the owner saw.",
+          "name": "version",
+          "required": true,
+          "schema": {
+            "description": "`version` of the `threads.changes` that the owner saw.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsApplyResult"
+        }
+      }
+    },
+    {
+      "description": "Deletes the work copy of a conversation with its changes and its branch. Nothing brings them back, so the client asks the owner first. The next message in a mode that works makes a new copy. `conflict` when the changes are not the ones of `version`, and `busy` during a run.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "threads.discard",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "thread",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "`version` of the `threads.changes` that the owner saw.",
+          "name": "version",
+          "required": true,
+          "schema": {
+            "description": "`version` of the `threads.changes` that the owner saw.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ThreadsDiscardResult"
+        }
+      }
+    },
+    {
+      "description": "Says what a work copy of a project would not have: the changes that are not committed, and the lockfiles that are missing. Call it before a story run. It changes nothing and runs no command of the project.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "work.check",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "True: the repo of the stories of the project, not its first folder.",
+          "name": "stories",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "True: the repo of the stories of the project, not its first folder.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Folder"
+        }
+      }
+    },
+    {
+      "description": "The sessions of Claude Code and Codex in the folders of a project, without the ones of the conversations of AgentSI. It sends no event: call it when the list opens.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "sessions.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The `next` of the page before.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "description": "The `next` of the page before.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "50 without it, at most 200.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "50 without it, at most 200.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SessionsListResult"
+        }
+      }
+    },
+    {
+      "description": "Opens a terminal of the project that goes on with a session. By default the program makes a copy of it, so the first one stays as it is. `unavailable` when the session or its folder is gone.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "sessions.resume",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "cols",
+          "required": false,
+          "schema": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProviderId"
+          }
+        },
+        {
+          "name": "rows",
+          "required": false,
+          "schema": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "True: go on in the session itself, and not in a copy. Another program can have it open.",
+          "name": "same",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "True: go on in the session itself, and not in a copy. Another program can have it open.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TerminalInfo"
         }
       }
     },
@@ -23057,7 +24594,7 @@
       ]
     },
     {
-      "description": "A conversation is new, or its row of the list changed: the state, the title, the time, the archive mark, the queue or the model.",
+      "description": "A conversation is new, or its row of the list changed: the state, the title, the time, the archive mark, the queue, the model, the mode, the permission requests or the work copy.",
       "name": "threads.changed",
       "params": [
         {
@@ -23191,6 +24728,19 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "A permission request is new, or it has an answer or an end now. The item of the conversation changes with it.",
+      "name": "threads.permission",
+      "params": [
+        {
+          "name": "permission",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Permission"
           }
         }
       ]

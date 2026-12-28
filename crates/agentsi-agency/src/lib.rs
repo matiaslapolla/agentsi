@@ -17,8 +17,11 @@ pub mod git_env;
 pub mod gitpanel;
 pub mod import;
 pub mod knowledge;
+pub mod local_sessions;
+pub mod lockfiles;
 pub mod marks;
 pub mod meeting;
+pub mod permit;
 pub mod prompt_inputs;
 pub mod provider;
 pub mod reflect;
@@ -32,5 +35,6 @@ pub mod snapshot;
 pub mod status;
 pub mod story;
 pub mod tickets;
+pub mod worktrees;
 
 pub use error::{Error, Result};

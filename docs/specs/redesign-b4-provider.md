@@ -2,6 +2,8 @@
 
 **Status:** implemented on `redesign/b4-provider` · **Source:** decisions agentes-2, chat-2, chat-3 and info-1; `R4.md` (Design, R4-3, R4-4), `R5.md` (R5-3)
 
+> Unit C2 changed P3, C6 and C11: see `redesign-c2-permissions.md`. Both providers ask for each action, and the core remembers "Allow in this chat".
+
 ## Problem
 
 AgentSI starts only `claude`, with 3 launchers and 4 parsers, and clients get raw Claude JSON. A second provider would double that. Nobody had run a Codex conversation from AgentSI.
