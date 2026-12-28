@@ -11,10 +11,7 @@ use crate::menus::{MenuRequest, Target};
 use crate::model::ProductRef;
 
 fn product_a() -> ProductRef {
-    ProductRef {
-        host: None,
-        id: "a".into(),
-    }
+    ProductRef { id: "a".into() }
 }
 
 /// Over the Products pane, and outside the box of the palette and of the prompt.

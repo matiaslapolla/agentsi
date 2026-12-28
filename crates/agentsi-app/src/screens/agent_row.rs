@@ -78,7 +78,7 @@ pub fn desk_cards(
         .map(|role| {
             let speaking = center
                 .as_ref()
-                .is_some_and(|c| c.read(cx).is_speaking(state.remote.as_deref(), role));
+                .is_some_and(|c| c.read(cx).is_speaking(role));
             let (s, word) = with_speech(desk_card(role, live, sessions), speaking);
             card(role, s, word)
         })
@@ -87,12 +87,7 @@ pub fn desk_cards(
 
 /// The cards of the roles that ran in `run`, in the order of `roster`. A role with no run shows
 /// no card, because no event set its state.
-pub fn meeting_cards(
-    run: &LiveMeeting,
-    roster: &[String],
-    host: Option<&str>,
-    cx: &App,
-) -> Vec<AgentCard> {
+pub fn meeting_cards(run: &LiveMeeting, roster: &[String], cx: &App) -> Vec<AgentCard> {
     let center = Alerts::try_get(cx);
     let mut order: Vec<&str> = roster.iter().map(String::as_str).collect();
     for p in &run.role_cards {
@@ -105,7 +100,7 @@ pub fn meeting_cards(
         .filter_map(|role| {
             let speaking = center
                 .as_ref()
-                .is_some_and(|c| c.read(cx).is_speaking(host, role));
+                .is_some_and(|c| c.read(cx).is_speaking(role));
             let (s, word) = with_speech(run.card(role)?, speaking);
             Some(card(role, s, word))
         })

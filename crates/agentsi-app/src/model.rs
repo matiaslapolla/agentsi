@@ -1,8 +1,5 @@
-//! What the app knows about each core: the products, the terminals with their program
-//! state. Each host has one `CoreState` entity, and `Cores` holds them.
-//!
-//! A screen or a pane holds the entity of its product's host and reads the link from it.
-//! It holds no other core, so a write of a screen cannot reach another host.
+//! What the app knows about the core: the products, the terminals with their program state,
+//! and voice mode. One `CoreState` entity holds it, and each screen and pane reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -17,12 +14,10 @@ use agentsi_proto::events::{
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::{PlayState, VoiceState};
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
-use agentsi_proto::terminal_api::{
-    AgentRecord, AgentTree, Agents, Kill, List, TerminalId, TerminalInfo,
-};
+use agentsi_proto::terminal_api::{AgentRecord, AgentTree, Agents, List, TerminalInfo};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
-use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter};
+use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter};
 
 use crate::alerts::{Alerts, Name};
 use crate::git_marks::GitMarks;
@@ -137,34 +132,29 @@ pub enum Applied {
     Unknown,
 }
 
-/// The state of the link to the core of a host: this device or an SSH host.
+/// The state of the link to the core.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostState {
+pub enum LinkState {
     Connecting,
     Up,
     /// The link to the core broke, with the reason.
     Off(String),
 }
 
-impl HostState {
-    /// The word of the state in the sidebar, the settings screen and the log.
+impl LinkState {
+    /// The word of the state in the sidebar.
     pub fn word(&self) -> &'static str {
         match self {
-            HostState::Connecting => "connecting",
-            HostState::Up => "connected",
-            HostState::Off(_) => DEVICE_OFF,
+            LinkState::Connecting => "connecting",
+            LinkState::Up => "connected",
+            LinkState::Off(_) => "device off",
         }
     }
 }
 
-/// The word of a host that does not answer.
-pub const DEVICE_OFF: &str = "device off";
-
-/// One product of one host. A local product and a product of a host can have the same id.
+/// One product, by its id.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProductRef {
-    /// The SSH host, or `None` for this device.
-    pub host: Option<String>,
     pub id: String,
 }
 
@@ -173,10 +163,7 @@ pub struct ProductRef {
 pub enum CoreEvent {
     /// The data of this core changed: its open screens read again.
     DataChanged,
-    /// The host answers again on a new link: its screens read again and its panes attach.
-    Up,
-    /// The product list of this core changed: a product was archived or restored, or the
-    /// host came back with another list.
+    /// The product list changed: a product was archived or restored.
     Products,
 }
 
@@ -203,12 +190,8 @@ pub struct FilesNotice(pub Notification);
 impl EventEmitter<FilesNotice> for CoreState {}
 
 pub struct CoreState {
-    /// The link of this core. A core of an SSH host gets a new link at each connection, so
-    /// read it at each call.
     pub link: Arc<Link>,
-    /// The name of the SSH host of this core, or `None` for the core of this device.
-    pub remote: Option<String>,
-    pub host: HostState,
+    pub link_state: LinkState,
     pub products: Vec<ProductInfo>,
     /// The archived products of `product.list`. The sidebar shows them on request.
     pub archived_products: Vec<ProductInfo>,
@@ -222,12 +205,10 @@ pub struct CoreState {
     /// Notices for the owner, newest last. For example: panes that the app dropped at start.
     pub notices: Vec<String>,
     /// The product of the sidebar selection: `Ctrl+T` opens a terminal in its folder.
-    /// Only the state of this device holds it, and it can name a product of any host.
     pub active: Option<ProductRef>,
     /// The terminal of the focused pane, as the app last reported it with `focus.report`.
     pub focused: Option<String>,
-    /// The meetings of this core. A meeting belongs to one core, so two cores with the same
-    /// product id show two meetings.
+    /// The meetings of this core.
     pub meetings: Option<Entity<MeetingFeed>>,
     /// Terminals whose tab the owner closed. The core lists them until the program stops,
     /// so a later `terminal.list` must not add them again.
@@ -246,8 +227,7 @@ impl CoreState {
     pub fn new(link: Arc<Link>) -> CoreState {
         CoreState {
             link,
-            remote: None,
-            host: HostState::Connecting,
+            link_state: LinkState::Connecting,
             products: Vec::new(),
             archived_products: Vec::new(),
             products_error: None,
@@ -298,7 +278,7 @@ impl CoreState {
         }
     }
 
-    /// What the owner reads when the core of this device runs another version than this app.
+    /// What the owner reads when the core runs another version than this app.
     /// An update leaves the old core running while the app is open.
     pub fn version_note(&self) -> Option<String> {
         const APP: &str = env!("CARGO_PKG_VERSION");
@@ -308,28 +288,6 @@ impl CoreState {
                 "The core runs version {core}, and this app is version {APP}. Restart the core to use one version."
             )
         })
-    }
-
-    /// The state of the core of SSH host `name`, before its first connection.
-    pub fn remote(name: &str, products: Vec<ProductInfo>) -> CoreState {
-        CoreState {
-            remote: Some(name.to_string()),
-            products,
-            ..CoreState::new(Link::lost("the host is not connected yet"))
-        }
-    }
-
-    /// Why the screens of this core cannot read it now. The core of this device has no
-    /// such state: without it the app does not start.
-    pub fn away(&self) -> Option<(String, Option<String>)> {
-        let name = self.remote.as_deref()?;
-        match &self.host {
-            HostState::Up => None,
-            HostState::Connecting => Some((format!("Connecting to {name}…"), None)),
-            HostState::Off(why) => {
-                Some((format!("{name}: {}", self.host.word()), Some(why.clone())))
-            }
-        }
     }
 
     /// The link broke, so no meeting of this core can report its end.
@@ -343,23 +301,20 @@ impl CoreState {
         }
     }
 
-    /// Takes the terminal list of a new connection. A terminal that the list does not
-    /// hold ended with the old core. Returns the terminals whose tab the owner closed while
-    /// the host was off: they still run, and the caller stops them.
-    pub fn sync(&mut self, list: Vec<TerminalInfo>) -> Vec<String> {
-        let (closed, list): (Vec<_>, Vec<_>) =
-            list.into_iter().partition(|t| self.gone.contains(&t.id));
-        let listed: BTreeSet<String> = list.iter().map(|t| t.id.clone()).collect();
-        self.terminals.retain(|id, _| listed.contains(id));
-        self.agents.retain(|id, _| listed.contains(id));
-        for info in list {
-            self.put(info);
-        }
-        closed.into_iter().map(|t| t.id).collect()
-    }
-
     pub fn product(&self, id: &str) -> Option<&ProductInfo> {
         self.products.iter().find(|p| p.id == id)
+    }
+
+    /// The active product after a change of the list: `active` while the core lists it, else
+    /// the first product, else `None`. A call with no active product gives none.
+    pub fn keep_active(&self, active: Option<&ProductRef>) -> Option<ProductRef> {
+        let active = active?;
+        if self.product(&active.id).is_some() {
+            return Some(active.clone());
+        }
+        self.products
+            .first()
+            .map(|p| ProductRef { id: p.id.clone() })
     }
 
     /// The products that have a terminal that waits for the owner.
@@ -464,76 +419,9 @@ impl CoreState {
     }
 }
 
-/// The core of each host. The order of `remote` is the order of `hosts.toml`.
-#[derive(Clone)]
-pub struct Cores {
-    pub local: Entity<CoreState>,
-    pub remote: Vec<(String, Entity<CoreState>)>,
-}
-
-impl Cores {
-    pub fn new(local: Entity<CoreState>) -> Cores {
-        Cores {
-            local,
-            remote: Vec::new(),
-        }
-    }
-
-    /// The core of `host`, or `None` for a host that `hosts.toml` does not list. A caller
-    /// never takes the local core in place of a missing host.
-    pub fn of(&self, host: Option<&str>) -> Option<&Entity<CoreState>> {
-        match host {
-            None => Some(&self.local),
-            Some(name) => self.remote.iter().find(|(n, _)| n == name).map(|(_, c)| c),
-        }
-    }
-
-    pub fn all(&self) -> impl Iterator<Item = &Entity<CoreState>> {
-        std::iter::once(&self.local).chain(self.remote.iter().map(|(_, c)| c))
-    }
-
-    /// The active product after a change of the lists: `active` while its core lists it, else
-    /// the first product of the sidebar, else `None`. A call with no active product gives none.
-    pub fn keep_active(&self, active: Option<&ProductRef>, cx: &App) -> Option<ProductRef> {
-        let active = active?;
-        let listed = |p: &ProductRef| {
-            self.of(p.host.as_deref())
-                .is_some_and(|c| c.read(cx).product(&p.id).is_some())
-        };
-        if listed(active) {
-            return Some(active.clone());
-        }
-        self.all().find_map(|c| {
-            let core = c.read(cx);
-            core.products.first().map(|p| ProductRef {
-                host: core.remote.clone(),
-                id: p.id.clone(),
-            })
-        })
-    }
-
-    pub fn names(&self) -> BTreeSet<String> {
-        self.remote.iter().map(|(n, _)| n.clone()).collect()
-    }
-
-    /// The core of `host` for a panel of the saved layout. A host that left `hosts.toml`
-    /// gets a core of its own that stays off.
-    pub fn for_panel(&self, host: Option<&str>, cx: &mut App) -> Entity<CoreState> {
-        if let Some(c) = self.of(host) {
-            return c.clone();
-        }
-        let name = host.unwrap_or_default();
-        cx.new(|_| {
-            let mut s = CoreState::remote(name, Vec::new());
-            s.host = HostState::Off("This host is not in hosts.toml.".into());
-            s
-        })
-    }
-}
-
 /// Takes one event of a core: `data.changed` and `lagged` make the screens of that core read
 /// again, and a terminal that the app does not know reads the list again. The list runs on
-/// its own task, so a slow host holds up no other event. A `meeting.*` event goes to the
+/// its own task, so a slow read holds up no other event. A `meeting.*` event goes to the
 /// meetings of that core only, so no other view draws.
 pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp) {
     raise_alerts(core, n, cx);
@@ -655,7 +543,7 @@ pub fn raise_alerts(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncAp
     let Some(center) = cx.update(|cx| Alerts::try_get(cx)) else {
         return;
     };
-    let (host, name, focused) = core.read_with(cx, |s, _| {
+    let (name, focused) = core.read_with(cx, |s, _| {
         let term = n
             .params
             .get("id")
@@ -665,14 +553,10 @@ pub fn raise_alerts(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncAp
             title: term.map(|t| t.title.clone()).unwrap_or_default(),
             product: term.and_then(|t| t.product.clone()),
         };
-        (s.remote.clone(), name, s.focused.clone())
+        (name, s.focused.clone())
     });
-    center.update(cx, |c, cx| {
-        c.hear(host.as_deref(), n, focused.as_deref(), cx)
-    });
-    center.update(cx, |c, cx| {
-        c.take(host.as_deref(), n, &|_| name.clone(), cx)
-    });
+    center.update(cx, |c, cx| c.hear(n, focused.as_deref(), cx));
+    center.update(cx, |c, cx| c.take(n, &|_| name.clone(), cx));
 }
 
 /// Reads the pending decisions of `product` and tells the alert center.
@@ -680,19 +564,16 @@ fn read_desk(core: &Entity<CoreState>, product: &str, cx: &mut AsyncApp) {
     let Some(center) = cx.update(|cx| Alerts::try_get(cx)) else {
         return;
     };
-    let (host, call) = core.read_with(cx, |s, _| {
-        (
-            s.remote.clone(),
-            s.link.call::<ProductDesk>(&ProductDeskParams {
-                product: product.to_string(),
-            }),
-        )
+    let call = core.read_with(cx, |s, _| {
+        s.link.call::<ProductDesk>(&ProductDeskParams {
+            product: product.to_string(),
+        })
     });
     let product = product.to_string();
     cx.spawn(async move |cx| {
         if let Ok(desk) = call.await {
             center.update(cx, |c, cx| {
-                c.take_desk(host.as_deref(), &product, &desk.pending_decisions, cx)
+                c.take_desk(&product, &desk.pending_decisions, cx)
             });
         }
     })
@@ -713,16 +594,13 @@ pub fn take_sessions(core: &Entity<CoreState>, reads: Vec<SessionRead>, cx: &mut
                 Err(CallError::Rpc(_)) => Vec::new(),
                 Err(CallError::Link(_)) => continue,
             };
-            let host = core.update(cx, |s, cx| {
+            core.update(cx, |s, cx| {
                 if s.set_sessions(&product, items.clone()) {
                     cx.notify();
                 }
-                s.remote.clone()
             });
             if let Some(center) = cx.update(|cx| Alerts::try_get(cx)) {
-                center.update(cx, |c, cx| {
-                    c.take_stories(host.as_deref(), &product, &items, cx)
-                });
+                center.update(cx, |c, cx| c.take_stories(&product, &items, cx));
             }
         }
     })
@@ -744,30 +622,6 @@ fn read_agents(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     .detach();
 }
 
-/// The host answers again: the views read its core, and its terminal list is read again.
-pub fn take_up(core: &Entity<CoreState>, cx: &mut AsyncApp) {
-    let (call, sessions) = core.update(cx, |s, cx| {
-        cx.emit(CoreEvent::Up);
-        let all = s.products.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
-        (s.link.call::<List>(&Empty {}), s.read_sessions(all))
-    });
-    take_sessions(core, sessions, cx);
-    read_agents(core, cx);
-    let core = core.clone();
-    cx.spawn(async move |cx| {
-        if let Ok(list) = call.await {
-            core.update(cx, |s, cx| {
-                for id in s.sync(list.terminals) {
-                    drop(s.link.call::<Kill>(&TerminalId { id }));
-                }
-                cx.notify();
-            });
-        }
-    })
-    .detach();
-}
-
-/// Two cores that both hold product `demo`, for the tests of the views.
 /// The products that the sidebar lists. An archived product stays out, as on the web page.
 /// A core that sends no `archived` field has no archived product.
 pub fn listed(products: Vec<ProductInfo>) -> Vec<ProductInfo> {
@@ -775,46 +629,37 @@ pub fn listed(products: Vec<ProductInfo>) -> Vec<ProductInfo> {
 }
 
 #[cfg(test)]
-pub(crate) mod two_cores {
+pub(crate) mod test_core {
     use std::os::unix::net::UnixStream;
 
     use gpui::TestAppContext;
 
     use super::*;
+    use gpui_kit::AppContext as _;
 
-    pub(crate) struct TwoCores {
-        pub cores: Cores,
-        /// The sockets of the two cores: what a view sent to each one.
-        pub local: UnixStream,
-        pub studio: UnixStream,
+    pub(crate) struct TestCore {
+        pub core: Entity<CoreState>,
+        /// The other end of the link: what a view sent to the core.
+        pub sent: UnixStream,
     }
 
-    fn state(remote: Option<&str>, end: UnixStream) -> CoreState {
-        let mut s = CoreState::new(Arc::new(Link::for_tests(end)));
-        s.remote = remote.map(String::from);
-        s.host = HostState::Up;
-        s.products = vec![ProductInfo {
-            id: "demo".into(),
-            name: "Demo".into(),
-            path: None,
-            archived: false,
-        }];
-        s
-    }
-
-    pub(crate) fn two_cores(cx: &mut TestAppContext) -> TwoCores {
-        let (a, local) = UnixStream::pair().unwrap();
-        let (b, studio) = UnixStream::pair().unwrap();
-        local.set_nonblocking(true).unwrap();
-        studio.set_nonblocking(true).unwrap();
-        let mut cores = Cores::new(cx.new(|_| state(None, a)));
-        let remote = cx.new(|_| state(Some("studio"), b));
-        cores.remote.push(("studio".into(), remote));
-        TwoCores {
-            cores,
-            local,
-            studio,
-        }
+    /// A core with product `demo`, for the tests of the views.
+    pub(crate) fn test_core(cx: &mut TestAppContext) -> TestCore {
+        let (end, sent) = UnixStream::pair().unwrap();
+        sent.set_nonblocking(true).unwrap();
+        let core = cx.new(|cx| {
+            let mut s = CoreState::new(Arc::new(Link::for_tests(end)));
+            s.meetings = Some(cx.new(|_| MeetingFeed(Default::default())));
+            s.link_state = LinkState::Up;
+            s.products = vec![ProductInfo {
+                id: "demo".into(),
+                name: "Demo".into(),
+                path: None,
+                archived: false,
+            }];
+            s
+        });
+        TestCore { core, sent }
     }
 
     /// Each method that the core on `socket` received since the last read.
@@ -836,7 +681,7 @@ pub(crate) mod two_cores {
 
 #[cfg(test)]
 mod tests {
-    use super::two_cores::{methods, two_cores};
+    use super::test_core::{methods, test_core};
     use super::*;
     use gpui::TestAppContext;
     use serde_json::json;
@@ -975,50 +820,38 @@ mod tests {
         assert!(s.terminals.is_empty());
     }
 
-    #[test]
-    fn a_new_connection_drops_the_ended_terminals_and_names_the_closed_ones() {
-        let mut s = state();
-        s.put(info("t1-a", None));
-        s.put(info("t2-a", None));
-        s.put(info("t3-a", None));
-        s.close("t3-a");
-        let closed = s.sync(vec![info("t1-a", None), info("t3-a", None)]);
-        assert_eq!(closed, ["t3-a"]);
-        assert_eq!(s.terminals.keys().collect::<Vec<_>>(), ["t1-a"]);
-    }
-
     /// The tree reads `story.list` again when a story changes, because stories have no
     /// progress event.
     #[gpui::test]
     fn a_stories_event_reads_the_story_list_of_its_product_and_lagged_reads_each_product(
         cx: &mut TestAppContext,
     ) {
-        let mut t = two_cores(cx);
+        let mut t = test_core(cx);
         let note = |method: &str, kind: &str| -> Notification {
             serde_json::from_value(json!({"jsonrpc": "2.0", "method": method,
                 "params": {"product": "demo", "kind": kind, "missed": 3}}))
             .unwrap()
         };
         take_event(
-            &t.cores.local,
+            &t.core,
             &note("data.changed", "minutes"),
             &mut cx.to_async(),
         );
         cx.run_until_parked();
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
+        assert_eq!(methods(&mut t.sent), Vec::<String>::new());
         take_event(
-            &t.cores.local,
+            &t.core,
             &note("data.changed", "stories"),
             &mut cx.to_async(),
         );
         cx.run_until_parked();
-        let sent = super::two_cores::received(&mut t.local);
+        let sent = super::test_core::received(&mut t.sent);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["method"], "story.list");
         assert_eq!(sent[0]["params"]["product"], "demo");
-        take_event(&t.cores.local, &note("core.lagged", ""), &mut cx.to_async());
+        take_event(&t.core, &note("core.lagged", ""), &mut cx.to_async());
         cx.run_until_parked();
-        assert!(methods(&mut t.local).contains(&"story.list".to_string()));
+        assert!(methods(&mut t.sent).contains(&"story.list".to_string()));
     }
 
     fn story(id: &str, status: &str, session: Option<&str>, archived: bool) -> Story {
@@ -1066,41 +899,14 @@ mod tests {
         assert!(!s.set_reflecting("demo", true));
         assert!(s.set_reflecting("demo", false));
     }
-
-    #[gpui::test]
-    fn a_missing_host_has_no_core_and_is_never_the_local_core(cx: &mut gpui::TestAppContext) {
-        let t = two_cores::two_cores(cx);
-        let local = t.cores.local.entity_id();
-        assert_eq!(t.cores.of(None).unwrap().entity_id(), local);
-        assert_ne!(t.cores.of(Some("studio")).unwrap().entity_id(), local);
-        assert!(t.cores.of(Some("laptop")).is_none());
-        let gone = cx.update(|cx| t.cores.for_panel(Some("laptop"), cx));
-        assert_ne!(gone.entity_id(), local);
-        assert!(gone.read_with(cx, |s, _| s.away().is_some()));
-    }
-
-    #[test]
-    fn only_a_core_of_a_host_can_be_away() {
-        let mut s = state();
-        s.host = HostState::Off("gone".into());
-        assert_eq!(s.away(), None);
-        let mut r = CoreState::remote("studio", Vec::new());
-        assert_eq!(r.away().unwrap().0, "Connecting to studio…");
-        r.host = HostState::Off("gone".into());
-        assert_eq!(
-            r.away(),
-            Some(("studio: device off".into(), Some("gone".into())))
-        );
-        r.host = HostState::Up;
-        assert_eq!(r.away(), None);
-    }
 }
 
 #[cfg(test)]
 mod product_tests {
-    use super::two_cores::{methods, two_cores};
+    use super::test_core::{methods, test_core};
     use super::*;
     use gpui::TestAppContext;
+    use gpui_kit::AppContext as _;
     use serde_json::json;
 
     fn info(id: &str) -> ProductInfo {
@@ -1112,50 +918,8 @@ mod product_tests {
         }
     }
 
-    fn at(host: Option<&str>, id: &str) -> ProductRef {
-        ProductRef {
-            host: host.map(String::from),
-            id: id.into(),
-        }
-    }
-
-    /// B5: the host reconnects with the active product archived.
-    #[gpui::test]
-    fn the_active_product_moves_when_its_core_stops_listing_it(cx: &mut TestAppContext) {
-        let t = two_cores(cx);
-        let studio = t.cores.of(Some("studio")).unwrap().clone();
-        studio.update(cx, |s, cx| {
-            s.set_products(vec![info("demo"), info("old")], cx)
-        });
-        let on_studio = Some(at(Some("studio"), "old"));
-        cx.update(|cx| assert_eq!(t.cores.keep_active(on_studio.as_ref(), cx), on_studio));
-        studio.update(cx, |s, cx| s.set_products(vec![info("demo")], cx));
-        cx.update(|cx| {
-            assert_eq!(
-                t.cores.keep_active(on_studio.as_ref(), cx),
-                Some(at(None, "demo")),
-                "the first product of the sidebar takes its place"
-            );
-            assert_eq!(t.cores.keep_active(None, cx), None);
-            let kept = Some(at(Some("studio"), "demo"));
-            assert_eq!(t.cores.keep_active(kept.as_ref(), cx), kept);
-        });
-        studio.update(cx, |s, cx| s.set_products(vec![], cx));
-        t.cores.local.update(cx, |s, cx| s.set_products(vec![], cx));
-        cx.update(|cx| assert_eq!(t.cores.keep_active(on_studio.as_ref(), cx), None));
-    }
-
-    /// B6: the restore names an archived product as active.
-    #[gpui::test]
-    fn a_saved_active_product_that_is_gone_gives_the_first_product(cx: &mut TestAppContext) {
-        let t = two_cores(cx);
-        cx.update(|cx| {
-            let saved = Some(at(None, "archived-since"));
-            assert_eq!(
-                t.cores.keep_active(saved.as_ref(), cx),
-                Some(at(None, "demo"))
-            );
-        });
+    fn at(id: &str) -> ProductRef {
+        ProductRef { id: id.into() }
     }
 
     #[gpui::test]
@@ -1177,39 +941,59 @@ mod product_tests {
         });
     }
 
+    #[gpui::test]
+    fn the_active_product_moves_when_the_core_stops_listing_it(cx: &mut TestAppContext) {
+        let t = test_core(cx);
+        let core = t.core.clone();
+        core.update(cx, |s, cx| {
+            s.set_products(vec![info("demo"), info("old")], cx)
+        });
+        let old = Some(at("old"));
+        core.read_with(cx, |s, _| {
+            assert_eq!(s.keep_active(old.as_ref()), old);
+            assert_eq!(s.keep_active(None), None);
+        });
+        core.update(cx, |s, cx| s.set_products(vec![info("demo")], cx));
+        core.read_with(cx, |s, _| {
+            assert_eq!(s.keep_active(old.as_ref()), Some(at("demo")));
+        });
+        core.update(cx, |s, cx| s.set_products(vec![], cx));
+        core.read_with(cx, |s, _| assert_eq!(s.keep_active(old.as_ref()), None));
+    }
+
     /// B7: `agentsi restore --product X` with the app open.
     #[gpui::test]
     fn a_data_event_of_kind_product_reads_the_product_list_again(cx: &mut TestAppContext) {
-        let mut t = two_cores(cx);
+        let mut t = test_core(cx);
         let note = |kind: &str| -> Notification {
             serde_json::from_value(json!({"jsonrpc": "2.0", "method": "data.changed",
                 "params": {"product": "demo", "kind": kind}}))
             .unwrap()
         };
-        take_event(&t.cores.local, &note("minutes"), &mut cx.to_async());
+        take_event(&t.core, &note("minutes"), &mut cx.to_async());
         cx.run_until_parked();
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
-        take_event(&t.cores.local, &note("product"), &mut cx.to_async());
+        assert_eq!(methods(&mut t.sent), Vec::<String>::new());
+        take_event(&t.core, &note("product"), &mut cx.to_async());
         cx.run_until_parked();
-        assert_eq!(methods(&mut t.local), ["product.list"]);
+        assert_eq!(methods(&mut t.sent), ["product.list"]);
         // A clear of data can remove a product.
-        take_event(&t.cores.local, &note("clear"), &mut cx.to_async());
+        take_event(&t.core, &note("clear"), &mut cx.to_async());
         cx.run_until_parked();
-        assert_eq!(methods(&mut t.local), ["product.list"]);
+        assert_eq!(methods(&mut t.sent), ["product.list"]);
     }
 
     #[gpui::test]
     fn the_product_list_reply_replaces_the_list_and_tells_the_views(cx: &mut TestAppContext) {
-        let t = two_cores(cx);
+        let t = test_core(cx);
         let seen: std::rc::Rc<std::cell::RefCell<Vec<CoreEvent>>> = Default::default();
         let out = seen.clone();
         cx.update(|cx| {
-            cx.subscribe(&t.cores.local, move |_, e: &CoreEvent, _| {
+            cx.subscribe(&t.core, move |_, e: &CoreEvent, _| {
                 out.borrow_mut().push(*e)
             })
             .detach()
         });
-        t.cores.local.update(cx, |s, cx| {
+        t.core.update(cx, |s, cx| {
             s.set_products(
                 vec![
                     info("a"),
@@ -1222,7 +1006,7 @@ mod product_tests {
             )
         });
         assert_eq!(
-            t.cores.local.read_with(cx, |s, _| s
+            t.core.read_with(cx, |s, _| s
                 .products
                 .iter()
                 .map(|p| p.id.clone())

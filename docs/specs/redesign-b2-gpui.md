@@ -23,7 +23,7 @@ The app uses `gpui-pre` 0.3.11, a snapshot of GPUI, and `gpui-kit` 0.9.0. The ow
 - The pins are in the root `Cargo.toml`. ADR 0009 has the decision, the upgrade notes and the measurements.
 - `--bench stream` shows the front desk of the first product. It sends the `desk.delta` events and the last `desk.item` event that the core sends, so the bench takes the path of a real reply. It stores nothing.
 - The root view marks the start of its render and the end of its paint. The next task of the window thread marks the end of the present. The report has `layout_ms`, `frame_ms`, `cpu` and `gpu`.
-- `crates/agentsi-ui/examples/headless.rs` writes two images with no display.
+- An example of `agentsi-ui` writes images with no display. Since unit K1 it is `gallery --shots`.
 
 ## Acceptance criteria
 

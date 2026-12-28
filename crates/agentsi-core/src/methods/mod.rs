@@ -16,7 +16,6 @@ pub mod files_watch;
 mod general_roles;
 mod git;
 pub mod git_watch;
-mod hosts;
 mod knowledge;
 mod marks;
 mod meeting;
@@ -56,7 +55,6 @@ pub fn router() -> Router {
         .group(marks::register)
         .group(knowledge::register)
         .group(models::register)
-        .group(hosts::register)
         .group(roles::register)
         .group(general_roles::register)
         .group(story::register)

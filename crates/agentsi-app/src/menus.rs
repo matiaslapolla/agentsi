@@ -36,8 +36,8 @@ pub enum Target {
     Reflection(ProductRef),
     /// A story with a session, by story id.
     Story(ProductRef, String),
-    /// A product group: its host and its name.
-    Group(Option<String>, String),
+    /// A product group, by its name.
+    Group(String),
     /// A tab group of the tab bar of the shown space, by id.
     TabGroup(u32),
     /// A screen tab: its tab and its sidebar row. A terminal tab is a `Pane`.
@@ -182,8 +182,6 @@ pub struct Facts {
     pub running: bool,
     /// The product or the pane has a folder.
     pub folder: bool,
-    /// The folder is on this device.
-    pub local: bool,
     /// A meeting runs on the product.
     pub meeting: bool,
     /// A reflection of this window runs on the product.
@@ -213,7 +211,6 @@ impl Facts {
         Facts {
             running: true,
             folder: true,
-            local: true,
             meeting: true,
             reflecting: false,
             session: true,
@@ -313,9 +310,9 @@ pub fn items(target: &Target, f: &Facts) -> Vec<Item> {
             on(MoveToGroup, "Move to group"),
             Item::Separator,
             when(CopyPath, "Copy path", f.folder),
-            when(OpenFolder, "Open folder", f.folder && f.local),
+            when(OpenFolder, "Open folder", f.folder),
             Item::Separator,
-            when(DeleteData, "Delete product data", f.local),
+            on(DeleteData, "Delete product data"),
             on(Archive, "Archive"),
         ],
         Target::Pane(_) => {
@@ -709,23 +706,17 @@ mod tests {
     use agentsi_proto::ticket_api::TicketState;
 
     fn product() -> ProductRef {
-        ProductRef {
-            host: None,
-            id: "a".into(),
-        }
+        ProductRef { id: "a".into() }
     }
 
     fn targets() -> Vec<Target> {
         vec![
             Target::Product(product()),
-            Target::Pane(PaneRef {
-                host: None,
-                id: "t1-a".into(),
-            }),
+            Target::Pane(PaneRef { id: "t1-a".into() }),
             Target::Meeting(product()),
             Target::Reflection(product()),
             Target::Story(product(), "S1".into()),
-            Target::Group(None, "Work".into()),
+            Target::Group("Work".into()),
             Target::TabGroup(1),
             Target::Ticket(product(), "C001".into(), TicketState::Open),
             Target::Tab(gpui_kit::component::dock::PanelId::from_u64(1)),
@@ -977,15 +968,6 @@ mod tests {
         let product_busy = enabled(&t[0], &busy);
         assert!(product_busy.contains(&(Cmd::StartMeeting, false)));
         assert!(product_busy.contains(&(Cmd::Reflect, false)));
-        // The folder of a host is not on this device: it copies, it does not open.
-        let remote = Facts {
-            folder: true,
-            local: false,
-            ..Facts::default()
-        };
-        let product_remote = enabled(&t[0], &remote);
-        assert!(product_remote.contains(&(Cmd::CopyPath, true)));
-        assert!(product_remote.contains(&(Cmd::OpenFolder, false)));
         let story_off = enabled(&t[4], &off);
         assert!(story_off.contains(&(Cmd::Open, true)));
         assert!(story_off.contains(&(Cmd::Accept, false)));

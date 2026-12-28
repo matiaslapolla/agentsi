@@ -1,10 +1,9 @@
-//! The Appearance section: density, corners, the text offset, the color theme, the motion and
-//! the terminal navigation, with a sample row.
+//! The Appearance section: the color theme, the text size and the motion, with a sample row.
 //!
 //! A click applies the choice to the whole app at once and saves it in `appearance.toml`
 //! (see `crate::appearance`).
 
-use agentsi_ui::appearance::{ColorTheme, Corners, Density, Motion, TEXT_OFFSETS};
+use agentsi_ui::appearance::{ColorTheme, Motion, TEXT_OFFSETS};
 use agentsi_ui::components::{Button, ListRow, status_tag};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{Status, WorkState, control, size, space};
@@ -12,14 +11,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{SettingsScreen, pair};
-use crate::appearance::{Look, Navigation};
+use crate::appearance::Look;
 use crate::screens::parts::section;
 
 /// The id of the element that holds the sample row, for the tests.
 pub(super) const SAMPLE: &str = "appearance-sample";
 
 impl SettingsScreen {
-    /// One row of buttons, one for each choice. The current choice has the accent fill.
+    /// One row of buttons, one for each choice. The current choice has the ink fill.
     fn choices<T: Copy + PartialEq + 'static>(
         &self,
         group: &'static str,
@@ -63,24 +62,13 @@ impl SettingsScreen {
             .gap(space(3))
             .child(section("Appearance", None))
             .child(pair(
-                "Density",
+                "Color theme",
                 self.choices(
-                    "appearance-density",
-                    Density::ALL,
-                    now.appearance.density,
-                    |v| Density::label(v).into(),
-                    |a, v| a.appearance.density = v,
-                    cx,
-                ),
-            ))
-            .child(pair(
-                "Corners",
-                self.choices(
-                    "appearance-corners",
-                    Corners::ALL,
-                    now.appearance.corners,
-                    |v| Corners::label(v).into(),
-                    |a, v| a.appearance.corners = v,
+                    "appearance-theme",
+                    ColorTheme::ALL,
+                    now.theme,
+                    |v| ColorTheme::label(v).into(),
+                    |a, v| a.theme = v,
                     cx,
                 ),
             ))
@@ -96,17 +84,6 @@ impl SettingsScreen {
                 ),
             ))
             .child(pair(
-                "Color theme",
-                self.choices(
-                    "appearance-theme",
-                    ColorTheme::ALL,
-                    now.theme,
-                    |v| ColorTheme::label(v).into(),
-                    |a, v| a.theme = v,
-                    cx,
-                ),
-            ))
-            .child(pair(
                 "Motion",
                 self.choices(
                     "appearance-motion",
@@ -114,17 +91,6 @@ impl SettingsScreen {
                     now.motion,
                     |v| Motion::label(v).into(),
                     |a, v| a.motion = v,
-                    cx,
-                ),
-            ))
-            .child(pair(
-                "Terminal navigation",
-                self.choices(
-                    "appearance-navigation",
-                    Navigation::ALL,
-                    now.navigation,
-                    |v| Navigation::label(v).into(),
-                    |a, v| a.navigation = v,
                     cx,
                 ),
             ))
@@ -184,7 +150,7 @@ fn sample() -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use agentsi_ui::appearance::{Appearance, Corners, Density, INK_EM};
+    use agentsi_ui::appearance::{Appearance, INK_EM};
     use agentsi_ui::tokens::{control, size};
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
@@ -242,7 +208,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_settings_screen_lays_out_in_each_of_the_63_combinations(cx: &mut TestAppContext) {
+    fn the_settings_screen_lays_out_at_each_text_size(cx: &mut TestAppContext) {
         let (_t, cx) = setup(cx, None);
         _t.open(cx, crate::screens::settings::Section::Appearance);
         app_size(cx);
@@ -267,7 +233,7 @@ mod tests {
 
             // Three groups of buttons, one under the other, inside the column.
             let mut tops = Vec::new();
-            for (group, count) in [("density", 3), ("corners", 3), ("text", 7)] {
+            for (group, count) in [("theme", 3), ("text", 7), ("motion", 3)] {
                 let g = bounds(cx, &format!("appearance-group:appearance-{group}"));
                 assert!(
                     g.left() >= inner.0 && g.right() <= inner.1,
@@ -313,22 +279,12 @@ mod tests {
             assert!(button.right() <= sample.right(), "{ctx}: the sample is cut");
             // The text of the sample row stays inside it.
             let text = bounds(cx, "list-row:appearance-sample-row:text");
-            // A compact row hides its meta line.
-            let meta_line = if control::shows_meta() {
-                f32::from(size::xs())
-            } else {
-                0.
-            };
-            let ink = (f32::from(size::sm()) + meta_line) * INK_EM;
+            let ink = f32::from(size::sm() + size::xs()) * INK_EM;
             let mid = f32::from(text.top() + text.size.height / 2.);
             assert!(mid - ink / 2. >= f32::from(row.top()), "{ctx}");
             assert!(mid + ink / 2. <= f32::from(row.bottom()), "{ctx}");
         }
-        assert_eq!(
-            row_heights.len(),
-            9,
-            "3 densities, and the rows grow above +2"
-        );
+        assert_eq!(row_heights.len(), 3, "the rows grow above +2");
     }
 
     #[gpui::test]
@@ -341,24 +297,13 @@ mod tests {
         let before = bounds(cx, "list-row:appearance-sample-row").size.height;
         assert_eq!(before, control::row());
 
-        // Compact (button 0 of density), Round (2 of corners), +2 (4 of text).
-        click(cx, "button:appearance-density-0");
-        click(cx, "button:appearance-corners-2");
-        click(cx, "button:appearance-text-4");
-        let want = Appearance {
-            density: Density::Compact,
-            corners: Corners::Round,
-            text_offset: 2,
-        };
+        // +4 is button 6.
+        click(cx, "button:appearance-text-6");
+        let want = Appearance { text_offset: 4 };
         assert_eq!(cx.update(|_, cx| Appearance::get(cx)), want);
         assert_eq!(cx.update(|_, _| agentsi_ui::appearance::current()), want);
         let after = bounds(cx, "list-row:appearance-sample-row").size.height;
-        assert_eq!(f32::from(after), 32., "the drawn row is compact at once");
-        assert_eq!(
-            f32::from(bounds(cx, "button:appearance-text-0").size.height),
-            24.,
-            "a small button is compact"
-        );
+        assert_eq!(f32::from(after), 50., "the drawn row grows at once");
 
         // The file holds the choice, and a new start reads it.
         assert_eq!(
@@ -380,7 +325,7 @@ mod tests {
         draw(cx);
         assert_eq!(
             f32::from(bounds(cx, "list-row:appearance-sample-row").size.height),
-            32.
+            50.
         );
     }
 
@@ -391,9 +336,9 @@ mod tests {
         let (t, cx) = setup(cx, None);
         t.open(cx, crate::screens::settings::Section::Appearance);
         app_size(cx);
-        assert_eq!(current_palette(), Palette::DARK, "no file gives Dark");
+        assert_eq!(current_palette(), Palette::dark(), "no file gives Dark");
         click(cx, "button:appearance-theme-2");
-        assert_eq!(current_palette(), Palette::LIGHT);
+        assert_eq!(current_palette(), Palette::light());
         click(cx, "button:appearance-motion-1");
         assert_eq!(cx.update(|_, cx| Motion::get(cx)), Motion::Reduced);
         assert!(cx.update(|_, cx| cx.reduce_motion()));
@@ -406,42 +351,26 @@ mod tests {
             (ColorTheme::Light, Motion::Full, None)
         );
         click(cx, "button:appearance-theme-1");
-        assert_eq!(current_palette(), Palette::DARK);
+        assert_eq!(current_palette(), Palette::dark());
     }
 
-    /// The sample in numbers: the height of the row, the height and width of the button, the
-    /// width and height of the tag, and the corner radius of the button.
-    fn sample(cx: &mut VisualTestContext) -> [f32; 6] {
+    /// The sample in numbers: the height of the row, the height and width of the button, and the
+    /// width and height of the tag.
+    fn sample(cx: &mut VisualTestContext) -> [f32; 5] {
         let row = bounds(cx, "list-row:appearance-sample-row");
         let button = bounds(cx, "button:appearance-sample-button");
         let tag = bounds(cx, "appearance-sample-tag");
-        let radius = cx.update(|window, _| {
-            let scale = window.scale_factor();
-            let near = |a: f32, b: Pixels| (a - f32::from(b) * scale).abs() <= 1.;
-            window
-                .painted_quads()
-                .iter()
-                .filter(|q| {
-                    near(q.bounds.origin.x.0, button.origin.x)
-                        && near(q.bounds.origin.y.0, button.origin.y)
-                        && near(q.bounds.size.width.0, button.size.width)
-                        && near(q.bounds.size.height.0, button.size.height)
-                })
-                .map(|q| q.corner_radii.top_left.0 / scale)
-                .fold(0., f32::max)
-        });
         [
             f32::from(row.size.height),
             f32::from(button.size.height),
             f32::from(button.size.width),
             f32::from(tag.size.width),
             f32::from(tag.size.height),
-            radius,
         ]
     }
 
     /// Clicks each button of `group` in turn, and gives the sample after each click.
-    fn pick_each(cx: &mut VisualTestContext, group: &str, count: usize) -> Vec<[f32; 6]> {
+    fn pick_each(cx: &mut VisualTestContext, group: &str, count: usize) -> Vec<[f32; 5]> {
         (0..count)
             .map(|i| {
                 click(cx, &format!("button:appearance-{group}-{i}"));
@@ -450,7 +379,7 @@ mod tests {
             .collect()
     }
 
-    fn all_differ(samples: &[[f32; 6]], what: &str) {
+    fn all_differ(samples: &[[f32; 5]], what: &str) {
         for (i, a) in samples.iter().enumerate() {
             for (j, b) in samples.iter().enumerate().skip(i + 1) {
                 assert_ne!(a, b, "{what} {i} and {j} draw the same sample");
@@ -459,7 +388,7 @@ mod tests {
     }
 
     /// A restart: the defaults, then the file. Returns the sample that the file gives.
-    fn restart(cx: &mut VisualTestContext, t: &Setup) -> [f32; 6] {
+    fn restart(cx: &mut VisualTestContext, t: &Setup) -> [f32; 5] {
         let file = appearance_file(t);
         let saved = cx.update(|_, cx| crate::appearance::current(cx));
         assert_eq!(crate::appearance::read(&file), (saved.clone(), None));
@@ -471,30 +400,6 @@ mod tests {
         t.screen.update(cx, |_, cx| cx.notify());
         draw(cx);
         sample(cx)
-    }
-
-    #[gpui::test]
-    fn each_density_changes_the_row_and_the_button_at_once_and_survives_a_restart(
-        cx: &mut TestAppContext,
-    ) {
-        let (t, cx) = setup(cx, None);
-        t.open(cx, crate::screens::settings::Section::Appearance);
-        app_size(cx);
-        let samples = pick_each(cx, "density", 3);
-        all_differ(&samples, "density");
-        assert_eq!(restart(cx, &t), samples[2]);
-    }
-
-    #[gpui::test]
-    fn each_corner_choice_changes_the_button_radius_at_once_and_survives_a_restart(
-        cx: &mut TestAppContext,
-    ) {
-        let (t, cx) = setup(cx, None);
-        t.open(cx, crate::screens::settings::Section::Appearance);
-        app_size(cx);
-        let samples = pick_each(cx, "corners", 3);
-        all_differ(&samples, "corners");
-        assert_eq!(restart(cx, &t), samples[2]);
     }
 
     #[gpui::test]
@@ -516,20 +421,20 @@ mod tests {
         let system = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| match cx.window_appearance() {
                 gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight => {
-                    Palette::LIGHT
+                    Palette::light()
                 }
-                _ => Palette::DARK,
+                _ => Palette::dark(),
             })
         };
         // System, Dark, Light.
         click(cx, "button:appearance-theme-0");
         assert_eq!(current_palette(), system(cx), "System follows the window");
         click(cx, "button:appearance-theme-1");
-        assert_eq!(current_palette(), Palette::DARK);
+        assert_eq!(current_palette(), Palette::dark());
         click(cx, "button:appearance-theme-2");
-        assert_eq!(current_palette(), Palette::LIGHT);
+        assert_eq!(current_palette(), Palette::light());
         restart(cx, &t);
-        assert_eq!(current_palette(), Palette::LIGHT);
+        assert_eq!(current_palette(), Palette::light());
     }
 
     #[gpui::test]
@@ -556,7 +461,7 @@ mod tests {
             "no note at first"
         );
         let file = appearance_file(&t);
-        std::fs::write(&file, "density = \"huge\"\ncorners = round\n").unwrap();
+        std::fs::write(&file, "theme = \"huge\"\nmotion = full\n").unwrap();
         cx.update(|_, cx| crate::appearance::install(cx, Some(file.clone())));
         t.screen.update(cx, |_, cx| cx.notify());
         draw(cx);
@@ -574,21 +479,25 @@ mod tests {
         );
 
         // A value that is not a choice gives the default for it, with one note, and the rest stays.
-        std::fs::write(&file, "density = \"huge\"\ncorners = \"round\"\n").unwrap();
+        std::fs::write(&file, "text_offset = 9\nmotion = \"full\"\n").unwrap();
         cx.update(|_, cx| crate::appearance::install(cx, Some(file.clone())));
-        let (a, note) = cx.update(|_, cx| (Appearance::get(cx), crate::appearance::note(cx)));
-        assert_eq!((a.density, a.corners), (Density::Normal, Corners::Round));
-        assert!(note.unwrap().contains("not a choice"));
+        let (look, note) = cx.update(|_, cx| {
+            let look = crate::appearance::current(cx);
+            (look, crate::appearance::note(cx))
+        });
+        assert_eq!(look.appearance, Appearance::default());
+        assert_eq!(look.motion, agentsi_ui::appearance::Motion::Full);
+        assert!(note.unwrap().contains("text_offset must be"));
 
         // A save on a file that does not parse is refused and keeps the file, and the note says why.
-        std::fs::write(&file, "density = = x").unwrap();
+        std::fs::write(&file, "theme = = x").unwrap();
         cx.update(|_, cx| crate::appearance::install(cx, Some(file.clone())));
         draw(cx);
-        click(cx, "button:appearance-density-0");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "density = = x");
+        click(cx, "button:appearance-text-0");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theme = = x");
         assert_eq!(
-            cx.update(|_, cx| Appearance::get(cx).density),
-            Density::Compact,
+            cx.update(|_, cx| Appearance::get(cx).text_offset),
+            -2,
             "the look still applies for this run"
         );
         assert!(cx.debug_bounds("appearance-note").is_some());

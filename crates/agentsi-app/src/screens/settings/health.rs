@@ -182,7 +182,7 @@ impl SettingsScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("The tools that AgentSI needs, on the host of this core."),
+                    .child("The tools that AgentSI needs, on this device."),
             )
             .child(body)
             .child(

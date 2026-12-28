@@ -308,10 +308,7 @@ mod tests {
     fn alert(state: WorkState, bell: bool) -> Alert {
         Alert {
             id: 1,
-            target: AlertTarget::Pane {
-                host: None,
-                id: "t1".into(),
-            },
+            target: AlertTarget::Pane { id: "t1".into() },
             state,
             text: String::new(),
             label: String::new(),

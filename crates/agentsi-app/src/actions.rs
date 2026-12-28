@@ -62,7 +62,7 @@ gpui_kit::actions!(
         GitSwitchBranch,
         /// Opens the form of a new branch from the head on the git screen of the active product.
         GitNewBranch,
-        /// Opens the setup screen for a new product, on the host of the active product.
+        /// Opens the setup screen for a new product.
         NewProduct,
         /// Opens the setup screen to update the brief of the active product.
         UpdateBrief,

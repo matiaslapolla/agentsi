@@ -1584,7 +1584,7 @@ mod tests {
 
     #[gpui::test]
     fn a_new_mono_font_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
-        use agentsi_ui::appearance::Fonts;
+        use agentsi_ui::appearance::MonoFont;
         let (host, cx) = host(cx, 80, 24);
         let pane = host.read_with(cx, |h, _| h.pane.clone());
         let family = |cx: &mut VisualTestContext| {
@@ -1592,13 +1592,7 @@ mod tests {
         };
         assert_eq!(family(cx), "JetBrains Mono");
         // Not the platform default of gpui-component, which its theme swaps for an installed one.
-        cx.update(|_, cx| {
-            Fonts {
-                mono: "Fira Mono".into(),
-                ..Fonts::default()
-            }
-            .apply(cx)
-        });
+        cx.update(|_, cx| MonoFont("Fira Mono".into()).apply(cx));
         draw(cx);
         assert_eq!(family(cx), "Fira Mono");
     }
@@ -1684,6 +1678,7 @@ mod tests {
     #[gpui::test]
     fn a_new_palette_reaches_an_open_pane_at_once(cx: &mut TestAppContext) {
         use agentsi_ui::appearance::{TerminalPalette, TerminalSettings};
+        use agentsi_ui::tokens::Palette;
         let (host, cx) = host(cx, 80, 24);
         let pane = host.read_with(cx, |h, _| h.pane.clone());
         let background = |cx: &mut VisualTestContext| {
@@ -1697,7 +1692,7 @@ mod tests {
             },
             cx,
         );
-        assert_eq!(colors(cx), terminal::Colors::DARK);
+        assert_eq!(colors(cx), terminal::Colors::of(Palette::dark()));
         let dark = background(cx);
         apply(
             TerminalSettings {
@@ -1706,7 +1701,7 @@ mod tests {
             },
             cx,
         );
-        assert_eq!(colors(cx), terminal::Colors::LIGHT);
+        assert_eq!(colors(cx), terminal::Colors::of(Palette::light()));
         assert_ne!(background(cx), dark);
     }
 

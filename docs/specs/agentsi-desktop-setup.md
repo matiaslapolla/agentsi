@@ -1,5 +1,7 @@
 # AgentSI desktop: the setup screen
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** draft · **Source:** `docs/ideas/desktop-actions.md`, `docs/ideas/desktop-actions-eval.md` (setup flow, C3, C4, C7), owner decisions of 2026-11-09
 
 ## Problem

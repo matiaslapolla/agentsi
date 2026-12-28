@@ -1,6 +1,6 @@
 //! The settings screen: the voice models with download and delete, the voice of each
-//! role, the vocabulary, the keys of the app and the SSH hosts. It belongs to no product.
-//! The owner edits the hosts in `hosts.toml`. The keys are saved in `keys.toml` (see `keys.rs`).
+//! role, the vocabulary, the keys of the app. It belongs to no product.
+//! The keys are saved in `keys.toml` (see `keys.rs`).
 //!
 //! The screen has two columns: the list of the settings sections at the left, and the one
 //! section that the owner picked at the right. `layout.json` keeps the last section opened.
@@ -35,7 +35,6 @@ use super::git_config::GitConfigEditor;
 use super::parts::{Load, column, mono, notice, section};
 use crate::columns::{self, ScreenColumn};
 use crate::features::{Feature, Features};
-use crate::hosts::{Hosts, HostsGlobal, RemoteHost};
 use crate::keys::{self, Captured};
 
 mod alerts;
@@ -50,7 +49,7 @@ mod health;
 mod keep;
 mod owner;
 mod terminal;
-use crate::model::{CoreState, HostState};
+use crate::model::CoreState;
 pub use dictation::DictationGlobal;
 use dictation::DictationKey;
 
@@ -69,7 +68,6 @@ pub enum Section {
     Keys,
     DictationKey,
     Git,
-    Hosts,
     Guide,
     Health,
     Data,
@@ -77,7 +75,7 @@ pub enum Section {
 
 impl Section {
     /// The sections in the order of the list.
-    pub const ALL: [Section; 16] = [
+    pub const ALL: [Section; 15] = [
         Section::Owner,
         Section::Appearance,
         Section::Fonts,
@@ -90,7 +88,6 @@ impl Section {
         Section::Keys,
         Section::DictationKey,
         Section::Git,
-        Section::Hosts,
         Section::Guide,
         Section::Health,
         Section::Data,
@@ -111,7 +108,6 @@ impl Section {
             Section::Keys => "keys",
             Section::DictationKey => "dictation-key",
             Section::Git => "git",
-            Section::Hosts => "hosts",
             Section::Guide => "guide",
             Section::Health => "health",
             Section::Data => "data",
@@ -132,7 +128,6 @@ impl Section {
             Section::Keys => "Keys",
             Section::DictationKey => "Dictation key",
             Section::Git => "Git",
-            Section::Hosts => "Hosts",
             Section::Guide => "Guide",
             Section::Health => "Health",
             Section::Data => "Data",
@@ -144,7 +139,7 @@ impl Section {
     }
 
     /// The sections that this app shows. The dictation key needs a dictation global (not on
-    /// macOS), the hosts need `hosts.toml`, and a section of a feature page needs its toggle.
+    /// macOS), and a section of a feature page needs its toggle.
     pub fn shown(cx: &App) -> Vec<Section> {
         Section::shown_with(None, cx)
     }
@@ -153,13 +148,11 @@ impl Section {
     /// palette opened, or that was open when its toggle went off, stays.
     pub fn shown_with(open: Option<Section>, cx: &App) -> Vec<Section> {
         let dictation = cx.try_global::<DictationGlobal>().is_some();
-        let hosts = cx.try_global::<HostsGlobal>().is_some();
         let features = Features::get(cx);
         Section::ALL
             .into_iter()
             .filter(|s| match s {
                 Section::DictationKey => dictation,
-                Section::Hosts => hosts,
                 _ => true,
             })
             .filter(|s| open == Some(*s) || Feature::of_section(*s).is_none_or(|f| features.on(f)))
@@ -344,7 +337,7 @@ pub struct SettingsScreen {
     owner_state: owner::OwnerState,
     /// The error of the last save of the Appearance section.
     appearance_error: Option<String>,
-    /// The Fonts section: the families, the search fields and the filter.
+    /// The Fonts section: the families, the search field and the filter.
     fonts: fonts::FontsState,
     /// The Terminal section: the sample pane, the shell field and the last error.
     terminal: terminal::TerminalState,
@@ -370,8 +363,6 @@ pub struct SettingsScreen {
     refused: BTreeMap<String, String>,
     scroll: ScrollHandle,
     _feed: Option<Subscription>,
-    hosts: Option<Entity<Hosts>>,
-    _hosts: Option<Subscription>,
     _columns: Subscription,
     /// The draw that the events since the last draw wait for.
     redraw: Option<Task<()>>,
@@ -506,7 +497,6 @@ impl SettingsScreen {
 
     pub fn new(core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
         let feed = cx.try_global::<ModelFeedGlobal>().map(|f| f.0.clone());
-        let hosts = cx.try_global::<HostsGlobal>().map(|h| h.0.clone());
         let git = {
             let core = core.clone();
             cx.new(|cx| GitConfigEditor::new(None, core, cx))
@@ -546,10 +536,6 @@ impl SettingsScreen {
             scroll: ScrollHandle::new(),
             _feed: feed
                 .map(|f| cx.subscribe(&f, |this, _, n: &Notification, cx| this.on_event(n, cx))),
-            _hosts: hosts
-                .as_ref()
-                .map(|h| cx.observe(h, |_, _, cx| cx.notify())),
-            hosts,
             _columns: columns::observe(cx),
             redraw: None,
             pending: None,
@@ -1327,67 +1313,6 @@ fn voice_rows(v: &VoicesResult) -> Div {
         )
 }
 
-/// The state tag and the detail lines of one SSH host.
-fn host_value(h: &RemoteHost) -> Div {
-    let (status, word) = crate::sidebar::host_status(&h.state);
-    let tag = status_tag(word, status);
-    let products = match h.products.len() {
-        1 => "1 product".to_string(),
-        n => format!("{n} products"),
-    };
-    let why = match &h.state {
-        HostState::Off(why) => Some(format!("{why}. The app tries again.")),
-        _ => None,
-    };
-    div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(space(1))
-        .child(tag)
-        .child(mono(format!("ssh {} · {products}", h.ssh)))
-        .children(why.into_iter().chain(h.note.clone()).map(|t| {
-            div()
-                .text_size(size::xs())
-                .text_color(text::tertiary())
-                .child(t)
-        }))
-}
-
-fn host_rows(h: &Hosts) -> Div {
-    let file = h
-        .file
-        .as_ref()
-        .map_or("no config folder".to_string(), |f| f.display().to_string());
-    div()
-        .flex()
-        .flex_col()
-        .children(h.hosts.iter().map(|r| pair(r.name.clone(), host_value(r))))
-        .when(h.hosts.is_empty() && h.error.is_none(), |el| {
-            el.child(
-                div()
-                    .py(space(2))
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child("No SSH hosts. Add a [[host]] table to the file below."),
-            )
-        })
-        .when_some(h.error.clone(), |el, e| {
-            el.child(
-                div()
-                    .py(space(2))
-                    .text_size(size::sm())
-                    .text_color(Status::Danger.color())
-                    .child(format!("The hosts were not read: {e}")),
-            )
-        })
-        .child(
-            div()
-                .pt(space(2))
-                .child(mono(format!("{file} · read at start, edit it by hand"))),
-        )
-}
-
 impl SettingsScreen {
     fn voice_models_section(&self, cx: &mut Context<Self>) -> Div {
         let head = div().flex().flex_col().gap(space(3));
@@ -1441,15 +1366,6 @@ impl SettingsScreen {
             .child(voices)
     }
 
-    fn hosts_section(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .child(section("Hosts", None))
-            .children(self.hosts.as_ref().map(|h| host_rows(h.read(cx))))
-    }
-
     /// The content of one section.
     fn render_section(&mut self, s: Section, window: &mut Window, cx: &mut Context<Self>) -> Div {
         match s {
@@ -1465,7 +1381,6 @@ impl SettingsScreen {
             Section::Keys => self.keys_section(window, cx),
             Section::DictationKey => self.dictation_section(cx).unwrap_or_else(div),
             Section::Git => self.git_section(),
-            Section::Hosts => self.hosts_section(cx),
             Section::Guide => self.guide_section(cx),
             Section::Health => self.health_section(cx),
             Section::Data => self.data_section(window, cx),
@@ -1672,7 +1587,7 @@ mod tests {
         assert_eq!(after("up", Section::Git), Some(Section::Appearance));
         assert_eq!(after("up", Section::Owner), None);
         assert_eq!(after("down", Section::Git), None);
-        assert_eq!(after("down", Section::Hosts), None, "a hidden section");
+        assert_eq!(after("down", Section::Health), None, "a hidden section");
         assert_eq!(after("pagedown", Section::Owner), None);
     }
 
@@ -1684,8 +1599,7 @@ mod tests {
         let (t, cx) = support::setup(cx, None);
         let draw = |cx: &mut gpui::VisualTestContext| cx.update(|w, cx| w.draw(cx).clear(cx));
         draw(cx);
-        // No dictation global and no hosts here: both sections are hidden in the list.
-        assert!(cx.debug_bounds("tree-row:settings-section-hosts").is_none());
+        // No dictation global here: its section is hidden in the list.
         assert!(
             cx.debug_bounds("tree-row:settings-section-dictation-key")
                 .is_none()
@@ -1708,7 +1622,7 @@ mod tests {
             Some(OpenedSection(Section::Git))
         );
 
-        // The click gave the list the focus: Down and Up move in it, past the hidden Hosts.
+        // The click gave the list the focus: Down and Up move in it, past a hidden section.
         cx.simulate_keystrokes("down");
         draw(cx);
         assert!(cx.debug_bounds("settings-page:guide").is_some());

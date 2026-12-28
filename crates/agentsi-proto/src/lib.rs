@@ -17,7 +17,6 @@ pub mod events;
 pub mod files_api;
 pub mod frame;
 pub mod git_api;
-pub mod hosts_api;
 pub mod knowledge_api;
 pub mod marks_api;
 pub mod meeting_api;

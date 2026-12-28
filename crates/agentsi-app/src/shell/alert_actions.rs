@@ -17,7 +17,7 @@ use crate::alerts::{Alert, AlertTarget, Alerts};
 use crate::alerts_file::{self, format_time, local_minute};
 use crate::chime::{self, ChimeGlobal, Scene};
 use crate::look::LookGlobal;
-use crate::model::Cores;
+use crate::model::CoreState;
 use crate::model::ProductRef;
 use crate::panes::PaneKind;
 use crate::screens::{ScreenKind, ScreenSpec};
@@ -34,7 +34,7 @@ impl Shell {
         if !window.is_window_active() {
             return false;
         }
-        let screen = |kind: ScreenKind, host: &Option<String>, product: &str, arg: Option<&str>| {
+        let screen = |kind: ScreenKind, product: &str, arg: Option<&str>| {
             self.open
                 .borrow()
                 .screens
@@ -46,34 +46,23 @@ impl Shell {
                     p.shown
                         && in_view
                         && p.kind == kind
-                        && p.host == *host
                         && (kind == ScreenKind::Settings
                             || (p.product == product
                                 && arg.is_none_or(|a| p.arg.as_deref() == Some(a))))
                 })
         };
         match target {
-            AlertTarget::Pane { host, id } => self
+            AlertTarget::Pane { id } => self
                 .open
                 .borrow()
                 .terminals
                 .iter()
                 .filter_map(WeakEntity::upgrade)
-                .any(|p| {
-                    p.read(cx).shown
-                        && p.read(cx).is(host.as_deref(), id, cx)
-                        && self.in_dock(p.entity_id(), cx)
-                }),
-            AlertTarget::Meeting { host, product } => {
-                screen(ScreenKind::Meeting, host, product, None)
-            }
-            AlertTarget::Story { host, product, id } => {
-                screen(ScreenKind::Story, host, product, Some(id))
-            }
-            AlertTarget::Decisions { host, product } => {
-                screen(ScreenKind::Desk, host, product, None)
-            }
-            AlertTarget::Model { .. } => screen(ScreenKind::Settings, &None, "", None),
+                .any(|p| p.read(cx).shown && p.read(cx).is(id) && self.in_dock(p.entity_id(), cx)),
+            AlertTarget::Meeting { product } => screen(ScreenKind::Meeting, product, None),
+            AlertTarget::Story { product, id } => screen(ScreenKind::Story, product, Some(id)),
+            AlertTarget::Decisions { product } => screen(ScreenKind::Desk, product, None),
+            AlertTarget::Model { .. } => screen(ScreenKind::Settings, "", None),
         }
     }
 
@@ -136,16 +125,15 @@ impl Shell {
             center.update(cx, |c, cx| c.opened(target, cx));
         }
         match target {
-            AlertTarget::Pane { host, id } => self.focus_terminal(host.clone(), id, window, cx),
-            AlertTarget::Meeting { host, product } => {
-                self.show_screen(ScreenSpec::meeting(product).on(host.clone()), window, cx)
+            AlertTarget::Pane { id } => self.focus_terminal(id, window, cx),
+            AlertTarget::Meeting { product } => {
+                self.show_screen(ScreenSpec::meeting(product), window, cx)
             }
-            AlertTarget::Story { host, product, id } => {
-                self.show_screen(ScreenSpec::story(product, id).on(host.clone()), window, cx)
+            AlertTarget::Story { product, id } => {
+                self.show_screen(ScreenSpec::story(product, id), window, cx)
             }
-            AlertTarget::Decisions { host, product } => self.show_screen(
+            AlertTarget::Decisions { product } => self.show_screen(
                 ScreenSpec::desk(&ProductRef {
-                    host: host.clone(),
                     id: product.clone(),
                 }),
                 window,
@@ -179,7 +167,7 @@ pub struct OpenAlert(pub AlertTarget);
 
 /// The Alerts pane: the alerts of this run, newest first.
 pub struct AlertLog {
-    cores: Cores,
+    core: Entity<CoreState>,
     /// The focused product: the log shows its alerts. `None` shows every alert.
     focused: Option<ProductRef>,
     /// The switch "All products": the log shows every alert.
@@ -190,11 +178,8 @@ pub struct AlertLog {
 impl EventEmitter<OpenAlert> for AlertLog {}
 
 impl AlertLog {
-    pub fn new(cores: Cores, cx: &mut Context<Self>) -> Self {
-        let mut observe: Vec<Subscription> = cores
-            .all()
-            .map(|c| cx.observe(c, |_, _, cx| cx.notify()))
-            .collect();
+    pub fn new(core: Entity<CoreState>, cx: &mut Context<Self>) -> Self {
+        let mut observe: Vec<Subscription> = vec![cx.observe(&core, |_, _, cx| cx.notify())];
         if let Some(center) = Alerts::try_get(cx) {
             observe.push(cx.observe(&center, |_, _, cx| cx.notify()));
         }
@@ -202,7 +187,7 @@ impl AlertLog {
             observe.push(cx.observe(&l, |_, _, cx| cx.notify()));
         }
         AlertLog {
-            cores,
+            core,
             focused: None,
             all: false,
             _observe: observe,
@@ -225,10 +210,7 @@ impl AlertLog {
     /// the focused product.
     fn shows(&self, alert: &Alert) -> bool {
         match (&self.focused, self.all) {
-            (Some(p), false) => {
-                alert.product.as_deref() == Some(p.id.as_str())
-                    && alert.target.host() == p.host.as_deref()
-            }
+            (Some(p), false) => alert.product.as_deref() == Some(p.id.as_str()),
             _ => true,
         }
     }
@@ -270,13 +252,12 @@ impl Render for AlertLog {
         } else {
             "No alerts of this product in this run."
         };
-        let products = product_names(&self.cores, cx);
+        let products = product_names(&self.core, cx);
         let name = move |alert: &Alert| -> Option<String> {
             let id = alert.product.as_deref()?;
-            let host = alert.target.host();
             products
                 .iter()
-                .find(|(p, _)| p.id == id && p.host.as_deref() == host)
+                .find(|(p, _)| p.id == id)
                 .map(|(_, n)| n.clone())
         };
         div()

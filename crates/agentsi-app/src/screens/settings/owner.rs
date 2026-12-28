@@ -156,7 +156,7 @@ impl SettingsScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("The name and the language that the roles use in their prompts. They are saved in agentsi.config.json on the host of this core."),
+                    .child("The name and the language that the roles use in their prompts. They are saved in agentsi.config.json on this device."),
             )
             .children(state)
             .child(field("Name", &name))

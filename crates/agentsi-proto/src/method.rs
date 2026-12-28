@@ -116,7 +116,6 @@ pub fn catalog() -> Catalog {
     crate::call_api::register(&mut c);
     crate::models_api::register(&mut c);
     crate::vocabulary_api::register(&mut c);
-    crate::hosts_api::register(&mut c);
     crate::story_api::register(&mut c);
     crate::ops_api::register(&mut c);
     crate::clear_api::register(&mut c);

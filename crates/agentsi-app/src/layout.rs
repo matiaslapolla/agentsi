@@ -6,8 +6,8 @@
 //! At start, the app drops each panel and each pin whose terminal the core does not know: a terminal id names one terminal of one core run, so a panel
 //! of an earlier core never attaches to another program.
 //!
-//! A panel of an SSH host also names the host. The host may be off at start, so such a
-//! panel stays, unless `hosts.toml` no longer lists the host.
+//! A file of version 0.2.0 can name an SSH host, which the app no longer has. [`read`] drops
+//! that data and keeps the rest.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,8 +27,8 @@ pub const VERSION: u32 = 4;
 const OLDEST: u32 = 4;
 /// The name of the backup of a file of an older version, next to the file.
 pub const BACKUP: &str = "layout.v3.json.bak";
-/// The key of the space "Home" in `Layout::spaces`. A product key (`look::key`) never starts
-/// with `@` unless a `/` follows the host, so it cannot be this.
+/// The key of the space "Home" in `Layout::spaces`. A product id has no `@`, so it cannot
+/// be this.
 pub const HOME: &str = "@home";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -36,17 +36,14 @@ pub struct Layout {
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_product: Option<String>,
-    /// The host of the active product. With none, the product is on this device.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_host: Option<String>,
-    /// The products that the owner opened or closed in the sidebar tree, by `look::key`. A
+    /// The products that the owner opened or closed in the sidebar tree, by id. A
     /// product that is not here is open. A file from before the tree has none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tree: BTreeMap<String, bool>,
     /// The space on screen, by its key in `spaces`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
-    /// The dock and the tab groups of each space, by `look::key` of its product or [`HOME`].
+    /// The dock and the tab groups of each space, by the id of its product or [`HOME`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub spaces: BTreeMap<String, SpaceSave>,
     /// The id of the settings section that the owner opened last. A file from before the
@@ -96,7 +93,7 @@ pub struct SpaceSave {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentSave {
     pub label: String,
-    /// `look::key` of the product. Absent: Home.
+    /// The id of the product. Absent: Home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub product: Option<String>,
     pub kind: String,
@@ -140,6 +137,9 @@ pub fn path() -> Option<PathBuf> {
 #[derive(Deserialize)]
 struct Versioned {
     version: u32,
+    /// Version 0.2.0 wrote it when the active product was on an SSH host.
+    #[serde(default)]
+    active_host: Option<String>,
 }
 
 /// The layout in `path`. A missing file gives `Ok(None)`. A file of an older version moves to
@@ -152,7 +152,10 @@ pub fn read(path: &Path) -> Result<Option<Layout>, String> {
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
     let parse_error = |e: serde_json::Error| format!("{} does not parse: {e}", path.display());
-    let Versioned { version } = serde_json::from_str(&text).map_err(parse_error)?;
+    let Versioned {
+        version,
+        active_host,
+    } = serde_json::from_str(&text).map_err(parse_error)?;
     if (1..OLDEST).contains(&version) {
         let backup = path.with_file_name(BACKUP);
         std::fs::rename(path, &backup).map_err(|e| {
@@ -170,7 +173,39 @@ pub fn read(path: &Path) -> Result<Option<Layout>, String> {
             path.display()
         ));
     }
-    serde_json::from_str(&text).map(Some).map_err(parse_error)
+    let mut layout: Layout = serde_json::from_str(&text).map_err(parse_error)?;
+    // The key names no product of this device, so the restore takes the first one.
+    if let Some(host) = active_host {
+        layout.active_product = layout.active_product.map(|id| format!("@{host}/{id}"));
+    }
+    drop_host_data(&mut layout);
+    Ok(Some(layout))
+}
+
+/// True for the key that version 0.2.0 gave a product or a terminal of an SSH host,
+/// `@host/id`, in `layout.json`, `look.toml` and `favorites.toml`.
+pub fn of_removed_host(key: &str) -> bool {
+    key.starts_with('@') && key.contains('/')
+}
+
+/// Removes what a file of version 0.2.0 says about an SSH host. Without this, a panel of a
+/// host would read as a panel of this device.
+fn drop_host_data(layout: &mut Layout) {
+    layout.tree.retain(|k, _| !of_removed_host(k));
+    layout.spaces.retain(|k, _| !of_removed_host(k));
+    for space in layout.spaces.values_mut() {
+        retain(
+            &mut space.dock.center,
+            &mut |leaf| !matches!(&leaf.info, PanelInfo::Panel(v) if v.get("host").is_some_and(|h| h.is_string())),
+        );
+    }
+    layout.shown = layout.shown.take().filter(|k| !of_removed_host(k));
+    if let Some(panes) = &mut layout.panes {
+        panes.folders.retain(|k, _| !of_removed_host(k));
+    }
+    layout
+        .recent
+        .retain(|r| !r.product.as_deref().is_some_and(of_removed_host));
 }
 
 /// Writes the layout through a temporary file, so a crash leaves the old file whole.
@@ -179,21 +214,9 @@ pub fn write(path: &Path, layout: &Layout) -> std::io::Result<()> {
     crate::atomic::write(path, &(text + "\n"))
 }
 
-/// The info of a terminal panel. `host` is its SSH host.
-pub fn terminal_info(id: &str, host: Option<&str>) -> PanelInfo {
-    let mut info = serde_json::json!({ "terminal": id });
-    if let Some(h) = host {
-        info["host"] = serde_json::json!(h);
-    }
-    PanelInfo::panel(info)
-}
-
-/// The SSH host of a panel, or `None` for a panel of this device.
-pub fn host_of(state: &PanelState) -> Option<&str> {
-    match &state.info {
-        PanelInfo::Panel(v) => v.get("host")?.as_str(),
-        _ => None,
-    }
+/// The info of a terminal panel.
+pub fn terminal_info(id: &str) -> PanelInfo {
+    PanelInfo::panel(serde_json::json!({ "terminal": id }))
 }
 
 /// The key that names a panel in `SpaceSave::tab_groups`: the panel name and its info. A terminal
@@ -218,16 +241,12 @@ pub fn terminal_of(state: &PanelState) -> Option<&str> {
 
 /// What the app knows at start, to check the panels of the file.
 pub struct Known {
-    /// The terminals of the core of this device.
+    /// The terminals of the core.
     pub terminals: BTreeSet<String>,
-    /// The SSH hosts of `hosts.toml`, or `None` when the file did not parse: then the app
-    /// cannot tell which host left, and each panel of a host stays.
-    pub hosts: Option<BTreeSet<String>>,
 }
 
-/// Removes each panel of a host that `known` does not list, each local terminal panel
-/// whose id `known` does not list, and each container that becomes empty. Returns the
-/// removed terminal ids and host names, in the order of the file.
+/// Removes each terminal panel whose id `known` does not list, and each container that
+/// becomes empty. Returns the removed terminal ids, in the order of the file.
 pub fn prune(dock: &mut DockAreaState, known: &Known) -> Vec<String> {
     let mut dropped = Vec::new();
     prune_node(&mut dock.center, known, &mut dropped);
@@ -237,13 +256,6 @@ pub fn prune(dock: &mut DockAreaState, known: &Known) -> Vec<String> {
 /// Returns false when `node` itself must go.
 fn prune_node(node: &mut PanelState, known: &Known, dropped: &mut Vec<String>) -> bool {
     retain(node, &mut |leaf| {
-        if let Some(host) = host_of(leaf) {
-            if known.hosts.as_ref().is_none_or(|h| h.contains(host)) {
-                return true;
-            }
-            dropped.push(host.to_string());
-            return false;
-        }
         if leaf.panel_name != TERMINAL_PANEL {
             return true;
         }
@@ -332,7 +344,7 @@ mod tests {
         PanelState {
             panel_name: TERMINAL_PANEL.into(),
             children: vec![],
-            info: terminal_info(id, None),
+            info: terminal_info(id),
         }
     }
 
@@ -355,61 +367,7 @@ mod tests {
     fn known(ids: &[&str]) -> Known {
         Known {
             terminals: ids.iter().map(|s| s.to_string()).collect(),
-            hosts: Some(BTreeSet::from(["studio".to_string()])),
         }
-    }
-
-    #[test]
-    fn a_panel_of_a_known_host_stays_and_a_panel_of_a_lost_host_goes() {
-        let panel = |info: serde_json::Value, name: &str| PanelState {
-            panel_name: name.into(),
-            children: vec![],
-            info: PanelInfo::panel(info),
-        };
-        let mut node = tabs(
-            0,
-            vec![
-                PanelState {
-                    info: terminal_info("t1-a", Some("studio")),
-                    ..term("t1-a")
-                },
-                PanelState {
-                    info: terminal_info("t2-a", Some("laptop")),
-                    ..term("t2-a")
-                },
-                panel(
-                    serde_json::json!({"kind": "desk", "product": "demo", "host": "studio"}),
-                    SCREEN_PANEL,
-                ),
-                panel(
-                    serde_json::json!({"kind": "desk", "product": "demo", "host": "laptop"}),
-                    SCREEN_PANEL,
-                ),
-            ],
-        );
-        let mut dropped = vec![];
-        assert!(prune_node(&mut node, &known(&[]), &mut dropped));
-        assert_eq!(dropped, ["laptop", "laptop"]);
-        let hosts: Vec<_> = node.children.iter().map(host_of).collect();
-        assert_eq!(hosts, [Some("studio"), Some("studio")]);
-    }
-
-    #[test]
-    fn a_hosts_file_that_does_not_parse_drops_no_panel_of_a_host() {
-        let mut node = tabs(
-            0,
-            vec![PanelState {
-                info: terminal_info("t1-a", Some("laptop")),
-                ..term("t1-a")
-            }],
-        );
-        let unread = Known {
-            hosts: None,
-            ..known(&[])
-        };
-        let mut dropped = vec![];
-        assert!(prune_node(&mut node, &unread, &mut dropped));
-        assert!(dropped.is_empty());
     }
 
     #[test]
@@ -474,8 +432,7 @@ mod tests {
         let layout = Layout {
             version: VERSION,
             active_product: Some("demo".into()),
-            active_host: Some("studio".into()),
-            tree: BTreeMap::from([("demo".to_string(), false), ("@studio/x".to_string(), true)]),
+            tree: BTreeMap::from([("demo".to_string(), false), ("other".to_string(), true)]),
             shown: Some("demo".into()),
             spaces: BTreeMap::from([
                 (

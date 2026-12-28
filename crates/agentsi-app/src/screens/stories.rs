@@ -202,7 +202,7 @@ impl StoriesScreen {
 
     fn open(&self, row: usize, cx: &App) {
         if let Some(s) = self.rows().get(row) {
-            Nav::open(cx, &self.core, ScreenRequest::story(&self.product, &s.id));
+            Nav::open(cx, ScreenRequest::story(&self.product, &s.id));
         }
     }
 
@@ -266,11 +266,7 @@ impl Render for StoriesScreen {
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.cursor = i;
                                             window.focus(&this.focus, cx);
-                                            Nav::open(
-                                                cx,
-                                                &this.core,
-                                                ScreenRequest::story(&product, &id),
-                                            );
+                                            Nav::open(cx, ScreenRequest::story(&product, &id));
                                             cx.notify();
                                         }));
                                     Some(div().pad_x(space(1)).child(row))

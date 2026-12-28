@@ -1,4 +1,4 @@
-//! The AgentSI core: the daemon of one user on one host.
+//! The AgentSI core: the daemon of one user on one machine.
 //! Spec: `docs/specs/agentsi-desktop-protocol.md`.
 
 pub mod backup;
@@ -12,7 +12,6 @@ pub mod elevenlabs;
 pub mod hook;
 pub mod methods;
 pub mod pill_config;
-pub mod relay;
 pub mod server;
 pub mod session;
 pub mod shell_path;

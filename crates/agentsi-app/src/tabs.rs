@@ -19,7 +19,7 @@ use gpui_kit::component::dock::{DockArea, DockPlacement, InsertTarget, NodeId, P
 use gpui_kit::{App, Context, Entity, EventEmitter, Window};
 
 use crate::layout::{self, TabGroupSave};
-use crate::look::{self, clean_label};
+use crate::look::clean_label;
 use crate::model::ProductRef;
 use crate::screens::ScreenSpec;
 
@@ -50,14 +50,14 @@ impl SpaceId {
     pub fn key(&self) -> String {
         match self {
             SpaceId::Home => layout::HOME.to_string(),
-            SpaceId::Product(p) => look::key(p.host.as_deref(), &p.id),
+            SpaceId::Product(p) => p.id.clone(),
         }
     }
 
     pub fn from_key(key: &str) -> SpaceId {
         match key {
             layout::HOME | "" => SpaceId::Home,
-            k => SpaceId::Product(look::product_of_key(k)),
+            k => SpaceId::Product(ProductRef { id: k.to_string() }),
         }
     }
 
@@ -67,7 +67,6 @@ impl SpaceId {
             return SpaceId::Home;
         }
         SpaceId::Product(ProductRef {
-            host: spec.host.clone(),
             id: spec.product.clone(),
         })
     }
@@ -600,15 +599,9 @@ mod tests {
 
     #[test]
     fn a_space_key_reads_back_its_space() {
-        let studio = SpaceId::Product(ProductRef {
-            host: Some("studio".into()),
-            id: "web".into(),
-        });
-        let mine = SpaceId::Product(ProductRef {
-            host: None,
-            id: "demo".into(),
-        });
-        for s in [SpaceId::Home, studio, mine] {
+        let other = SpaceId::Product(ProductRef { id: "web".into() });
+        let mine = SpaceId::Product(ProductRef { id: "demo".into() });
+        for s in [SpaceId::Home, other, mine] {
             assert_eq!(SpaceId::from_key(&s.key()), s);
         }
         assert_eq!(SpaceId::of_screen(&ScreenSpec::settings()), SpaceId::Home);

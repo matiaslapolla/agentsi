@@ -1,18 +1,14 @@
 //! `<config>/agentsi/look.toml`: the labels, the colors and the product groups.
 //!
 //! ```toml
-//! [products.demo]          # a product of this device, by product id
+//! [products.demo]          # a product, by product id
 //! label = "api"
 //! color = "teal"
-//!
-//! [products."@studio/demo"] # a product of the SSH host "studio"
-//! color = "violet"
 //!
 //! [panes.t1-a]             # a terminal, by terminal id
 //! label = "build"
 //!
 //! [[groups]]               # a product group, in the order of the sidebar
-//! host = "studio"          # absent for this device
 //! name = "Work"
 //! color = "sky"
 //! collapsed = false
@@ -25,6 +21,8 @@
 //! - At start, the app drops the pane entries of terminals that the core no longer knows
 //!   ([`Look::prune_panes`]), as `layout.rs` prunes panels.
 //! - The state of the open and closed products is in `layout.json`, not here.
+//! - A file of version 0.2.0 can hold entries of an SSH host: a key `@host/id`, or a group with
+//!   `host`. The app does not read them, and they stay in the file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,7 +32,7 @@ use agentsi_ui::tokens::label::Hue;
 use gpui_kit::{App, AppContext as _, Context, Entity, Global};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
-use crate::model::ProductRef;
+use crate::layout::of_removed_host;
 
 pub const FILE_NAME: &str = "look.toml";
 /// The longest label, in characters.
@@ -43,33 +41,6 @@ pub const LABEL_MAX: usize = 40;
 /// `<config>/agentsi/look.toml`.
 pub fn path() -> Option<PathBuf> {
     crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
-
-/// The key of a product or a terminal in the file: the id on this device, `@host/id` on a host.
-pub fn key(host: Option<&str>, id: &str) -> String {
-    match host {
-        None => id.to_string(),
-        Some(h) => format!("@{h}/{id}"),
-    }
-}
-
-/// The product of a key made by [`key`].
-pub fn product_of_key(key: &str) -> ProductRef {
-    match key.strip_prefix('@').and_then(|r| r.split_once('/')) {
-        Some((host, id)) => ProductRef {
-            host: Some(host.to_string()),
-            id: id.to_string(),
-        },
-        None => ProductRef {
-            host: None,
-            id: key.to_string(),
-        },
-    }
-}
-
-/// The host of a key made by [`key`].
-fn host_of_key(key: &str) -> Option<&str> {
-    key.strip_prefix('@')?.split_once('/').map(|(h, _)| h)
 }
 
 /// A label and a color. Both are optional.
@@ -92,11 +63,9 @@ pub fn clean_label(text: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// A named, ordered set of products of one host.
+/// A named, ordered set of products.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
-    /// The SSH host, or `None` for this device.
-    pub host: Option<String>,
     pub name: String,
     pub hue: Option<Hue>,
     pub collapsed: bool,
@@ -121,7 +90,7 @@ pub struct GroupView {
     pub members: Vec<usize>,
 }
 
-/// The products of one host as the sidebar shows them: those with no group first, then each
+/// The products as the sidebar shows them: those with no group first, then each
 /// group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arranged {
@@ -141,40 +110,33 @@ impl Arranged {
 }
 
 impl LookData {
-    pub fn product(&self, host: Option<&str>, id: &str) -> Style {
-        self.products
-            .get(&key(host, id))
-            .cloned()
-            .unwrap_or_default()
+    pub fn product(&self, id: &str) -> Style {
+        self.products.get(id).cloned().unwrap_or_default()
     }
 
-    pub fn pane(&self, host: Option<&str>, id: &str) -> Style {
-        self.panes.get(&key(host, id)).cloned().unwrap_or_default()
+    pub fn pane(&self, id: &str) -> Style {
+        self.panes.get(id).cloned().unwrap_or_default()
     }
 
     /// The name of the group of a product.
-    pub fn group_of(&self, host: Option<&str>, id: &str) -> Option<&str> {
+    pub fn group_of(&self, id: &str) -> Option<&str> {
         self.groups
             .iter()
-            .find(|g| g.host.as_deref() == host && g.products.iter().any(|p| p == id))
+            .find(|g| g.products.iter().any(|p| p == id))
             .map(|g| g.name.as_str())
     }
 
-    /// The names of the groups of one host, in order.
-    pub fn group_names(&self, host: Option<&str>) -> Vec<&str> {
-        self.groups
-            .iter()
-            .filter(|g| g.host.as_deref() == host)
-            .map(|g| g.name.as_str())
-            .collect()
+    /// The names of the groups, in order.
+    pub fn group_names(&self) -> Vec<&str> {
+        self.groups.iter().map(|g| g.name.as_str()).collect()
     }
 
-    /// The products of `host` in the order of the sidebar. A product that two groups name
-    /// stays in the first. A group names products that the host may not list: they are skipped.
-    pub fn arrange(&self, host: Option<&str>, products: &[ProductInfo]) -> Arranged {
+    /// The products in the order of the sidebar. A product that two groups name
+    /// stays in the first. A group names products that the core may not list: they are skipped.
+    pub fn arrange(&self, products: &[ProductInfo]) -> Arranged {
         let mut seen = BTreeSet::new();
         let mut groups = Vec::new();
-        for g in self.groups.iter().filter(|g| g.host.as_deref() == host) {
+        for g in &self.groups {
             let members: Vec<usize> = g
                 .products
                 .iter()
@@ -272,32 +234,16 @@ impl Look {
         self.changed(cx);
     }
 
-    /// Puts a product into the group `name` of its host, which this call makes when it is new.
+    /// Puts a product into the group `name` which this call makes when it is new.
     /// An empty name takes the product out of its group.
-    pub fn move_product(
-        &mut self,
-        host: Option<&str>,
-        id: &str,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) {
-        for g in self
-            .data
-            .groups
-            .iter_mut()
-            .filter(|g| g.host.as_deref() == host)
-        {
+    pub fn move_product(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        for g in &mut self.data.groups {
             g.products.retain(|p| p != id);
         }
         if let Some(name) = clean_label(name) {
-            let at = self
-                .data
-                .groups
-                .iter()
-                .position(|g| g.host.as_deref() == host && g.name == name);
+            let at = self.data.groups.iter().position(|g| g.name == name);
             let at = at.unwrap_or_else(|| {
                 self.data.groups.push(Group {
-                    host: host.map(String::from),
                     name,
                     hue: None,
                     collapsed: false,
@@ -310,49 +256,34 @@ impl Look {
         self.changed(cx);
     }
 
-    fn group_mut(&mut self, host: Option<&str>, name: &str) -> Option<&mut Group> {
-        self.data
-            .groups
-            .iter_mut()
-            .find(|g| g.host.as_deref() == host && g.name == name)
+    fn group_mut(&mut self, name: &str) -> Option<&mut Group> {
+        self.data.groups.iter_mut().find(|g| g.name == name)
     }
 
-    pub fn toggle_group(&mut self, host: Option<&str>, name: &str, cx: &mut Context<Self>) {
-        if let Some(g) = self.group_mut(host, name) {
+    pub fn toggle_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(g) = self.group_mut(name) {
             g.collapsed = !g.collapsed;
             self.changed(cx);
         }
     }
 
-    pub fn set_group_hue(
-        &mut self,
-        host: Option<&str>,
-        name: &str,
-        hue: Option<Hue>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(g) = self.group_mut(host, name) {
+    pub fn set_group_hue(&mut self, name: &str, hue: Option<Hue>, cx: &mut Context<Self>) {
+        if let Some(g) = self.group_mut(name) {
             g.hue = hue;
             self.changed(cx);
         }
     }
 
-    /// Renames a group. Returns false when the new name is empty or another group of the host
+    /// Renames a group. Returns false when the new name is empty or another group
     /// has it.
-    pub fn rename_group(
-        &mut self,
-        host: Option<&str>,
-        from: &str,
-        to: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn rename_group(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> bool {
         let Some(to) = clean_label(to) else {
             return false;
         };
-        if to != from && self.data.group_names(host).contains(&to.as_str()) {
+        if to != from && self.data.group_names().contains(&to.as_str()) {
             return false;
         }
-        match self.group_mut(host, from) {
+        match self.group_mut(from) {
             Some(g) => g.name = to,
             None => return false,
         }
@@ -361,63 +292,31 @@ impl Look {
     }
 
     /// Removes a group and keeps its products.
-    pub fn remove_group(&mut self, host: Option<&str>, name: &str, cx: &mut Context<Self>) {
-        self.data
-            .groups
-            .retain(|g| !(g.host.as_deref() == host && g.name == name));
+    pub fn remove_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.data.groups.retain(|g| g.name != name);
         self.changed(cx);
     }
 
-    /// Moves a group to place `to` among the groups of its host.
+    /// Moves a group to place `to` among the groups.
     #[cfg_attr(not(test), allow(dead_code))] // no menu entry moves a group yet
-    pub fn move_group(
-        &mut self,
-        host: Option<&str>,
-        name: &str,
-        to: usize,
-        cx: &mut Context<Self>,
-    ) {
-        let of_host: Vec<usize> = (0..self.data.groups.len())
-            .filter(|i| self.data.groups[*i].host.as_deref() == host)
-            .collect();
-        let Some(from) = of_host
-            .iter()
-            .position(|i| self.data.groups[*i].name == name)
-        else {
+    pub fn move_group(&mut self, name: &str, to: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.data.groups.iter().position(|g| g.name == name) else {
             return;
         };
-        let to = to.min(of_host.len() - 1);
+        let to = to.min(self.data.groups.len() - 1);
         if from == to {
             return;
         }
-        // The groups of one host take the places of that host in the list.
-        let mut moved: Vec<Group> = of_host
-            .iter()
-            .map(|i| self.data.groups[*i].clone())
-            .collect();
-        let g = moved.remove(from);
-        moved.insert(to, g);
-        for (slot, g) in of_host.into_iter().zip(moved) {
-            self.data.groups[slot] = g;
-        }
+        let group = self.data.groups.remove(from);
+        self.data.groups.insert(to, group);
         self.changed(cx);
     }
 
-    /// Drops the pane entries of terminals that the core no longer knows. `local` is the set of
-    /// terminals of this device. `hosts` is the set of hosts of `hosts.toml`, or `None` when that
-    /// file did not parse: then no host entry goes. An entry of a host that is off stays.
-    /// Returns the number of entries dropped.
-    pub fn prune_panes(
-        &mut self,
-        local: &BTreeSet<String>,
-        hosts: Option<&BTreeSet<String>>,
-        cx: &mut Context<Self>,
-    ) -> usize {
+    /// Drops the pane entries of terminals that the core no longer knows. `known` is the set
+    /// of its terminals. Returns the number of entries dropped.
+    pub fn prune_panes(&mut self, known: &BTreeSet<String>, cx: &mut Context<Self>) -> usize {
         let before = self.data.panes.len();
-        self.data.panes.retain(|k, _| match host_of_key(k) {
-            None => local.contains(k),
-            Some(h) => hosts.is_none_or(|hosts| hosts.contains(h)),
-        });
+        self.data.panes.retain(|k, _| known.contains(k));
         let dropped = before - self.data.panes.len();
         if dropped > 0 {
             self.changed(cx);
@@ -470,13 +369,12 @@ fn parse(text: &str, path: &Path) -> (LookData, Option<String>) {
         ..LookData::default()
     };
     if let Some(groups) = doc.get("groups").and_then(Item::as_array_of_tables) {
-        for t in groups.iter() {
+        for t in groups.iter().filter(|t| !t.contains_key("host")) {
             let Some(name) = t.get("name").and_then(Item::as_str).and_then(clean_label) else {
                 problems.push("a group has no name.".into());
                 continue;
             };
             data.groups.push(Group {
-                host: t.get("host").and_then(Item::as_str).map(String::from),
                 hue: hue_of(t, &format!("group {name}"), &mut problems),
                 collapsed: t.get("collapsed").and_then(Item::as_bool).unwrap_or(false),
                 products: t
@@ -522,7 +420,7 @@ fn styles(item: Option<&Item>, table: &str, problems: &mut Vec<String>) -> BTree
     let Some(t) = item.and_then(Item::as_table_like) else {
         return out;
     };
-    for (k, v) in t.iter() {
+    for (k, v) in t.iter().filter(|(k, _)| !of_removed_host(k)) {
         let Some(entry) = v.as_table_like() else {
             continue;
         };
@@ -577,7 +475,7 @@ fn sync_styles(
     // An entry that the data no longer holds loses its two keys. It goes when nothing else is in it.
     let stale: Vec<String> = root
         .iter()
-        .filter(|(k, _)| !styles.contains_key(*k))
+        .filter(|(k, _)| !styles.contains_key(*k) && !of_removed_host(k))
         .map(|(k, _)| k.to_string())
         .collect();
     for k in stale {
@@ -649,19 +547,11 @@ fn sync_groups(doc: &mut DocumentMut, groups: &[Group]) -> Result<(), String> {
         let mut t = old
             .iter()
             .find(|t| {
-                t.get("name").and_then(Item::as_str) == Some(g.name.as_str())
-                    && t.get("host").and_then(Item::as_str) == g.host.as_deref()
+                !t.contains_key("host")
+                    && t.get("name").and_then(Item::as_str) == Some(g.name.as_str())
             })
             .cloned()
             .unwrap_or_default();
-        match &g.host {
-            Some(h) => {
-                t.insert("host", value(h.as_str()));
-            }
-            None => {
-                t.remove("host");
-            }
-        }
         t.insert("name", value(g.name.as_str()));
         match g.hue {
             Some(h) => {
@@ -678,6 +568,10 @@ fn sync_groups(doc: &mut DocumentMut, groups: &[Group]) -> Result<(), String> {
         }
         t.insert("products", value(ids));
         out.push(t);
+    }
+    // The groups of an SSH host, from a file of version 0.2.0, stay as they are.
+    for t in old.iter().filter(|t| t.contains_key("host")) {
+        out.push(t.clone());
     }
     if out.is_empty() {
         doc.remove("groups");
@@ -757,18 +651,17 @@ mod tests {
         let (data, note) = parse(text, Path::new("look.toml"));
         assert_eq!(note, None);
         assert_eq!(
-            data.product(None, "demo"),
+            data.product("demo"),
             Style {
                 label: Some("api".into()),
                 hue: Some(Hue::Teal)
             }
         );
-        assert_eq!(data.product(Some("studio"), "demo").hue, Some(Hue::Violet));
-        assert_eq!(data.pane(None, "t1-a").label.as_deref(), Some("build"));
-        assert_eq!(data.groups.len(), 2);
+        assert_eq!(data.products.len(), 1, "the entry of the host is not read");
+        assert_eq!(data.pane("t1-a").label.as_deref(), Some("build"));
+        assert_eq!(data.groups.len(), 1, "the group of the host is not read");
         assert!(data.groups[0].collapsed);
-        assert_eq!(data.groups[1].host.as_deref(), Some("studio"));
-        assert_eq!(data.group_of(None, "other"), Some("Work"));
+        assert_eq!(data.group_of("other"), Some("Work"));
     }
 
     #[test]
@@ -777,9 +670,9 @@ mod tests {
             "[products.a]\nlabel = \"x\"\ncolor = \"mauve\"\n[products.b]\ncolor = \"rose\"\n",
             Path::new("look.toml"),
         );
-        assert_eq!(data.product(None, "a").label.as_deref(), Some("x"));
-        assert_eq!(data.product(None, "a").hue, None);
-        assert_eq!(data.product(None, "b").hue, Some(Hue::Rose));
+        assert_eq!(data.product("a").label.as_deref(), Some("x"));
+        assert_eq!(data.product("a").hue, None);
+        assert_eq!(data.product("b").hue, Some(Hue::Rose));
         let note = note.unwrap();
         assert!(note.contains("mauve"), "{note}");
         assert_eq!(note.lines().count(), 1);
@@ -789,21 +682,19 @@ mod tests {
     fn the_sidebar_order_puts_the_products_with_no_group_first() {
         let mut data = LookData::default();
         data.groups.push(Group {
-            host: None,
             name: "Work".into(),
             hue: Some(Hue::Sky),
             collapsed: false,
             products: vec!["c".into(), "gone".into(), "a".into()],
         });
         data.groups.push(Group {
-            host: None,
             name: "Dup".into(),
             hue: None,
             collapsed: false,
             products: vec!["a".into()],
         });
         let ps = [product("a"), product("b"), product("c"), product("d")];
-        let arranged = data.arrange(None, &ps);
+        let arranged = data.arrange(&ps);
         assert_eq!(arranged.top, [1, 3]);
         assert_eq!(arranged.groups[0].members, [2, 0]);
         assert!(
@@ -811,8 +702,6 @@ mod tests {
             "a product stays in its first group"
         );
         assert_eq!(arranged.flat(), [1, 3, 2, 0]);
-        // A group of the host "studio" does not touch the products of this device.
-        assert_eq!(data.arrange(Some("studio"), &ps).top, [0, 1, 2, 3]);
     }
 
     #[gpui::test]
@@ -829,8 +718,8 @@ mod tests {
             l.set_product_hue("demo", Some(Hue::Teal), cx);
             l.set_pane_label("t1-a", "build", cx);
             l.set_pane_hue("t1-a", Some(Hue::Pink), cx);
-            l.move_product(None, "demo", "Work", cx);
-            l.toggle_group(None, "Work", cx);
+            l.move_product("demo", "Work", cx);
+            l.toggle_group("Work", cx);
         });
         let text = std::fs::read_to_string(&file).unwrap();
         for kept in [
@@ -845,8 +734,8 @@ mod tests {
         let (data, note) = read(&file);
         assert_eq!(note, None);
         assert_eq!(data, look.read_with(cx, |l, _| l.data.clone()));
-        assert_eq!(data.product(None, "demo").label.as_deref(), Some("api"));
-        assert_eq!(data.pane(None, "t1-a").hue, Some(Hue::Pink));
+        assert_eq!(data.product("demo").label.as_deref(), Some("api"));
+        assert_eq!(data.pane("t1-a").hue, Some(Hue::Pink));
         assert!(data.groups[0].collapsed);
         // Clearing a label and a color drops the entry but keeps the unknown key beside them.
         look.update(cx, |l, cx| {
@@ -870,30 +759,17 @@ mod tests {
         .unwrap();
         let look = open(&file, cx);
         let local = BTreeSet::from(["t2-run".to_string()]);
-        let hosts = BTreeSet::from(["studio".to_string()]);
-        let dropped = look.update(cx, |l, cx| l.prune_panes(&local, Some(&hosts), cx));
-        assert_eq!(dropped, 2);
+        let dropped = look.update(cx, |l, cx| l.prune_panes(&local, cx));
+        assert_eq!(dropped, 1);
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("mystery = [1, 2]"), "{text}");
+        assert!(!text.contains("t1-old"), "{text}");
         assert!(
-            !text.contains("t1-old") && !text.contains("laptop"),
-            "{text}"
+            text.contains("@studio/t3-x") && text.contains("@laptop/t4-x"),
+            "the entries of a host stay in the file: {text}"
         );
         let (data, _) = read(&file);
-        assert_eq!(data.pane(None, "t2-run").label.as_deref(), Some("kept"));
-        assert_eq!(data.pane(Some("studio"), "t3-x").hue, Some(Hue::Rose));
-        // With hosts.toml unread, no host entry goes.
-        let again = look.update(cx, |l, cx| {
-            l.data.panes.insert(
-                key(Some("far"), "t9-x"),
-                Style {
-                    label: Some("x".into()),
-                    hue: None,
-                },
-            );
-            l.prune_panes(&local, None, cx)
-        });
-        assert_eq!(again, 0);
+        assert_eq!(data.pane("t2-run").label.as_deref(), Some("kept"));
     }
 
     #[gpui::test]
@@ -914,7 +790,7 @@ mod tests {
         assert!(look.read_with(cx, |l, _| l.note.clone()).is_some());
         // The change still shows in the window.
         assert_eq!(
-            look.read_with(cx, |l, _| l.data.product(None, "demo").label),
+            look.read_with(cx, |l, _| l.data.product("demo").label),
             Some("api".into())
         );
     }
@@ -924,43 +800,34 @@ mod tests {
         let file = tempdir("groups").join("look.toml");
         let look = open(&file, cx);
         look.update(cx, |l, cx| {
-            l.move_product(None, "a", "One", cx);
-            l.move_product(None, "b", "Two", cx);
-            l.move_product(Some("studio"), "a", "One", cx);
-            l.move_product(None, "c", "Two", cx);
+            l.move_product("a", "One", cx);
+            l.move_product("b", "Two", cx);
+            l.move_product("c", "Two", cx);
         });
         let names = |cx: &mut TestAppContext| {
             look.read_with(cx, |l, _| {
                 l.data
-                    .group_names(None)
+                    .group_names()
                     .into_iter()
                     .map(String::from)
                     .collect::<Vec<_>>()
             })
         };
         assert_eq!(names(cx), ["One", "Two"]);
-        look.update(cx, |l, cx| l.move_group(None, "Two", 0, cx));
+        look.update(cx, |l, cx| l.move_group("Two", 0, cx));
         assert_eq!(names(cx), ["Two", "One"]);
-        // The group of the other host keeps its own place.
-        assert_eq!(
-            look.read_with(cx, |l, _| l.data.group_names(Some("studio")).len()),
-            1
-        );
-        assert!(look.update(cx, |l, cx| l.rename_group(None, "Two", "Ops", cx)));
-        assert!(!look.update(cx, |l, cx| l.rename_group(None, "Ops", "One", cx)));
-        assert!(!look.update(cx, |l, cx| l.rename_group(None, "Ops", "  ", cx)));
-        look.update(cx, |l, cx| {
-            l.set_group_hue(None, "Ops", Some(Hue::Amber), cx)
-        });
-        look.update(cx, |l, cx| l.remove_group(None, "Ops", cx));
+        assert!(look.update(cx, |l, cx| l.rename_group("Two", "Ops", cx)));
+        assert!(!look.update(cx, |l, cx| l.rename_group("Ops", "One", cx)));
+        assert!(!look.update(cx, |l, cx| l.rename_group("Ops", "  ", cx)));
+        look.update(cx, |l, cx| l.set_group_hue("Ops", Some(Hue::Amber), cx));
+        look.update(cx, |l, cx| l.remove_group("Ops", cx));
         assert_eq!(names(cx), ["One"]);
-        // A product moves to the group of an empty name: out of every group of its host.
-        look.update(cx, |l, cx| l.move_product(None, "a", "", cx));
+        // A product moves to the group of an empty name: out of every group.
+        look.update(cx, |l, cx| l.move_product("a", "", cx));
         let (data, _) = read(&file);
-        assert!(data.group_of(None, "a").is_none());
-        assert_eq!(data.group_of(Some("studio"), "a"), Some("One"));
+        assert!(data.group_of("a").is_none());
         // "b" and "c" are no longer in a group: the products stay in the sidebar.
         let ps = [product("a"), product("b"), product("c")];
-        assert_eq!(data.arrange(None, &ps).top, [0, 1, 2]);
+        assert_eq!(data.arrange(&ps).top, [0, 1, 2]);
     }
 }

@@ -10,20 +10,14 @@ use super::tests::{
 };
 use super::{Ask, PaneRef, Persist};
 use crate::menus::{self, Cmd, Item, Target};
-use crate::model::{ProductRef, two_cores::received};
+use crate::model::{ProductRef, test_core::received};
 
 fn product(id: &str) -> ProductRef {
-    ProductRef {
-        host: None,
-        id: id.into(),
-    }
+    ProductRef { id: id.into() }
 }
 
 fn pane(id: &str) -> Target {
-    Target::Pane(PaneRef {
-        host: None,
-        id: id.into(),
-    })
+    Target::Pane(PaneRef { id: id.into() })
 }
 
 fn run(f: &Fixture, cx: &mut VisualTestContext, target: Target, cmd: Cmd) {
@@ -415,10 +409,9 @@ fn the_story_meeting_reflection_and_group_menus_run_their_entries(cx: &mut TestA
     assert!(call(&sent(&mut f), "story.get").is_some());
 
     // The group menu.
-    f.look
-        .update(cx, |l, cx| l.move_product(None, "a", "Work", cx));
+    f.look.update(cx, |l, cx| l.move_product("a", "Work", cx));
     redraw(cx);
-    let g = || Target::Group(None, "Work".into());
+    let g = || Target::Group("Work".into());
     run(&f, cx, g(), Cmd::RenameGroup);
     cx.simulate_input(" 2");
     cx.simulate_keystrokes("enter");
@@ -426,22 +419,19 @@ fn the_story_meeting_reflection_and_group_menus_run_their_entries(cx: &mut TestA
     assert_eq!(
         f.look.read_with(cx, |l, _| l
             .data
-            .group_names(None)
+            .group_names()
             .iter()
             .map(|n| n.to_string())
             .collect::<Vec<_>>()),
         ["Work 2"]
     );
-    let g = || Target::Group(None, "Work 2".into());
+    let g = || Target::Group("Work 2".into());
     run(&f, cx, g(), Cmd::ColorGroup);
     click(cx, "prompt-choice:teal");
     assert!(f.look.read_with(cx, |l, _| l.data.groups[0].hue).is_some());
     run(&f, cx, g(), Cmd::RemoveGroup);
     assert!(f.look.read_with(cx, |l, _| l.data.groups.is_empty()));
-    assert!(
-        f.look
-            .read_with(cx, |l, _| l.data.group_of(None, "a").is_none())
-    );
+    assert!(f.look.read_with(cx, |l, _| l.data.group_of("a").is_none()));
 }
 
 #[gpui::test]
@@ -746,7 +736,6 @@ fn the_pane_menu_on_a_link_opens_and_copies_it_and_a_path_opens_in_the_editor(
     let _ = sent(&mut f);
     let edit = |f: &Fixture, cx: &mut VisualTestContext, path: &str, editor: Option<&str>| {
         let r = crate::nav::EditRequest {
-            host: None,
             pane: "t2-a".into(),
             path: path.into(),
             line: 12,

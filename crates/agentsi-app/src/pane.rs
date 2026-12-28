@@ -6,9 +6,7 @@
 //! title and the program state. A notice row over the pane shows a stream that ended and the
 //! attention marker, and takes no room otherwise.
 //!
-//! The panel holds the core of its terminal's host. A stream of an SSH host ends when the
-//! link breaks. The panel then keeps its last screen and says so in the notice row. When the
-//! host answers again, the panel attaches again: the terminal may have outlived the link.
+//! The panel holds the entity of the core.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,7 +14,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
-use agentsi_proto::ErrorKind;
 use agentsi_proto::events::ProgramState;
 use agentsi_proto::frame::{Frame, Kind};
 use agentsi_proto::terminal_api::{CloseReason, Kill, TerminalId};
@@ -41,7 +38,7 @@ use crate::git_marks::{self, MarkChanged, Source};
 use crate::layout::{TERMINAL_PANEL, terminal_info};
 use crate::link::{CallError, Link, StreamItem};
 use crate::look::LookGlobal;
-use crate::model::{CoreEvent, CoreState, DEVICE_OFF, HostState, Term};
+use crate::model::{CoreState, Term};
 use crate::palette::{Closed, ClosedTab};
 
 fn resize_of(item: &StreamItem) -> Option<(u16, u16)> {
@@ -72,7 +69,7 @@ fn trace_feed(id: &str, started: Instant, bytes: usize, cx: &mut AsyncWindowCont
 /// True while the app quits: then a panel that leaves the dock keeps its terminal.
 pub static QUITTING: AtomicBool = AtomicBool::new(false);
 
-/// The order of use of the panels, across all hosts.
+/// The order of use of the panels, across all spaces.
 static LAST_USE: AtomicU64 = AtomicU64::new(0);
 
 /// The work state of a program state.
@@ -104,24 +101,16 @@ pub fn glow_of(t: Option<&Term>) -> Option<WorkState> {
 /// The glow of pane `id` and the id of its alert: the state with the lowest rank of the
 /// program (id 0) and of the alert that the owner did not open. A new alert has a new id, so
 /// its glow pulses again.
-pub fn glow_with_alert(
-    t: Option<&Term>,
-    host: Option<&str>,
-    id: &str,
-    cx: &App,
-) -> Option<(WorkState, u64)> {
-    let alert = Alerts::try_get(cx).and_then(|c| c.read(cx).glow_id(&pane_target(host, id)));
+pub fn glow_with_alert(t: Option<&Term>, id: &str, cx: &App) -> Option<(WorkState, u64)> {
+    let alert = Alerts::try_get(cx).and_then(|c| c.read(cx).glow_id(&pane_target(id)));
     [alert, glow_of(t).map(|s| (s, 0))]
         .into_iter()
         .flatten()
         .min_by_key(|(s, _)| s.rank())
 }
 
-pub fn pane_target(host: Option<&str>, id: &str) -> AlertTarget {
-    AlertTarget::Pane {
-        host: host.map(str::to_string),
-        id: id.to_string(),
-    }
+pub fn pane_target(id: &str) -> AlertTarget {
+    AlertTarget::Pane { id: id.to_string() }
 }
 
 /// What the tab and the zone header of a pane show: the label of the owner, else the program title.
@@ -141,11 +130,10 @@ pub fn shown(core: &CoreState, id: &str, cx: &App) -> Shown {
         .map(|t| t.title.clone())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| id.to_string());
-    let host = core.remote.as_deref();
     let product = term.and_then(|t| t.product.clone());
     let (label, pane_hue, product_hue) = LookGlobal::with(cx, |look| {
-        let pane = look.pane(host, id);
-        let product = product.map(|p| look.product(host, &p).hue);
+        let pane = look.pane(id);
+        let product = product.map(|p| look.product(&p).hue);
         (pane.label, pane.hue, product.flatten())
     })
     .unwrap_or((None, None, None));
@@ -232,12 +220,10 @@ impl AttentionProbe {
 enum Stream {
     /// `terminal.attach` has not answered yet.
     Attaching,
-    /// A channel belongs to one link: the panel never sends it on the next link of its host.
+    /// A channel belongs to one link: the panel never sends it on another link.
     Open(u32, Arc<Link>),
     /// The stream ended. The notice shows the reason.
     Closed,
-    /// The link of an SSH host broke. The panel attaches again when the host answers.
-    Lost,
 }
 
 pub struct TerminalPanel {
@@ -284,11 +270,6 @@ impl TerminalPanel {
             cx.subscribe_in(&pane, window, |this, _, event, window, cx| {
                 this.on_pane(event, window, cx)
             }),
-            cx.subscribe_in(&core, window, |this, _, event: &CoreEvent, window, cx| {
-                if *event == CoreEvent::Up && matches!(this.stream, Stream::Lost) {
-                    this.attach(window, cx);
-                }
-            }),
         ];
         let mut subscriptions = subscriptions;
         if let Some(center) = Alerts::try_get(cx) {
@@ -321,9 +302,9 @@ impl TerminalPanel {
         panel
     }
 
-    /// This panel shows terminal `id` of `host`.
-    pub fn is(&self, host: Option<&str>, id: &str, cx: &App) -> bool {
-        self.id == id && self.core.read(cx).remote.as_deref() == host
+    /// This panel shows terminal `id`.
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id
     }
 
     pub fn core(&self) -> &Entity<CoreState> {
@@ -333,11 +314,6 @@ impl TerminalPanel {
     /// The next removal of this tab keeps the terminal: a new tab attaches to it.
     pub fn keep_terminal(&mut self) {
         self.kept = true;
-    }
-
-    /// The SSH host of this terminal, or `None` for this device.
-    pub fn host(&self, cx: &App) -> Option<String> {
-        self.core.read(cx).remote.clone()
     }
 
     /// A program runs in the terminal: closing the tab stops it.
@@ -361,7 +337,6 @@ impl TerminalPanel {
             PaneLink::Path { path, line, .. } => crate::nav::Edits::send(
                 cx,
                 crate::nav::EditRequest {
-                    host: self.host(cx),
                     pane: self.id.clone(),
                     path,
                     line,
@@ -375,7 +350,6 @@ impl TerminalPanel {
         self.stream = Stream::Attaching;
         self.notice.update(cx, |h, cx| {
             h.closed = None;
-            h.lost = false;
             cx.notify();
         });
         let started = Instant::now();
@@ -388,8 +362,7 @@ impl TerminalPanel {
             let (channel, mut stream) = match opened.await {
                 Ok(s) => s,
                 Err(e) => {
-                    let _ =
-                        this.update_in(cx, |p, window, cx| p.attach_failed(e, &link, window, cx));
+                    let _ = this.update(cx, |p, cx| p.attach_failed(e, cx));
                     return;
                 }
             };
@@ -465,10 +438,6 @@ impl TerminalPanel {
                 let why: String = match reason {
                     Some(CloseReason::Exit { code: Some(c) }) => format!("exited with code {c}"),
                     Some(CloseReason::Exit { code: None }) => "stopped by a signal".into(),
-                    None if self.core.read(cx).remote.is_some() => {
-                        self.set_lost(cx);
-                        return false;
-                    }
                     None => "the core is gone".into(),
                 };
                 self.set_closed(why, cx);
@@ -477,42 +446,9 @@ impl TerminalPanel {
         }
     }
 
-    /// The attach on `link` failed. On a host, a broken link waits for the host, unless the
-    /// host came back while this attach ran: then no other event follows. A terminal that
-    /// the core no longer knows has ended.
-    fn attach_failed(
-        &mut self,
-        e: CallError,
-        link: &Arc<Link>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match e {
-            CallError::Link(_) if self.core.read(cx).remote.is_some() => {
-                let core = self.core.read(cx);
-                let newer = core.host == HostState::Up && !Arc::ptr_eq(&core.link, link);
-                if newer {
-                    self.attach(window, cx);
-                } else {
-                    self.set_lost(cx);
-                }
-            }
-            CallError::Rpc(e)
-                if e.kind() == ErrorKind::NotFound && self.core.read(cx).remote.is_some() =>
-            {
-                self.set_closed("the terminal ended".into(), cx)
-            }
-            e => self.set_closed(format!("no attach: {e}"), cx),
-        }
-    }
-
-    /// The link of the host broke. The notice follows the state of the host.
-    fn set_lost(&mut self, cx: &mut Context<Self>) {
-        self.stream = Stream::Lost;
-        self.notice.update(cx, |h, cx| {
-            h.lost = true;
-            cx.notify();
-        });
+    /// The attach failed.
+    fn attach_failed(&mut self, e: CallError, cx: &mut Context<Self>) {
+        self.set_closed(format!("no attach: {e}"), cx)
     }
 
     fn set_closed(&mut self, why: String, cx: &mut Context<Self>) {
@@ -561,7 +497,6 @@ impl TerminalPanel {
             PaneEvent::OpenLink(link) => self.open_link(link.clone(), cx),
             PaneEvent::ContextMenu(at) => {
                 let target = crate::menus::Target::Pane(crate::shell::PaneRef {
-                    host: self.host(cx),
                     id: self.id.clone(),
                 });
                 crate::menus::request(cx, target, *at);
@@ -582,23 +517,15 @@ impl TerminalPanel {
             title: term.map(|t| t.title.clone()).unwrap_or_default(),
             product: term.and_then(|t| t.product.clone()),
         };
-        let host = core.remote.clone();
         let id = self.id.clone();
-        center.update(cx, |c, cx| {
-            c.bell(host.as_deref(), &id, &|_| name.clone(), cx)
-        });
+        center.update(cx, |c, cx| c.bell(&id, &|_| name.clone(), cx));
     }
 
     /// The state that makes this pane glow: a program that asks for the owner, or the state of
     /// an alert that the owner did not open.
     fn glow(&self, cx: &App) -> Option<(WorkState, u64)> {
         let core = self.core.read(cx);
-        glow_with_alert(
-            core.terminals.get(&self.id),
-            core.remote.as_deref(),
-            &self.id,
-            cx,
-        )
+        glow_with_alert(core.terminals.get(&self.id), &self.id, cx)
     }
 
     /// `focus.report`: dictated text goes to the focused pane. A window that loses
@@ -609,9 +536,8 @@ impl TerminalPanel {
         if focused {
             self.last_use = LAST_USE.fetch_add(1, Ordering::Relaxed) + 1;
             if let Some(center) = Alerts::try_get(cx) {
-                let host = self.core.read(cx).remote.clone();
                 let id = self.id.clone();
-                center.update(cx, |c, cx| c.focused(host.as_deref(), &id, cx));
+                center.update(cx, |c, cx| c.focused(&id, cx));
             }
             core.update(cx, |s, _| s.focused = Some(id.clone()));
             let call = core
@@ -668,9 +594,6 @@ pub struct PaneNotice {
     core: Entity<CoreState>,
     /// Why the stream ended, once it ended.
     closed: Option<String>,
-    /// The link of the host broke. The state of the host gives the word, and the link can
-    /// break before the host thread reports it.
-    lost: bool,
     probe: Option<AttentionProbe>,
     _observe: Subscription,
 }
@@ -687,19 +610,7 @@ impl PaneNotice {
             id,
             core,
             closed: None,
-            lost: false,
             probe,
-        }
-    }
-}
-
-impl PaneNotice {
-    /// The tag of a stream that ended.
-    fn shown_state(&self, host: &HostState) -> Option<String> {
-        match (host, self.lost) {
-            (HostState::Connecting, true) => Some(HostState::Connecting.word().to_string()),
-            (_, true) => Some(DEVICE_OFF.to_string()),
-            (_, false) => self.closed.clone(),
         }
     }
 }
@@ -709,7 +620,7 @@ impl Render for PaneNotice {
         let core = self.core.read(cx);
         let term = core.terminals.get(&self.id);
         let attention = term.and_then(Term::attention);
-        let closed = self.shown_state(&core.host);
+        let closed = self.closed.clone();
         let probe = self.probe.clone();
         if closed.is_none() && attention.is_none() {
             return div().debug_selector(|| "pane-notice:none".into());
@@ -776,7 +687,6 @@ impl BasePanel for TerminalPanel {
             .terminals
             .get(&id)
             .map(|t| ClosedTab::Terminal {
-                host: self.core.read(cx).remote.clone(),
                 product: t.product.clone(),
                 argv: t.argv.clone(),
                 cwd: t.cwd.clone(),
@@ -800,9 +710,9 @@ impl BasePanel for TerminalPanel {
         drop(link.call::<Kill>(&TerminalId { id }));
     }
 
-    fn dump(&self, cx: &App) -> PanelState {
+    fn dump(&self, _: &App) -> PanelState {
         PanelState {
-            info: terminal_info(&self.id, self.core.read(cx).remote.as_deref()),
+            info: terminal_info(&self.id),
             ..PanelState::new(TERMINAL_PANEL)
         }
     }
@@ -820,14 +730,10 @@ impl TerminalPanel {
             Some(shown(core, &self.id, cx).title),
             git.map(git_marks::tooltip),
         ]);
-        let glow = glow_with_alert(term, core.remote.as_deref(), &self.id, cx);
+        let glow = glow_with_alert(term, &self.id, cx);
         let glow_key = format!("tab-glow:{}:{}", self.id, glow.map_or(0, |g| g.1));
         div()
-            .id(SharedString::from(format!(
-                "tab-mark:{}:{}",
-                core.remote.as_deref().unwrap_or_default(),
-                self.id
-            )))
+            .id(SharedString::from(format!("tab-mark:{}", self.id)))
             .flex()
             .items_center()
             .gap(space(1))
@@ -870,16 +776,12 @@ impl Panel for TerminalPanel {
         let core = self.core.read(cx);
         let term = core.terminals.get(&self.id);
         let shown = shown(core, &self.id, cx);
-        // The same title on two hosts must not read as one terminal.
-        let title = match &core.remote {
-            Some(host) => format!("{host} · {}", shown.title),
-            None => shown.title,
-        };
+        let title = shown.title.clone();
         let work = work_state_of(term);
         let git = git_marks::of_terminal(core, &self.id, cx);
         let dirty = git.is_some_and(|g| g.changed > 0);
         let tooltip = tooltip_lines([shown.tooltip, git.map(git_marks::tooltip)]);
-        let glow = glow_with_alert(term, core.remote.as_deref(), &self.id, cx);
+        let glow = glow_with_alert(term, &self.id, cx);
         let glow_key = format!("tab-glow:{}:{}", self.id, glow.map_or(0, |g| g.1));
         div()
             .flex()
@@ -932,14 +834,10 @@ impl Panel for TerminalPanel {
 impl Render for TerminalPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let glow = self.glow(cx);
-        let host = self.core.read(cx).remote.clone();
         let (fade, listening) = match Alerts::try_get(cx) {
             Some(c) => {
                 let c = c.read(cx);
-                (
-                    c.fade(&pane_target(host.as_deref(), &self.id)),
-                    c.is_listening(host.as_deref(), &self.id),
-                )
+                (c.fade(&pane_target(&self.id)), c.is_listening(&self.id))
             }
             None => (None, false),
         };
@@ -985,27 +883,18 @@ pub fn resolve_path(path: &str, cwd: &str, home: Option<&str>) -> Option<String>
 }
 
 /// The program of a new terminal that opens `path` at `line` in the editor: `editor` (the
-/// `$EDITOR` of this device) for a pane of this device, the `$EDITOR` of the host (else `vi`)
-/// for a pane of a host. `None` for a pane of this device with no editor.
+/// `$EDITOR`). `None` with no editor.
 ///
 /// The editor is a value, not code: `sh` splits it into words, so `code -w` works, and runs it.
-pub fn editor_argv(
-    path: &str,
-    line: u32,
-    remote: bool,
-    editor: Option<&str>,
-) -> Option<Vec<String>> {
-    let mut argv: Vec<String> = vec!["/bin/sh".into(), "-c".into()];
-    if remote {
-        argv.extend(["exec ${EDITOR:-vi} \"$@\"".into(), "sh".into()]);
-    } else {
-        let editor = editor.filter(|e| !e.trim().is_empty())?;
-        argv.extend([
-            "e=$1; shift; exec $e \"$@\"".into(),
-            "sh".into(),
-            editor.into(),
-        ]);
-    }
+pub fn editor_argv(path: &str, line: u32, editor: Option<&str>) -> Option<Vec<String>> {
+    let editor = editor.filter(|e| !e.trim().is_empty())?;
+    let mut argv: Vec<String> = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "e=$1; shift; exec $e \"$@\"".into(),
+        "sh".into(),
+        editor.into(),
+    ];
     // A path that starts with `-` would read as an option of the editor.
     let path = if path.starts_with('-') {
         format!("./{path}")
@@ -1037,88 +926,9 @@ mod tests {
     use gpui::TestAppContext;
     use gpui_kit::{AppContext as _, Entity};
 
-    use super::{Stream, TerminalPanel};
+    use super::TerminalPanel;
     use crate::link::Link;
-    use crate::model::two_cores::methods;
-    use crate::model::{CoreEvent, CoreState, HostState};
-
-    /// A new link of the host, and the socket of its core.
-    fn host_link() -> (Arc<Link>, UnixStream) {
-        let (end, other) = UnixStream::pair().unwrap();
-        other.set_nonblocking(true).unwrap();
-        (Arc::new(Link::for_tests(end)), other)
-    }
-
-    fn panel(
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<CoreState>,
-        Entity<TerminalPanel>,
-        &mut gpui::VisualTestContext,
-    ) {
-        cx.update(agentsi_ui::init);
-        let core = cx.new(|_| CoreState::remote("studio", Vec::new()));
-        let c = core.clone();
-        let (panel, cx) = cx.add_window_view(|window, cx| {
-            TerminalPanel::new("t1-a".into(), c, None, None, window, cx)
-        });
-        (core, panel, cx)
-    }
-
-    fn word(panel: &Entity<TerminalPanel>, cx: &mut gpui::VisualTestContext) -> Option<String> {
-        panel.read_with(cx, |p, cx| {
-            let h = p.notice.read(cx);
-            h.shown_state(&p.core.read(cx).host)
-        })
-    }
-
-    #[gpui::test]
-    fn the_notice_of_a_lost_pane_follows_the_state_of_the_host(cx: &mut TestAppContext) {
-        let (core, panel, cx) = panel(cx);
-        cx.run_until_parked();
-        assert!(panel.read_with(cx, |p, _| matches!(p.stream, Stream::Lost)));
-        assert_eq!(word(&panel, cx).as_deref(), Some("connecting"));
-        core.update(cx, |s, cx| {
-            s.host = HostState::Off("refused".into());
-            cx.notify();
-        });
-        assert_eq!(word(&panel, cx).as_deref(), Some("device off"));
-    }
-
-    #[gpui::test]
-    fn a_lost_pane_attaches_on_the_new_link_when_the_host_is_up(cx: &mut TestAppContext) {
-        let (core, panel, cx) = panel(cx);
-        cx.run_until_parked();
-        let (link, mut fake) = host_link();
-        core.update(cx, |s, cx| {
-            s.link = link;
-            s.host = HostState::Up;
-            cx.emit(CoreEvent::Up);
-        });
-        cx.run_until_parked();
-        assert_eq!(methods(&mut fake), ["terminal.attach"]);
-        assert_eq!(word(&panel, cx), None);
-    }
-
-    #[gpui::test]
-    fn an_attach_that_fails_after_the_host_came_back_attaches_again(cx: &mut TestAppContext) {
-        cx.update(agentsi_ui::init);
-        let core = cx.new(|_| CoreState::remote("studio", Vec::new()));
-        let (link, mut fake) = host_link();
-        // The host comes back before the failed attach of the old link runs, so the panel
-        // takes the event while it attaches.
-        let (_panel, cx) = cx.add_window_view(|window, cx| {
-            let panel = TerminalPanel::new("t1-a".into(), core.clone(), None, None, window, cx);
-            core.update(cx, |s, cx| {
-                s.link = link;
-                s.host = HostState::Up;
-                cx.emit(CoreEvent::Up);
-            });
-            panel
-        });
-        cx.run_until_parked();
-        assert_eq!(methods(&mut fake), ["terminal.attach"]);
-    }
+    use crate::model::CoreState;
 
     /// The tab title of a panel, as the tab bar draws it.
     struct TitleOf(Entity<TerminalPanel>);
@@ -1141,7 +951,8 @@ mod tests {
         use crate::git_marks::{GitMarks, Source};
         use agentsi_proto::git_api::GitSummaryInfo;
         cx.update(agentsi_ui::init);
-        let (link, _socket) = host_link();
+        let (end, _socket) = UnixStream::pair().unwrap();
+        let link = Arc::new(Link::for_tests(end));
         let core = cx.new(|_| CoreState::new(link));
         core.update(cx, |s, _| {
             s.put(
@@ -1213,7 +1024,7 @@ mod tests {
     #[test]
     fn the_editor_runs_with_the_line_and_the_path_as_words() {
         use super::{editor_argv, file_url};
-        let argv = editor_argv("src/main.rs", 12, false, Some("code -w")).unwrap();
+        let argv = editor_argv("src/main.rs", 12, Some("code -w")).unwrap();
         assert_eq!(argv[..3], ["/bin/sh", "-c", "e=$1; shift; exec $e \"$@\""]);
         assert_eq!(argv[3..], ["sh", "code -w", "+12", "src/main.rs"]);
         let out = std::process::Command::new(&argv[0])
@@ -1222,11 +1033,9 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "+12 a b; rm -rf x\n");
-        assert_eq!(editor_argv("-x.rs", 1, true, None).unwrap()[5], "./-x.rs");
-        assert_eq!(editor_argv("a.rs", 1, false, None), None);
-        assert_eq!(editor_argv("a.rs", 1, false, Some(" ")), None);
-        let host = editor_argv("a.rs", 3, true, None).unwrap();
-        assert_eq!(host[2..], ["exec ${EDITOR:-vi} \"$@\"", "sh", "+3", "a.rs"]);
+        assert_eq!(editor_argv("-x.rs", 1, Some("vi")).unwrap()[6], "./-x.rs");
+        assert_eq!(editor_argv("a.rs", 1, None), None);
+        assert_eq!(editor_argv("a.rs", 1, Some(" ")), None);
         assert_eq!(file_url("/w/my file#1.rs"), "file:///w/my%20file%231.rs");
     }
 }

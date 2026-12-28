@@ -1,5 +1,7 @@
 # AgentSI desktop: the tracker
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** draft · **Source:** `docs/ideas/desktop-tracker.md`, `docs/ideas/desktop-tracker-eval.md`, owner decisions of 2026-11-09
 
 ## Problem

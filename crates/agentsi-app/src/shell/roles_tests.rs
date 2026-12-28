@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::Persist;
 use super::tests::{Fixture, active_tab, at, fixture, folder, redraw};
-use crate::model::{take_event, two_cores::received};
+use crate::model::{take_event, test_core::received};
 
 fn methods(f: &mut Fixture) -> Vec<String> {
     received(&mut f.core_end)

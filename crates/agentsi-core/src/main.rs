@@ -13,7 +13,7 @@ const STOP_POLL: Duration = Duration::from_millis(20);
 /// The time that a writer needs to send the last reply to a client, after the grace.
 const LINK_FLUSH: Duration = Duration::from_millis(500);
 
-const USAGE: &str = "usage: agentsi-core serve [--detach] | connect | hook <event> | dictate <start|stop|toggle> | converse <start|stop|toggle> | --version\n       agentsi-core backup [--keep <n>] [--data-root <dir>]";
+const USAGE: &str = "usage: agentsi-core serve [--detach] | hook <event> | dictate <start|stop|toggle> | converse <start|stop|toggle> | --version\n       agentsi-core backup [--keep <n>] [--data-root <dir>]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,7 +25,6 @@ fn main() -> ExitCode {
         }
         ["serve"] => serve(false),
         ["serve", "--detach"] => serve(true),
-        ["connect"] => connect(),
         ["dictate", rest @ ..] => agentsi_core::dictate::run(rest),
         ["converse", rest @ ..] => agentsi_core::converse::run(rest),
         ["hook", rest @ ..] => agentsi_core::hook::run(rest),
@@ -227,19 +226,4 @@ fn signals() -> std::io::Result<impl std::future::Future<Output = ()>> {
             _ = int.recv() => {}
         }
     })
-}
-
-fn connect() -> ExitCode {
-    let socket = match socket() {
-        Ok(s) => s,
-        Err(code) => return code,
-    };
-    let result = std::env::current_exe().and_then(|bin| agentsi_core::relay::relay(&socket, &bin));
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("agentsi-core connect: {e}");
-            ExitCode::FAILURE
-        }
-    }
 }

@@ -261,9 +261,7 @@ fn bounds(cx: &mut VisualTestContext, selector: &str) -> gpui::Bounds<gpui::Pixe
 }
 
 #[gpui::test]
-fn each_component_has_the_height_of_the_tokens_in_each_of_the_63_combinations(
-    cx: &mut TestAppContext,
-) {
+fn each_component_has_the_height_of_the_tokens_at_each_text_size(cx: &mut TestAppContext) {
     use crate::appearance::{Appearance, INK_EM};
     use crate::tokens::{control, size};
     cx.update(crate::init);
@@ -283,13 +281,7 @@ fn each_component_has_the_height_of_the_tokens_in_each_of_the_63_combinations(
         assert!(meta.bottom() <= plain.top(), "{ctx}");
         // The text stays inside the row, and the text box is not cut at the sides.
         let text = bounds(cx, "list-row:meta:text");
-        // A compact row hides its meta line.
-        let meta_line = if control::shows_meta() {
-            f32::from(size::xs())
-        } else {
-            0.
-        };
-        let ink = (f32::from(size::sm()) + meta_line) * INK_EM;
+        let ink = f32::from(size::sm() + size::xs()) * INK_EM;
         let (top, bottom) = (
             f32::from(text.top() + text.size.height / 2.) - ink / 2.,
             f32::from(text.top() + text.size.height / 2.) + ink / 2.,
@@ -340,8 +332,8 @@ fn each_component_has_the_height_of_the_tokens_in_each_of_the_63_combinations(
             "{ctx}: the buttons fit the column"
         );
     }
-    // The drawn rows moved with the density: the test would pass with a stale look otherwise.
-    assert_eq!(rows.len(), 9, "3 densities, and the rows grow above +2");
+    // The drawn rows moved with the text: the test would pass with a stale look otherwise.
+    assert_eq!(rows.len(), 3, "the rows grow above +2");
 }
 
 #[gpui::test]

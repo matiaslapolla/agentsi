@@ -1,188 +1,14 @@
-//! Each token of the design: color, type, space, radius and motion.
+//! The tokens of the present screens: color, type, space, radius and motion.
 //!
-//! Screens read these values and never write a color or a size by hand.
-//! The colors are sRGB hex values, so the contrast test can read them.
-use std::cell::Cell;
+//! The colors come from `palette.json` through [`crate::palette`]. The names are the ones of the
+//! look before the redesign, so each present screen takes the new colors with no change. A new
+//! screen takes no token: it uses `crate::kit`.
+use gpui_kit::{Pixels, px};
 
-use gpui_kit::{Hsla, Pixels, Rgba, px};
+use crate::appearance::current;
+pub use crate::palette::{Color, Palette, contrast, current_palette, set_palette};
 
-use crate::appearance::{Corners, Density, current};
-
-/// A color token, `0xRRGGBB`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Color(pub u32);
-
-impl Color {
-    pub const fn rgba(self) -> Rgba {
-        let c = self.0;
-        Rgba {
-            r: ((c >> 16) & 0xff) as f32 / 255.0,
-            g: ((c >> 8) & 0xff) as f32 / 255.0,
-            b: (c & 0xff) as f32 / 255.0,
-            a: 1.0,
-        }
-    }
-
-    pub fn hsla(self) -> Hsla {
-        self.rgba().into()
-    }
-
-    /// This color at `alpha` (0 to 1).
-    pub fn alpha(self, alpha: f32) -> Hsla {
-        let mut c = self.hsla();
-        c.a = alpha;
-        c
-    }
-
-    /// The opaque color that `self` at `alpha` gives over `below`.
-    pub const fn over(self, below: Color, alpha: f32) -> Color {
-        const fn channel(top: u32, below: u32, shift: u32, alpha: f32) -> u32 {
-            let a = ((top >> shift) & 0xff) as f32;
-            let b = ((below >> shift) & 0xff) as f32;
-            let v = a * alpha + b * (1.0 - alpha) + 0.5;
-            (v as u32) << shift
-        }
-        Color(
-            channel(self.0, below.0, 16, alpha)
-                | channel(self.0, below.0, 8, alpha)
-                | channel(self.0, below.0, 0, alpha),
-        )
-    }
-}
-
-impl From<Color> for Hsla {
-    fn from(c: Color) -> Self {
-        c.hsla()
-    }
-}
-
-/// So a screen writes `.bg(surface::panel())` with no conversion.
-impl From<Color> for gpui_kit::Fill {
-    fn from(c: Color) -> Self {
-        c.hsla().into()
-    }
-}
-
-/// The color values of one color theme.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Palette {
-    pub surface_base: Color,
-    pub surface_panel: Color,
-    pub surface_raised: Color,
-    pub surface_overlay: Color,
-    pub text_primary: Color,
-    pub text_secondary: Color,
-    pub text_tertiary: Color,
-    pub line_border: Color,
-    pub line_strong: Color,
-    pub accent_base: Color,
-    pub accent_hover: Color,
-    pub accent_pressed: Color,
-    pub accent_on: Color,
-    /// Opacity of `accent::subtle()` over the panel.
-    pub accent_subtle_alpha: f32,
-    pub status_ok: Color,
-    pub status_warn: Color,
-    pub status_danger: Color,
-    pub status_info: Color,
-    pub status_off: Color,
-    pub switch_thumb: Color,
-    /// The label colors, in the order of `label::Hue::ALL`.
-    pub hues: [Color; 8],
-}
-
-impl Palette {
-    /// The colors of the app before the color theme existed.
-    pub const DARK: Palette = Palette {
-        surface_base: Color(0x040506),
-        surface_panel: Color(0x0e0f13),
-        surface_raised: Color(0x17181e),
-        surface_overlay: Color(0x1e2027),
-        text_primary: Color(0xe8e9ed),
-        text_secondary: Color(0xa4a8b2),
-        text_tertiary: Color(0x8a8f9a),
-        line_border: Color(0x23252c),
-        line_strong: Color(0x31343d),
-        accent_base: Color(0x8b7cf6),
-        accent_hover: Color(0x9d90f8),
-        accent_pressed: Color(0x7a6af0),
-        accent_on: Color(0x0b0c0f),
-        accent_subtle_alpha: 0.16,
-        status_ok: Color(0x4ade80),
-        status_warn: Color(0xf2b84b),
-        status_danger: Color(0xf87171),
-        status_info: Color(0x60a5fa),
-        status_off: Color(0x9a9faa),
-        switch_thumb: Color(0xe8e9ed),
-        hues: [
-            Color(0xfb7185),
-            Color(0xfb923c),
-            Color(0xfbbf24),
-            Color(0xa3e635),
-            Color(0x2dd4bf),
-            Color(0x38bdf8),
-            Color(0xc084fc),
-            Color(0xf472b6),
-        ],
-    };
-
-    /// The light color theme. Each value passes the contrast tests of this file.
-    pub const LIGHT: Palette = Palette {
-        surface_base: Color(0xe3e6eb),
-        surface_panel: Color(0xf4f5f7),
-        surface_raised: Color(0xffffff),
-        surface_overlay: Color(0xe9ebef),
-        text_primary: Color(0x15171c),
-        text_secondary: Color(0x484d59),
-        text_tertiary: Color(0x5c6270),
-        line_border: Color(0xdcdfe5),
-        line_strong: Color(0xc3c7cf),
-        accent_base: Color(0x6248d8),
-        accent_hover: Color(0x5539cc),
-        accent_pressed: Color(0x4a2fb8),
-        accent_on: Color(0xffffff),
-        accent_subtle_alpha: 0.12,
-        status_ok: Color(0x146c33),
-        status_warn: Color(0x8a4f00),
-        status_danger: Color(0xb01f26),
-        status_info: Color(0x1a54ad),
-        status_off: Color(0x575d69),
-        switch_thumb: Color(0xffffff),
-        hues: [
-            Color(0xa50f34),
-            Color(0x9c370a),
-            Color(0x7a5000),
-            Color(0x3f6110),
-            Color(0x0c6159),
-            Color(0x075a8b),
-            Color(0x7c2bc4),
-            Color(0xa0164f),
-        ],
-    };
-}
-
-thread_local! {
-    static PALETTE: Cell<Palette> = const { Cell::new(Palette::DARK) };
-}
-
-/// The palette in effect on this thread. Before the first [`set_palette`], the dark one.
-pub fn current_palette() -> Palette {
-    PALETTE.with(Cell::get)
-}
-
-/// Makes `palette` the one that the color functions read. GPUI draws on the main thread, so
-/// the copy is thread-local, as `appearance::current` is.
-pub fn set_palette(palette: Palette) {
-    PALETTE.with(|c| c.set(palette));
-}
-
-/// Sets the palette of this thread with no app, for the tests of the tokens.
-#[cfg(test)]
-pub(crate) fn set_palette_for_test(palette: Palette) {
-    set_palette(palette);
-}
-
-/// Near-black surfaces, from the deepest to the highest.
+/// The surfaces, from the deepest to the highest.
 pub mod surface {
     use super::{Color, current_palette};
     /// Window behind the panels, sidebar, terminal well.
@@ -190,16 +16,16 @@ pub mod surface {
     /// Cards and raised rows.
     /// Popovers, inputs, the hover fill of a raised element.
     pub fn base() -> Color {
-        current_palette().surface_base
+        current_palette().canvas
     }
     pub fn panel() -> Color {
-        current_palette().surface_panel
+        current_palette().surface
     }
     pub fn raised() -> Color {
-        current_palette().surface_raised
+        current_palette().raised
     }
     pub fn overlay() -> Color {
-        current_palette().surface_overlay
+        current_palette().hover
     }
 }
 
@@ -233,7 +59,7 @@ pub mod switch {
         state::pressed(track_hover())
     }
     pub fn thumb() -> Color {
-        current_palette().switch_thumb
+        current_palette().surface
     }
 }
 
@@ -241,13 +67,13 @@ pub mod switch {
 pub mod text {
     use super::{Color, current_palette};
     pub fn primary() -> Color {
-        current_palette().text_primary
+        current_palette().text
     }
     pub fn secondary() -> Color {
-        current_palette().text_secondary
+        current_palette().text_2
     }
     pub fn tertiary() -> Color {
-        current_palette().text_tertiary
+        current_palette().text_3
     }
 }
 
@@ -258,13 +84,13 @@ pub mod line {
     /// Border of controls and of hovered cards.
     /// The 2 px focus ring.
     pub fn border() -> Color {
-        current_palette().line_border
+        current_palette().line
     }
     pub fn strong() -> Color {
-        current_palette().line_strong
+        current_palette().control_border
     }
     pub fn focus() -> Color {
-        current_palette().accent_base
+        current_palette().accent
     }
 }
 
@@ -291,61 +117,78 @@ pub mod shadow {
     }
 }
 
-/// The one violet accent.
+/// The accent: selection, focus and running work.
 pub mod accent {
-    use super::{Color, current_palette};
-    /// Text and icons on an accent fill.
-    /// A selected row or tab: the accent at 16 % over the panel.
+    use super::{Color, current_palette, text};
+    /// How far a hovered and a pressed accent fill move to the text color.
+    const HOVER_ALPHA: f32 = 0.15;
+    const PRESS_ALPHA: f32 = 0.30;
+    /// A selected row or tab.
     pub fn subtle() -> Color {
-        base().over(
-            super::surface::panel(),
-            current_palette().accent_subtle_alpha,
-        )
+        current_palette().selected
     }
     pub fn base() -> Color {
-        current_palette().accent_base
+        current_palette().accent
     }
     pub fn hover() -> Color {
-        current_palette().accent_hover
+        text::primary().over(base(), HOVER_ALPHA)
     }
     pub fn pressed() -> Color {
-        current_palette().accent_pressed
+        text::primary().over(base(), PRESS_ALPHA)
     }
+    /// Text and icons on an accent fill.
     pub fn on() -> Color {
-        current_palette().accent_on
+        current_palette().surface
+    }
+}
+
+/// The fill of the one main action of an area: the color of the text.
+pub mod ink {
+    use super::{Color, surface, text};
+    /// How far a hovered and a pressed fill move to the surface.
+    const HOVER_ALPHA: f32 = 0.12;
+    const PRESS_ALPHA: f32 = 0.22;
+    pub fn base() -> Color {
+        text::primary()
+    }
+    pub fn hover() -> Color {
+        surface::panel().over(base(), HOVER_ALPHA)
+    }
+    pub fn pressed() -> Color {
+        surface::panel().over(base(), PRESS_ALPHA)
+    }
+    /// Text and icons on an ink fill.
+    pub fn on() -> Color {
+        surface::panel()
     }
 }
 
 /// The status colors. Each is a text color, and each has a tint fill.
 pub mod status {
     use super::{Color, current_palette};
-    /// Opacity of a status tint over a raised surface.
-    pub const TINT_ALPHA: f32 = 0.14;
     /// Opacity of the status border of an attention marker.
     pub const BORDER_ALPHA: f32 = 0.35;
-    /// Opacity of the danger tint of a hovered danger button.
-    pub const DANGER_HOVER_ALPHA: f32 = 0.22;
-    /// Opacity of the danger tint of a pressed danger button. It is less than the
-    /// hover tint, because danger text on a 30 % tint fails 4.5:1.
-    pub const DANGER_PRESS_ALPHA: f32 = 0.17;
+    /// Opacity of the danger color over its tint, for a hovered and a pressed danger button.
+    pub const DANGER_HOVER_ALPHA: f32 = 0.04;
+    pub const DANGER_PRESS_ALPHA: f32 = 0.08;
     pub fn ok() -> Color {
-        current_palette().status_ok
+        current_palette().ok
     }
     pub fn warn() -> Color {
-        current_palette().status_warn
+        current_palette().warn
     }
     pub fn danger() -> Color {
-        current_palette().status_danger
+        current_palette().danger
     }
     pub fn info() -> Color {
-        current_palette().status_info
+        current_palette().accent
     }
     pub fn off() -> Color {
-        current_palette().status_off
+        current_palette().text_3
     }
 }
 
-/// A program state or a host state, with its color.
+/// A program state or a link state, with its color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Ok,
@@ -385,9 +228,16 @@ impl Status {
         }
     }
 
-    /// The opaque tint fill of this status over a raised surface.
+    /// The tint fill of this status.
     pub fn tint(self) -> Color {
-        self.color().over(surface::raised(), status::TINT_ALPHA)
+        let palette = current_palette();
+        match self {
+            Status::Ok => palette.ok_tint,
+            Status::Warn => palette.warn_tint,
+            Status::Danger => palette.danger_tint,
+            Status::Info => palette.selected,
+            Status::Off => palette.hover,
+        }
     }
 }
 
@@ -436,9 +286,9 @@ impl WorkState {
         }
     }
 
-    /// The opaque fill of this state over a raised surface.
+    /// The tint fill of this state.
     pub fn tint(self) -> Color {
-        self.color().over(surface::raised(), status::TINT_ALPHA)
+        self.status().tint()
     }
 
     /// The word of this state. A screen may add a reason after it.
@@ -479,12 +329,12 @@ impl WorkState {
 
 /// The fill of a danger button when hovered.
 pub fn danger_fill_hover() -> Color {
-    status::danger().over(surface::raised(), status::DANGER_HOVER_ALPHA)
+    status::danger().over(Status::Danger.tint(), status::DANGER_HOVER_ALPHA)
 }
 
 /// The fill of a danger button when pressed.
 pub fn danger_fill_press() -> Color {
-    status::danger().over(surface::raised(), status::DANGER_PRESS_ALPHA)
+    status::danger().over(Status::Danger.tint(), status::DANGER_PRESS_ALPHA)
 }
 
 /// The colors and the metrics of a terminal pane. The Terminal section of the settings picks
@@ -505,76 +355,25 @@ pub mod terminal {
     }
 
     impl Colors {
-        /// `agentsi-dark`.
-        pub const DARK: Colors = Colors {
-            background: Color(0x0b0c0f),
-            foreground: Color(0xdcdde2),
-            cursor: Color(0x8b7cf6),
-            selection: Color(0x2f2a52),
-            ansi: [
-                Color(0x1e2027),
-                Color(0xf87171),
-                Color(0x4ade80),
-                Color(0xf2b84b),
-                Color(0x60a5fa),
-                Color(0xb69cf8),
-                Color(0x5ccfe6),
-                Color(0xc8cad0),
-                Color(0x5c616d),
-                Color(0xfca5a5),
-                Color(0x86efac),
-                Color(0xfcd38d),
-                Color(0x93c5fd),
-                Color(0xd2c2fb),
-                Color(0x99e3f0),
-                Color(0xf4f5f7),
-            ],
-        };
-
-        /// `agentsi-light`. Each of the 16 colors reaches 4.5:1 on the background, so a
-        /// program that writes in white stays readable.
-        pub const LIGHT: Colors = Colors {
-            background: Color(0xfbfbfc),
-            foreground: Color(0x24262d),
-            cursor: Color(0x6d5ae6),
-            selection: Color(0xd9d3fb),
-            ansi: [
-                Color(0x24262d),
-                Color(0xc4262e),
-                Color(0x1a7f37),
-                Color(0x8a6100),
-                Color(0x0969da),
-                Color(0x8250df),
-                Color(0x1b7c83),
-                Color(0x68707a),
-                Color(0x57606a),
-                Color(0xa40e26),
-                Color(0x116329),
-                Color(0x704f00),
-                Color(0x0550ae),
-                Color(0x6639ba),
-                Color(0x0f6068),
-                Color(0x5c6470),
-            ],
-        };
-
-        /// The palette that follows the color theme `palette` of the app.
-        pub fn of_theme(palette: Palette) -> Colors {
-            if palette == Palette::LIGHT {
-                Colors::LIGHT
-            } else {
-                Colors::DARK
+        /// The terminal colors of `palette`: the canvas is the ground, and the accent is the cursor.
+        pub fn of(palette: &Palette) -> Colors {
+            Colors {
+                background: palette.canvas,
+                foreground: palette.text,
+                cursor: palette.accent,
+                selection: palette.selected,
+                ansi: palette.terminal,
             }
         }
     }
 
-    /// The colors in effect: the palette of the settings, or the one of the color theme.
+    /// The colors in effect: the mode that the settings pick, or the one of the color theme.
     pub fn colors() -> Colors {
-        match with_terminal(|t| t.palette) {
-            TerminalPalette::AgentsiDark => Colors::DARK,
-            TerminalPalette::AgentsiLight => Colors::LIGHT,
-            TerminalPalette::FollowTheme => Colors::of_theme(current_palette()),
-        }
+        Colors::of(match with_terminal(|t| t.palette) {
+            TerminalPalette::AgentsiDark => Palette::dark(),
+            TerminalPalette::AgentsiLight => Palette::light(),
+            TerminalPalette::FollowTheme => current_palette(),
+        })
     }
 
     /// The height of a row of cells, as a factor of `size::mono()`.
@@ -582,34 +381,33 @@ pub mod terminal {
         with_terminal(|t| t.line_height)
     }
 
-    /// The space between the edge of a pane and its cells. It does not follow the density.
-    pub const PADDING: Pixels = super::grid(2);
+    /// The space between the edge of a pane and its cells.
+    pub const PADDING: Pixels = super::space(2);
     /// The width of a bar cursor, and the height of an underline cursor.
     pub const CURSOR_BAR: Pixels = px(2.);
     /// The opacity of faint text (SGR 2).
     pub const FAINT_ALPHA: f32 = 0.6;
 }
 
-/// Font families. `theme::load_fonts` registers the bundled files. The owner picks other
-/// families in the appearance, and `ui` and `mono` give the ones in effect.
+/// Font families. `theme::load_fonts` registers the bundled files.
 pub mod font {
     use gpui_kit::SharedString;
 
-    use crate::appearance::current_fonts;
+    use crate::appearance::current_mono_font;
 
-    pub const UI_DEFAULT: &str = "Inter";
+    pub const UI: &str = "Atkinson Hyperlegible Next";
     pub const MONO_DEFAULT: &str = "JetBrains Mono";
     /// The bundled families. The text system knows them on every machine.
-    pub const BUNDLED: [&str; 2] = [UI_DEFAULT, MONO_DEFAULT];
+    pub const BUNDLED: [&str; 2] = [UI, MONO_DEFAULT];
 
     /// The family of the text of the app.
     pub fn ui() -> SharedString {
-        current_fonts().ui
+        UI.into()
     }
 
-    /// The family of the terminals, the ids and the code.
+    /// The family of the terminals, the ids and the code. The owner can pick another one.
     pub fn mono() -> SharedString {
-        current_fonts().mono
+        current_mono_font()
     }
 }
 
@@ -665,45 +463,26 @@ pub mod weight {
     pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
 }
 
-/// One step of the grid: `space(3)` is 12 px at normal density, 9 px at compact and 15 px at
-/// comfortable.
-pub fn space(steps: u16) -> Pixels {
-    px(match current().density {
-        Density::Compact => 3.,
-        Density::Normal => 4.,
-        Density::Comfortable => 5.,
-    } * steps as f32)
-}
-
-/// One step of the fixed 4 px grid, for what does not follow the density: a dot, a switch,
-/// the pill and the padding of a terminal.
-pub const fn grid(steps: u16) -> Pixels {
+/// One step of the 4 px grid: `space(3)` is 12 px.
+pub const fn space(steps: u16) -> Pixels {
     px(4. * steps as f32)
 }
 
-/// Corner radii. The corners of the appearance move `SM` to `LG`.
+/// Corner radii.
 pub mod radius {
-    use super::{Corners, current};
     use gpui_kit::{Pixels, px};
 
-    fn step(square: f32, subtle: f32, round: f32) -> Pixels {
-        px(match current().corners {
-            Corners::Square => square,
-            Corners::Subtle => subtle,
-            Corners::Round => round,
-        })
-    }
     /// Tags, key hints, small controls.
-    pub fn sm() -> Pixels {
-        step(0., 6., 8.)
+    pub const fn sm() -> Pixels {
+        px(6.)
     }
     /// Buttons, inputs, rows.
-    pub fn md() -> Pixels {
-        step(2., 8., 12.)
+    pub const fn md() -> Pixels {
+        px(8.)
     }
     /// Cards, panels, dialogs.
-    pub fn lg() -> Pixels {
-        step(2., 12., 16.)
+    pub const fn lg() -> Pixels {
+        px(12.)
     }
     pub const FULL: Pixels = px(9999.);
 }
@@ -711,7 +490,7 @@ pub mod radius {
 /// The 8 colors that the owner gives to a product, a pane or a product group. Each one reaches
 /// 4.5:1 as text on every surface and on its own tint, so a label can use it as a text color.
 pub mod label {
-    use super::{Color, current_palette, status, surface};
+    use super::{Color, Palette, current_palette, surface};
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum Hue {
@@ -774,7 +553,7 @@ pub mod label {
 
         /// The fill behind a label in this color, over `below`.
         pub fn tint_over(self, below: Color) -> Color {
-            self.color().over(below, status::TINT_ALPHA)
+            self.color().over(below, Palette::HUE_TINT_ALPHA)
         }
 
         /// The fill of a label on the panel surface.
@@ -786,16 +565,9 @@ pub mod label {
 
 /// Fixed sizes of controls and the shell.
 pub mod control {
-    use super::{Density, current};
+    use super::current;
     use gpui_kit::{Pixels, px};
 
-    fn by_density(compact: f32, normal: f32, comfortable: f32) -> Pixels {
-        px(match current().density {
-            Density::Compact => compact,
-            Density::Normal => normal,
-            Density::Comfortable => comfortable,
-        })
-    }
     /// An icon of `base` px at offset 0. A smaller text takes the icon 2 px smaller, and a
     /// larger text grows the icon with it.
     fn by_text(base: f32) -> Pixels {
@@ -807,26 +579,22 @@ pub mod control {
         })
     }
     /// The height of a small button.
-    pub fn height_sm() -> Pixels {
-        by_density(24., 28., 32.)
+    pub const fn height_sm() -> Pixels {
+        px(28.)
     }
     /// The height of a normal button, an input and a tab.
-    pub fn height_md() -> Pixels {
-        by_density(28., 32., 36.)
+    pub const fn height_md() -> Pixels {
+        px(32.)
     }
     /// The height of a list row. Above a text offset of 2, the row grows 3 px for each px of
-    /// text, so its two lines still fit in the compact row.
+    /// text, so its two lines still fit.
     pub fn row() -> Pixels {
         let grow = (f32::from(current().text_offset) - 2.).max(0.) * 3.;
-        by_density(32., 44., 52.) + px(grow)
-    }
-    /// A row of two lines shows its meta line. A compact row has room for the title only.
-    pub fn shows_meta() -> bool {
-        current().density != Density::Compact
+        px(44. + grow)
     }
     /// The vertical padding of a row of the sidebar and of the tree.
-    pub fn row_pad() -> Pixels {
-        by_density(4., 6., 8.)
+    pub const fn row_pad() -> Pixels {
+        px(6.)
     }
     /// The icon next to a small text.
     pub fn icon_sm() -> Pixels {
@@ -938,26 +706,8 @@ pub mod motion {
     pub const EASE_OUT: (f32, f32, f32, f32) = (0.33, 1.0, 0.68, 1.0);
 }
 
-/// WCAG 2.x contrast ratio of two opaque colors.
-pub fn contrast(a: Color, b: Color) -> f32 {
-    fn luminance(c: Color) -> f32 {
-        let ch = |shift: u32| {
-            let v = ((c.0 >> shift) & 0xff) as f32 / 255.;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-    }
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
 /// Each text color on each fill where the components draw it, in `palette`.
-pub fn text_pairs(palette: Palette) -> Vec<(String, Color, Color)> {
+pub fn text_pairs(palette: &'static Palette) -> Vec<(String, Color, Color)> {
     let before = current_palette();
     set_palette(palette);
     let pairs = text_pairs_in_effect();
@@ -1016,6 +766,9 @@ fn text_pairs_in_effect() -> Vec<(String, Color, Color)> {
             pairs.push((format!("{tn} on pressed {fname}"), t, state::pressed(fill)));
         }
     }
+    for fill in [ink::base(), ink::hover(), ink::pressed()] {
+        pairs.push(("ink::on() on an ink fill".into(), ink::on(), fill));
+    }
     for fill in [accent::base(), accent::hover(), accent::pressed()] {
         pairs.push(("accent::on() on an accent fill".into(), accent::on(), fill));
     }
@@ -1037,9 +790,7 @@ fn text_pairs_in_effect() -> Vec<(String, Color, Color)> {
         status::danger(),
         danger_fill_press(),
     ));
-    // The terminal palette that follows this color theme.
-    let light = current_palette() == Palette::LIGHT;
-    let t = terminal::Colors::of_theme(current_palette());
+    let t = terminal::Colors::of(current_palette());
     pairs.push(("terminal foreground".into(), t.foreground, t.background));
     pairs.push((
         "terminal foreground on the selection".into(),
@@ -1047,9 +798,7 @@ fn text_pairs_in_effect() -> Vec<(String, Color, Color)> {
         t.selection,
     ));
     for (i, &c) in t.ansi.iter().enumerate() {
-        // In the dark palette, color 0 is black and color 8 is dark grey: programs use them as
-        // fills. Each color of the light palette is text.
-        if light || (i != 0 && i != 8) {
+        if i != current_palette().terminal_ground_slot {
             pairs.push((format!("terminal ansi[{i}]"), c, t.background));
         }
     }
@@ -1062,7 +811,7 @@ mod tests {
 
     #[test]
     fn each_text_and_fill_pair_reaches_4_5_to_1() {
-        for (name, palette) in [("dark", Palette::DARK), ("light", Palette::LIGHT)] {
+        for (name, palette) in [("dark", Palette::dark()), ("light", Palette::light())] {
             let failures: Vec<String> = text_pairs(palette)
                 .into_iter()
                 .filter(|(_, t, f)| contrast(*t, *f) < 4.5)
@@ -1080,27 +829,26 @@ mod tests {
 
     #[test]
     fn each_surface_step_reads_apart_from_the_next_in_both_palettes() {
-        for p in [Palette::DARK, Palette::LIGHT] {
-            let steps = [
-                ("base and panel", p.surface_base, p.surface_panel),
-                ("panel and raised", p.surface_panel, p.surface_raised),
-            ];
-            for (name, a, b) in steps {
+        for p in [Palette::dark(), Palette::light()] {
+            // `surface` and `raised` can be equal: a line and a shadow lift what floats.
+            for (name, a, b) in [
+                ("canvas and surface", p.canvas, p.surface),
+                ("surface and hover", p.surface, p.hover),
+                ("raised and hover", p.raised, p.hover),
+            ] {
                 let c = contrast(a, b);
                 assert!(c >= 1.06, "{name}: {c:.3} to 1");
             }
-            let hover = contrast(p.surface_raised, p.surface_overlay);
-            assert!(hover >= 1.06, "raised and overlay: {hover:.3} to 1");
         }
     }
 
     #[test]
     fn the_8_label_colors_are_distinct_and_reach_4_5_to_1_on_each_surface_and_on_their_tint() {
-        for palette in [Palette::DARK, Palette::LIGHT] {
-            set_palette_for_test(palette);
+        for palette in [Palette::dark(), Palette::light()] {
+            set_palette(palette);
             labels_pass();
         }
-        set_palette_for_test(Palette::DARK);
+        set_palette(Palette::dark());
     }
 
     fn labels_pass() {
@@ -1137,8 +885,8 @@ mod tests {
 
     #[test]
     fn each_work_state_color_reaches_3_to_1_on_each_surface_of_both_palettes() {
-        for (name, palette) in [("dark", Palette::DARK), ("light", Palette::LIGHT)] {
-            set_palette_for_test(palette);
+        for (name, palette) in [("dark", Palette::dark()), ("light", Palette::light())] {
+            set_palette(palette);
             for w in WorkState::ALL {
                 for (sn, s) in [
                     ("base", surface::base()),
@@ -1154,13 +902,13 @@ mod tests {
                 }
             }
         }
-        set_palette_for_test(Palette::DARK);
+        set_palette(Palette::dark());
     }
 
     #[test]
     fn the_resting_glow_edge_reaches_3_to_1_on_each_surface_of_both_palettes() {
-        for (name, palette) in [("dark", Palette::DARK), ("light", Palette::LIGHT)] {
-            set_palette_for_test(palette);
+        for (name, palette) in [("dark", Palette::dark()), ("light", Palette::light())] {
+            set_palette(palette);
             for w in WorkState::ALL.into_iter().filter(|w| w.pulses() > 0) {
                 for (sn, s) in [
                     ("base", surface::base()),
@@ -1177,7 +925,7 @@ mod tests {
                 }
             }
         }
-        set_palette_for_test(Palette::DARK);
+        set_palette(Palette::dark());
     }
 
     #[test]
@@ -1195,56 +943,36 @@ mod tests {
     }
 
     #[test]
-    fn contrast_matches_known_values() {
-        assert!((contrast(Color(0x000000), Color(0xffffff)) - 21.0).abs() < 0.01);
-        assert!((contrast(Color(0x777777), Color(0xffffff)) - 4.48).abs() < 0.01);
-    }
-
-    #[test]
-    fn over_mixes_in_srgb() {
-        assert_eq!(Color(0xffffff).over(Color(0x000000), 0.5), Color(0x808080));
-        assert_eq!(accent::base().over(surface::panel(), 1.0), accent::base());
-    }
-
-    #[test]
     fn the_color_functions_read_the_palette() {
-        assert_eq!(surface::panel(), Color(0x0e0f13));
-        assert_eq!(
-            accent::subtle(),
-            Color(0x8b7cf6).over(Color(0x0e0f13), 0.16)
-        );
-        let light = Palette {
-            surface_panel: Color(0xf7f8fa),
-            ..Palette::DARK
-        };
-        set_palette_for_test(light);
-        assert_eq!(surface::panel(), Color(0xf7f8fa));
-        set_palette_for_test(Palette::DARK);
-        assert_eq!(surface::panel(), Color(0x0e0f13));
+        for p in [Palette::light(), Palette::dark()] {
+            set_palette(p);
+            assert_eq!(surface::panel(), p.surface);
+            assert_eq!(accent::subtle(), p.selected);
+            assert_eq!(line::strong(), p.control_border);
+            assert_eq!(terminal::colors().ansi, p.terminal);
+        }
+        set_palette(Palette::dark());
     }
 
     #[test]
     fn the_grid_is_4_px() {
         assert_eq!(space(0), px(0.));
         assert_eq!(space(3), px(12.));
-        assert_eq!(grid(3), px(12.));
     }
 
     use crate::appearance::{Appearance, set_for_test};
 
-    /// The sizes that the Appearance tokens in `size`, `space`, `radius` and `control` give.
+    /// The sizes that follow the text offset.
     #[derive(Debug, PartialEq)]
     struct Measures {
         sizes: [Pixels; 6],
-        space: Pixels,
-        radii: [Pixels; 3],
-        heights: [Pixels; 3],
-        row_pad: Pixels,
+        row: Pixels,
         icons: [Pixels; 2],
     }
 
-    fn measures() -> Measures {
-        Measures {
+    fn at(text_offset: i8) -> Measures {
+        set_for_test(Appearance { text_offset });
+        let m = Measures {
             sizes: [
                 size::xs(),
                 size::sm(),
@@ -1253,109 +981,37 @@ mod tests {
                 size::lg(),
                 size::xl(),
             ],
-            space: space(1),
-            radii: [radius::sm(), radius::md(), radius::lg()],
-            heights: [control::height_sm(), control::height_md(), control::row()],
-            row_pad: control::row_pad(),
+            row: control::row(),
             icons: [control::icon_sm(), control::icon_md()],
-        }
-    }
-
-    fn at(density: Density, corners: Corners, text_offset: i8) -> Measures {
-        set_for_test(Appearance {
-            density,
-            corners,
-            text_offset,
-        });
-        let m = measures();
+        };
         set_for_test(Appearance::default());
         m
     }
 
     #[test]
-    fn the_default_appearance_gives_the_constants_of_the_app_before_the_setting() {
-        // The values of `tokens.rs` at the commit before the Appearance setting.
+    fn each_text_offset_moves_the_text_and_the_icons() {
         assert_eq!(
-            measures(),
+            at(0),
             Measures {
-                sizes: [px(12.), px(13.), px(14.), px(16.), px(20.), px(28.)],
-                space: px(4.),
-                radii: [px(6.), px(8.), px(12.)],
-                heights: [px(28.), px(32.), px(44.)],
-                row_pad: px(6.),
-                icons: [px(14.), px(16.)],
+                sizes: [12., 13., 14., 16., 20., 28.].map(px),
+                row: px(44.),
+                icons: [14., 16.].map(px),
             }
         );
-        assert_eq!(Appearance::default(), Appearance::all().nth(30).unwrap());
+        assert_eq!(at(-2).sizes, [10., 11., 12., 14., 18., 26.].map(px));
+        assert_eq!(at(-2).icons, [12., 14.].map(px));
+        assert_eq!(at(-1).sizes, [11., 12., 13., 15., 19., 27.].map(px));
+        assert_eq!(at(-1).icons, [12., 14.].map(px));
+        assert_eq!(at(2).sizes, [14., 15., 16., 18., 22., 30.].map(px));
+        assert_eq!(at(2).icons, [16., 18.].map(px));
+        assert_eq!(at(2).row, px(44.), "up to +2 the rows keep their height");
+        assert_eq!(at(4).sizes, [16., 17., 18., 20., 24., 32.].map(px));
+        assert_eq!(at(4).icons, [18., 20.].map(px));
+        assert_eq!(at(4).row, px(50.));
     }
 
     #[test]
-    fn each_choice_gives_the_values_of_the_spec() {
-        let (n, s, m) = (Density::Normal, Corners::Subtle, 0);
-        let d = |d| at(d, s, m);
-        assert_eq!(d(Density::Compact).space, px(3.));
-        assert_eq!(d(Density::Comfortable).space, px(5.));
-        assert_eq!(d(Density::Compact).heights, [px(24.), px(28.), px(32.)]);
-        assert_eq!(d(Density::Comfortable).heights, [px(32.), px(36.), px(52.)]);
-        assert_eq!(
-            (d(Density::Compact).row_pad, d(Density::Comfortable).row_pad),
-            (px(4.), px(8.))
-        );
-        let c = |c| at(n, c, m).radii;
-        assert_eq!(c(Corners::Square), [px(0.), px(2.), px(2.)]);
-        assert_eq!(c(Corners::Round), [px(8.), px(12.), px(16.)]);
-        let t = |t| at(n, s, t);
-        // The old sizes: small is -1, large is +2.
-        assert_eq!(
-            t(-1).sizes,
-            [px(11.), px(12.), px(13.), px(15.), px(19.), px(27.)]
-        );
-        assert_eq!(
-            t(2).sizes,
-            [px(14.), px(15.), px(16.), px(18.), px(22.), px(30.)]
-        );
-        assert_eq!(t(-1).icons, [px(12.), px(14.)]);
-        assert_eq!(t(2).icons, [px(16.), px(18.)]);
-        assert_eq!(
-            t(-2).sizes,
-            [px(10.), px(11.), px(12.), px(14.), px(18.), px(26.)]
-        );
-        assert_eq!(t(-2).icons, [px(12.), px(14.)]);
-        assert_eq!(
-            t(4).sizes,
-            [px(16.), px(17.), px(18.), px(20.), px(24.), px(32.)]
-        );
-        assert_eq!(t(4).icons, [px(18.), px(20.)]);
-        assert_eq!(
-            t(2).heights,
-            t(0).heights,
-            "up to +2 the rows keep their height"
-        );
-        assert_eq!(t(4).heights[2], px(50.));
-    }
-
-    #[test]
-    fn only_the_listed_groups_change_with_a_choice() {
-        let base = at(Density::Normal, Corners::Subtle, 0);
-        let denser = at(Density::Compact, Corners::Subtle, 0);
-        let rounder = at(Density::Normal, Corners::Round, 0);
-        let larger = at(Density::Normal, Corners::Subtle, 2);
-        assert_eq!(
-            (denser.sizes, denser.radii, denser.icons),
-            (base.sizes, base.radii, base.icons)
-        );
-        assert_eq!(
-            (rounder.sizes, rounder.space, rounder.heights, rounder.icons),
-            (base.sizes, base.space, base.heights, base.icons)
-        );
-        assert_eq!(
-            (larger.space, larger.radii, larger.heights, larger.row_pad),
-            (base.space, base.radii, base.heights, base.row_pad)
-        );
-    }
-
-    #[test]
-    fn the_fixed_heights_hold_their_text_in_each_of_the_63_combinations() {
+    fn the_fixed_heights_hold_their_text_at_each_text_offset() {
         use crate::appearance::INK_EM;
         let ink = |p: Pixels| f32::from(p) * INK_EM;
         let mut failures = Vec::new();
@@ -1398,13 +1054,13 @@ mod tests {
 
     #[test]
     fn the_text_and_fill_colors_do_not_depend_on_the_appearance() {
-        // Colors are constants, so each combination keeps the 4.5:1 of the test above.
-        let pairs = text_pairs(Palette::DARK);
+        // So each text size keeps the 4.5:1 of the test above.
+        let pairs = text_pairs(Palette::dark());
         for a in Appearance::all() {
             set_for_test(a);
-            assert_eq!(text_pairs(Palette::DARK), pairs, "{a:?}");
+            assert_eq!(text_pairs(Palette::dark()), pairs, "{a:?}");
         }
         set_for_test(Appearance::default());
-        assert_eq!(Appearance::all().count(), 63);
+        assert_eq!(Appearance::all().count(), 7);
     }
 }

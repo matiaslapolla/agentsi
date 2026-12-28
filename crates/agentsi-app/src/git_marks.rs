@@ -2,7 +2,7 @@
 //!
 //! The cache reads `git.summary` of each product of its core and of each terminal folder.
 //! It reads a source when the source first shows, again on `git.changed` of its product, on
-//! `lagged` and when the host answers again. A terminal whose folder changes is a new source.
+//! `lagged`. A terminal whose folder changes is a new source.
 //! Nothing else reads: an idle app sends no call and draws no frame.
 //! Spec: `docs/specs/agentsi-desktop-git-more.md`.
 
@@ -13,7 +13,7 @@ use agentsi_proto::events::{GitChanged, Lagged};
 use agentsi_proto::git_api::{GitSummary, GitSummaryInfo, GitSummaryParams};
 use gpui_kit::*;
 
-use crate::model::{CoreEvent, CoreState, DeskNotice, GitNotice};
+use crate::model::{CoreState, DeskNotice, GitNotice};
 
 /// What a summary is of.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -59,11 +59,6 @@ impl GitMarks {
                 }),
                 cx.subscribe(core, |this, _, e: &DeskNotice, cx| {
                     if e.0.method == Lagged::NAME {
-                        this.read_all(cx);
-                    }
-                }),
-                cx.subscribe(core, |this, _, e: &CoreEvent, cx| {
-                    if *e == CoreEvent::Up {
                         this.read_all(cx);
                     }
                 }),
@@ -280,7 +275,7 @@ mod tests {
     use super::{GitMarks, MarkChanged, Source, meta, tooltip};
     use crate::link::Link;
     use crate::model::CoreState;
-    use crate::model::two_cores::received;
+    use crate::model::test_core::received;
 
     fn summary(branch: Option<&str>, changed: u32, sync: Option<(u32, u32)>) -> GitSummaryInfo {
         GitSummaryInfo {
