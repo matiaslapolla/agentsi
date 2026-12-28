@@ -366,13 +366,12 @@ impl DeskConversation {
             }],
             unmarked_only: true,
         });
-        let core = self.core.clone();
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
                 this.mark_done(minutes_id, idx, mark, result, cx)
             });
-            cx.update(|cx| Live::reload_core(&core, cx));
+            cx.update(Live::reload_all);
         })
         .detach();
     }
@@ -486,12 +485,12 @@ impl DeskConversation {
 
     /// Opens the Ticket screen. A view never changes a ticket itself.
     pub fn open_ticket(&mut self, id: &str, cx: &mut Context<Self>) {
-        Nav::open(cx, &self.core, ScreenRequest::ticket(&self.product, id));
+        Nav::open(cx, ScreenRequest::ticket(&self.product, id));
     }
 
     /// Opens the story screen. A view never runs a story itself.
     pub fn open_story(&mut self, id: &str, cx: &mut Context<Self>) {
-        Nav::open(cx, &self.core, ScreenRequest::story(&self.product, id));
+        Nav::open(cx, ScreenRequest::story(&self.product, id));
     }
 
     // ---- Drawing ----------------------------------------------------------------------

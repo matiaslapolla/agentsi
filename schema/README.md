@@ -20,7 +20,6 @@ Then commit the new file with the change of the type.
 - The core makes the default folder with mode 0700 and the socket with mode 0600.
 - The core closes a connection from another user before it reads from it.
 - `core.lock` next to the socket holds the pid of the core. A second core finds the lock taken and stops with exit code 3.
-- `agentsi-core connect` joins stdin and stdout to the socket. Thus `ssh -T <host> agentsi-core connect` reaches the core of an SSH host. If no core runs, `connect` starts one.
 
 ## Line mode
 

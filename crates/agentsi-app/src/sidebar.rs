@@ -1,5 +1,4 @@
-//! The sidebar: the products of each host as a tree. This device comes first, then each SSH
-//! host of `hosts.toml`. A product of a host that does not answer shows "device off".
+//! The sidebar: the products as a tree.
 //!
 //! - In sidebar mode the Pinned section comes first: the pinned terminals of every product, in
 //!   pin order. A click shows the space of the product of the terminal and focuses it.
@@ -36,11 +35,10 @@ use crate::favorites::{Favorites, FavoritesGlobal, Saved};
 use crate::features::Features;
 use crate::files::{FileTree, FilesSettingChanged, RunFile};
 use crate::git_marks::{MarkChanged, Source};
-use crate::hosts::{Hosts, HostsGlobal, RemoteHost};
 use crate::keys::{self, Keys};
-use crate::look::{self, Look, LookData, LookGlobal};
+use crate::look::{Look, LookData, LookGlobal};
 use crate::menus::{self, Target};
-use crate::model::{CoreState, Cores, HostState, ProductRef};
+use crate::model::{CoreState, LinkState, ProductRef};
 use crate::pane::{AttentionProbe, Marker};
 use crate::panes::FolderSave;
 use crate::screens::minutes::cursor_after;
@@ -71,9 +69,8 @@ pub struct CloseTab(pub PanelId);
 /// The owner picked a favorite, by its place in the list.
 pub struct OpenFavorite(pub usize);
 
-/// The owner pressed "New product" at the end of a host group: the host, or `None` for this
-/// device. The shell opens the setup screen.
-pub struct NewProduct(pub Option<String>);
+/// The owner pressed "New product". The shell opens the setup screen.
+pub struct NewProduct;
 
 /// A product opened or closed: the shell saves the layout again.
 pub struct TreeChanged;
@@ -81,8 +78,8 @@ pub struct TreeChanged;
 /// A row that the cursor can stand on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RowKey {
-    /// A product group: its host and its name.
-    Group(Option<String>, String),
+    /// A product group, by its name.
+    Group(String),
     Product(ProductRef),
     Item(ProductRef, ItemKey),
     /// A row of the Pinned section, by terminal id.
@@ -94,10 +91,7 @@ enum RowKey {
 
 /// The product of the rows under "Home".
 fn home() -> ProductRef {
-    ProductRef {
-        host: None,
-        id: String::new(),
-    }
+    ProductRef { id: String::new() }
 }
 
 /// A favorite that the owner drags onto another.
@@ -147,8 +141,6 @@ pub struct Sidebar {
     /// The file tree of the Files pane. The shell draws it.
     pub files: Entity<FileTree>,
     core: Entity<CoreState>,
-    cores: Cores,
-    hosts: Option<Entity<Hosts>>,
     look: Option<Entity<Look>>,
     favorites: Option<Entity<Favorites>>,
     /// The owner folded the favorites. Not saved: an empty list is always folded.
@@ -166,12 +158,12 @@ pub struct Sidebar {
     stops: Vec<RowKey>,
     /// Where each row was drawn, for a menu that the keyboard opens.
     placed: Rc<RefCell<Placed>>,
-    /// The products that the owner opened or closed, by `look::key`. Absent means open.
+    /// The products that the owner opened or closed, by id. Absent means open.
     open: BTreeMap<String, bool>,
-    /// The folders of the item rows of each product, by `look::key`.
+    /// The folders of the item rows of each product, by id.
     folders: BTreeMap<String, Vec<FolderSave>>,
-    /// The hosts whose archived products show. The empty name is this device. Not saved.
-    show_archived: std::collections::BTreeSet<String>,
+    /// The archived products show. Not saved.
+    show_archived: bool,
     /// The Products pane is open. Hidden, the view draws only the notices, which the shell
     /// shows under the dock: they must stay in sight.
     products_shown: bool,
@@ -189,33 +181,24 @@ impl EventEmitter<RunFile> for Sidebar {}
 
 impl Sidebar {
     pub fn new(
-        cores: Cores,
+        core: Entity<CoreState>,
         probe: Option<AttentionProbe>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hosts = cx.try_global::<HostsGlobal>().map(|h| h.0.clone());
         let look = cx.try_global::<LookGlobal>().map(|l| l.0.clone());
         let favorites = FavoritesGlobal::get(cx);
-        let mut observe: Vec<Subscription> = cores
-            .all()
-            .map(|c| cx.observe(c, |_, _, cx| cx.notify()))
-            .collect();
+        let mut observe: Vec<Subscription> = vec![cx.observe(&core, |_, _, cx| cx.notify())];
         // A meeting has no event on the core entity: its feed tells the sidebar.
-        for c in cores.all() {
-            if let Some(feed) = c.read(cx).meetings.clone() {
-                observe.push(cx.observe(&feed, |_, _, cx| cx.notify()));
-            }
-            if let Some(git) = c.read(cx).git.clone() {
-                observe.push(cx.subscribe(&git, |_, _, e: &MarkChanged, cx| {
-                    if matches!(e.0, Source::Product(_)) {
-                        cx.notify();
-                    }
-                }));
-            }
+        if let Some(feed) = core.read(cx).meetings.clone() {
+            observe.push(cx.observe(&feed, |_, _, cx| cx.notify()));
         }
-        if let Some(h) = &hosts {
-            observe.push(cx.observe(h, |_, _, cx| cx.notify()));
+        if let Some(git) = core.read(cx).git.clone() {
+            observe.push(cx.subscribe(&git, |_, _, e: &MarkChanged, cx| {
+                if matches!(e.0, Source::Product(_)) {
+                    cx.notify();
+                }
+            }));
         }
         if let Some(l) = &look {
             observe.push(cx.observe(l, |_, _, cx| cx.notify()));
@@ -228,8 +211,8 @@ impl Sidebar {
         }
         // The sidebar is cached: a new key shows only after it draws again.
         observe.push(cx.observe_global::<Keys>(|_, cx| cx.notify()));
-        let local = cores.local.clone();
-        let files = cx.new(|cx| FileTree::new(local, window, cx));
+        let tree_core = core.clone();
+        let files = cx.new(|cx| FileTree::new(tree_core, window, cx));
         observe.push(cx.subscribe(&files, |_, _, _: &FilesSettingChanged, cx| {
             cx.emit(TreeChanged)
         }));
@@ -237,7 +220,6 @@ impl Sidebar {
         Sidebar {
             files,
             probe,
-            hosts,
             look,
             favorites,
             favorites_folded: false,
@@ -249,11 +231,10 @@ impl Sidebar {
             placed: Rc::default(),
             open: BTreeMap::new(),
             folders: BTreeMap::new(),
-            show_archived: Default::default(),
+            show_archived: false,
             products_shown: true,
             _observe: observe,
-            core: cores.local.clone(),
-            cores,
+            core,
         }
     }
 
@@ -286,7 +267,7 @@ impl Sidebar {
     /// The names of the folders of `product`, in their order.
     pub fn folder_names(&self, product: &ProductRef) -> Vec<String> {
         self.folders
-            .get(&look::key(product.host.as_deref(), &product.id))
+            .get(&product.id)
             .map(|f| f.iter().map(|f| f.name.clone()).collect())
             .unwrap_or_default()
     }
@@ -295,7 +276,7 @@ impl Sidebar {
     pub fn folder_of(&self, product: &ProductRef, item: &ItemKey) -> Option<String> {
         let slug = item.slug();
         self.folders
-            .get(&look::key(product.host.as_deref(), &product.id))?
+            .get(&product.id)?
             .iter()
             .find(|f| f.items.contains(&slug))
             .map(|f| f.name.clone())
@@ -309,7 +290,7 @@ impl Sidebar {
         name: &str,
         cx: &mut Context<Self>,
     ) {
-        let key = look::key(product.host.as_deref(), &product.id);
+        let key = product.id.clone();
         let folders = self.folders.entry(key.clone()).or_default();
         tree::move_to_folder(folders, &item.slug(), name);
         if folders.is_empty() {
@@ -320,7 +301,7 @@ impl Sidebar {
     }
 
     fn toggle_folder(&mut self, product: &ProductRef, name: &str, cx: &mut Context<Self>) {
-        let key = look::key(product.host.as_deref(), &product.id);
+        let key = product.id.clone();
         if let Some(f) = self
             .folders
             .get_mut(&key)
@@ -333,10 +314,7 @@ impl Sidebar {
     }
 
     pub fn is_open(&self, product: &ProductRef) -> bool {
-        self.open
-            .get(&look::key(product.host.as_deref(), &product.id))
-            .copied()
-            .unwrap_or(true)
+        self.open.get(&product.id).copied().unwrap_or(true)
     }
 
     /// Opens or closes a product, and tells the shell to save.
@@ -344,8 +322,7 @@ impl Sidebar {
         if self.is_open(product) == open {
             return;
         }
-        self.open
-            .insert(look::key(product.host.as_deref(), &product.id), open);
+        self.open.insert(product.id.clone(), open);
         cx.emit(TreeChanged);
         cx.notify();
     }
@@ -394,7 +371,7 @@ impl Sidebar {
     /// The object that the menu of `key` belongs to.
     fn target_of(&self, key: &RowKey) -> Target {
         match key {
-            RowKey::Group(host, name) => Target::Group(host.clone(), name.clone()),
+            RowKey::Group(name) => Target::Group(name.clone()),
             RowKey::Product(p) => Target::Product(p.clone()),
             RowKey::Favorites | RowKey::Favorite(_) => Target::Favorite(match key {
                 RowKey::Favorite(at) => *at,
@@ -410,15 +387,9 @@ impl Sidebar {
                     None => Target::Product(p.clone()),
                 }
             }
-            RowKey::Pinned(id) => Target::Pane(PaneRef {
-                host: None,
-                id: id.clone(),
-            }),
+            RowKey::Pinned(id) => Target::Pane(PaneRef { id: id.clone() }),
             RowKey::Item(p, item) => match item {
-                ItemKey::Pane(id) => Target::Pane(PaneRef {
-                    host: p.host.clone(),
-                    id: id.clone(),
-                }),
+                ItemKey::Pane(id) => Target::Pane(PaneRef { id: id.clone() }),
                 ItemKey::Meeting => Target::Meeting(p.clone()),
                 ItemKey::Story(id) => Target::Story(p.clone(), id.clone()),
                 ItemKey::Reflection => Target::Reflection(p.clone()),
@@ -513,59 +484,42 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn toggle_group(&mut self, host: Option<&str>, name: &str, cx: &mut Context<Self>) {
+    fn toggle_group(&mut self, name: &str, cx: &mut Context<Self>) {
         if let Some(l) = &self.look {
-            l.update(cx, |l, cx| l.toggle_group(host, name, cx));
+            l.update(cx, |l, cx| l.toggle_group(name, cx));
         }
     }
 
     /// A product dropped on a group, or on a row of it, goes into that group. An empty `group`
-    /// takes it out of its group. A product never moves to a group of another host.
-    fn drop_product(
-        &mut self,
-        dragged: &DraggedProduct,
-        host: Option<&str>,
-        group: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if dragged.product.host.as_deref() != host {
-            return;
-        }
+    /// takes it out of its group.
+    fn drop_product(&mut self, dragged: &DraggedProduct, group: &str, cx: &mut Context<Self>) {
         if let Some(l) = &self.look {
             let id = dragged.product.id.clone();
-            l.update(cx, |l, cx| l.move_product(host, &id, group, cx));
+            l.update(cx, |l, cx| l.move_product(&id, group, cx));
         }
     }
 
-    /// The handlers of a row that takes a dropped product into `group` of `host`.
+    /// The handlers of a row that takes a dropped product into `group`.
     fn on_drop(
         &self,
-        host: Option<String>,
         group: String,
         cx: &mut Context<Self>,
     ) -> impl FnOnce(Stateful<Div>) -> Stateful<Div> + 'static {
-        let drop = cx.listener(move |this, d: &DraggedProduct, _, cx| {
-            this.drop_product(d, host.as_deref(), &group, cx)
-        });
+        let drop =
+            cx.listener(move |this, d: &DraggedProduct, _, cx| this.drop_product(d, &group, cx));
         move |el| {
             el.on_drop(drop)
                 .drag_over::<DraggedProduct>(|style, _, _, _| style.bg(accent::subtle()))
         }
     }
 
-    /// A host header that takes a dropped product out of its group.
-    fn host_drop(
-        &self,
-        name: String,
-        host: Option<String>,
-        header: Div,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let drop = self.on_drop(host, String::new(), cx);
+    /// The header of the products, which takes a dropped product out of its group.
+    fn header_drop(&self, header: Div, cx: &mut Context<Self>) -> Stateful<Div> {
+        let drop = self.on_drop(String::new(), cx);
         drop(
             div()
-                .id(ElementId::Name(name.clone().into()))
-                .debug_selector(move || name)
+                .id("products-header")
+                .debug_selector(|| "products-header".into())
                 .child(header),
         )
     }
@@ -583,7 +537,7 @@ impl Sidebar {
                 cx.emit(OpenItem { product, item, tab })
             }
             RowKey::Pinned(id) => self.open_pinned(&id, cx),
-            RowKey::Group(host, name) => self.toggle_group(host.as_deref(), &name, cx),
+            RowKey::Group(name) => self.toggle_group(&name, cx),
             RowKey::Favorites => self.toggle_favorites(cx),
             RowKey::Favorite(at) => cx.emit(OpenFavorite(at)),
         }
@@ -650,13 +604,10 @@ impl Sidebar {
                 self.cursor = Some(RowKey::Product(p));
                 cx.notify();
             }
-            (RowKey::Group(h, n), right) => {
-                let collapsed = data
-                    .groups
-                    .iter()
-                    .any(|g| g.host == h && g.name == n && g.collapsed);
+            (RowKey::Group(n), right) => {
+                let collapsed = data.groups.iter().any(|g| g.name == n && g.collapsed);
                 if collapsed == right {
-                    self.toggle_group(h.as_deref(), &n, cx);
+                    self.toggle_group(&n, cx);
                 }
             }
             _ => return false,
@@ -664,29 +615,22 @@ impl Sidebar {
         true
     }
 
-    /// The rows of one host: its products with no group, then each group with its products.
+    /// The rows of the products: those with no group first, then each group with its products.
     /// Each product row is followed by its item rows when it is open.
-    #[allow(clippy::too_many_arguments)]
     fn product_rows(
         &mut self,
-        host: Option<String>,
-        slot: Option<usize>,
         products: &[ProductInfo],
-        off: bool,
-        first: usize,
         focused: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(core) = self.cores.of(host.as_deref()).cloned() else {
-            return Vec::new();
-        };
+        let core = self.core.clone();
         let data = self.data(cx);
         let (attention, voice_focus, active) = {
             let c = core.read(cx);
             (
                 c.products_with_attention(),
                 c.focused.clone(),
-                self.core.read(cx).active.clone(),
+                c.active.clone(),
             )
         };
         let feed = core.read(cx).meetings.clone();
@@ -697,10 +641,7 @@ impl Sidebar {
             .map(|p| {
                 let meetings = feed.as_ref().map(|f| &f.read(cx).0);
                 let items = tree::items(core.read(cx), meetings, &data, &p.id);
-                let space = SpaceId::Product(ProductRef {
-                    host: host.clone(),
-                    id: p.id.clone(),
-                });
+                let space = SpaceId::Product(ProductRef { id: p.id.clone() });
                 let tabs = self.tabs.get(&space).map_or(&[][..], Vec::as_slice);
                 let elsewhere = |id: &str| {
                     self.tabs.iter().any(|(s, rows)| {
@@ -719,40 +660,26 @@ impl Sidebar {
         let product_work: Vec<(Option<WorkState>, u64)> = products
             .iter()
             .zip(lists.iter_mut())
-            .map(|(p, list)| mark_alerts(host.as_deref(), &p.id, list, cx))
+            .map(|(p, list)| mark_alerts(&p.id, list, cx))
             .collect();
-        let arranged = data.arrange(host.as_deref(), products);
+        let arranged = data.arrange(products);
         let numbers: Vec<usize> = arranged.flat();
-        let scope = slot.map_or_else(String::new, |i| format!("host-{i}-"));
         let mut out = Vec::new();
         let one =
             |this: &mut Self, i: usize, group: &str, cx: &mut Context<Self>| -> Vec<AnyElement> {
                 let p = &products[i];
                 let list = &lists[i];
-                let product = ProductRef {
-                    host: host.clone(),
-                    id: p.id.clone(),
-                };
-                let style = data.product(host.as_deref(), &p.id);
+                let product = ProductRef { id: p.id.clone() };
+                let style = data.product(&p.id);
                 let open = this.is_open(&product);
-                let n = first + numbers.iter().position(|x| *x == i).unwrap_or(i);
+                let n = numbers.iter().position(|x| *x == i).unwrap_or(i);
                 let running = tree::running(list);
-                let trailing: AnyElement = if off {
-                    caption("device off").into_any_element()
-                } else {
+                let trailing: AnyElement = {
                     let mark: Option<AnyElement> = if attention.contains(&p.id) {
                         Some(
                             div()
                                 .child(StateMark::new(WorkState::Blocked).compact())
-                                .children(
-                                    (host.is_none())
-                                        .then(|| {
-                                            this.probe
-                                                .as_ref()
-                                                .map(|pr| pr.element(Marker::Product))
-                                        })
-                                        .flatten(),
-                                )
+                                .children(this.probe.as_ref().map(|pr| pr.element(Marker::Product)))
                                 .into_any_element(),
                         )
                     } else {
@@ -761,7 +688,7 @@ impl Sidebar {
                     let chip = (!open && running > 0).then(|| {
                         div()
                             .debug_selector({
-                                let id = format!("running-chip:{scope}{}", p.id);
+                                let id = format!("running-chip:{}", p.id);
                                 move || id
                             })
                             .child(running_chip(running))
@@ -778,7 +705,7 @@ impl Sidebar {
                         .children(hint)
                         .into_any_element()
                 };
-                let id = format!("{scope}product-{}", p.id);
+                let id = format!("product-{}", p.id);
                 let key = RowKey::Product(product.clone());
                 let (click, toggle) = (product.clone(), product.clone());
                 let (click_key, toggle_key) = (key.clone(), key.clone());
@@ -786,7 +713,7 @@ impl Sidebar {
                     product: product.clone(),
                     name: p.name.clone().into(),
                 };
-                let drop = this.on_drop(host.clone(), group.to_string(), cx);
+                let drop = this.on_drop(group.to_string(), cx);
                 let menu = this.on_menu(key.clone(), cx);
                 let mut row = ProductRow::new(ElementId::Name(id.clone().into()), p.name.clone())
                     .decorate(move |el| {
@@ -824,11 +751,7 @@ impl Sidebar {
                 let mut rows = vec![this.placed(key, row)];
                 let mut children = Vec::new();
                 if open {
-                    let folders = this
-                        .folders
-                        .get(&look::key(host.as_deref(), &p.id))
-                        .cloned()
-                        .unwrap_or_default();
+                    let folders = this.folders.get(&p.id).cloned().unwrap_or_default();
                     let (loose, inside) = tree::split_folders(list, &folders);
                     let voice = voice_focus.as_deref();
                     for item in loose {
@@ -865,10 +788,10 @@ impl Sidebar {
             out.extend(one(self, i, "", cx));
         }
         for g in &arranged.groups {
-            let key = RowKey::Group(host.clone(), g.name.clone());
-            let (name, group_host) = (g.name.clone(), host.clone());
-            let gid = format!("{scope}group-{}", g.name);
-            let drop = self.on_drop(host.clone(), g.name.clone(), cx);
+            let key = RowKey::Group(g.name.clone());
+            let name = g.name.clone();
+            let gid = format!("group-{}", g.name);
+            let drop = self.on_drop(g.name.clone(), cx);
             let menu = self.on_menu(key.clone(), cx);
             let header = GroupHeader::new(ElementId::Name(gid.into()), g.name.clone())
                 .decorate(move |el| drop(el).on_mouse_down(MouseButton::Right, menu))
@@ -880,7 +803,7 @@ impl Sidebar {
                     let key = key.clone();
                     cx.listener(move |this, _, _, cx| {
                         this.cursor = Some(key.clone());
-                        this.toggle_group(group_host.as_deref(), &name, cx);
+                        this.toggle_group(&name, cx);
                     })
                 });
             self.stops.push(key.clone());
@@ -904,10 +827,8 @@ impl Sidebar {
                 }
             }
         }
-        out.extend(self.archived_rows(&host, &scope, off, cx));
-        if !off {
-            out.push(self.new_product_row(&host, &scope, cx));
-        }
+        out.extend(self.archived_rows(cx));
+        out.push(self.new_product_row(cx));
         out
     }
 
@@ -972,10 +893,7 @@ impl Sidebar {
         let (owner, which, tab) = (product.clone(), item.key.clone(), item.tab);
         let is_focused = matches!(&item.key, ItemKey::Pane(t) if voice_focus == Some(t));
         let badge = match &item.key {
-            ItemKey::Pane(t) => self
-                .cores
-                .of(product.host.as_deref())
-                .and_then(|c| crate::agents::badge_of(c.read(cx), t))
+            ItemKey::Pane(t) => crate::agents::badge_of(self.core.read(cx), t)
                 .map(|b| crate::agents::badge_mark(b, t)),
             _ => None,
         };
@@ -1063,10 +981,7 @@ impl Sidebar {
             .and_then(|t| t.product.clone())
             .unwrap_or_default();
         cx.emit(OpenItem {
-            product: ProductRef {
-                host: None,
-                id: product,
-            },
+            product: ProductRef { id: product },
             item: ItemKey::Pane(id.to_string()),
             tab: self.tab_of_terminal(id),
         });
@@ -1096,10 +1011,7 @@ impl Sidebar {
                 continue;
             };
             item.tab = self.tab_of_terminal(&id);
-            let product = ProductRef {
-                host: None,
-                id: product,
-            };
+            let product = ProductRef { id: product };
             let key = RowKey::Pinned(id);
             out.push(self.keyed_row(key, "pinned", &product, &item, None, focused, cx));
         }
@@ -1153,7 +1065,7 @@ impl Sidebar {
                 Saved::Command { .. } => IconName::SquareTerminal,
             };
             let meta = match &f.product {
-                Some(p) => look::key(p.host.as_deref(), &p.id),
+                Some(p) => p.id.clone(),
                 None => "Home".into(),
             };
             let row = ItemRow::new(
@@ -1183,69 +1095,40 @@ impl Sidebar {
         out
     }
 
-    /// The button at the end of a host group that opens the setup screen.
-    fn new_product_row(
-        &mut self,
-        host: &Option<String>,
-        scope: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let host = host.clone();
+    /// The button under the products that opens the setup screen.
+    fn new_product_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .id(ElementId::Name(format!("{scope}new-product").into()))
-            .debug_selector({
-                let id = format!("new-product:{scope}");
-                move || id
-            })
+            .id("new-product")
+            .debug_selector(|| "new-product".into())
             .cursor_pointer()
             .pad_x(space(3))
             .py(space(1))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(NewProduct(host.clone()))))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(NewProduct)))
             .child(caption("New product"))
             .into_any_element()
     }
 
-    /// Shows or hides the archived products of a host. The choice is not saved.
-    pub fn toggle_archived(&mut self, host: Option<&str>, cx: &mut Context<Self>) {
-        let key = host.unwrap_or_default().to_string();
-        if !self.show_archived.remove(&key) {
-            self.show_archived.insert(key);
-        }
+    /// Shows or hides the archived products. The choice is not saved.
+    pub fn toggle_archived(&mut self, cx: &mut Context<Self>) {
+        self.show_archived = !self.show_archived;
         cx.notify();
     }
 
-    /// The toggle at the end of a host group, and the archived products under it when it is on.
-    fn archived_rows(
-        &mut self,
-        host: &Option<String>,
-        scope: &str,
-        off: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(core) = self.cores.of(host.as_deref()).cloned() else {
-            return Vec::new();
-        };
-        let archived = core.read(cx).archived_products.clone();
-        let on = self
-            .show_archived
-            .contains(host.as_deref().unwrap_or_default());
-        if off || (archived.is_empty() && !on) {
+    /// The toggle under the products, and the archived products under it when it is on.
+    fn archived_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let archived = self.core.read(cx).archived_products.clone();
+        let on = self.show_archived;
+        if archived.is_empty() && !on {
             return Vec::new();
         }
-        let toggle_host = host.clone();
         let mut out = vec![
             div()
-                .id(ElementId::Name(format!("{scope}toggle-archived").into()))
-                .debug_selector({
-                    let id = format!("toggle-archived:{scope}");
-                    move || id
-                })
+                .id("toggle-archived")
+                .debug_selector(|| "toggle-archived".into())
                 .cursor_pointer()
                 .pad_x(space(3))
                 .py(space(1))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_archived(toggle_host.as_deref(), cx)
-                }))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_archived(cx)))
                 .child(caption(if on {
                     "Hide archived products".to_string()
                 } else {
@@ -1255,14 +1138,11 @@ impl Sidebar {
         ];
         if on {
             for p in &archived {
-                let product = ProductRef {
-                    host: host.clone(),
-                    id: p.id.clone(),
-                };
+                let product = ProductRef { id: p.id.clone() };
                 let key = RowKey::Product(product);
                 let menu = self.on_menu(key, cx);
                 let row = ProductRow::new(
-                    ElementId::Name(format!("{scope}archived-{}", p.id).into()),
+                    ElementId::Name(format!("archived-{}", p.id).into()),
                     p.name.clone(),
                 )
                 .decorate(move |el| el.opacity(0.5).on_mouse_down(MouseButton::Right, menu))
@@ -1271,43 +1151,6 @@ impl Sidebar {
             }
         }
         out
-    }
-
-    /// The group of one SSH host. `first` is the number of its first product among all the
-    /// products, for the key hints.
-    fn remote_group(
-        &mut self,
-        i: usize,
-        h: &RemoteHost,
-        first: usize,
-        focused: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let off = matches!(h.state, HostState::Off(_));
-        let rows = self.product_rows(
-            Some(h.name.clone()),
-            Some(i),
-            &h.products,
-            off,
-            first,
-            focused,
-            cx,
-        );
-        let empty = h.products.is_empty();
-        let header = host_header(&h.state, h.name.clone());
-        let header = self.host_drop(format!("host-header-{i}"), Some(h.name.clone()), header, cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(1))
-            .child(header)
-            .children(rows)
-            .when(empty, |el| {
-                el.child(div().pad_x(space(2)).child(caption(match &h.state {
-                    HostState::Up => "No products on this host.",
-                    _ => "No products known yet.",
-                })))
-            })
     }
 }
 
@@ -1324,19 +1167,13 @@ fn caption(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
-/// The status dot and the word of a host state.
-pub fn host_status(state: &HostState) -> (Status, &'static str) {
+/// The header line of the products: the state of the link to the core.
+fn products_header(state: &LinkState) -> Div {
     let status = match state {
-        HostState::Connecting => Status::Info,
-        HostState::Up => Status::Ok,
-        HostState::Off(_) => Status::Off,
+        LinkState::Connecting => Status::Info,
+        LinkState::Up => Status::Ok,
+        LinkState::Off(_) => Status::Off,
     };
-    (status, state.word())
-}
-
-/// The header line of one host group.
-fn host_header(state: &HostState, name: impl Into<SharedString>) -> Div {
-    let (status, word) = host_status(state);
     div()
         .flex()
         .items_center()
@@ -1349,9 +1186,9 @@ fn host_header(state: &HostState, name: impl Into<SharedString>) -> Div {
                 .text_size(size::sm())
                 .font_weight(weight::MEDIUM)
                 .text_color(text::secondary())
-                .child(name.into()),
+                .child("This device"),
         )
-        .child(caption(word))
+        .child(caption(state.word()))
 }
 
 impl Render for Sidebar {
@@ -1359,21 +1196,16 @@ impl Render for Sidebar {
         let focused = self.focus.is_focused(window);
         self.stops.clear();
         self.placed.borrow_mut().clear();
-        let hosts: Vec<RemoteHost> = self
-            .hosts
-            .as_ref()
-            .map(|h| h.read(cx).hosts.clone())
-            .unwrap_or_default();
         let look_note = self.look.as_ref().and_then(|l| l.read(cx).note.clone());
         let favorites_note = self
             .favorites
             .as_ref()
             .and_then(|f| f.read(cx).note.clone());
-        let (products, host_state, error, version_note, notices) = {
+        let (products, link_state, error, version_note, notices) = {
             let core = self.core.read(cx);
             (
                 core.products.clone(),
-                core.host.clone(),
+                core.link_state.clone(),
                 core.products_error.clone(),
                 core.version_note(),
                 core.notices
@@ -1384,20 +1216,20 @@ impl Render for Sidebar {
                     .collect::<Vec<_>>(),
             )
         };
-        let host_off = match &host_state {
-            HostState::Off(why) => Some(why.clone()),
+        let link_off = match &link_state {
+            LinkState::Off(why) => Some(why.clone()),
             _ => None,
         };
         // A new core also tries again to open a database that did not open.
-        let restart = host_off.is_none() && (version_note.is_some() || error.is_some());
-        let notice_block = (host_off.is_some() || restart || !notices.is_empty()).then(|| {
+        let restart = link_off.is_none() && (version_note.is_some() || error.is_some());
+        let notice_block = (link_off.is_some() || restart || !notices.is_empty()).then(|| {
             div()
                 .debug_selector(|| "sidebar-notices".into())
                 .flex()
                 .flex_col()
                 .gap(space(2))
                 .p(space(3))
-                .when_some(host_off, |el, why| el.child(caption(why)))
+                .when_some(link_off, |el, why| el.child(caption(why)))
                 .children(notices.into_iter().map(caption))
                 .children(version_note.map(caption))
                 .when(restart, |el| {
@@ -1424,15 +1256,8 @@ impl Render for Sidebar {
         let pinned_rows = self.pinned_rows(focused, cx);
         let favorite_rows = self.favorite_rows(focused, cx);
         let home_rows = self.home_rows(focused, cx);
-        let rows = self.product_rows(None, None, &products, false, 0, focused, cx);
-        let local_header = host_header(&host_state, "This device");
-        let local_header = self.host_drop("host-header-local".into(), None, local_header, cx);
-        let mut first = products.len();
-        let mut remote = Vec::new();
-        for (i, h) in hosts.iter().enumerate() {
-            remote.push(self.remote_group(i, h, first, focused, cx));
-            first += h.products.len();
-        }
+        let rows = self.product_rows(&products, focused, cx);
+        let header = self.header_drop(products_header(&link_state), cx);
         let empty = rows.is_empty();
         div()
             .debug_selector(|| "sidebar".into())
@@ -1455,14 +1280,13 @@ impl Render for Sidebar {
                     .children(pinned_rows)
                     .children(favorite_rows)
                     .children(home_rows)
-                    .child(local_header)
+                    .child(header)
                     .children(rows)
                     .when(empty, |el| {
                         el.child(div().pad_x(space(2)).child(caption(
                             error.unwrap_or_else(|| "No products in the store yet.".into()),
                         )))
-                    })
-                    .children(remote),
+                    }),
             )
             .children(notice_block)
             .into_any_element()
@@ -1472,22 +1296,15 @@ impl Render for Sidebar {
 /// Gives each item row the state and the id of its alert, and gives the state and the alert
 /// id of the product row: its items with the lowest rank and the decisions, and the newest
 /// alert of the product.
-fn mark_alerts(
-    host: Option<&str>,
-    product: &str,
-    list: &mut [Item],
-    cx: &App,
-) -> (Option<WorkState>, u64) {
+fn mark_alerts(product: &str, list: &mut [Item], cx: &App) -> (Option<WorkState>, u64) {
     for item in list.iter_mut() {
-        let alert =
-            AlertTarget::of_item(host, product, &item.key).and_then(|t| Alerts::glow_id(cx, &t));
+        let alert = AlertTarget::of_item(product, &item.key).and_then(|t| Alerts::glow_id(cx, &t));
         item.work = item.work.or(alert.map(|a| a.0));
         item.alert = alert.map_or(0, |a| a.1);
     }
     let decisions = Alerts::glow_id(
         cx,
         &AlertTarget::Decisions {
-            host: host.map(str::to_string),
             product: product.to_string(),
         },
     );
@@ -1518,7 +1335,7 @@ mod tests {
     use super::{Sidebar, mark_alerts};
     use crate::alerts::{Alerts, Name};
     use crate::link::Link;
-    use crate::model::{CoreState, Cores};
+    use crate::model::CoreState;
     use crate::tree::{Item, ItemKey};
 
     fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
@@ -1574,7 +1391,7 @@ mod tests {
             )
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
-            Column(cx.new(|cx| Sidebar::new(Cores::new(core), None, window, cx)))
+            Column(cx.new(|cx| Sidebar::new(core, None, window, cx)))
         });
         cx.simulate_resize(gpui::size(control::WINDOW_WIDTH, control::WINDOW_HEIGHT));
         (core_end, cx)
@@ -1615,19 +1432,19 @@ mod tests {
         let ids = |cx: &mut TestAppContext| {
             cx.update(|cx| {
                 let mut list = [row()];
-                let product = mark_alerts(None, "a", &mut list, cx);
+                let product = mark_alerts("a", &mut list, cx);
                 (list[0].alert, product.1)
             })
         };
         center.update(cx, |c, cx| {
-            c.take(None, &failed(), &none, cx);
+            c.take(&failed(), &none, cx);
         });
         let first = ids(cx);
         assert_ne!(first.0, 0);
         assert_eq!(first.0, first.1);
         center.update(cx, |c, cx| {
-            c.take(None, &again(), &none, cx);
-            c.take(None, &failed(), &none, cx);
+            c.take(&again(), &none, cx);
+            c.take(&failed(), &none, cx);
         });
         let second = ids(cx);
         assert_ne!(second.0, first.0, "a new key pulses the glow again");
@@ -1741,7 +1558,7 @@ mod tests {
 
         use crate::link::Link;
         use crate::look::{self, Look};
-        use crate::model::{CoreState, Cores, ProductRef, StorySessionItem};
+        use crate::model::{CoreState, ProductRef, StorySessionItem};
         use crate::screens::meeting::{MeetingFeed, Meetings};
         use crate::sidebar::{NewProduct, OpenItem, SelectProduct, Sidebar, TreeChanged};
         use crate::tree::ItemKey;
@@ -1786,7 +1603,7 @@ mod tests {
             Select(ProductRef),
             Item(ProductRef, ItemKey),
             Tree,
-            New(Option<String>),
+            New,
         }
 
         struct Tree {
@@ -1842,7 +1659,7 @@ mod tests {
             let marks = cx.update(|cx| crate::git_marks::GitMarks::install(&core, cx));
             let c = core.clone();
             let (sidebar, cx) =
-                cx.add_window_view(move |window, cx| Sidebar::new(Cores::new(c), None, window, cx));
+                cx.add_window_view(move |window, cx| Sidebar::new(c, None, window, cx));
             cx.simulate_resize(gpui::size(control::WINDOW_WIDTH, control::WINDOW_HEIGHT));
             let told: Rc<RefCell<Vec<Told>>> = Rc::default();
             let t = told.clone();
@@ -1862,7 +1679,7 @@ mod tests {
                 .detach();
                 cx.subscribe(&sidebar, {
                     let t = t.clone();
-                    move |_, e: &NewProduct, _| t.borrow_mut().push(Told::New(e.0.clone()))
+                    move |_, _: &NewProduct, _| t.borrow_mut().push(Told::New)
                 })
                 .detach();
                 cx.subscribe(&sidebar, move |_, _: &TreeChanged, _| {
@@ -1906,10 +1723,7 @@ mod tests {
         }
 
         fn mine(id: &str) -> ProductRef {
-            ProductRef {
-                host: None,
-                id: id.into(),
-            }
+            ProductRef { id: id.into() }
         }
 
         #[gpui::test]
@@ -2048,9 +1862,9 @@ mod tests {
             // The file has them.
             let (data, note) = look::read(&t.file);
             assert_eq!(note, None);
-            assert_eq!(data.product(None, "a").label.as_deref(), Some("api"));
-            assert_eq!(data.product(None, "a").hue, Some(Hue::Teal));
-            assert_eq!(data.pane(None, "t1-a").label.as_deref(), Some("build"));
+            assert_eq!(data.product("a").label.as_deref(), Some("api"));
+            assert_eq!(data.product("a").hue, Some(Hue::Teal));
+            assert_eq!(data.pane("t1-a").label.as_deref(), Some("build"));
         }
 
         #[gpui::test]
@@ -2110,23 +1924,22 @@ mod tests {
         }
 
         #[gpui::test]
-        fn a_product_dragged_onto_a_group_joins_it_and_onto_the_host_header_leaves_it(
+        fn a_product_dragged_onto_a_group_joins_it_and_onto_the_header_leaves_it(
             cx: &mut TestAppContext,
         ) {
             let (t, cx) = tree(cx, "drag");
-            t.look
-                .update(cx, |l, cx| l.move_product(None, "a", "Work", cx));
+            t.look.update(cx, |l, cx| l.move_product("a", "Work", cx));
             redraw(cx);
             // Product b has no group. Dropping it on the header of "Work" puts it in.
             drag(cx, "tree-row:product-b", "tree-row:group-Work");
-            assert_eq!(look::read(&t.file).0.group_of(None, "b"), Some("Work"));
+            assert_eq!(look::read(&t.file).0.group_of("b"), Some("Work"));
             assert!(t.told.borrow().is_empty(), "a drag selects nothing");
-            // Dropping it on the header of the host takes it out.
-            drag(cx, "tree-row:product-b", "host-header-local");
-            assert_eq!(look::read(&t.file).0.group_of(None, "b"), None);
+            // Dropping it on the header of the products takes it out.
+            drag(cx, "tree-row:product-b", "products-header");
+            assert_eq!(look::read(&t.file).0.group_of("b"), None);
             // Dropping it on a product of the group puts it in that group.
             drag(cx, "tree-row:product-b", "tree-row:product-a");
-            assert_eq!(look::read(&t.file).0.group_of(None, "b"), Some("Work"));
+            assert_eq!(look::read(&t.file).0.group_of("b"), Some("Work"));
         }
 
         #[gpui::test]
@@ -2143,26 +1956,25 @@ mod tests {
             });
             redraw(cx);
             assert!(at(cx, "tree-row:archived-old").is_none(), "hidden at first");
-            click(cx, "toggle-archived:");
+            click(cx, "toggle-archived");
             assert!(at(cx, "tree-row:archived-old").is_some());
             assert!(at(cx, "tree-row:product-old").is_none());
-            click(cx, "toggle-archived:");
+            click(cx, "toggle-archived");
             assert!(at(cx, "tree-row:archived-old").is_none());
         }
 
         #[gpui::test]
-        fn the_new_product_button_tells_the_shell_the_host(cx: &mut TestAppContext) {
+        fn the_new_product_button_tells_the_shell(cx: &mut TestAppContext) {
             let (t, cx) = tree(cx, "new-product");
-            assert!(at(cx, "new-product:").is_some());
-            click(cx, "new-product:");
-            assert_eq!(*t.told.borrow(), [Told::New(None)]);
+            assert!(at(cx, "new-product").is_some());
+            click(cx, "new-product");
+            assert_eq!(*t.told.borrow(), [Told::New]);
         }
 
         #[gpui::test]
         fn a_product_group_holds_its_products_and_collapses(cx: &mut TestAppContext) {
             let (t, cx) = tree(cx, "group");
-            t.look
-                .update(cx, |l, cx| l.move_product(None, "b", "Work", cx));
+            t.look.update(cx, |l, cx| l.move_product("b", "Work", cx));
             redraw(cx);
             let header = at(cx, "tree-row:group-Work").unwrap();
             let a = at(cx, "tree-row:product-a").unwrap();

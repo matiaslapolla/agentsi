@@ -3,7 +3,7 @@
 //! ```toml
 //! [[favorite]]
 //! label = "Front desk"
-//! product = "demo"          # `look::key` of the product: "@studio/demo" on a host. Absent: Home
+//! product = "demo"          # The id of the product. Absent: Home
 //! kind = "screen"           # screen, folder or command
 //! target = "desk"           # a screen kind, with ":<arg>" for a screen of one item ("story:S1")
 //!
@@ -19,13 +19,16 @@
 //! - The app reads what it knows. An entry that it cannot use is skipped with a note and stays
 //!   at the end of the file of the next write, and so does a key that it does not know. A file that does not parse is
 //!   not overwritten.
+//! - An entry of an SSH host, from version 0.2.0, has a product `@host/id`. The app does not
+//!   read it, and it stays in the file.
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Global};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
-use crate::look::{self, clean_label};
+use crate::layout::of_removed_host;
+use crate::look::clean_label;
 use crate::model::ProductRef;
 use crate::screens::{ScreenKind, ScreenSpec};
 
@@ -83,13 +86,13 @@ impl Favorite {
         let Saved::Screen(kind, arg) = &self.saved else {
             return None;
         };
-        let (host, product) = match &self.product {
-            Some(p) => (p.host.clone(), p.id.clone()),
-            None => (None, String::new()),
-        };
+        let product = self
+            .product
+            .as_ref()
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
         Some(ScreenSpec {
             kind: *kind,
-            host,
             product,
             arg: arg.clone(),
         })
@@ -229,7 +232,7 @@ fn parse(text: &str, path: &Path) -> (Vec<Favorite>, Option<String>) {
     let mut problems = Vec::new();
     let mut out = Vec::new();
     if let Some(entries) = doc.get(ENTRY).and_then(Item::as_array_of_tables) {
-        for (n, t) in entries.iter().enumerate() {
+        for (n, t) in entries.iter().enumerate().filter(|(_, t)| !of_host(t)) {
             match entry(t) {
                 Ok(f) => out.push(f),
                 Err(why) => problems.push(format!("favorite {}: {why}.", n + 1)),
@@ -244,6 +247,13 @@ fn parse(text: &str, path: &Path) -> (Vec<Favorite>, Option<String>) {
         )
     });
     (out, note)
+}
+
+/// An entry of an SSH host, which the app no longer has.
+fn of_host(t: &Table) -> bool {
+    t.get("product")
+        .and_then(Item::as_str)
+        .is_some_and(of_removed_host)
 }
 
 fn entry(t: &Table) -> Result<Favorite, String> {
@@ -281,7 +291,7 @@ pub fn from_fields<'a>(text: impl Fn(&str) -> Option<&'a str>) -> Result<Favorit
     };
     let product = text("product")
         .filter(|p| !p.is_empty())
-        .map(look::product_of_key);
+        .map(|id| ProductRef { id: id.to_string() });
     if matches!(saved, Saved::Screen(kind, _) if product.is_none() && !kind.of_no_product()) {
         return Err("its screen needs a product".into());
     }
@@ -321,7 +331,8 @@ fn write(path: &Path, list: &[Favorite]) -> Result<(), String> {
             // same target. A new table, so the order of the list is the order of the file.
             let mut t = Table::new();
             let base = old.iter().find(|t| {
-                t.get("kind").and_then(Item::as_str) == Some(f.saved.kind())
+                !of_host(t)
+                    && t.get("kind").and_then(Item::as_str) == Some(f.saved.kind())
                     && t.get("target").and_then(Item::as_str) == Some(&f.saved.target())
             });
             for (k, v) in base.into_iter().flat_map(|b| b.iter()) {
@@ -331,7 +342,7 @@ fn write(path: &Path, list: &[Favorite]) -> Result<(), String> {
             }
             t.insert("label", value(f.label.as_str()));
             match &f.product {
-                Some(p) => t.insert("product", value(look::key(p.host.as_deref(), &p.id))),
+                Some(p) => t.insert("product", value(p.id.clone())),
                 None => t.remove("product"),
             };
             t.insert("kind", value(f.saved.kind()));
@@ -342,8 +353,9 @@ fn write(path: &Path, list: &[Favorite]) -> Result<(), String> {
             };
             array.push(t);
         }
-        // An entry that the app skipped at the read stays for the owner to fix.
-        for t in old.iter().filter(|t| entry(t).is_err()) {
+        // An entry that the app skipped at the read stays for the owner to fix, and an entry
+        // of an SSH host stays as it was.
+        for t in old.iter().filter(|t| of_host(t) || entry(t).is_err()) {
             let mut kept = Table::new();
             for (k, v) in t.iter() {
                 kept.insert(k, v.clone());
@@ -438,10 +450,7 @@ mod tests {
     }
 
     fn mine(id: &str) -> Option<ProductRef> {
-        Some(ProductRef {
-            host: None,
-            id: id.into(),
-        })
+        Some(ProductRef { id: id.into() })
     }
 
     #[test]
@@ -455,6 +464,11 @@ target = "desk"
 
 [[favorite]]
 product = "@studio/web"
+kind = "screen"
+target = "story:S1"
+
+[[favorite]]
+product = "web"
 kind = "screen"
 target = "story:S1"
 
@@ -483,21 +497,12 @@ kind = "screen"
 target = "desk"
 "#;
         let (list, note) = parse(text, Path::new("favorites.toml"));
-        assert_eq!(list.len(), 4);
+        assert_eq!(list.len(), 4, "the entry of a host is not read");
         assert_eq!(list[0].label, "Desk");
         assert_eq!(list[0].saved, Saved::Screen(ScreenKind::Desk, None));
         assert_eq!(list[1].label, "Story S1", "no label takes the target");
-        assert_eq!(
-            list[1].product,
-            Some(ProductRef {
-                host: Some("studio".into()),
-                id: "web".into()
-            })
-        );
-        assert_eq!(
-            list[1].screen().unwrap(),
-            ScreenSpec::story("web", "S1").on(Some("studio".into()))
-        );
+        assert_eq!(list[1].product, Some(ProductRef { id: "web".into() }));
+        assert_eq!(list[1].screen().unwrap(), ScreenSpec::story("web", "S1"));
         assert_eq!(list[2].product, None);
         assert_eq!(list[2].saved, Saved::Folder("/home/me/src".into()));
         assert_eq!(
@@ -514,15 +519,15 @@ target = "desk"
         );
         let note = note.unwrap();
         assert!(
-            note.contains("favorite 5: \"nowhere\" is not a screen"),
+            note.contains("favorite 6: \"nowhere\" is not a screen"),
             "{note}"
         );
         assert!(
-            note.contains("favorite 6: its command has no folder"),
+            note.contains("favorite 7: its command has no folder"),
             "{note}"
         );
         assert!(
-            note.contains("favorite 7: its screen needs a product"),
+            note.contains("favorite 8: its screen needs a product"),
             "{note}"
         );
         assert_eq!(note.lines().count(), 1);

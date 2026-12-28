@@ -286,7 +286,6 @@ impl SettingsScreen {
             .read(cx)
             .active
             .as_ref()
-            .filter(|a| a.host.is_none())
             .map(|a| a.id.clone())
             .filter(|p| all.contains(p))
             .or_else(|| all.first().cloned())

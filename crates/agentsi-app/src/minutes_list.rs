@@ -75,10 +75,6 @@ impl MinutesList {
         list
     }
 
-    pub fn core(&self) -> &Entity<CoreState> {
-        &self.core
-    }
-
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
@@ -184,7 +180,7 @@ impl MinutesList {
 
     fn open(&self, row: usize, cx: &App) {
         if let Some(m) = self.rows().get(row) {
-            Nav::open(cx, &self.core, ScreenRequest::minute(&self.product, &m.id));
+            Nav::open(cx, ScreenRequest::minute(&self.product, &m.id));
         }
     }
 
@@ -230,8 +226,7 @@ impl MinutesList {
                             let id = m.id.clone();
                             let product = this.product.clone();
                             let play = this.has_call(&m.id).then(|| {
-                                let (core, product, id) =
-                                    (this.core.clone(), product.clone(), id.clone());
+                                let (product, id) = (product.clone(), id.clone());
                                 Button::new(("minutes-play", i))
                                     .ghost()
                                     .small()
@@ -239,7 +234,7 @@ impl MinutesList {
                                     .on_click(move |_, _, cx| {
                                         // The row under the mark must not open the minutes too.
                                         cx.stop_propagation();
-                                        Nav::open(cx, &core, ScreenRequest::call(&product, &id));
+                                        Nav::open(cx, ScreenRequest::call(&product, &id));
                                     })
                             });
                             let trailing = div()
@@ -256,7 +251,7 @@ impl MinutesList {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.cursor = i;
                                     window.focus(&this.focus, cx);
-                                    Nav::open(cx, &this.core, ScreenRequest::minute(&product, &id));
+                                    Nav::open(cx, ScreenRequest::minute(&product, &id));
                                     cx.notify();
                                 }));
                             Some(div().pad_x(space(1)).child(row))

@@ -7,7 +7,7 @@
 //! `docs/specs/agentsi-desktop-git-more.md`.
 //!
 //! The screen reads `git.status` when it opens, when it gets the focus (`show`), after each
-//! action, when the core sends `data.changed` (the shell reloads each screen of the host), and
+//! action, when the core sends `data.changed` (the shell reloads each screen), and
 //! on `git.changed` of its product while it is in view.
 
 mod branches;

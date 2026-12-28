@@ -1,5 +1,7 @@
 # AgentSI desktop app
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** approved 2026-11-02 · **Source:** `docs/ideas/agentsi-desktop.md`, `docs/plans/agentsi-desktop-log.md` (P1, P3, P4)
 
 ## Problem

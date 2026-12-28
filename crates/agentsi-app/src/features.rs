@@ -32,19 +32,17 @@ pub enum Feature {
     Setup,
     Roles,
     Memory,
-    Hosts,
     Guide,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 8] = [
+    pub const ALL: [Feature; 7] = [
         Feature::Desk,
         Feature::Git,
         Feature::Voice,
         Feature::Setup,
         Feature::Roles,
         Feature::Memory,
-        Feature::Hosts,
         Feature::Guide,
     ];
 
@@ -57,7 +55,6 @@ impl Feature {
             Feature::Setup => "setup",
             Feature::Roles => "roles",
             Feature::Memory => "memory",
-            Feature::Hosts => "hosts",
             Feature::Guide => "guide",
         }
     }
@@ -74,7 +71,6 @@ impl Feature {
             Feature::Setup => "Setup",
             Feature::Roles => "Roles",
             Feature::Memory => "Memory",
-            Feature::Hosts => "Hosts",
             Feature::Guide => "Guide",
         }
     }
@@ -90,7 +86,6 @@ impl Feature {
                 "The roles of a product: the roster, the overlays and the specialists."
             }
             Feature::Memory => "The memory of the agents of a product, and its reflections.",
-            Feature::Hosts => "The SSH hosts of hosts.toml.",
             Feature::Guide => "The guide of the program.",
         }
     }
@@ -116,7 +111,6 @@ impl Feature {
             | Section::Voices
             | Section::DictationKey => Some(Feature::Voice),
             Section::Git => Some(Feature::Git),
-            Section::Hosts => Some(Feature::Hosts),
             Section::Guide => Some(Feature::Guide),
             _ => None,
         }
@@ -125,7 +119,7 @@ impl Feature {
 
 /// The toggles in effect. Each feature is off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Features([bool; 8]);
+pub struct Features([bool; 7]);
 
 impl Global for Features {}
 
@@ -143,7 +137,7 @@ impl Features {
     pub fn get(cx: &App) -> Features {
         cx.try_global::<Features>()
             .copied()
-            .unwrap_or(Features([true; 8]))
+            .unwrap_or(Features([true; 7]))
     }
 
     /// Makes `self` the toggles of the app. Each window draws again, the cached views too, so
@@ -198,6 +192,8 @@ fn parse(text: &str, path: &Path) -> (Features, Option<String>) {
         match (Feature::from_key(key), item.as_bool()) {
             (Some(f), Some(on)) => features.set(f, on),
             (Some(_), None) => problems.push(format!("{key} must be true or false.")),
+            // The toggle of the SSH hosts of version 0.2.0: it stays in the file.
+            (None, _) if key == "hosts" => {}
             (None, _) => problems.push(format!("{key}: no feature has this name.")),
         }
     }

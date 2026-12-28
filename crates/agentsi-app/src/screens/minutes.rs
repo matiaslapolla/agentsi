@@ -142,12 +142,12 @@ impl MinutesScreen {
         } else {
             run.question.clone()
         };
-        let (core, id) = (self.core.clone(), self.product.clone());
+        let id = self.product.clone();
         div().flex_none().py(space(1)).pad_x(space(3)).child(
             ListRow::new("meetings-live", title)
                 .meta(run.stage.clone())
                 .trailing(status_tag("running", Status::Info))
-                .on_click(move |_, _, cx| Nav::open(cx, &core, ScreenRequest::meeting(&id))),
+                .on_click(move |_, _, cx| Nav::open(cx, ScreenRequest::meeting(&id))),
         )
     }
 

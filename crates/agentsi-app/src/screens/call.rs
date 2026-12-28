@@ -515,7 +515,7 @@ impl CallScreen {
     }
 
     fn open_minutes(&self, cx: &mut Context<Self>) {
-        Nav::open(cx, &self.core, ScreenSpec::minute(&self.product, &self.id));
+        Nav::open(cx, ScreenSpec::minute(&self.product, &self.id));
     }
 
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {

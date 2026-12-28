@@ -100,8 +100,8 @@ impl Render for DeskTickets {
                             .secondary()
                             .small()
                             .label("All tickets")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                Nav::open(cx, &this.core, ScreenRequest::tickets(&product));
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                Nav::open(cx, ScreenRequest::tickets(&product));
                             })),
                     ),
             )
@@ -117,7 +117,7 @@ impl Render for DeskTickets {
                 let id = t.id.clone();
                 ticket_row(("desk-ticket", i), t, now, fit).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        Nav::open(cx, &this.core, ScreenRequest::ticket(&this.product, &id));
+                        Nav::open(cx, ScreenRequest::ticket(&this.product, &id));
                     },
                 ))
             }))

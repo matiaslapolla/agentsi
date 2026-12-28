@@ -179,7 +179,6 @@ impl BenchPlan {
                     shell.show_screen(
                         ScreenSpec {
                             kind,
-                            host: None,
                             product,
                             arg: None,
                         },

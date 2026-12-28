@@ -149,9 +149,8 @@ impl StoryScreen {
         screen
     }
 
-    fn product(&self, cx: &App) -> ProductRef {
+    fn product(&self) -> ProductRef {
         ProductRef {
-            host: self.core.read(cx).remote.clone(),
             id: self.product.clone(),
         }
     }
@@ -762,7 +761,7 @@ impl Render for StoryScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_form(window, cx);
         let form = self.form.as_ref().map(|(f, _)| f.clone());
-        let (product, id) = (self.product(cx), self.id.clone());
+        let (product, id) = (self.product(), self.id.clone());
         let root = div()
             .id("story-screen")
             .debug_selector(|| "story-screen".into())
@@ -844,28 +843,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_story_action_lands_on_the_core_of_the_screen_when_two_cores_have_the_same_story(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::model::two_cores::{methods, two_cores};
+    fn a_story_action_goes_to_the_core(cx: &mut gpui::TestAppContext) {
+        use crate::model::test_core::{methods, test_core};
         use gpui_kit::AppContext as _;
         cx.update(agentsi_ui::init);
-        let mut t = two_cores(cx);
-        let studio = t.cores.of(Some("studio")).unwrap().clone();
-        let local = t.cores.local.clone();
-        let new = |core| {
-            move |cx: &mut gpui_kit::Context<super::StoryScreen>| {
-                super::StoryScreen::new("demo".into(), "S001".into(), core, cx)
-            }
-        };
-        let _local_screen = cx.new(new(local));
-        let screen = cx.new(new(studio));
-        let reads = ["story.get", "story.config", "story.review"];
-        assert_eq!(methods(&mut t.local), reads);
-        assert_eq!(methods(&mut t.studio), reads);
+        let mut t = test_core(cx);
+        let core = t.core.clone();
+        let screen = cx.new(|cx| super::StoryScreen::new("demo".into(), "S001".into(), core, cx));
+        assert_eq!(
+            methods(&mut t.sent),
+            ["story.get", "story.config", "story.review"]
+        );
         screen.update(cx, |s, cx| s.send(None, cx));
-        assert_eq!(methods(&mut t.studio), ["story.approve"]);
-        assert_eq!(methods(&mut t.local), Vec::<String>::new());
+        assert_eq!(methods(&mut t.sent), ["story.approve"]);
     }
 
     #[test]

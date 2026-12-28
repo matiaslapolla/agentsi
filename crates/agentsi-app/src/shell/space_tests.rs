@@ -12,17 +12,14 @@ use super::{Ask, Persist};
 use crate::favorites::{self, Favorite, Saved};
 use crate::layout;
 use crate::menus::{Cmd, Target};
-use crate::model::{ProductRef, two_cores::received};
+use crate::model::{ProductRef, test_core::received};
 use crate::panes::PaneKind;
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::tabs::SpaceId;
 use crate::tree::ItemKey;
 
 fn product(id: &str) -> ProductRef {
-    ProductRef {
-        host: None,
-        id: id.into(),
-    }
+    ProductRef { id: id.into() }
 }
 
 fn space(id: &str) -> SpaceId {
@@ -72,10 +69,7 @@ fn sent(f: &mut Fixture) -> Vec<Value> {
 }
 
 fn pane(id: &str) -> Target {
-    Target::Pane(super::PaneRef {
-        host: None,
-        id: id.into(),
-    })
+    Target::Pane(super::PaneRef { id: id.into() })
 }
 
 #[gpui::test]
@@ -236,9 +230,8 @@ fn the_spaces_the_pins_and_the_favorites_are_the_same_after_a_restart(cx: &mut T
         run(&f, cx, pane("t2-a"), Cmd::PinTab);
         run(&f, cx, pane("t2-a"), Cmd::AddToFavorites);
         select(&f, cx, "b");
-        f.shell.update_in(cx, |s, window, cx| {
-            s.focus_terminal(None, "t3-b", window, cx)
-        });
+        f.shell
+            .update_in(cx, |s, window, cx| s.focus_terminal("t3-b", window, cx));
         redraw(cx);
         assert_eq!(shown(&f, cx), space("b"));
         assert_eq!(order(&f, cx), ["screen:desk", "t3-b"]);

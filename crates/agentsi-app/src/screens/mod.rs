@@ -3,19 +3,16 @@
 //! A `ScreenPanel` holds one screen view of one product. To add a screen:
 //!
 //! 1. Write its view in its own module here. It takes the product id (and an argument,
-//!    for example a minutes id) and the `CoreState` entity of the product's host, and reads
-//!    the core through `CoreState::link` at each call. It keeps no `Link`: an SSH host gets
-//!    a new link at each connection. A view that opens another screen calls `Nav::open` with
-//!    its core, so the new screen is on the same host. A view that reads a file or a
-//!    folder of this device says so when `CoreState::remote` is set.
+//!    for example a minutes id) and the `CoreState` entity, and reads
+//!    the core through `CoreState::link` at each call. A view that opens another screen calls
+//!    `Nav::open`.
 //! 2. Add a `ScreenKind` variant, its `name`, its `title`, its arm in `ScreenView`, and
 //!    an action and a palette entry in `actions.rs` if the owner opens it with a key.
 //!
-//! The panel does the rest for each screen. It shows "device off" in place of the view while
-//! the host is off, and the shell reloads the view when the host answers or its data changes.
+//! The shell reloads a view when the data of the core changes.
 //!
 //! The layout file saves each screen panel as `{"kind": <name>, "product": <id>}`, with
-//! `"arg"` when the screen has one, and `"host"` for a screen of an SSH host.
+//! `"arg"` when the screen has one.
 
 pub mod agent_row;
 pub mod call;
@@ -52,7 +49,7 @@ use agentsi_ui::tokens::space;
 use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::alerts::{AlertTarget, Alerts};
-use crate::layout::{SCREEN_PANEL, host_of};
+use crate::layout::SCREEN_PANEL;
 use crate::look::LookGlobal;
 use crate::model::CoreState;
 use crate::pane::tab_bar;
@@ -176,8 +173,6 @@ fn short(id: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenSpec {
     pub kind: ScreenKind,
-    /// The SSH host of the product, or `None` for this device.
-    pub host: Option<String>,
     pub product: String,
     pub arg: Option<String>,
 }
@@ -202,7 +197,6 @@ pub fn screen_of(state: &PanelState) -> Option<ScreenSpec> {
     }
     Some(ScreenSpec {
         kind,
-        host: host_of(state).map(String::from),
         product: v.get("product")?.as_str()?.to_string(),
         arg,
     })
@@ -347,8 +341,6 @@ impl ScreenView {
 
 pub struct ScreenPanel {
     pub kind: ScreenKind,
-    /// The host of `core`. A panel never shows a product of another host.
-    pub host: Option<String>,
     pub product: String,
     pub arg: Option<String>,
     core: Entity<CoreState>,
@@ -368,7 +360,6 @@ impl ScreenPanel {
         view.show(false, cx);
         ScreenPanel {
             kind: spec.kind,
-            host: core.read(cx).remote.clone(),
             // The tab title shows the product name, which `CoreState` knows.
             _observe: cx.observe(&core, |_, _, cx| cx.notify()),
             _alerts: Alerts::try_get(cx).map(|c| cx.observe(&c, |_, _, cx| cx.notify())),
@@ -383,15 +374,14 @@ impl ScreenPanel {
 
     /// The target of the alerts about this screen: the meeting, the story or the decisions.
     fn alert_target(&self) -> Option<AlertTarget> {
-        let (host, product) = (self.host.clone(), self.product.clone());
+        let product = self.product.clone();
         match self.kind {
-            ScreenKind::Meeting => Some(AlertTarget::Meeting { host, product }),
+            ScreenKind::Meeting => Some(AlertTarget::Meeting { product }),
             ScreenKind::Story => Some(AlertTarget::Story {
-                host,
                 product,
                 id: self.arg.clone()?,
             }),
-            ScreenKind::Desk => Some(AlertTarget::Decisions { host, product }),
+            ScreenKind::Desk => Some(AlertTarget::Decisions { product }),
             _ => None,
         }
     }
@@ -400,23 +390,13 @@ impl ScreenPanel {
     pub fn spec(&self) -> ScreenSpec {
         ScreenSpec {
             kind: self.kind,
-            host: self.host.clone(),
             product: self.product.clone(),
             arg: self.arg.clone(),
         }
     }
 
     pub fn is(&self, spec: &ScreenSpec) -> bool {
-        self.kind == spec.kind
-            && self.host == spec.host
-            && self.product == spec.product
-            && self.arg == spec.arg
-    }
-
-    /// A change of the data of `host` reloads this screen. The settings screen follows its
-    /// own events, and the guide has no data of a host.
-    pub fn follows(&self, host: Option<&str>) -> bool {
-        !self.kind.of_no_product() && self.host.as_deref() == host
+        self.kind == spec.kind && self.product == spec.product && self.arg == spec.arg
     }
 
     /// The front desk of this panel, for the tests.
@@ -634,9 +614,6 @@ impl BasePanel for ScreenPanel {
 
     fn dump(&self, _: &App) -> PanelState {
         let mut info = json!({"kind": self.kind.name(), "product": self.product});
-        if let Some(host) = &self.host {
-            info["host"] = json!(host);
-        }
         if let Some(arg) = &self.arg {
             info["arg"] = json!(arg);
         }
@@ -662,14 +639,8 @@ impl Panel for ScreenPanel {
             .map(|p| p.name.clone())
             .unwrap_or_else(|| self.product.clone());
         let title = self.kind.title(self.arg.as_deref());
-        let title = match &self.host {
-            Some(host) => format!("{title} · {name} · {host}"),
-            None => format!("{title} · {name}"),
-        };
-        let hue = LookGlobal::with(cx, |look| {
-            look.product(self.host.as_deref(), &self.product).hue
-        })
-        .flatten();
+        let title = format!("{title} · {name}");
+        let hue = LookGlobal::with(cx, |look| look.product(&self.product).hue).flatten();
         div()
             .flex()
             .items_center()
@@ -692,9 +663,6 @@ impl Panel for ScreenPanel {
 impl Render for ScreenPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div().track_focus(&self.focus).size_full();
-        if let Some((line, why)) = self.core.read(cx).away() {
-            return root.child(parts::notice(line, why));
-        }
         let fade = self
             .alert_target()
             .zip(Alerts::try_get(cx))
@@ -736,7 +704,6 @@ mod tests {
             desk,
             ScreenSpec {
                 kind: ScreenKind::Desk,
-                host: None,
                 product: "demo".into(),
                 arg: None
             }
@@ -761,12 +728,9 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_panel_of_a_host_reads_back_its_host() {
-        let desk = screen_of(&state(
-            json!({"kind": "desk", "product": "demo", "host": "studio"}),
-        ))
-        .unwrap();
-        assert_eq!(desk.host.as_deref(), Some("studio"));
+    fn a_screen_panel_reads_back_its_product() {
+        let desk = screen_of(&state(json!({"kind": "desk", "product": "demo"}))).unwrap();
+        assert_eq!(desk.product, "demo");
     }
 
     #[test]
@@ -782,16 +746,15 @@ mod tests {
     }
 
     #[test]
-    fn a_call_panel_reads_back_its_minutes_id_and_its_host() {
+    fn a_call_panel_reads_back_its_minutes_id() {
         let call = screen_of(&state(
-            json!({"kind": "call", "product": "demo", "arg": "m1", "host": "studio"}),
+            json!({"kind": "call", "product": "demo", "arg": "m1"}),
         ))
         .unwrap();
         assert_eq!(
             call,
             ScreenSpec {
                 kind: ScreenKind::Call,
-                host: Some("studio".into()),
                 product: "demo".into(),
                 arg: Some("m1".into())
             }

@@ -3,9 +3,9 @@
 //! that the shell reads.
 
 use futures::channel::mpsc;
-use gpui_kit::{App, Entity, Global};
+use gpui_kit::{App, Global};
 
-use crate::model::{CoreState, ProductRef};
+use crate::model::ProductRef;
 use crate::screens::settings::Section;
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::PaneRef;
@@ -17,31 +17,23 @@ impl ScreenSpec {
     pub fn minutes(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Minutes,
-            host: None,
             product: product.into(),
             arg: None,
         }
     }
 
-    /// The front desk of a product of any host.
+    /// The front desk of a product.
     pub fn desk(product: &ProductRef) -> Self {
         ScreenSpec {
             kind: ScreenKind::Desk,
-            host: product.host.clone(),
             product: product.id.clone(),
             arg: None,
         }
     }
 
-    /// The same screen on `host`. The constructors name a screen of this device.
-    pub fn on(self, host: Option<String>) -> Self {
-        ScreenSpec { host, ..self }
-    }
-
     pub fn roles(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Roles,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -50,7 +42,6 @@ impl ScreenSpec {
     pub fn stories(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Stories,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -59,7 +50,6 @@ impl ScreenSpec {
     pub fn story(product: &str, id: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Story,
-            host: None,
             product: product.into(),
             arg: Some(id.into()),
         }
@@ -69,7 +59,6 @@ impl ScreenSpec {
     pub fn setup(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Setup,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -78,7 +67,6 @@ impl ScreenSpec {
     pub fn agents(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Agents,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -87,7 +75,6 @@ impl ScreenSpec {
     pub fn tickets(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Tickets,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -96,7 +83,6 @@ impl ScreenSpec {
     pub fn ticket(product: &str, id: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Ticket,
-            host: None,
             product: product.into(),
             arg: Some(id.into()),
         }
@@ -106,7 +92,6 @@ impl ScreenSpec {
     pub fn front_desk(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Desk,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -115,7 +100,6 @@ impl ScreenSpec {
     pub fn git(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Git,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -124,7 +108,6 @@ impl ScreenSpec {
     pub fn meeting(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Meeting,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -133,7 +116,6 @@ impl ScreenSpec {
     pub fn memory(product: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Memory,
-            host: None,
             product: product.into(),
             arg: None,
         }
@@ -143,7 +125,6 @@ impl ScreenSpec {
     pub fn settings() -> Self {
         ScreenSpec {
             kind: ScreenKind::Settings,
-            host: None,
             product: String::new(),
             arg: None,
         }
@@ -169,7 +150,6 @@ impl ScreenSpec {
     pub fn guide() -> Self {
         ScreenSpec {
             kind: ScreenKind::Guide,
-            host: None,
             product: String::new(),
             arg: None,
         }
@@ -179,7 +159,6 @@ impl ScreenSpec {
     pub fn call(product: &str, id: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Call,
-            host: None,
             product: product.into(),
             arg: Some(id.into()),
         }
@@ -188,7 +167,6 @@ impl ScreenSpec {
     pub fn minute(product: &str, id: &str) -> Self {
         ScreenSpec {
             kind: ScreenKind::Minute,
-            host: None,
             product: product.into(),
             arg: Some(id.into()),
         }
@@ -206,13 +184,10 @@ impl Nav {
         (Nav(tx), rx)
     }
 
-    /// Asks the shell to open `request` on the host of `core`, the core of the asking
-    /// screen. Thus a screen of a host never opens a screen of the same id on another host.
-    /// Without a shell, nothing happens.
-    pub fn open(cx: &App, core: &Entity<CoreState>, request: ScreenRequest) {
+    /// Asks the shell to open `request`. Without a shell nothing happens.
+    pub fn open(cx: &App, request: ScreenRequest) {
         if let Some(nav) = cx.try_global::<Nav>() {
-            let host = core.read(cx).remote.clone();
-            let _ = nav.0.unbounded_send(request.on(host));
+            let _ = nav.0.unbounded_send(request);
         }
     }
 }
@@ -220,7 +195,6 @@ impl Nav {
 /// A request to open a Claude pane with a text, in the first path of a product.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaudeRun {
-    pub host: Option<String>,
     pub product: String,
     pub text: String,
 }
@@ -247,12 +221,10 @@ impl Runs {
         (Runs(tx), rx)
     }
 
-    /// Asks the shell to open `claude <text>` for `product` on the host of `core`.
-    pub fn run(cx: &App, core: &Entity<CoreState>, product: &str, text: &str) {
+    /// Asks the shell to open `claude <text>` for `product`.
+    pub fn run(cx: &App, product: &str, text: &str) {
         if let Some(runs) = cx.try_global::<Runs>() {
-            let host = core.read(cx).remote.clone();
             let _ = runs.0.unbounded_send(ClaudeRun {
-                host,
                 product: product.into(),
                 text: text.into(),
             });
@@ -284,7 +256,6 @@ impl Terminals {
 /// terminal, in the folder of the pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditRequest {
-    pub host: Option<String>,
     /// The terminal id of the pane.
     pub pane: String,
     pub path: String,
