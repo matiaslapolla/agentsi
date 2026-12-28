@@ -128,9 +128,26 @@ impl Router {
 
     pub fn call(&self, ctx: Ctx, method: &str, params: Value) -> Reply {
         match self.handlers.get(method) {
-            Some(handler) => handler(ctx, params),
+            Some(handler) => {
+                let core = ctx.core.clone();
+                let reply = handler(ctx, params);
+                Box::pin(async move { reply.await.map_err(|e| of_blocked(&core, e)) })
+            }
             None => Box::pin(std::future::ready(Err(RpcError::unknown_method(method)))),
         }
+    }
+}
+
+/// Each namespace words an error of the store in its own way, with a hint about the data root.
+/// While the database is blocked, all of them say why, and what the owner does next.
+fn of_blocked(core: &Core, e: RpcError) -> RpcError {
+    match core.blocked() {
+        Some((why, next)) if e.message.contains(&why) => RpcError::new(
+            e.kind(),
+            format!("{why} {next}"),
+            "The core opens the database again when it restarts.",
+        ),
+        _ => e,
     }
 }
 

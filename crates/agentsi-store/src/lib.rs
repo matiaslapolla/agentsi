@@ -16,6 +16,7 @@ pub mod reflection;
 pub mod schema;
 pub mod search;
 pub mod stories;
+pub mod upgrade;
 
 pub use db::Store;
 pub use error::{Error, Result};

@@ -296,6 +296,18 @@ impl CoreState {
         }
     }
 
+    /// What the owner reads when the core of this device runs another version than this app.
+    /// An update leaves the old core running while the app is open.
+    pub fn version_note(&self) -> Option<String> {
+        const APP: &str = env!("CARGO_PKG_VERSION");
+        let core = self.link.core_version.as_deref()?;
+        (core != APP).then(|| {
+            format!(
+                "The core runs version {core}, and this app is version {APP}. Restart the core to use one version."
+            )
+        })
+    }
+
     /// The state of the core of SSH host `name`, before its first connection.
     pub fn remote(name: &str, products: Vec<ProductInfo>) -> CoreState {
         CoreState {

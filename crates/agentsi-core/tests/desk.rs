@@ -331,3 +331,91 @@ fn a_core_that_starts_with_no_backup_today_writes_one_and_a_second_start_writes_
         before
     );
 }
+
+/// Each method that reads the store gives the same plain words, with no hint about the data root.
+fn assert_blocked(core: &CoreProc, words: &[&str]) {
+    let mut c = Framed::connect(&core.socket.path);
+    for (method, params) in [
+        ("product.list", json!({})),
+        ("core.status", json!({})),
+        ("minutes.list", json!({"product": "p"})),
+        ("data.backup", json!({})),
+    ] {
+        let reply = c.call(method, params);
+        let text = reply["error"]["message"].as_str().unwrap_or_default();
+        for w in words {
+            assert!(text.contains(w), "{method} does not say {w:?}: {reply}");
+        }
+        assert!(!reply.to_string().contains("AGENTSI_HOME"), "{reply}");
+    }
+}
+
+#[test]
+fn a_database_of_a_newer_program_names_the_backup_to_go_back_to() {
+    let dir = TempDir::new();
+    let home = dir.0.join("home");
+    std::fs::create_dir_all(home.join("backups")).unwrap();
+    std::fs::write(home.join("agentsi.config.json"), r#"{"products":[]}"#).unwrap();
+    let db = home.join("agentsi.db");
+    drop(agentsi_store::db::open_writer(&db).unwrap());
+    let old = home.join("backups/agentsi-schema-4-2026-12-28.db");
+    std::fs::copy(&db, &old).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", &home)]);
+    assert_blocked(
+        &core,
+        &[
+            "newer version of AgentSI",
+            "schema 99",
+            old.to_str().unwrap(),
+        ],
+    );
+}
+
+#[test]
+fn a_backup_that_fails_leaves_the_old_database_and_every_reply_says_what_to_do() {
+    let dir = TempDir::new();
+    let home = dir.0.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("agentsi.config.json"), r#"{"products":[]}"#).unwrap();
+    let db = home.join("agentsi.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let (first, sql) = agentsi_store::db::MIGRATIONS[0];
+    conn.execute_batch(sql).unwrap();
+    conn.pragma_update(None, "user_version", first).unwrap();
+    drop(conn);
+    let before = std::fs::read(&db).unwrap();
+    std::fs::write(home.join("backups"), "not a folder").unwrap();
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", &home)]);
+    assert_blocked(
+        &core,
+        &[
+            "was not updated",
+            "backup before the update failed",
+            "then restart the core",
+        ],
+    );
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+    drop(core);
+
+    // The owner clears the way, and the next core upgrades.
+    std::fs::remove_file(home.join("backups")).unwrap();
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", &home)]);
+    let mut c = Framed::connect(&core.socket.path);
+    let status = c.ok("core.status", json!({}));
+    assert_eq!(
+        status["database"]["schema_version"],
+        status["database"]["latest"]
+    );
+    assert!(
+        std::fs::read_dir(home.join("backups"))
+            .unwrap()
+            .flatten()
+            .any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("agentsi-schema-1-"))
+    );
+}

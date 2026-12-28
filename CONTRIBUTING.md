@@ -201,7 +201,7 @@ Code, comments, commit messages and docs are in English. The web UI is in Spanis
 
 ## The guide
 
-`docs/guide/README.md` is the guide of the desktop app. It is one hand-written Markdown page, in English. GitHub renders it, and the app draws it on the Guide screen. The program embeds the page and the PNG files that the list `IMAGES` of `crates/agentsi-app/src/guide.rs` names, at compile time. The app opens the Guide screen from the palette and from the Settings screen.
+`docs/guide/README.md` is the guide of the desktop app. It is one hand-written Markdown page, in English. GitHub renders it, and the app draws it on the Guide screen. The program embeds the page and the PNG files that the list `IMAGES` of `crates/agentsi-app/src/guide.rs` names, at compile time. The app opens the Guide screen from the palette and from the Settings screen. `docs/guide/go-back.md` is a second page, which the first one links.
 
 - Edit the page by hand. Write a key as an inline code span, for example `Ctrl+K`. Draw a diagram as numbered steps, because the Guide screen shows no HTML and no SVG.
 - Do not number a heading. The heading gives the anchor of its section, as on GitHub.

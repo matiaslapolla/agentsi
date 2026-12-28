@@ -97,6 +97,9 @@ pub struct Core {
     pub models: Models,
     /// The database of the data root, opened at its first use.
     store: Mutex<Option<Arc<Store>>>,
+    /// Why the database cannot open until the owner acts, and what to do. A new try at each
+    /// request would copy the whole database each time, so only a restart of the core tries again.
+    blocked: Mutex<Option<(String, String)>>,
     /// The terminal of the focused pane of the app, from `focus.report`.
     focus: Mutex<Option<String>>,
     /// A dictation runs: the last `voice.dictate` start has no stop yet. `toggle` reads it.
@@ -128,6 +131,7 @@ impl Core {
             terminals: Terminals::default(),
             models,
             store: Mutex::default(),
+            blocked: Mutex::default(),
             focus: Mutex::default(),
             dictating: AtomicBool::new(false),
             desks: crate::desk::Desks::default(),
@@ -202,6 +206,9 @@ impl Core {
         if let Some(s) = &*store {
             return Ok(Some(s.clone()));
         }
+        if let Some((why, next)) = self.blocked() {
+            return Err(agentsi_store::Error::Blocked { why, next });
+        }
         let root = agentsi_store::paths::data_root(None)?;
         let path = agentsi_store::paths::db_path(&root);
         if !path.exists() {
@@ -215,9 +222,15 @@ impl Core {
                 )));
             }
         }
-        let opened = Arc::new(Store::open(&path)?);
+        let opened =
+            Arc::new(Store::open(&path).inspect_err(|e| *lock(&self.blocked) = e.blocked())?);
         *store = Some(opened.clone());
         Ok(Some(opened))
+    }
+
+    /// Why the database cannot open until the owner acts, and what the owner does next.
+    pub fn blocked(&self) -> Option<(String, String)> {
+        lock(&self.blocked).clone()
     }
 
     /// Keeps the prompt of the turn that a session with voice mode on began.

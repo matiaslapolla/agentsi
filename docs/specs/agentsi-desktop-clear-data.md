@@ -34,8 +34,8 @@ A "Data" section in the settings screen lets the owner select what to delete, se
 | Call audio | one product or all | the `audio/` folders and their listens. Minutes stay |
 | Voice transcripts | all, or older than a date | `voice/transcripts/*.md` |
 | Logs | all | `logs/hook.log` |
-| Backups | all but the newest | `backups/agentsi-*.db` and their registry copies |
-| Everything | all | each item above, the database rows of each product, and the registry. The data root folder and the newest backup stay |
+| Backups | all but the newest | `backups/agentsi-<date>.db` and their registry copies. The backups from before an update (`agentsi-schema-*`) stay |
+| Everything | all | each item above, the database rows of each product, and the registry. The data root folder, the newest backup and the backups from before an update stay |
 
 - Priorities and usage are keyed by `minutes_id` only, so they go with their minutes.
 

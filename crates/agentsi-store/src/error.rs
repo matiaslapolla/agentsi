@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum Error {
@@ -8,10 +9,44 @@ pub enum Error {
     TooNew {
         found: u32,
         known: u32,
+        /// The newest backup that this program can open.
+        backup: Option<PathBuf>,
+    },
+    /// The database cannot open until the owner acts. It did not change.
+    Blocked {
+        why: String,
+        next: String,
     },
     /// The writer thread is gone.
     Closed,
     Other(String),
+}
+
+impl Error {
+    /// What happened and what the owner does next, for an error that stays the same at each
+    /// new open until the owner acts.
+    pub fn blocked(&self) -> Option<(String, String)> {
+        match self {
+            Error::TooNew {
+                found,
+                known,
+                backup,
+            } => Some((
+                format!(
+                    "A newer version of AgentSI wrote your data (schema {found}), and this version reads only up to schema {known}. Nothing changed."
+                ),
+                match backup {
+                    Some(file) => format!(
+                        "Install the newer version again, or go back to the backup {}. The guide page \"Go back to the previous version\" has the steps.",
+                        file.display()
+                    ),
+                    None => "Install the newer version again. There is no backup that this version can open.".into(),
+                },
+            )),
+            Error::Blocked { why, next } => Some((why.clone(), next.clone())),
+            _ => None,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -21,11 +56,9 @@ impl fmt::Display for Error {
         match self {
             Error::Sqlite(e) => write!(f, "sqlite: {e}"),
             Error::Io(e) => write!(f, "{e}"),
-            Error::TooNew { found, known } => {
-                write!(
-                    f,
-                    "the database file has migration {found}, and this program knows only {known}"
-                )
+            Error::TooNew { .. } | Error::Blocked { .. } => {
+                let (why, next) = self.blocked().unwrap_or_default();
+                write!(f, "{why} {next}")
             }
             Error::Closed => write!(f, "the store writer has stopped"),
             Error::Other(m) => write!(f, "{m}"),

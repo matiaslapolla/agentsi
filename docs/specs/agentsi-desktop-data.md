@@ -95,6 +95,7 @@ The import without `--fresh` only inserts. Thus it does not copy a later change 
 - `agentsi-core backup` (in M2 also `agentsi backup`, through `data.backup`) uses the SQLite online backup API. It writes `<data root>/backups/agentsi-<UTC date>.db` and a copy of the registry.
 - The core makes the first backup of each day when it starts or at 03:00 local time. A day is the UTC date of the file name. A core that finds `backups/agentsi-<today>.db` makes none, and writes one line to its log. A core with no `agentsi.db` makes none, and tries again at 03:00 (U13).
 - The core keeps 14 backups, as `KEEP_BACKUPS` does today. `--keep <n>` changes the number.
+- Before a migration of a file that has data, the program makes and checks a backup of its own, which is never pruned: `docs/specs/redesign-b3-safe-update.md`.
 
 ## Acceptance criteria
 

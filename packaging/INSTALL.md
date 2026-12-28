@@ -44,6 +44,10 @@ This tarball holds the built programs. You need no Rust, no Zig and no build. `V
 - **The window does not open:** check the Vulkan driver of your GPU with `vulkaninfo --summary`.
 - **The core cannot find the data root:** check `~/.config/agentsi/home`. It must hold the path of a folder with `agentsi.config.json`.
 
+## Go back to the previous version
+
+Read "Go back to the previous version" in the guide of the app, or `docs/guide/go-back.md` in the repo, before you start. You lose the work since the update.
+
 ## Uninstall
 
 1. Run `systemctl --user disable --now agentsi-core agentsi-pill`.

@@ -170,7 +170,20 @@ impl Shell {
                     )
                 }))
             }
-            Ask::RestartCore => Some(cx.new(|cx| {
+            Ask::RestartCore => {
+                let running = self
+                    .core
+                    .read(cx)
+                    .terminals
+                    .values()
+                    .filter(|t| t.running)
+                    .count();
+                let ends = match running {
+                    0 => "No terminal is open.".to_string(),
+                    1 => "This ends 1 open terminal and the program in it.".to_string(),
+                    n => format!("This ends {n} open terminals and the programs in them."),
+                };
+                Some(cx.new(|cx| {
                 Prompt::pick(
                     "Restart the core of this device?",
                     vec![
@@ -181,10 +194,11 @@ impl Shell {
                     window,
                     cx,
                 )
-                .with_hint(
-                    "The window opens again with a new core. The terminals of this device end.",
-                )
-            })),
+                .with_hint(format!(
+                    "{ends} Meetings and stories that run stop too. The window then opens again with a new core."
+                ))
+            }))
+            }
             _ => None,
         }
     }

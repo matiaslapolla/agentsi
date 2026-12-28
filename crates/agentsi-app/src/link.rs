@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc as std_mpsc};
 use std::time::{Duration, Instant};
 
 use agentsi_proto::Method;
-use agentsi_proto::core_api::{Hello, HelloParams};
+use agentsi_proto::core_api::{Hello, HelloParams, HelloResult};
 use agentsi_proto::frame::{CONTROL, Frame, Kind, read_frame};
-use agentsi_proto::rpc::{Id, Incoming, Notification, Outcome, Request, RpcError, V2};
+use agentsi_proto::rpc::{Id, Incoming, Notification, Outcome, Request, Response, RpcError, V2};
 use agentsi_proto::terminal_api::{Attach, AttachParams, AttachResult, CloseReason};
 use futures::channel::{mpsc, oneshot};
 
@@ -104,6 +104,8 @@ pub struct Link {
     writer: Writer,
     routes: Arc<Mutex<Routes>>,
     next_id: AtomicI64,
+    /// The version of the core program, from its hello. `None` for a link with no core.
+    pub core_version: Option<String>,
 }
 
 impl Link {
@@ -139,15 +141,20 @@ impl Link {
             stream.read_exact(&mut b)?;
             reply.push(b[0]);
         }
-        match serde_json::from_slice::<Incoming>(&reply) {
-            Ok(Incoming::Response(r)) if matches!(r.outcome, Outcome::Result(_)) => {}
+        let core_version = match serde_json::from_slice::<Incoming>(&reply) {
+            Ok(Incoming::Response(Response {
+                outcome: Outcome::Result(v),
+                ..
+            })) => serde_json::from_value::<HelloResult>(v)
+                .ok()
+                .map(|h| h.version),
             _ => {
                 return Err(io::Error::other(format!(
                     "the core refused framed mode: {}",
                     String::from_utf8_lossy(&reply).trim_end()
                 )));
             }
-        }
+        };
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
         let routes = Arc::new(Mutex::new(Routes::default()));
@@ -171,6 +178,7 @@ impl Link {
                 writer,
                 routes,
                 next_id: AtomicI64::new(1),
+                core_version,
             }),
             rx,
         ))
@@ -186,6 +194,7 @@ impl Link {
                 ..Routes::default()
             })),
             next_id: AtomicI64::new(1),
+            core_version: None,
         })
     }
 
@@ -196,6 +205,7 @@ impl Link {
             writer: Writer::Socket(Mutex::new(stream)),
             routes: Arc::default(),
             next_id: AtomicI64::new(1),
+            core_version: None,
         }
     }
 
@@ -436,6 +446,7 @@ pub(crate) mod tests {
         let reply = link.call::<List>(&Empty {});
         let req = core.request();
         assert_eq!(req["method"], "terminal.list");
+        assert_eq!(link.core_version.as_deref(), Some("0"), "from the hello");
         let note = json!({"jsonrpc": "2.0", "method": "terminal.exit", "params": {"id": "t1-a", "code": 0}});
         core.send(Frame::message(&note.to_string()));
         core.reply(&req["id"], json!({"terminals": []}));

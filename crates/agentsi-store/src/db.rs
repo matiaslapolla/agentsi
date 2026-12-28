@@ -2,11 +2,13 @@
 //! one writer thread and a pool of readers.
 
 use crate::error::{Error, Result};
-use rusqlite::{Connection, OpenFlags, Transaction};
+use crate::upgrade;
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Each migration, in order. The number of the last applied one is in
 /// `PRAGMA user_version`.
@@ -19,39 +21,51 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
 
 pub const DB_FILE: &str = "agentsi.db";
 
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+
 /// The settings of the data spec for each connection.
 pub fn configure(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+    conn.busy_timeout(BUSY_WAIT)?;
     Ok(())
 }
 
-/// Opens a connection that can write, in WAL mode, with the migrations applied.
+/// Opens a connection that can write, in WAL mode, with the migrations applied. A file of an
+/// older schema gets a backup first: see [`crate::upgrade`].
 pub fn open_writer(path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(path)?;
     configure(&conn)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    // Before the WAL mode, so a file that cannot be upgraded stays as it is.
     migrate(&mut conn)?;
+    use_wal(&conn)?;
     Ok(conn)
 }
 
-/// Applies the missing migrations, each one in a transaction.
+/// SQLite does not wait for the lock of this change when another process opens the same file,
+/// so this does.
+fn use_wal(conn: &Connection) -> Result<()> {
+    let deadline = Instant::now() + BUSY_WAIT;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(e)
+                if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done => return Ok(done?),
+        }
+    }
+}
+
+/// Applies the missing migrations, after a backup in the `backups` folder next to the file.
 pub fn migrate(conn: &mut Connection) -> Result<u32> {
-    let known = MIGRATIONS.last().map(|m| m.0).unwrap_or(0);
-    let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if current > known {
-        return Err(Error::TooNew {
-            found: current,
-            known,
-        });
-    }
-    for (number, sql) in MIGRATIONS.iter().filter(|m| m.0 > current) {
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", number)?;
-        tx.commit()?;
-    }
-    Ok(known)
+    let root = conn
+        .path()
+        .and_then(|p| Path::new(p).parent())
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    upgrade::run(conn, &root, MIGRATIONS, SystemTime::now(), &mut |_| {})
 }
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;

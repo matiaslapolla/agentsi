@@ -39,7 +39,7 @@ pub fn utc_date(at: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn dated(name: &str) -> Option<&str> {
+pub(crate) fn dated(name: &str) -> Option<&str> {
     let date = name.strip_prefix("agentsi-")?.strip_suffix(".db")?;
     let ok = date.len() == 10
         && date.bytes().enumerate().all(|(i, b)| {
