@@ -62,6 +62,9 @@ create table thread_items (
   unique (thread, seq)
 );
 create index thread_items_note_idx on thread_items (at) where kind = 'note';
+-- A start of the core looks for the steps that a crash left open.
+create index thread_items_open_idx on thread_items (id)
+  where kind = 'step' and json_extract(body, '$.status') = 'running';
 
 -- The messages that wait for the end of a run.
 create table thread_queue (

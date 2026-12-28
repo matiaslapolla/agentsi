@@ -244,6 +244,9 @@ impl Core {
             eprintln!("core: {note}");
         }
         *lock(&self.notes) = notes;
+        if let Err(e) = opened.write(|tx| agentsi_store::threads::close_steps(tx)) {
+            eprintln!("core: the steps of the last run were not closed: {e}");
+        }
         let opened = Arc::new(opened);
         // The git watcher makes its first read of each repo now.
         self.git_watch.reload();

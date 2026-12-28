@@ -204,13 +204,8 @@ pub(super) fn replace(
 /// Stores an item that no run writes, and gives its `seq`.
 fn outside_run(core: &Core, id: &str, item: &ThreadItem, by: Option<By>) -> Result<i64, RpcError> {
     let mut inner = lock(&core.threads.inner);
-    let turn = open_store(core)?
-        .read(|c| {
-            Ok(rows::items(c, id, None, None, 1)?
-                .pop()
-                .and_then(|i| i.turn))
-        })
-        .map_err(rpc_store)?;
+    // A message with `@name` can come during a run, so the last item can be of another one.
+    let turn = inner.slots.get(id).and_then(|s| s.turn);
     let put = Put {
         turn,
         by,
