@@ -409,10 +409,12 @@ if [ "$sd" = 1 ]; then
       if changes "$bin_dir/agentsi-pill" || changes "$unit_dir/agentsi-pill.service"; then pill_do=restart; fi
       if [ "$enable" = 1 ] && ! unit_is enabled agentsi-pill.service && ! kept "$unit_dir/agentsi-pill.service"; then change service "enable agentsi-pill"; fi
     elif [ "$enable" = 1 ] && ! kept "$unit_dir/agentsi-pill.service"; then
-      if [ -n "$(pids_of agentsi-pill)" ]; then
-        unit_is enabled agentsi-pill.service || pill_do=enable
-      else
+      # Started outside a Wayland session, the pill stops at once and systemd starts it again and again.
+      if [ -z "$(pids_of agentsi-pill)" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
         pill_do=start
+      elif ! unit_is enabled agentsi-pill.service; then
+        pill_do=enable
+        note "The pill starts with your next Wayland desktop session."
       fi
     fi
   fi

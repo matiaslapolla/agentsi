@@ -172,6 +172,7 @@ impl Machine {
                 format!("{}:/usr/bin:/bin", self.path("fakes").display()),
             )
             .env("FAKE_PLUGIN_VERSION", VERSION)
+            .env("WAYLAND_DISPLAY", "wayland-0")
             .current_dir(self.dir.path());
         c
     }
@@ -507,6 +508,22 @@ fn a_machine_with_no_systemd_session_or_no_claude_says_so() {
     std::fs::remove_file(m.path("fakes/claude")).unwrap();
     let out = m.installed();
     assert!(out.contains("Claude Code is not installed"), "{out}");
+}
+
+#[test]
+fn with_no_wayland_session_the_pill_is_enabled_and_not_started() {
+    let m = Machine::new();
+    let (ok, out) = output(
+        m.command("setsid")
+            .env_remove("WAYLAND_DISPLAY")
+            .args(["-w", "sh"])
+            .arg(m.path("pkg/install.sh"))
+            .arg("--yes"),
+    );
+    assert!(ok, "{out}");
+    assert!(m.at(".fake/enabled-agentsi-pill.service").exists(), "{out}");
+    assert!(!m.at(".fake/active-agentsi-pill.service").exists(), "{out}");
+    assert!(m.at(".fake/active-agentsi-core.service").exists(), "{out}");
 }
 
 #[test]
