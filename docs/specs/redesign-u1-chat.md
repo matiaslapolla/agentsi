@@ -21,7 +21,7 @@ The chat is the center of the app. The owner writes, sees what an agent does, sa
 
 ### The conversation
 
-- `screens/chat/mod.rs` reads the last items with `threads.get`, and older ones when the owner scrolls near the start. Events change the rows after that. A lost event reads the chat again, and the old rows stay on the screen.
+- `screens/chat/mod.rs` reads the last items with `threads.get`, and older ones when the owner scrolls near the start. Events change the rows after that. A lost event, or a part of a message that did not come, reads the chat again, and the old rows stay on the screen. Events that come during a read apply after its answer, because the answer can be older.
 - `rows.rs` turns items into rows. A row has a key, so an event redraws only the rows that changed. Only the rows in view draw (`kit::Transcript`).
 - Steps that follow each other fold into one block. A message between two groups of steps stays in its place, so a turn can have more than one block. A failed step stays in view. A live block shows its last 3 steps.
 - The text that streams is one `TextViewState` until its stored item comes.
@@ -30,7 +30,7 @@ The chat is the center of the app. The owner writes, sees what an agent does, sa
 
 - `@` finds agents, `@all`, files and tickets; `/` finds skills. A file or a ticket goes with the message as an attachment.
 - An image comes by paste or by file. A file must be inside the project, because the agent reads nothing outside it.
-- The draft goes to the core 0.5 s after the last key, so it stays after a restart.
+- The draft goes to the core 0.6 s after the last key, so it stays after a restart.
 - A message during a run goes to the queue of the core. After Stop or an error the queue waits for the owner.
 - Tab leaves the text. Esc closes the list, then stops the voice, then stops the agent.
 
@@ -39,7 +39,7 @@ The chat is the center of the app. The owner writes, sees what an agent does, sa
 - The menu "Mode" has the modes of `mode.can`. `mode.why` shows when some are missing.
 - An answer to a card applies at once. The agent waits for it, so a delay of 5 s would only cost time, and "Deny" is one press away.
 - The card shows the command or the diff that the core received, not the words of the agent. Those are a quote.
-- "Changes" shows the diff with the version that the core gave. Apply and Discard send that version, so the core refuses when the agent changed the copy in between. Both open a dialog.
+- "Changes" shows the diff with the version that the core gave. Apply and Discard open a dialog and send the version that showed when it opened. Other changes close the dialog, and the core also refuses an old version.
 
 ### The components
 
@@ -56,7 +56,7 @@ Each kind of decision has one mechanism:
 | What | Who holds the 5 s |
 |---|---|
 | A decision of a meeting or of the owner: chat, card, minutes, "Decisions" | The core: `delay_ms` of `decision.decide`, and `decision.undo` |
-| A story proposal, a plan | The app: `delayed.rs`, which sends what waits when the app closes |
+| A story proposal, a plan | The app: `delayed.rs`, which sends what waits when the app closes. A newer plan takes back a yes that waits |
 | Merge, delete, spend | A dialog, no delay |
 
 ### Meetings
@@ -91,12 +91,15 @@ The tests are in `crates/agentsi-app/src/screens/chat/tests.rs` when no other fi
 - [x] Esc stops the voice first and then the agent. `esc_stops_the_voice_first_and_then_the_agent`
 - [x] A mode goes to the core, and a missing lockfile is a notice. `a_mode_goes_to_the_core_and_a_missing_lockfile_shows`
 - [x] A permission card answers at once, also with the keyboard alone, and a failure can be answered again. `a_permission_card_answers_at_once_and_a_failure_can_be_answered_again`, `the_keyboard_alone_reaches_and_answers_a_permission_card`
-- [x] Apply and Discard ask first, and send the version that the owner saw. `screens/changes.rs`
+- [x] Apply and Discard ask first, and send the version that the owner saw. `apply_asks_first_and_sends_the_version_that_shows`
 - [x] Steps fold, a live block shows 3, and an error stays in view. `screens/chat/rows.rs`, `a_block_opens_its_steps_and_a_step_opens_its_output`
 - [x] The components draw, invalid data becomes text, and old views read. `each_component_draws_and_reads_its_things`, `crates/agentsi-proto/src/show_api.rs`
 - [x] One press decides with the delay of the core, and Undo takes it back. `one_press_decides_with_the_delay_of_the_core_and_undo_takes_it_back`
 - [x] The brief needs each answer or a Skip, and Play on a meeting speaks the answers and then the card. `the_brief_needs_each_answer_or_a_skip`, `play_on_the_question_of_a_meeting_speaks_the_answers_and_then_the_card`
-- [x] Without a local voice, Play offers the download and then speaks. `without_a_local_voice_play_offers_the_download_and_then_speaks`
+- [x] A read never overwrites a newer event, and a lost part reads the chat again one time. `what_came_during_a_read_stays_after_its_answer`, `a_part_that_did_not_come_reads_the_chat_again_one_time`
+- [x] No text of the owner gets lost: a card adds to the draft, and a change of a message that went stays. `what_the_owner_wrote_is_never_lost`
+- [x] A question takes one answer, and a yes to an old plan does not count for a new one. `a_question_takes_one_answer_and_opens_again_when_it_did_not_go`, `a_newer_plan_takes_back_a_yes_that_waits`
+- [x] Without a local voice, Play offers the download and then speaks. `without_a_local_voice_play_offers_the_download_and_then_speaks`, `the_end_of_a_download_reaches_the_voice` in `shell/tests.rs`
 - [x] A failed read says why and offers "Try again". `a_failed_read_says_why_and_a_new_one_shows_the_chat`
 - [x] 2,000 items open and stream, and a chat at rest asks for no frame. `two_thousand_items_open_scroll_and_stream_in_little_time`, `a_chat_at_rest_asks_for_no_frame_and_reads_nothing`, `agentsi-app --bench stream --wheel`
 - [x] The screens read well at 420, 680 and 880 px, in light and dark, and with text at 200%. The images of the section above, by eye
