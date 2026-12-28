@@ -32,9 +32,12 @@ cp -r /pkg /tmp/pkg
 chown -R tester /tmp/pkg
 su tester -c "sh /tmp/pkg/test-inside.sh /tmp/pkg"
 echo "== the units are valid (systemd-analyze --user verify, as the user, so %h is their home)"
-verify() { su tester -c "mkdir -p /tmp/run && XDG_RUNTIME_DIR=/tmp/run systemd-analyze --user verify \"$1\""; }
-verify /home/tester/.config/systemd/user/agentsi-core.service
-for u in /tmp/space-units/*.service; do verify "$u"; done
+verify() { mkdir -p /tmp/run && chown tester /tmp/run && su tester -c "XDG_RUNTIME_DIR=/tmp/run SYSTEMD_UNIT_PATH=/home/tester/.config/systemd/user: systemd-analyze --user verify \"$1\""; }
+# The uninstall removed the programs that the units of /tmp/space-units name, so they come back.
+su tester -c "sh /tmp/pkg/install.sh --yes --no-enable --no-plugin --from /in --bin-dir \"/home/tester/my bin\"" >/dev/null
+for u in /home/tester/.config/systemd/user/agentsi-*.service; do verify "$u"; done
+su tester -c "sh /tmp/pkg/install.sh --yes --no-enable --no-plugin --from /in" >/dev/null
+for u in /home/tester/.config/systemd/user/agentsi-*.service; do verify "$u"; done
 echo "systemd-analyze verify: ok (also with a space in the bin dir)"
 printf "[Service]\\nExecStart=/nonexistent/x\\nBogusKey=1\\n" > /tmp/bad.service
 if systemd-analyze verify /tmp/bad.service >/dev/null 2>&1; then echo "FAIL: verify accepts a broken unit"; exit 1; fi

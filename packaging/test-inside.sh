@@ -124,9 +124,6 @@ inst --from /tmp/four --bin-dir "$sp" >/dev/null
 grep -q "^ExecStart=\"%h/my bin/agentsi-core\" serve$" "$unit" || fail "core ExecStart with a space not quoted"
 grep -q "^ExecStart=\"%h/my bin/agentsi-pill\"$" "$pill" || fail "pill ExecStart with a space not quoted"
 grep -q "^Environment=\"PATH=%h/my bin:" "$unit" || fail "PATH with a space not quoted"
-# test-install-container.sh verifies these copies as root.
-mkdir -p /tmp/space-units
-cp "$unit" "$pill" /tmp/space-units/
 
 echo "== restart: a fake systemctl and a fake pgrep, because the container has no user manager"
 fake=/tmp/fake
@@ -185,7 +182,7 @@ run_fake --no-enable
 grep -q "The core service is not enabled" /tmp/out || fail "no enable hint for the core"
 grep -q "The pill service is not enabled" /tmp/out || fail "no enable hint for the pill"
 
-echo "== --enable without a user manager fails loudly, not silently"
+echo "== services that cannot start fails loudly, not silently"
 if inst --from /in --enable >/tmp/out 2>&1; then
   echo "(systemctl --user worked)"
 else
