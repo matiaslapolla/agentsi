@@ -23,6 +23,7 @@ mod palette;
 pub mod preview;
 mod row;
 mod scale;
+mod scroll;
 mod section;
 mod select;
 mod status;

@@ -86,9 +86,14 @@ impl DecisionBlock {
 }
 
 impl RenderOnce for DecisionBlock {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ink();
         let id = self.id;
+        // Approve, Undo and "Try again" share one focus, so the keyboard stays in the block.
+        let focus = window
+            .use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let waits = matches!(self.now, Decision::Pending | Decision::Failed(..));
         let decide = |verdict| {
             let f = self.on_decide.clone();
@@ -112,12 +117,21 @@ impl RenderOnce for DecisionBlock {
                     .child(
                         Button::primary(part("approve"), "Approve")
                             .small()
+                            .focus(&focus)
                             .on_press(decide(Verdict::Approve)),
                     )
                     .child(
                         Button::secondary(part("reject"), "Reject")
                             .small()
-                            .on_press(decide(Verdict::Reject)),
+                            .on_press({
+                                let (reject, focus) = (decide(Verdict::Reject), focus.clone());
+                                move |window, cx| {
+                                    if window.last_input_was_keyboard() {
+                                        focus.focus(window, cx);
+                                    }
+                                    reject(window, cx);
+                                }
+                            }),
                     ),
             ),
             Decision::Saving(_) => self.on_undo.map(|f| {
@@ -125,6 +139,7 @@ impl RenderOnce for DecisionBlock {
                     Button::secondary(part("undo"), "Undo")
                         .small()
                         .with_icon(Icon::Undo)
+                        .focus(&focus)
                         .on_press_rc(Some(f)),
                 )
             }),
@@ -133,6 +148,7 @@ impl RenderOnce for DecisionBlock {
                     Button::secondary(part("retry"), "Try again")
                         .small()
                         .with_icon(Icon::TryAgain)
+                        .focus(&focus)
                         .on_press(decide(*verdict)),
                 ),
             ),

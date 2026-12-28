@@ -35,6 +35,15 @@ fn the_check_finds_each_kind_of_raw_value() {
         "div().border_1()",
         "div().font_bold()",
         "div().max_w_64()",
+        "div().p_1p5()",
+        "div().gap_0p5()",
+        "div().top_2()",
+        "div().inset_4()",
+        "div().w_1_2()",
+        "let c = gpui::red();",
+        "let c = Hsla { h: 0., s: 0., l: 0., a: 1. };",
+        "#[cfg(test)]\nuse x::y;\ndiv().p_4()",
+        "#[cfg(test)]\nmod tests {\n    fn a() {}\n}\ndiv().p_4()",
     ] {
         assert!(!find(bad, Rule::Kit).is_empty(), "{bad}");
         assert!(!find(bad, Rule::Screen).is_empty(), "{bad}");
@@ -48,12 +57,26 @@ fn the_check_finds_each_kind_of_raw_value() {
         "div().text_size(s)",
         "use agentsi_ui::tokens::space;",
         "use agentsi_ui::components::Button;",
+        "use agentsi_ui::{components::Button, kit};",
+        "use agentsi_ui::{\n    kit,\n    tokens::space,\n};",
+        "use gpui_kit::component::button::Button;",
+        "use gpui_kit::component::{Icon, IconName};",
+        "div().w(relative(0.3))",
+        "let w = FontWeight::BOLD;",
     ] {
         assert!(!find(bad, Rule::Screen).is_empty(), "{bad}");
         assert!(find(bad, Rule::Kit).is_empty(), "{bad}");
     }
     let good = "kit::layout::column(Gap::Small).w_full().left_0().child(kit::Text::ui(name))";
     assert!(find(good, Rule::Screen).is_empty());
+    for good in [
+        "use agentsi_ui::kit::{self, Gap};",
+        "use agentsi_ui::{appearance::Motion, kit};",
+        "use gpui_kit::component::text::TextViewState;",
+        "use gpui_kit::component::input::{Input, InputEvent};",
+    ] {
+        assert!(find(good, Rule::Screen).is_empty(), "{good}");
+    }
     assert!(find("// px(4.) in a comment", Rule::Screen).is_empty());
     assert!(find("#[cfg(test)]\nmod tests { px(4.) }", Rule::Screen).is_empty());
 }

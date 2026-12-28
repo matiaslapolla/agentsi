@@ -126,6 +126,7 @@ impl RenderOnce for Row {
             .justify_start()
             .w_full()
             .min_w_0()
+            .flex_none()
             .gap(Gap::Small.px())
             .min_h(if self.detail.is_some() {
                 measure::ROW_TWO_LINES
@@ -201,6 +202,7 @@ pub struct Rows {
     id: ElementId,
     name: SharedString,
     rows: Vec<Row>,
+    scrolls: bool,
 }
 
 impl Rows {
@@ -210,7 +212,14 @@ impl Rows {
             id: id.into(),
             name: name.into(),
             rows: Vec::new(),
+            scrolls: false,
         }
+    }
+    /// The list fills its parent and scrolls in it. The row of the cursor stays in view, so use
+    /// this in place of a scroll area around the list.
+    pub fn scrolls(mut self) -> Rows {
+        self.scrolls = true;
+        self
     }
     pub fn row(mut self, row: Row) -> Rows {
         self.rows.push(row);
@@ -235,6 +244,7 @@ impl RenderOnce for Rows {
         let at = cursor.at(cx);
         let focus = cursor.focus(cx);
         let shown = focus.is_focused(window) && window.last_input_was_keyboard();
+        let pointed = cursor.clone();
         bar(Gap::Tight)
             .gap_0()
             .flex_col()
@@ -243,6 +253,12 @@ impl RenderOnce for Rows {
             .role(Role::ListBox)
             .aria_label(self.name)
             .w_full()
+            .when(self.scrolls, |el| {
+                el.size_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&cursor.scroll(cx))
+            })
             .track_focus(&focus)
             .on_key_down(move |event, window, cx| {
                 let key = event.keystroke.key.as_str();
@@ -259,6 +275,13 @@ impl RenderOnce for Rows {
             })
             .children(self.rows.into_iter().enumerate().map(|(i, mut row)| {
                 row.in_list = Some(shown && i == at);
+                row.on_open = row.on_open.map(|open| {
+                    let cursor = pointed.clone();
+                    handler(move |window, cx| {
+                        cursor.set(i, cx);
+                        open(window, cx);
+                    })
+                });
                 row
             }))
     }

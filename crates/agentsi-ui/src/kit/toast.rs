@@ -26,7 +26,8 @@ impl Toast {
             action: None,
         }
     }
-    /// What failed and why. It stays until the owner closes it.
+    /// What failed and why. It stays until the owner closes it, or until 3 newer ones that
+    /// stay need its place.
     pub fn error(what: impl Into<SharedString>, why: impl Into<SharedString>) -> Toast {
         Toast {
             text: what.into(),
@@ -56,7 +57,8 @@ pub struct Toasts {
 }
 
 impl Toasts {
-    /// The most at once. A new one pushes the oldest out.
+    /// The most at once. A new one pushes out the oldest that leaves by itself, or else the
+    /// oldest.
     pub const MAX: usize = 3;
 
     pub fn show(&mut self, toast: Toast, cx: &mut Context<Self>) {
@@ -71,7 +73,9 @@ impl Toasts {
         }
         self.shown.push((id, Rc::new(toast)));
         if self.shown.len() > Self::MAX {
-            self.shown.remove(0);
+            // News makes room first. An error leaves alone only when each toast stays.
+            let oldest = self.shown.iter().position(|(_, t)| !t.stays());
+            self.shown.remove(oldest.unwrap_or(0));
         }
         cx.notify();
     }

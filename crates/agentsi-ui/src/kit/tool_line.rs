@@ -4,6 +4,7 @@ use gpui_kit::*;
 
 use super::icon::Icon;
 use super::scale::{Gap, ink, measure, radius};
+use super::scroll::ScrollArea;
 use super::status::{Status, Work};
 use super::text::Text;
 use super::touch::{Ring, Skin, Touch, bar, probe, stack};
@@ -131,18 +132,11 @@ impl RenderOnce for ToolLine {
                     .map(|w| under().child(Text::meta(w).color(c.danger))),
             )
             .when_some(self.output.filter(|_| is_open), |el, output| {
-                el.child(
-                    under().child(
-                        div()
-                            .id((self.id, "output"))
-                            .max_h(measure::LIST_MAX_HEIGHT)
-                            .overflow_y_scroll()
-                            .p(Gap::Small.px())
-                            .rounded(radius::CONTROL)
-                            .bg(c.canvas)
-                            .child(Text::mono(output)),
-                    ),
-                )
+                el.child(under().child(ScrollArea::new(
+                    (self.id, "output"),
+                    self.what,
+                    div().p(Gap::Small.px()).child(Text::mono(output)),
+                )))
             })
     }
 }

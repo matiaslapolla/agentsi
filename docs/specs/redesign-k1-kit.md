@@ -36,7 +36,7 @@ Each screen builds its own cards, headers and labels, so one part has up to 25 c
 - [x] The font files of Atkinson Hyperlegible Next are in the repo with their license, and `NOTICE` names them.
 - [x] The kit has the 19 components of R7-6. A test compares the gallery with the list of states of each component.
 - [x] An empty notice needs a sentence and a button, and an error needs what, why and a retry. The types ask for them.
-- [x] Each component with a control works with the keyboard alone, and each stop shows the focus. Tests press the keys.
+- [x] Each component with a control works with the keyboard alone, and each stop shows the focus. Tests press the keys, also in lists of 30 rows and in a long output.
 - [x] Each work state has its own word and its own icon.
 - [x] A test finds a raw color, size or font in the kit, and in each screen of the list `MOVED`.
 - [x] Appearance has the theme, the text size and the motion. An old file loads with no note.

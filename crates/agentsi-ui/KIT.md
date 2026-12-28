@@ -38,17 +38,17 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `Text` | Each text: `title`, `heading`, `reading`, `ui`, `meta`, `mono` | `one_line` cuts the end. `path` cuts the start, so the file name stays |
 | `Button` | An action: `primary`, `secondary`, `quiet`, `danger`, `icon` | One `primary` in each area. `loading` while the action runs |
 | `Field` | Text that the owner writes: `line`, `area` | `kit::line` and `kit::area` make the text, and the screen keeps it |
-| `Row`, `Rows` | A list | `Rows` is one stop of the Tab key. The arrows, Home, End and Enter work in it |
+| `Row`, `Rows` | A list | `Rows` is one stop of the Tab key. The arrows, Home, End and Enter work in it. A long list needs `scrolls`, which keeps the cursor in view |
 | `Status` | The state of a thing: `mark`, `word`, `tag` | Five states, `Work`. `text` says more than the word |
 | `Header` | The top line of an area | The main action goes last |
 | `Notice` | In place of content: `empty`, `loading`, `error` | An empty area has one sentence and one button. An error says what, why, and has "Try again". `inline` is for a list or a form |
-| `Menu`, `Popover`, `Dialog` | What floats | A dialog is only for a merge, a delete or a cost. Keep it in the tree with `open` false |
+| `Menu`, `Popover`, `Dialog` | What floats | The content of a popover gets a handler that closes it. A dialog is only for a merge, a delete or a cost. Keep it in the tree with `open` false |
 | `Choice` | `one_of` 2 to 5 words, `check`, `switch` | A `switch` applies at once |
 | `Select` | One of many | `searchable` for more than 10 |
 | `Section` | A part of a page, with facts: `fact`, `path`, `status` | |
 | `Tab`, `Tabs` | Open things of one place | Ctrl+Tab and Ctrl+W work while the tabs have the focus. The app binds them for the window |
 | `Palette` | Search for things and commands | The screen searches. Focus the query when it opens |
-| `Toast`, `Toasts` | News about a thing that is not in view | An error stays until the owner closes it |
+| `Toast`, `Toasts` | News about a thing that is not in view | An error stays until the owner closes it. At most 3 show |
 | `Message` | One message | A reply that streams gives a `TextViewState` as its body |
 | `Composer` | Where the owner writes to an agent | Clear the text after you take the message |
 | `ToolLine` | One step of an agent | The error of a failed step is always in view |
@@ -59,7 +59,7 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 
 ## When you move a screen
 
-1. Use only `kit` in the file. Remove `tokens`, `components` and `style`.
+1. Use only `kit` in the file. Remove `tokens`, `components` and `style`. Import each part of `gpui_kit::component` on its own line.
 2. Add the file to `MOVED` in `crates/agentsi-app/tests/screens_on_the_kit.rs`. The test then finds each raw value.
 3. If the kit misses something, add it to the kit, with its states in `examples/gallery/specimens.rs`. The tests measure each specimen with long text, at 3 widths and 2 text sizes, and with the keyboard.
 

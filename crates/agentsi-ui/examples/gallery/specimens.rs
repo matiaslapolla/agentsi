@@ -525,13 +525,13 @@ fn overlays(l: &mut List) {
         line(Gap::Small)
             .child(menu())
             .child(Menu::more("more", "Actions of Lumen"))
-            .child(Popover::new("why", t("Why"), |_, _| Text::ui("Because")))
+            .child(Popover::new("why", t("Why"), |_, _, _| Text::ui("Because")))
     });
     l.touched("overlay", move |_, _| menu());
     l.add("overlay", "menu", move |_, _| menu().start_open())
         .room = 170.;
     l.add("overlay", "popover", |_, _| {
-        Popover::new("cost", t("Cost"), |_, _| {
+        Popover::new("cost", t("Cost"), |_, _, _| {
             column(Gap::Small)
                 .child(Text::heading(t("This month")))
                 .child(Text::ui(t("12 meetings and 40 stories used 18 dollars.")).quiet())

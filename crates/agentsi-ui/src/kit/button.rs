@@ -29,6 +29,7 @@ pub struct Button {
     loading: bool,
     disabled: bool,
     keys: Option<SharedString>,
+    focus: Option<FocusHandle>,
     on_press: Option<Handler>,
 }
 
@@ -44,6 +45,7 @@ impl Button {
             loading: false,
             disabled: false,
             keys: None,
+            focus: None,
             on_press: None,
         }
     }
@@ -95,6 +97,11 @@ impl Button {
         self.on_press = Some(handler(f));
         self
     }
+    /// The focus stays when another button with the same handle takes this place.
+    pub(super) fn focus(mut self, focus: &FocusHandle) -> Button {
+        self.focus = Some(focus.clone());
+        self
+    }
     pub(super) fn on_press_rc(mut self, f: Option<Handler>) -> Button {
         self.on_press = f;
         self
@@ -111,7 +118,8 @@ impl RenderOnce for Button {
             Kind::Danger => (Skin::danger(), c.danger, Some(c.danger)),
         };
         let off = self.disabled || self.loading;
-        let touch = Touch::new(
+        let touch = Touch::with_focus(
+            self.focus,
             &self.id,
             skin,
             Ring::Outside(radius::CONTROL),

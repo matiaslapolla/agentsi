@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base;
@@ -117,6 +118,9 @@ impl RenderOnce for Select {
         let enabled: Rc<[bool]> = vec![true; found.len()].into();
         let at_chosen = found.iter().position(|(i, _)| Some(*i) == self.chosen);
         let cursor = Cursor::of(&id, at_chosen, &enabled, window, cx);
+        if let Some(q) = &query {
+            cursor.search(q.read(cx).value(), cx);
+        }
         let list_focus = cursor.focus(cx);
         let content_focus = match &query {
             Some(q) => q.focus_handle(cx),
@@ -132,20 +136,40 @@ impl RenderOnce for Select {
             cx,
         );
         let trigger_focus = touch.focus.clone();
-        let toggle = {
-            let (open, content_focus) = (open.clone(), content_focus.clone());
-            move |window: &mut Window, cx: &mut App| {
-                let now = !*open.read(cx);
+        // Each way to open it starts with an empty search and the chosen option in view.
+        let set_open = {
+            let (open, query, cursor) = (open.clone(), query.clone(), cursor.clone());
+            move |now: bool, window: &mut Window, cx: &mut App| {
+                if now && !*open.read(cx) {
+                    if let Some(q) = &query {
+                        q.update(cx, |q, cx| q.set_value("", window, cx));
+                    }
+                    cursor.reveal(cx);
+                }
                 open.update(cx, |o, cx| {
                     *o = now;
                     cx.notify();
                 });
+            }
+        };
+        let toggle = {
+            let (open, content_focus) = (open.clone(), content_focus.clone());
+            let set_open = set_open.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let now = !*open.read(cx);
+                set_open(now, window, cx);
                 if now {
                     let focus = content_focus.clone();
                     window.defer(cx, move |window, cx| focus.focus(window, cx));
                 }
             }
         };
+        let button_bounds = window
+            .use_keyed_state((id.clone(), "bounds"), cx, |_, _| {
+                Rc::new(Cell::new(Bounds::default()))
+            })
+            .read(cx)
+            .clone();
         let trigger = touch.dress(
             div()
                 .id("trigger")
@@ -176,6 +200,14 @@ impl RenderOnce for Select {
                     Icon::Running.draw(true, Some(c.accent.into()))
                 } else {
                     Icon::OpenList.draw(true, Some(c.text_3.into()))
+                })
+                .child({
+                    let bounds = button_bounds.clone();
+                    canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
                 })
                 .when(!off, |el| {
                     let toggle = toggle.clone();
@@ -237,8 +269,13 @@ impl RenderOnce for Select {
                 .p(Gap::Tight.px())
                 .gap(Gap::Tight.px())
                 .on_mouse_down_out({
-                    let close = close.clone();
-                    move |_, window, cx| close(window, cx)
+                    let (close, button_bounds) = (close.clone(), button_bounds.clone());
+                    move |event: &MouseDownEvent, window, cx| {
+                        // A press on the button closes the list with its own click.
+                        if !button_bounds.get().contains(&event.position) {
+                            close(window, cx);
+                        }
+                    }
                 })
                 .map(|el| match query {
                     Some(query) => el
@@ -287,15 +324,7 @@ impl RenderOnce for Select {
                             window.defer(cx, move |window, cx| choose(row, window, cx));
                         }
                     })
-                    .on_open_change({
-                        let open = open.clone();
-                        move |now, _, cx| {
-                            open.update(cx, |o, cx| {
-                                *o = now;
-                                cx.notify();
-                            });
-                        }
-                    })
+                    .on_open_change(set_open)
                     .child(
                         base::Popup::new((id.clone(), "popup"), trigger)
                             .offset(Gap::Tight.px())
@@ -393,6 +422,7 @@ fn option_list(
         .flex_col()
         .max_h(measure::LIST_MAX_HEIGHT)
         .overflow_y_scroll()
+        .track_scroll(&cursor.scroll(cx))
         .children(found.iter().enumerate().map(|(row, (i, name))| {
             let on = Some(*i) == chosen;
             let here = row == at;

@@ -106,24 +106,28 @@ impl RenderOnce for Composer {
             .w_full()
             .child(
                 frame(focused, failed)
-                    .capture_action(move |action: &Enter, window, cx| {
-                        // While an input method composes, Enter belongs to it.
-                        if action.shift || area.read(cx).is_composing() {
-                            return;
-                        }
-                        enter(window, cx);
-                        cx.stop_propagation();
-                    })
-                    .when_some(stop.clone(), |el, f| {
-                        el.capture_action(move |_: &Escape, window, cx| {
-                            f(window, cx);
-                            cx.stop_propagation();
-                        })
-                    })
                     .child(
-                        bare_area(&self.text, "Message".into())
-                            .readonly(sending)
-                            .text_size(Type::READING.size()),
+                        // Only the text gives its keys to the composer, not the controls below it.
+                        div()
+                            .capture_action(move |action: &Enter, window, cx| {
+                                // While an input method composes, Enter belongs to it.
+                                if action.shift || area.read(cx).is_composing() {
+                                    return;
+                                }
+                                enter(window, cx);
+                                cx.stop_propagation();
+                            })
+                            .when_some(stop.clone(), |el, f| {
+                                el.capture_action(move |_: &Escape, window, cx| {
+                                    f(window, cx);
+                                    cx.stop_propagation();
+                                })
+                            })
+                            .child(
+                                bare_area(&self.text, "Message".into())
+                                    .readonly(sending)
+                                    .text_size(Type::READING.size()),
+                            ),
                     )
                     .child(
                         bar(Gap::Small)

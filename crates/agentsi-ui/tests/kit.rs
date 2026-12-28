@@ -52,6 +52,8 @@ fn show<E: IntoElement>(
     build: impl Fn(&mut Window, &mut App) -> E + 'static,
 ) -> &mut VisualTestContext {
     cx.update(agentsi_ui::init);
+    // A popup is there at once, with its full color.
+    cx.update(|cx| Motion::Reduced.apply(cx));
     host(
         cx,
         600.,
@@ -229,6 +231,9 @@ fn with_reduced_motion_no_component_asks_for_a_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_hover_moves_with_full_motion_and_then_the_window_rests(cx: &mut TestAppContext) {
     let cx = show(cx, |_, _| Button::primary("b", "Merge").on_press(|_, _| {}));
+    // The pointer of a test starts at the corner, which is on the button.
+    cx.simulate_mouse_move(point(px(500.), px(300.)), None, Modifiers::none());
+    settle(cx);
     cx.update(|_, cx| Motion::Full.apply(cx));
     let button = probes(cx, "control")[0];
     cx.simulate_mouse_move(button.center(), None, Modifiers::none());
@@ -651,6 +656,15 @@ fn an_info_toast_leaves_and_an_error_stays(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(toasts.read_with(cx, |t, _| t.len()), 1);
     toasts.update(cx, |t, cx| {
+        for _ in 0..3 {
+            t.show(Toast::info("News"), cx);
+        }
+    });
+    cx.executor().advance_clock(Duration::from_secs(7));
+    cx.run_until_parked();
+    let left = toasts.read_with(cx, |t, _| t.len());
+    assert_eq!(left, 1, "news does not push an error out");
+    toasts.update(cx, |t, cx| {
         for _ in 0..5 {
             t.show(Toast::error("Again", "A conflict"), cx);
         }
@@ -700,4 +714,212 @@ fn a_new_theme_reaches_the_kit(cx: &mut TestAppContext) {
             "{theme:?}: the main button has the color of the text"
         );
     }
+}
+
+/// The focus ring is drawn, and it is inside the 400 px of the host.
+fn ring_in_view(cx: &mut VisualTestContext) -> bool {
+    let ring = bounds(cx, "kit-focus-ring".into()).expect("a focus ring");
+    shows_focus(cx) && ring.top() >= px(0.) && ring.bottom() <= px(400.)
+}
+
+fn many() -> Vec<String> {
+    (0..30).map(|i| format!("item {i}")).collect()
+}
+
+#[gpui::test]
+fn the_cursor_of_a_long_list_stays_in_view(cx: &mut TestAppContext) {
+    let shown = show(cx, |_, _| {
+        div().h(px(200.)).child(
+            Rows::new("rows", "Many")
+                .rows(
+                    many()
+                        .into_iter()
+                        .map(|n| Row::new(SharedString::from(n.clone()), n)),
+                )
+                .scrolls(),
+        )
+    });
+    press(shown, "tab");
+    press(shown, "end");
+    let ring = bounds(shown, "kit-focus-ring".into()).unwrap();
+    assert!(shows_focus(shown) && ring.bottom() <= px(201.), "{ring:?}");
+
+    let shown = show(cx, |_, _| Select::new("s", "Many", many(), Some(25)));
+    press(shown, "tab");
+    press(shown, "down");
+    assert!(ring_in_view(shown), "the chosen option is in view");
+    press(shown, "home");
+    assert!(ring_in_view(shown));
+    press(shown, "end");
+    assert!(ring_in_view(shown));
+
+    let shown = show(cx, |window, cx| {
+        let query = window.use_keyed_state("q", cx, gpui_kit::component::input::InputState::new);
+        let found = many().into_iter().map(|n| Found::new(n, "Item", |_, _| {}));
+        Palette::new("p", &query, found, |_, _| {})
+    });
+    press(shown, "tab");
+    press(shown, "up");
+    assert!(ring_in_view(shown), "up goes round to the last one");
+}
+
+#[gpui::test]
+fn a_select_closes_with_a_second_click_and_forgets_its_search(cx: &mut TestAppContext) {
+    let chosen = Rc::new(Cell::new(Some(2)));
+    let c = chosen.clone();
+    let cx = show(cx, move |_, _| {
+        let set = c.clone();
+        Select::new("s", "Many", ["a", "bx", "cx", "dx"], c.get())
+            .searchable()
+            .on_choose(move |i, _, _| set.set(Some(i)))
+    });
+    let button = probes(cx, "control")[0].center();
+    let options = |cx: &mut VisualTestContext| probes(cx, "control").len() - 1;
+    let click = |cx: &mut VisualTestContext| {
+        cx.simulate_click(button, Modifiers::none());
+        settle(cx);
+    };
+    click(cx);
+    assert_eq!(options(cx), 4);
+    click(cx);
+    assert_eq!(options(cx), 0, "the second click closes it");
+    click(cx);
+    cx.simulate_input("x");
+    settle(cx);
+    assert_eq!(options(cx), 3);
+    press(cx, "enter");
+    assert_eq!(chosen.get(), Some(1), "Enter takes the first match");
+    click(cx);
+    assert_eq!(options(cx), 4, "the old search is gone");
+}
+
+#[gpui::test]
+fn the_palette_goes_to_the_first_result_of_a_new_search(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let l = log.clone();
+    let cx = show(cx, move |window, cx| {
+        let query = window.use_keyed_state("q", cx, gpui_kit::component::input::InputState::new);
+        let text = query.read(cx).value();
+        let found = many().into_iter().filter(|n| n.contains(text.as_ref()));
+        let found: Vec<_> = found
+            .map(|n| Found::new(n.clone(), "Item", l.on(&n)))
+            .collect();
+        Palette::new("p", &query, found, |_, _| {})
+    });
+    press(cx, "tab");
+    press(cx, "down down down");
+    cx.simulate_input("2");
+    settle(cx);
+    press(cx, "enter");
+    assert_eq!(log.take(), ["item 2"]);
+}
+
+#[gpui::test]
+fn a_select_in_the_composer_keeps_its_own_keys(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let l = log.clone();
+    let cx = show(cx, move |window, cx| {
+        let text = area_with("hello", window, cx);
+        let (sent, chose) = (l.clone(), l.clone());
+        Composer::new("c", &text, Composing::Running, move |_, _, _| {
+            sent.add("send")
+        })
+        .on_stop(l.on("stop"))
+        .child(
+            Select::new("model", "Model", ["Opus", "Sonnet"], Some(0))
+                .searchable()
+                .on_choose(move |i, _, _| chose.add(&format!("model {i}"))),
+        )
+    });
+    press(cx, "tab tab");
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(log.take(), ["model 1"]);
+    press(cx, "down");
+    press(cx, "escape");
+    assert!(
+        log.take().is_empty(),
+        "Esc closes the list and stops nothing"
+    );
+}
+
+#[gpui::test]
+fn the_keyboard_stays_in_a_decision_after_a_verdict(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let now = Rc::new(RefCell::new(Decision::Pending));
+    let (l, n) = (log.clone(), now.clone());
+    let cx = show(cx, move |_, _| {
+        let (said, state, back) = (l.clone(), n.clone(), n.clone());
+        let undone = l.clone();
+        DecisionBlock::new("d", "Move it", n.borrow().clone(), move |v, window, _| {
+            said.add(&format!("{v:?}"));
+            state.replace(Decision::Saving(v));
+            window.refresh();
+        })
+        .on_undo(move |window, _| {
+            undone.add("undo");
+            back.replace(Decision::Pending);
+            window.refresh();
+        })
+    });
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(shows_focus(cx), "Undo has the focus");
+    press(cx, "enter");
+    press(cx, "tab");
+    press(cx, "enter");
+    press(cx, "enter");
+    assert_eq!(log.take(), ["Approve", "undo", "Reject", "undo"]);
+}
+
+#[gpui::test]
+fn the_keyboard_scrolls_a_long_output(cx: &mut TestAppContext) {
+    let cx = show(cx, |_, _| {
+        let long = (0..80).map(|i| format!("line {i}\n")).collect::<String>();
+        ToolLine::new("t", "Ran the tests", Work::Done)
+            .output(long)
+            .start_open()
+    });
+    let top = |cx: &mut VisualTestContext| probes(cx, "text").last().unwrap().top();
+    let before = top(cx);
+    press(cx, "tab tab");
+    assert!(shows_focus(cx));
+    press(cx, "pagedown");
+    let paged = top(cx);
+    assert!(paged < before);
+    press(cx, "end");
+    assert!(top(cx) < paged);
+    press(cx, "home");
+    assert_eq!(top(cx), before);
+}
+
+#[gpui::test]
+fn the_content_of_a_popover_can_close_it(cx: &mut TestAppContext) {
+    let cx = show(cx, |_, _| {
+        Popover::new("p", "Cost", |close, _, _| {
+            Button::primary("ok", "OK").on_press(move |window, cx| close(window, cx))
+        })
+        .start_open()
+    });
+    assert_eq!(probes(cx, "control").len(), 2);
+    let ok = probes(cx, "control")[1];
+    cx.simulate_click(ok.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(probes(cx, "control").len(), 1);
+}
+
+#[gpui::test]
+fn a_click_on_a_row_moves_the_cursor(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let l = log.clone();
+    let cx = show(cx, move |_, _| {
+        Rows::new("rows", "Few")
+            .rows(["a", "b", "c", "d"].map(|id| Row::new(id, id).on_open(l.on(id))))
+    });
+    let row = probes(cx, "control")[2];
+    cx.simulate_click(row.center(), Modifiers::none());
+    settle(cx);
+    press(cx, "down enter");
+    assert_eq!(log.take(), ["c", "d"]);
 }

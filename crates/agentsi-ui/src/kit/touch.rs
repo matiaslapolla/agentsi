@@ -99,11 +99,26 @@ impl Touch {
         window: &mut Window,
         cx: &mut App,
     ) -> Touch {
+        Touch::with_focus(None, id, skin, ring, disabled, window, cx)
+    }
+
+    /// [`Touch::new`], with a focus handle that the caller keeps.
+    pub(super) fn with_focus(
+        focus: Option<FocusHandle>,
+        id: &ElementId,
+        skin: Skin,
+        ring: Ring,
+        disabled: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Touch {
         let part = |name: &'static str| ElementId::from((id.clone(), name));
-        let focus = window
-            .use_keyed_state(part("focus"), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus = focus.unwrap_or_else(|| {
+            window
+                .use_keyed_state(part("focus"), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
         let hovered = window.use_keyed_state(part("hovered"), cx, |_, _| false);
         let preview = preview::take().filter(|_| !disabled);
         let target = match preview {

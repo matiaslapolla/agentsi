@@ -85,6 +85,7 @@ impl RenderOnce for Palette {
         let c = ink();
         let enabled: Rc<[bool]> = vec![true; self.found.len()].into();
         let cursor = Cursor::of(&self.id, None, &enabled, window, cx);
+        cursor.search(self.query.read(cx).value(), cx);
         let at = cursor.at(cx);
         let runs: Vec<Handler> = self.found.iter().map(|f| f.on_run.clone()).collect();
         let close = self.on_close.clone();
@@ -170,6 +171,7 @@ impl RenderOnce for Palette {
                     .flex_col()
                     .max_h(measure::LIST_MAX_HEIGHT)
                     .overflow_y_scroll()
+                    .track_scroll(&cursor.scroll(cx))
                     .children(rows),
             )
             .children(line.map(|l| div().p(Gap::Small.px()).child(Text::meta(l))));

@@ -5,6 +5,7 @@ use gpui_kit::*;
 use super::icon::Icon;
 use super::notice::Notice;
 use super::scale::{self, Gap, ink, measure, radius};
+use super::scroll::ScrollArea;
 use super::status::{Status, Work};
 use super::text::Text;
 use super::touch::{Ring, Skin, Touch, bar, probe, stack};
@@ -144,7 +145,7 @@ impl RenderOnce for ObjectBlock {
         };
         let body = match self.object {
             Object::Table { columns, rows } => table(&self.id, columns, rows).into_any_element(),
-            Object::Diff(text) => diff(&self.id, &text).into_any_element(),
+            Object::Diff(text) => diff(&self.id, self.title.clone(), &text).into_any_element(),
             Object::Ticket { status, text } | Object::Story { status, text } => stack(Gap::Tight)
                 .child(Status::word(status))
                 .child(Text::ui(text).quiet())
@@ -181,11 +182,13 @@ impl RenderOnce for ObjectBlock {
 
 fn table(
     id: &ElementId,
-    columns: Vec<SharedString>,
+    mut columns: Vec<SharedString>,
     rows: Vec<Vec<SharedString>>,
 ) -> Stateful<Div> {
     let c = ink();
-    let count = columns.len();
+    // A row can have more cells than there are names, or fewer. No cell is lost.
+    let count = rows.iter().map(Vec::len).fold(columns.len(), usize::max);
+    columns.resize(count, SharedString::default());
     let line = |cells: Vec<Text>, last: bool| {
         div()
             .flex()
@@ -211,39 +214,42 @@ fn table(
         .flex_col()
         .child(line(head, end == 0))
         .children(rows.into_iter().enumerate().map(|(i, mut row)| {
-            // A row with too few cells keeps the columns in line.
             row.resize(count, SharedString::default());
             line(row.into_iter().map(Text::ui).collect(), i + 1 == end)
         }))
 }
 
 /// Each line keeps its `+` or `-`, so the change reads with no color.
-fn diff(id: &ElementId, text: &str) -> Stateful<Div> {
+fn diff(id: &ElementId, name: SharedString, text: &str) -> ScrollArea {
     let c = ink();
-    div()
-        .id((id.clone(), "diff"))
-        .flex()
-        .flex_col()
-        .max_h(measure::LIST_MAX_HEIGHT)
-        .overflow_y_scroll()
-        .rounded(radius::CONTROL)
-        .bg(c.canvas)
-        .children(text.lines().map(|line| {
-            let header = line.starts_with("+++") || line.starts_with("---");
-            let fill = match line.chars().next() {
-                Some('+') if !header => Some(c.ok_tint),
-                Some('-') if !header => Some(c.danger_tint),
-                _ => None,
-            };
-            let quiet = header || line.starts_with("@@");
-            div()
-                .flex_none()
-                .min_w_0()
-                .pl(Gap::Small.px())
-                .pr(Gap::Small.px())
-                .when_some(fill, |el, f| el.bg(f))
-                .child(Text::mono(line.to_string()).map(|t| if quiet { t.faint() } else { t }))
-        }))
+    // The lines before the first `@@` of a file name the file. A removed line can start with
+    // `---` too.
+    let mut header = text.lines().any(|l| l.starts_with("@@"));
+    let lines = text.lines().map(|line| {
+        if line.starts_with("@@") {
+            header = false;
+        } else if line.starts_with("diff ") {
+            header = true;
+        }
+        let fill = match line.chars().next() {
+            Some('+') if !header => Some(c.ok_tint),
+            Some('-') if !header => Some(c.danger_tint),
+            _ => None,
+        };
+        let quiet = header || line.starts_with("@@");
+        div()
+            .flex_none()
+            .min_w_0()
+            .pl(Gap::Small.px())
+            .pr(Gap::Small.px())
+            .when_some(fill, |el, f| el.bg(f))
+            .child(Text::mono(line.to_string()).map(|t| if quiet { t.faint() } else { t }))
+    });
+    ScrollArea::new(
+        (id.clone(), "diff"),
+        name,
+        div().flex().flex_col().children(lines.collect::<Vec<_>>()),
+    )
 }
 
 /// Bars in ink: the length says the value, and the number is beside it.

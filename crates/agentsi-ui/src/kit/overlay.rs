@@ -317,9 +317,10 @@ fn menu_row(i: usize, item: &MenuItem, here: bool) -> Stateful<Div> {
         )
 }
 
-type Content = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type Content = Rc<dyn Fn(Handler, &mut Window, &mut App) -> AnyElement>;
 
-/// A button that opens a small area beside it. Esc or a press outside closes it.
+/// A button that opens a small area beside it. Esc or a press outside closes it, and so does the
+/// handler that `content` gets.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -332,12 +333,14 @@ impl Popover {
     pub fn new<E: IntoElement>(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
-        content: impl Fn(&mut Window, &mut App) -> E + 'static,
+        content: impl Fn(Handler, &mut Window, &mut App) -> E + 'static,
     ) -> Popover {
         Popover {
             id: id.into(),
             label: label.into(),
-            content: Rc::new(move |window, cx| content(window, cx).into_any_element()),
+            content: Rc::new(move |close, window, cx| {
+                content(close, window, cx).into_any_element()
+            }),
             start_open: false,
         }
     }
@@ -367,11 +370,14 @@ impl RenderOnce for Popover {
                 .into_any_element()
             })
             .content(move |_, window, cx| {
+                let popover = cx.entity();
+                let close =
+                    handler(move |window, cx| popover.update(cx, |p, cx| p.dismiss(window, cx)));
                 let area = floating()
                     .max_w(measure::MENU_MAX)
                     .p(Gap::Large.px())
                     .gap(Gap::Medium.px())
-                    .child(content(window, cx));
+                    .child(content(close, window, cx));
                 appear((self.id.clone(), "in"), div().child(area))
             })
     }

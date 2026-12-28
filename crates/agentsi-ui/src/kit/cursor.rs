@@ -44,7 +44,10 @@ struct State {
     at: usize,
     /// The selected row when the cursor last went to it.
     selected: Option<usize>,
+    /// The search text when the list was last drawn.
+    query: SharedString,
     focus: FocusHandle,
+    scroll: ScrollHandle,
 }
 
 /// The cursor of the list `id`, kept between frames.
@@ -63,7 +66,9 @@ impl Cursor {
         let state = window.use_keyed_state((id.clone(), "cursor"), cx, |_, cx| State {
             at: 0,
             selected: None,
+            query: SharedString::default(),
             focus: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::new(),
         });
         state.update(cx, |s, _| {
             if s.selected != selected {
@@ -76,6 +81,29 @@ impl Cursor {
             }
         });
         Cursor(state)
+    }
+
+    /// Puts the cursor on the first match when the search text changes, and back on the selected
+    /// row when it is empty again.
+    pub(super) fn search(&self, query: SharedString, cx: &mut App) {
+        self.0.update(cx, |s, _| {
+            if s.query != query {
+                s.at = s.selected.filter(|_| query.is_empty()).unwrap_or(0);
+                s.query = query;
+                s.scroll.scroll_to_item(s.at);
+            }
+        });
+    }
+
+    /// The scroll position of the list. The rows must be its only children.
+    pub(super) fn scroll(&self, cx: &App) -> ScrollHandle {
+        self.0.read(cx).scroll.clone()
+    }
+
+    /// Scrolls the row of the cursor into view at the next draw.
+    pub(super) fn reveal(&self, cx: &App) {
+        let s = self.0.read(cx);
+        s.scroll.scroll_to_item(s.at);
     }
 
     pub(super) fn at(&self, cx: &App) -> usize {
@@ -97,6 +125,7 @@ impl Cursor {
 
     pub(super) fn go(&self, movement: Move, enabled: &[bool], window: &mut Window, cx: &mut App) {
         self.set(step(self.at(cx), movement, enabled), cx);
+        self.reveal(cx);
         window.refresh();
     }
 }
