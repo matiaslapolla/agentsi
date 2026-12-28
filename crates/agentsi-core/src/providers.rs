@@ -3,12 +3,11 @@
 //! polls.
 
 use crate::state::{Core, lock};
-use agentsi_agency::desk::auth::Auth;
+use agentsi_agency::desk::auth::{Auth, AuthState};
 use agentsi_agency::provider::{CODEX_TURN_TOKENS, Fault, FaultKind, Health, Provider, Providers};
 use agentsi_proto::agents_api::{
     ModelView, ProviderId, ProviderState, ProviderStateKind, ProviderView,
 };
-use agentsi_proto::desk_session_api::AuthState;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

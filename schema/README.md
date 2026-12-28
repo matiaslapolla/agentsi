@@ -57,7 +57,7 @@ frame = [channel u32 LE][kind u8][len u32 LE][payload ≤ 16 MiB]
 
 ## Events
 
-`core.subscribe {"topics": [...]}` adds topics to the connection. The topics are `terminal`, `data`, `meeting`, `voice`, `dictation`, `models`, `desk`, `git`, `files` and `activity`. Then the core sends each event of these topics as a notification on channel 0. The `x-notifications` list of the schema gives the params of each event.
+`core.subscribe {"topics": [...]}` adds topics to the connection. The topics are `terminal`, `data`, `meeting`, `voice`, `dictation`, `models`, `threads`, `git`, `files`, `settings`, `activity` and `triggers`. Then the core sends each event of these topics as a notification on channel 0. The `x-notifications` list of the schema gives the params of each event.
 
 ```
 {"jsonrpc":"2.0","method":"terminal.state","params":{"id":"t1","state":"blocked","kind":"permission"}}

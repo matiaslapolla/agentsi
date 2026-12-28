@@ -33,15 +33,6 @@ use std::time::{Duration, Instant};
 /// How long a message waits for the process that ends to make its place.
 const END_WAIT: Duration = Duration::from_secs(10);
 
-/// Where a message comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// The composer of a conversation: it knows the queue, and `@name` opens conversations.
-    Composer,
-    /// The present front desk screen, which knows neither. During a run it gets `busy`.
-    Desk,
-}
-
 fn busy(text: &str, hint: &str) -> RpcError {
     RpcError::new(ErrorKind::Busy, text, hint)
 }
@@ -195,24 +186,17 @@ pub fn clear_queue(core: &Core, id: &str) -> Result<Vec<QueuedMessage>, RpcError
 
 /// Sends a message, or puts it into the queue during a run. It blocks: call it off the event
 /// loop.
-pub fn send(
-    core: &Arc<Core>,
-    id: &str,
-    message: Message,
-    source: Source,
-) -> Result<ThreadsSendResult, RpcError> {
+pub fn send(core: &Arc<Core>, id: &str, message: Message) -> Result<ThreadsSendResult, RpcError> {
     let store = open_store(core)?;
     let row = live_row(&store, id)?;
     let message = compose::checked(core, &store, &row, message)?;
-    if source == Source::Composer {
-        let agents = named(&store, &row, &message)?;
-        if !agents.is_empty() {
-            return hand_over(core, &store, &row, &message, &agents);
-        }
+    let agents = named(&store, &row, &message)?;
+    if !agents.is_empty() {
+        return hand_over(core, &store, &row, &message, &agents);
     }
-    match claim(core, &row, Some((&message, source)))? {
+    match claim(core, &row, Some(&message))? {
         Claim::Queued(queued) => Ok(sent(None, Some(queued))),
-        Claim::Mine => match run(core, id, Next::New(message, source))? {
+        Claim::Mine => match run(core, id, Next::New(message))? {
             Ran::Sent(seq) => Ok(sent(Some(seq), None)),
             Ran::Parked(queued) => Ok(sent(None, Some(queued))),
             Ran::Nothing => Err(RpcError::internal("The message was not sent.")),
@@ -234,11 +218,7 @@ enum Claim {
     Queued(i64),
 }
 
-fn claim(
-    core: &Core,
-    row: &Thread,
-    message: Option<(&Message, Source)>,
-) -> Result<Claim, RpcError> {
+fn claim(core: &Core, row: &Thread, message: Option<&Message>) -> Result<Claim, RpcError> {
     let mut inner = lock(&core.threads.inner);
     if inner.stopping {
         return Err(stops());
@@ -254,10 +234,8 @@ fn claim(
         return Ok(Claim::Mine);
     }
     match message {
-        Some((message, Source::Composer)) => {
-            enqueue(core, &inner, row, message, false).map(Claim::Queued)
-        }
-        _ => Err(busy(
+        Some(message) => enqueue(core, &inner, row, message, false).map(Claim::Queued),
+        None => Err(busy(
             "An answer of this conversation runs.",
             "Wait for its end, or stop it.",
         )),
@@ -288,7 +266,7 @@ pub(super) fn release(core: &Arc<Core>, mut inner: MutexGuard<Inner>, id: &str) 
 
 /// What a claimed slot sends.
 pub(super) enum Next {
-    New(Message, Source),
+    New(Message),
     /// The first message of the queue.
     Queue,
 }
@@ -344,7 +322,7 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
         // The first message gives the title, and the branch of a work copy has it.
         let titled = Thread {
             title: row.title.clone().or_else(|| match &next {
-                Next::New(message, _) => compose::title(message),
+                Next::New(message) => compose::title(message),
                 Next::Queue => None,
             }),
             ..row.clone()
@@ -363,7 +341,7 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
             ));
         }
         let (message, queued) = match &next {
-            Next::New(message, _) => (message.clone(), None),
+            Next::New(message) => (message.clone(), None),
             Next::Queue => {
                 let first = store
                     .read(|c| Ok(rows::queue(c, id)?.into_iter().next()))
@@ -384,10 +362,6 @@ fn try_run(core: &Arc<Core>, id: &str, next: Next) -> Result<Ran, RpcError> {
             plan: &plan,
             message: &message,
             queued: queued.as_ref(),
-            source: match &next {
-                Next::New(_, source) => *source,
-                Next::Queue => Source::Composer,
-            },
         };
         if let Some(ran) = work.deliver(ready)? {
             return Ok(ran);
@@ -455,7 +429,6 @@ struct Work<'a> {
     plan: &'a Plan,
     message: &'a Message,
     queued: Option<&'a rows::Queued>,
-    source: Source,
 }
 
 enum Place {
@@ -495,7 +468,7 @@ impl Work<'_> {
         let Some(recorded) = self.record(alive)? else {
             return Ok(None);
         };
-        items::publish(core, id, &recorded.new_items, true);
+        items::publish(core, id, &recorded.new_items);
         if self.queued.is_some() {
             publish_queue(core, &inner, self.row)?;
         } else {
@@ -566,7 +539,6 @@ impl Work<'_> {
                     return (inner, Place::None);
                 };
                 inner.end(&rests);
-                sync(self.core, &mut inner, &rests);
             }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return (inner, Place::None);
@@ -583,15 +555,6 @@ impl Work<'_> {
     /// second case the conversation waits for its turn.
     fn park(&self, inner: &mut Inner) -> Result<Ran, RpcError> {
         let (core, id) = (self.core, &self.row.id);
-        if self.source == Source::Desk && inner.slot(self.row).stop_asked {
-            return Err(busy("You stopped this message.", "Send it again."));
-        }
-        if self.source == Source::Desk {
-            return Err(busy(
-                "Too many conversations run at the same time.",
-                "Wait for the end of one, or stop one.",
-            ));
-        }
         let queued = match self.queued {
             Some(q) => q.id,
             None => enqueue(core, inner, self.row, self.message, true)?,
@@ -1140,8 +1103,7 @@ fn hand_over(
             })
             .map_err(rpc_store)?
             .ok_or_else(|| gone(&row.id))?;
-        core.threads.forget_newest(&row.product);
-        items::publish(core, &row.id, &seqs, true);
+        items::publish(core, &row.id, &seqs);
         changed(core, &inner, &row.id);
         for child in &children {
             changed(core, &inner, &child.id);
@@ -1177,11 +1139,7 @@ struct Child {
 fn first_message(core: &Arc<Core>, store: &Store, child: &Child) -> Result<(), RpcError> {
     let row = row(store, &child.id)?;
     claim(core, &row, None)?;
-    let sent = run(
-        core,
-        &child.id,
-        Next::New(child.message.clone(), Source::Composer),
-    );
+    let sent = run(core, &child.id, Next::New(child.message.clone()));
     if sent.is_err() {
         let (id, draft) = (child.id.clone(), json(&child.message)?);
         store

@@ -8,7 +8,7 @@
 
 use super::actor::{Cmd, Commands};
 use super::items::{self, Put, new_item};
-use super::run::{Next, Ran, Source, enqueue, next_waiting, publish_queue, stops, turn_over};
+use super::run::{Next, Ran, enqueue, next_waiting, publish_queue, stops, turn_over};
 use super::{Inner, Running, changed, compose, gone, open_store, registry, rpc_store, sync};
 use crate::providers;
 use crate::state::{Core, lock};
@@ -139,8 +139,7 @@ pub(super) fn first(
 ) -> Result<Option<Ran>, RpcError> {
     loop {
         let origin = match next {
-            Next::New(_, Source::Desk) => return Ok(None),
-            Next::New(message, _) => Origin::New(message.clone()),
+            Next::New(message) => Origin::New(message.clone()),
             Next::Queue => {
                 let first = store
                     .read(|c| Ok(rows::queue(c, &row.id)?.into_iter().next()))
@@ -295,7 +294,7 @@ fn begin(
     else {
         return Ok(None);
     };
-    items::publish(core, id, &seqs, !is_brief);
+    items::publish(core, id, &seqs);
     if from_queue {
         publish_queue(core, &inner, row)?;
     } else {
@@ -724,9 +723,9 @@ impl Meeting {
             Ok((run, added)) => {
                 *lock(&self.run) = run;
                 if let Some(added) = added {
-                    items::publish(&self.core, &self.at.thread, &[added], true);
+                    items::publish(&self.core, &self.at.thread, &[added]);
                 }
-                items::publish(&self.core, &self.at.thread, &[self.at.seq], false);
+                items::publish(&self.core, &self.at.thread, &[self.at.seq]);
             }
             Err(e) => eprintln!(
                 "core: a meeting of the conversation {} was not stored: {}",
@@ -762,8 +761,7 @@ impl Meeting {
                 });
                 match kept {
                     Ok(seqs) => {
-                        items::publish(core, id, &seqs[..1], false);
-                        items::publish(core, id, &seqs[1..], true);
+                        items::publish(core, id, &seqs);
                     }
                     Err(e) => {
                         eprintln!(
@@ -1067,6 +1065,6 @@ pub fn card_changed(core: &Core, minutes: &str) {
             .flatten()
     });
     if let Some((thread, seqs)) = found {
-        items::publish(core, &thread, &seqs, false);
+        items::publish(core, &thread, &seqs);
     }
 }

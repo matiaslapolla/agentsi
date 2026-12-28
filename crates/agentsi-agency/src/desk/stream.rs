@@ -2,6 +2,7 @@
 //! use and the text of a login error.
 
 use super::args::MCP_SERVER;
+use agentsi_proto::show_api::TOOL;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -27,11 +28,11 @@ pub fn saved_total(config: &Path, session: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// A `show_*` tool of the AgentSI server. Its view item comes from `desk.show`, so its
-/// tool use makes no item.
+/// The tool `show` of the AgentSI server. Its item comes from `threads.show`, so its tool use
+/// makes no item.
 pub fn is_show_tool(name: &str) -> bool {
     name.strip_prefix(&format!("mcp__{MCP_SERVER}__"))
-        .is_some_and(|t| t.starts_with("show_"))
+        .is_some_and(|t| t == TOOL)
 }
 
 /// One line for a tool use, as the meeting screen writes it: `Read: docs/a.md`. A tool of the
@@ -110,7 +111,7 @@ mod tests {
             tool_line("mcp__agentsi__search", &json!({"query": "pricing"})),
             "Search: pricing"
         );
-        assert!(is_show_tool("mcp__agentsi__show_decisions"));
+        assert!(is_show_tool("mcp__agentsi__show"));
         assert!(!is_show_tool("mcp__agentsi__search"));
     }
 

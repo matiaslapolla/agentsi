@@ -94,7 +94,7 @@ pub fn get(c: &Connection, id: &str) -> Result<Option<Thread>> {
     )
 }
 
-/// The newest conversation of a project that is not archived: the one of the front desk.
+/// The newest conversation of a project that is not archived.
 pub fn newest(c: &Connection, product: &str) -> Result<Option<String>> {
     Ok(c.query_row(
         "select id from threads where product = ?1 and archived_at is null order by n desc limit 1",

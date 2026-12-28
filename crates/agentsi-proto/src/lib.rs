@@ -12,7 +12,6 @@ pub mod client;
 pub mod compat;
 pub mod core_api;
 pub mod desk_api;
-pub mod desk_session_api;
 pub mod doctor;
 pub mod elevenlabs_api;
 pub mod events;
