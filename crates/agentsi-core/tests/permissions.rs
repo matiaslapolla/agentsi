@@ -4,7 +4,7 @@
 mod common;
 
 use common::framed::Framed;
-use common::{CoreProc, TempDir, wait_within};
+use common::{CoreProc, TempDir, cell, wait_within};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 /// A fake `claude`. `run <command>` asks for a command and runs it after a yes. `out <command>`
 /// asks to run it outside the sandbox. `write <file>` asks for a new file. `die` asks and stops.
-/// Every start writes its folder and its arguments.
+/// Every start writes its folder and its arguments. A call of a meeting waits for `hold` to go.
 const FAKE: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 if [ "$1" = auth ]; then echo '{"loggedIn": true}'; exit 0; fi
@@ -21,6 +21,18 @@ if [ "$1" = --version ]; then echo '2.1.358 (Claude Code)'; exit 0; fi
 n=1; while ! mkdir "$dir/run-$n" 2>/dev/null; do n=$((n + 1)); done
 printf '%s\n' "$@" > "$dir/run-$n/args"
 pwd > "$dir/run-$n/cwd"
+case " $* " in *" --json-schema "*)
+  prompt="$(cat)"
+  touch "$dir/run-$n/meeting"
+  while [ -e "$dir/hold" ]; do sleep 0.02; done
+  source='"sources":[{"type":"path","ref":"a.txt"}]'
+  case "$prompt" in
+  *"You are the "*" of"*) out='{"answer":"My view.","priorities":[{"title":"T","why":"W",'$source'}],"concerns":[],"memory_notes":[]}';;
+  *) out='{"summary":"All agree.","priorities":[{"title":"T","why":"W","owner_role":"dev",'$source'}],"disagreements":[],"decisions":[{"text":"Do it","why":"W","action":"Do it","agent":"dev","priorities":[],'$source'}]}';;
+  esac
+  printf '{"type":"result","subtype":"success","total_cost_usd":0.125,"duration_ms":10,"structured_output":%s}\n' "$out"
+  exit 0;;
+esac
 echo '{"type":"system","subtype":"init","session_id":"s","model":"claude-fake-1"}'
 say() { echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$1\"}]}}"; }
 end() { echo '{"type":"result","is_error":false,"total_cost_usd":0.01,"duration_ms":5}'; }
@@ -30,8 +42,9 @@ ask() {
   echo "{\"type\":\"control_request\",\"request_id\":\"q$q\",\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"$1\",\"input\":$2,\"tool_use_id\":\"t$q\"}}"
 }
 while IFS= read -r line; do
-  text="$(printf '%s' "$line" | sed -n 's/.*"content":"\([^"]*\)".*/\1/p')"
-  text="${text##*\\n}"
+  # The words of the owner are the last line. The text before them can have quotes.
+  text="$(printf '%s' "$line" | sed -n 's/.*\\n\([^"\\]*\)".*/\1/p')"
+  [ -n "$text" ] || text="$(printf '%s' "$line" | sed -n 's/.*"content":"\([^"]*\)".*/\1/p')"
   arg="${text#* }"
   case "$text" in
     run*) ask Bash "{\"command\":\"$arg\",\"description\":\"I need it\"}";;
@@ -142,6 +155,26 @@ impl World {
             .unwrap()
             .trim()
             .to_string()
+    }
+
+    /// The starts for a meeting so far, each with its arguments and its folder.
+    fn meeting_runs(&self) -> Vec<(String, String)> {
+        (1..)
+            .take_while(|n| self.bin.join(format!("run-{n}")).exists())
+            .filter(|n| self.bin.join(format!("run-{n}/meeting")).exists())
+            .map(|n| (self.run(n, "args"), self.run(n, "cwd")))
+            .collect()
+    }
+
+    /// With a brief, the first meeting of the project starts at once.
+    fn brief(&self) {
+        agentsi_store::db::open_writer(&self.home.join("agentsi.db"))
+            .unwrap()
+            .execute_batch(
+                r#"insert into briefs values ('alpha', '{"product": {"what": "A thing"},
+                   "objectives": [], "north_stars": [], "roles": {}}')"#,
+            )
+            .unwrap();
     }
 
     /// All that the owner has in the project.
@@ -662,6 +695,138 @@ fn no_change_is_lost_with_an_archive_or_a_delete() {
     let r = c.ok("threads.delete", json!({"thread": id}));
     assert_eq!(r["work"]["result"], "kept", "{r}");
     assert!(copy.join("new.txt").exists());
+}
+
+/// The states of the meetings of a conversation.
+fn meetings(c: &mut Framed, id: &str) -> Vec<String> {
+    let r = c.ok("threads.get", json!({"thread": id}));
+    let items = r["items"].as_array().unwrap().iter();
+    items
+        .filter(|i| i["item"]["kind"] == "meeting")
+        .map(|i| i["item"]["run"]["state"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_meeting_only_reads_in_each_mode_and_makes_no_work_copy() {
+    let Some(w) = World::new() else { return };
+    w.brief();
+    let (_core, mut c) = w.start(&[]);
+    let before = w.state();
+    for mode in ["read", "ask", "auto_edit"] {
+        let id = thread(&mut c, "alpha", mode);
+        send(&mut c, &id, "@all What now?");
+        until(&mut c, &id, "idle");
+        assert_eq!(meetings(&mut c, &id), ["done"], "{mode}");
+        assert_eq!(view(&mut c, &id)["work"], Value::Null, "{mode}");
+        assert_eq!(view(&mut c, &id)["mode"]["now"], mode);
+    }
+    assert_eq!(git(&w.repo, &["worktree", "list"]).lines().count(), 1);
+
+    // With a copy that has changes, the agents still read the project folder.
+    let id = thread(&mut c, "alpha", "auto_edit");
+    send(&mut c, &id, "write new.txt");
+    until(&mut c, &id, "idle");
+    let copy = copy_of(&mut c, &id);
+    send(&mut c, &id, "@all What now?");
+    until(&mut c, &id, "idle");
+    assert_eq!(meetings(&mut c, &id), ["done"]);
+    assert_eq!(copy_of(&mut c, &id), copy);
+    send(&mut c, &id, "write more.txt");
+    until(&mut c, &id, "idle");
+    assert!(copy.join("new.txt").exists() && copy.join("more.txt").exists());
+
+    let runs = w.meeting_runs();
+    assert_eq!(runs.len(), 4 * 3, "two agents and the card, each time");
+    for (args, cwd) in runs {
+        assert_eq!(Path::new(&cwd), w.repo.canonicalize().unwrap());
+        let tools = args.lines().find(|a| a.starts_with("--tools=")).unwrap();
+        for tool in ["Bash", "Edit", "Write"] {
+            assert!(!tools.contains(tool), "{tools}");
+        }
+        assert!(args.contains("--permission-mode\ndontAsk"), "{args}");
+        assert!(!args.contains("--permission-prompt-tool"), "{args}");
+    }
+    assert_eq!(waiting(&mut c), [] as [Value; 0]);
+    assert_eq!(w.state(), before);
+}
+
+#[test]
+fn a_stop_and_a_delete_reach_a_meeting_and_a_request_that_waits() {
+    let Some(w) = World::new() else { return };
+    w.brief();
+    let (_core, mut c) = w.start(&[]);
+    std::fs::write(w.bin.join("hold"), "").unwrap();
+    let hold = |n: usize| {
+        wait_within("the agents work", Duration::from_secs(15), || {
+            w.meeting_runs().len() == n
+        });
+    };
+    let queued = |c: &mut Framed, id: &str| {
+        let r = c.ok("threads.get", json!({"thread": id}));
+        r["queue"].as_array().unwrap().len()
+    };
+
+    // During a request, `@all` waits. The stop ends the request and starts no meeting.
+    let id = thread(&mut c, "alpha", "ask");
+    let p = asks(&mut c, &id, "run make");
+    send(&mut c, &id, "@all What now?");
+    assert_eq!(queued(&mut c, &id), 1);
+    c.ok("threads.stop", json!({"thread": id}));
+    until(&mut c, &id, "idle");
+    assert_eq!(items(&mut c, &id), [("make".into(), "ended".into())]);
+    assert_eq!(kind(&answer(&mut c, &p, "allow")), "conflict");
+    assert_eq!((queued(&mut c, &id), w.meeting_runs().len()), (1, 0));
+
+    // The stop of the meeting that then runs.
+    c.ok("threads.queue_run", json!({"thread": id}));
+    hold(2);
+    c.ok("threads.stop", json!({"thread": id}));
+    until(&mut c, &id, "idle");
+    assert_eq!(meetings(&mut c, &id), ["stopped"]);
+
+    // A delete that is refused ends the meeting too, and the conversation goes on.
+    let work = thread(&mut c, "alpha", "auto_edit");
+    send(&mut c, &work, "write new.txt");
+    until(&mut c, &work, "idle");
+    send(&mut c, &work, "@all What now?");
+    hold(4);
+    let r = c.call("threads.delete", json!({"thread": work, "discard": "old"}));
+    assert_eq!(kind(&r), "conflict", "{r}");
+    until(&mut c, &work, "idle");
+    assert_eq!(meetings(&mut c, &work), ["stopped"]);
+    send(&mut c, &work, "write more.txt");
+    until(&mut c, &work, "idle");
+    let version = c.ok("threads.changes", json!({"thread": work}))["version"].clone();
+    c.ok(
+        "threads.delete",
+        json!({"thread": work, "discard": version}),
+    );
+
+    // A delete with a request, and an `@all` behind it. Then a delete during a meeting.
+    asks(&mut c, &id, "run make");
+    send(&mut c, &id, "@all And then?");
+    c.ok("threads.delete", json!({"thread": id}));
+    assert_eq!(waiting(&mut c), [] as [Value; 0]);
+    let id = thread(&mut c, "alpha", "ask");
+    send(&mut c, &id, "@all What now?");
+    hold(6);
+    c.ok("threads.delete", json!({"thread": id}));
+    std::fs::remove_file(w.bin.join("hold")).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(w.meeting_runs().len(), 6, "nothing went on");
+    for table in [
+        "threads",
+        "thread_items",
+        "thread_queue",
+        "thread_permissions",
+        "thread_work",
+        "minutes",
+    ] {
+        let n = cell(&w.home, &format!("select count(*) || '' from {table}"));
+        assert_eq!(n, "0", "{table}");
+    }
+    assert_eq!(git(&w.repo, &["worktree", "list"]).lines().count(), 1);
 }
 
 #[test]

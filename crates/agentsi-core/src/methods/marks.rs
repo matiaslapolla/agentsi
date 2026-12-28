@@ -13,8 +13,8 @@ use agentsi_agency::{Error as AgencyError, clock};
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::marks_api::{
-    ArchiveArchive, ArchiveParams, ArchiveRestore, ArchiveResult, ArchivedDecision, DELAY_MAX_MS,
-    DecideParams, DecideResult, DecisionAdd, DecisionAddParams, DecisionAddResult,
+    ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore, ArchiveResult, ArchivedDecision,
+    DELAY_MAX_MS, DecideParams, DecideResult, DecisionAdd, DecisionAddParams, DecisionAddResult,
     DecisionArchived, DecisionArchivedParams, DecisionArchivedResult, DecisionDecide, DecisionGet,
     DecisionGetParams, DecisionGetResult, DecisionPending, DecisionPendingParams,
     DecisionPendingResult, DecisionShares, DecisionSharesParams, DecisionSharesResult,
@@ -24,6 +24,7 @@ use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::Store;
 use rusqlite::Transaction;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub fn register(r: Router) -> Router {
     r.add(DecisionPending, decision_pending)
@@ -237,37 +238,63 @@ fn apply_later(core: &Arc<Core>, id: i64, due_at: String) {
     tokio::spawn(async move {
         let due = clock::parse_iso_ms(&due_at).unwrap_or_default();
         let wait = u64::try_from(due - clock::now_ms()).unwrap_or(0);
-        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
-        let Some(core) = core.upgrade() else {
-            return;
-        };
-        let applied = crate::blocking::spawn(move || {
-            let store = core.store_or_create().map_err(|e| e.to_string())?;
-            let due = due_at.clone();
-            let done = store
-                .try_write(move |tx| decide::apply_delayed(tx, id, &due, clock::now_ms()))
-                .map_err(|e| e.to_string())?;
-            match done {
-                Ok(Some(done)) => decided(&core, id, &done),
-                Ok(None) => {}
-                Err(e) => {
-                    // Its target changed during the delay. The decision waits for the owner again.
-                    let back = store
-                        .try_write(move |tx| decide::drop_delayed(tx, id, &due_at))
-                        .map_err(|e| e.to_string())?
-                        .map_err(|e| e.to_string())?;
-                    if let Some(d) = back {
-                        tell(&core, &d.product, d.minutes_id.as_deref(), false);
-                    }
-                    return Err(e.to_string());
-                }
-            }
-            Ok::<_, String>(())
-        });
-        if let Ok(Err(e)) = applied.await {
-            eprintln!("core: the verdict on decision {id} was not applied: {e}");
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        for wait in RETRIES {
+            let (Some(core), due_at) = (core.upgrade(), due_at.clone()) else {
+                return;
+            };
+            let applied =
+                crate::blocking::spawn(move || apply_now(&core, id, &due_at, wait.is_none())).await;
+            let Ok(Err(e)) = applied else {
+                return;
+            };
+            eprintln!(
+                "core: the verdict on decision {id} was not applied: {}",
+                e.0
+            );
+            let (true, Some(wait)) = (e.1, wait) else {
+                return;
+            };
+            tokio::time::sleep(wait).await;
         }
     });
+}
+
+/// The waits after a verdict that the store did not take. After the last try, the decision
+/// waits for the owner again.
+const RETRIES: [Option<Duration>; 4] = [
+    Some(Duration::from_secs(1)),
+    Some(Duration::from_secs(5)),
+    Some(Duration::from_secs(30)),
+    None,
+];
+
+/// Applies a verdict whose time is there. The error says why not, and if another try can help.
+fn apply_now(core: &Core, id: i64, due_at: &str, last: bool) -> Result<(), (String, bool)> {
+    let again = |e: agentsi_store::Error| (e.to_string(), true);
+    let store = core.store_or_create().map_err(again)?;
+    let due = due_at.to_string();
+    let done = store
+        .try_write(move |tx| decide::apply_delayed(tx, id, &due, clock::now_ms()))
+        .unwrap_or_else(|e| Err(e.into()));
+    match done {
+        Ok(Some(done)) => decided(core, id, &done),
+        Ok(None) => {}
+        Err(MarksError::Unavailable(why)) if !last => return Err((why, true)),
+        Err(e) => {
+            // Its target changed during the delay. The decision waits for the owner again.
+            let due = due_at.to_string();
+            let back = store
+                .try_write(move |tx| decide::drop_delayed(tx, id, &due))
+                .map_err(again)?
+                .map_err(|e| (e.to_string(), true))?;
+            if let Some(d) = back {
+                tell(core, &d.product, d.minutes_id.as_deref(), false);
+            }
+            return Err((e.to_string(), false));
+        }
+    }
+    Ok(())
 }
 
 /// Takes up the verdicts that waited when the core stopped. Call it from the event loop.
@@ -434,6 +461,21 @@ async fn archive_change(
     })
     .await?;
     changed(&ctx, &p.product, kind.as_str());
+    if let (ArchiveKind::Decision, Some(Ok(id))) = (kind, p.id.as_ref().map(|id| id.parse())) {
+        // A verdict that waited is gone, and the card in its conversation shows that.
+        let core = ctx.core.clone();
+        crate::blocking::spawn(move || {
+            let found = open_store(&core)?
+                .read(|c| agentsi_store::read::decision_by_id(c, id))
+                .map_err(|e| rpc(e.into()))?;
+            if let Some(minutes) = found.and_then(|d| d.minutes_id) {
+                crate::threads::card_changed(&core, &minutes);
+            }
+            Ok::<_, RpcError>(())
+        })
+        .await
+        .map_err(join)??;
+    }
     let verb = if archive { "archived" } else { "restored" };
     let what = match &p.id {
         Some(id) => format!("{} {id}", kind.as_str()),
