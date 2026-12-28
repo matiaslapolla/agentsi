@@ -196,6 +196,7 @@ fn a_play_starts_with_elevenlabs_and_ends_with_the_local_voice_and_a_stop_is_sil
                 text: "Tres.".into(),
             },
         ],
+        local: false,
     };
     // The pill can still be on its way to the core.
     let started = std::time::Instant::now();

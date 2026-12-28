@@ -77,7 +77,7 @@ impl Feature {
         match self {
             Feature::Desk => "The front desk of a product: its decisions and its conversation.",
             Feature::Git => "The git panel of a product, and the shared git config.",
-            Feature::Voice => "The voice models, the voices, the vocabulary and the dictation key.",
+            Feature::Voice => "The voices, ElevenLabs, dictation and Talk.",
             Feature::Setup => "The setup of a new product, and the update of a brief.",
             Feature::Roles => {
                 "The roles of a product: the roster, the overlays and the specialists."
@@ -103,12 +103,8 @@ impl Feature {
     /// The feature of a Settings section, or `None` for a section of no feature page.
     pub fn of_section(section: Section) -> Option<Feature> {
         match section {
-            Section::VoiceModels
-            | Section::Vocabulary
-            | Section::Voices
-            | Section::DictationKey => Some(Feature::Voice),
+            Section::Voice | Section::ElevenLabs | Section::Talk => Some(Feature::Voice),
             Section::Git => Some(Feature::Git),
-            Section::Guide => Some(Feature::Guide),
             _ => None,
         }
     }

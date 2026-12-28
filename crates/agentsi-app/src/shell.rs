@@ -55,7 +55,7 @@ use crate::screens::git::{GitScreen, Tab as GitTab};
 use crate::screens::meeting;
 use crate::screens::memory::MemoryScreen;
 use crate::screens::parts::{FIRST_SCREEN_READY, first_screen_ready};
-use crate::screens::settings::{ModelFeed, ModelFeedGlobal, OpenedSection, Section};
+use crate::screens::settings::{OpenedSection, Section, SettingsFeed, SettingsFeedGlobal};
 use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec, screen_of};
 use crate::shelf::{Doc, Shelf};
 use crate::sidebar::{
@@ -351,8 +351,8 @@ impl Shell {
         cx.set_global(edits);
         let (terminals, terminal_requests) = crate::nav::Terminals::channel();
         cx.set_global(terminals);
-        let feed = cx.new(|_| ModelFeed);
-        cx.set_global(ModelFeedGlobal(feed.clone()));
+        let feed = cx.new(|_| SettingsFeed);
+        cx.set_global(SettingsFeedGlobal(feed.clone()));
         if let Some(b) = &bench {
             cx.set_global(BenchHandle(b.clone()));
             b.start(window, cx);
@@ -419,7 +419,7 @@ impl Shell {
     fn pump_events(
         &self,
         mut events: mpsc::UnboundedReceiver<LinkEvent>,
-        feed: Entity<ModelFeed>,
+        feed: Entity<SettingsFeed>,
         cx: &mut Context<Self>,
     ) {
         let core = self.core.clone();
@@ -430,10 +430,8 @@ impl Shell {
                         if n.method == SettingsChanged::NAME || n.method == Lagged::NAME {
                             cx.update(|cx| palette_actions::read_settings(&core, cx));
                         }
-                        // A lost event of the models topic makes the settings screen read its
-                        // list again.
                         let models = n.method.starts_with("models.");
-                        if models || n.method == Lagged::NAME {
+                        if SettingsFeed::takes(&n) {
                             feed.update(cx, |_, cx| cx.emit(n.clone()));
                         }
                         if models {
@@ -1886,7 +1884,7 @@ impl Render for Shell {
             )
             .on_action(
                 cx.listener(|this, _: &actions::OpenOwnerSettings, window, cx| {
-                    this.show_screen(ScreenSpec::settings_at(Section::Owner), window, cx)
+                    this.show_screen(ScreenSpec::settings_at(Section::You), window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::CheckHealth, window, cx| {
@@ -3103,10 +3101,7 @@ mod tests {
                 at(cx, "settings-page:git").is_some(),
                 "the Git section shows"
             );
-            assert!(
-                at(cx, "owner-section").is_none(),
-                "and only the Git section"
-            );
+            assert!(at(cx, "you-section").is_none(), "and only the Git section");
             cx.dispatch_action(actions::OpenSettingsSection {
                 section: Section::Data,
             });

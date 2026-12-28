@@ -164,7 +164,7 @@ A group of text fields and choices inside a screen, with one button that writes 
 _Avoid_: Dialog, wizard
 
 **Health section**:
-The section of the settings screen that shows the result of `core.doctor`: one row for each tool check, with its status and what it blocks.
+The section of the settings screen that shows the result of `core.doctor`: the checks that need the owner first, with what they stop, and then the others.
 _Avoid_: Doctor screen
 
 **Settings section**:
@@ -380,7 +380,7 @@ The state of the pill after a turn went to the pane. The microphone is closed, a
 _Avoid_: Thinking, busy
 
 **Conversation key**:
-The second key of the section "Dictation key" in the settings. One press starts Talk and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
+The second key of the section "Dictate and Talk" in the settings. One press starts Talk and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
 _Avoid_: Talk key, push to talk
 
 **Mode mark**:
@@ -400,7 +400,7 @@ The branch, the upstream, ahead, behind and the count of changed files of one fo
 _Avoid_: git status line, repo state
 
 **Guide screen**:
-The screen of kind `Guide`. It belongs to no product. It draws `docs/guide/README.md` as Markdown, with its images. The program embeds the page and the PNG files, so an installed app with no checkout shows the guide. GitHub renders the same file. The palette and the line "Guide" of the Settings screen open it.
+The screen of kind `Guide`. It belongs to no product. It draws `docs/guide/README.md` as Markdown, with its images. The program embeds the page and the PNG files, so an installed app with no checkout shows the guide. GitHub renders the same file. The palette and the row "Guide" in the list of the settings open it.
 _Avoid_: Help page, manual, user guide page in the browser
 
 **Git config of AgentSI**:
@@ -408,7 +408,7 @@ The settings `git.shared` and `git.product`: the git config of every product, an
 _Avoid_: Git settings, gitconfig
 
 **Appearance**:
-The three choices of the settings screen section "Appearance": color theme, text size and motion. They are the settings `appearance.*`.
+The choices of the settings section "Appearance": theme, text size, motion, and the font of the terminals. They are the settings `appearance.*`.
 _Avoid_: Skin, look settings
 
 **Palette file**:
@@ -567,7 +567,7 @@ A screen of one feature that is not a priority of the product: Desk, Git, Voice,
 _Avoid_: Module, extra, plugin
 
 **Feature toggle**:
-The setting `features.<page>` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Features" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
+The setting `features.<page>` that shows or hides the entry points of one feature page: its rows in the Products tree, its menu entries and its Settings sections. Each toggle is off by default, and the Settings section "Old layout" changes it with no restart. A tab of the page that is open when the toggle goes off stays open.
 _Avoid_: Feature flag
 
 **Agent record**:

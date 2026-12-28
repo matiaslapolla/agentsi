@@ -100,7 +100,7 @@ Each write sends `data.changed` with the kind `roles`. A new state of a provider
 
 ### Hook
 
-The deadline and the end of the hook take one lock, and the first of them writes the line of the log.
+The deadline and the end of the hook set one flag, and the first of them writes the line of the log. Unit U4 found the same fault, and its fix stays.
 
 ## Limits
 
