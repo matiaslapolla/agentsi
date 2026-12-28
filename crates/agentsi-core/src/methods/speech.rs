@@ -8,9 +8,9 @@ use agentsi_proto::call_api::encode_pcm;
 use agentsi_proto::core_api::{Empty, Topic};
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::speech_api::{
-    Play, PlayParams, PlayResult, Report, ReportParams, SPEED_MAX, SPEED_MIN, Skip, SkipParams,
-    SpeakPart, Speed, SpeedParams, SpeedResult, Status, StatusResult, Stop, StopParams, Synthesize,
-    SynthesizeParams, SynthesizeResult, VoiceSettings, VoiceSettingsParams,
+    Engine, Play, PlayParams, PlayResult, Report, ReportParams, SPEED_MAX, SPEED_MIN, Skip,
+    SkipParams, SpeakPart, Speed, SpeedParams, SpeedResult, Status, StatusResult, Stop, StopParams,
+    Synthesize, SynthesizeParams, SynthesizeResult, VoiceSettings, VoiceSettingsParams,
 };
 
 pub fn register(r: Router) -> Router {
@@ -139,8 +139,18 @@ async fn synthesize(ctx: Ctx, p: SynthesizeParams) -> Result<SynthesizeResult, R
                 "Speak the sentence with the local voice if the play still runs.",
             ));
         };
-        let config = voice_config::load_or_default().elevenlabs;
-        match core.elevenlabs.speak(&config, &agent, lang, &text) {
+        let config = voice_config::load_or_default();
+        if config.engine() != Engine::Elevenlabs {
+            return Err(RpcError::new(
+                ErrorKind::Conflict,
+                "ElevenLabs is off now.",
+                "Speak the rest of the play with the local voice.",
+            ));
+        }
+        match core
+            .elevenlabs
+            .speak(&config.elevenlabs, &agent, lang, &text)
+        {
             Ok(samples) => Ok(SynthesizeResult {
                 pcm: encode_pcm(&samples),
             }),

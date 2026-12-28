@@ -19,6 +19,7 @@ The pill speaks only the replies of a pane, always with English voices and Engli
 - The Play buttons (U1) and the ElevenLabs settings screen (U4).
 - The removal of the call: see "The render of a call".
 - Speech over the voice. There is no echo cancellation.
+- The engine names `piper` and `chatterbox` stay valid in `voices.toml`, with a fallback to Kokoro and a note. An error would make the voice of an owner with an old file silent (R6-10 proposed to drop them).
 - A choice of the local voice in the protocol. `voices.toml` holds it, and unit S1 moves it.
 
 ## Design
@@ -28,7 +29,7 @@ The pill speaks only the replies of a pane, always with English voices and Engli
 `voice.play {parts: [{agent, text}]}` takes the Markdown of the screen and returns `{play, sentences}` at once. For an `@all` thread, the client gives the answers in order, then the card with the agent `pm`.
 
 1. The core cuts each part into plain sentences (`agentsi_voice::speech`) and sends `voice.speak` to the pill.
-2. The pill renders one sentence at a time. The first one sounds while the next one renders. A sentence over 240 characters is cut at a comma, so the first sound does not wait for all of it.
+2. The pill renders one sentence at a time. The first one sounds while the next one renders. The first one has at most 120 characters, so its sound comes early. Each other one has at most 240.
 3. The pill reports each state with `voice.report`, and the core sends it on as `voice.state`: one `starting`, one `playing` for each sentence, and exactly one of `done`, `stopped` and `failed`.
 
 | Method | Use |
@@ -42,7 +43,8 @@ Rules, all in the core (`speech.rs`):
 
 - One play at a time. A new one stops the old one first.
 - `voice.play` answers `busy` during a dictation and while Talk runs. A dictation and a start of Talk stop a play.
-- If the pill goes away, the play ends as `failed`.
+- If the pill goes away, the play ends as `failed`, and a dictation or Talk that it left behind ends too.
+- A play that the pill refuses, because it still writes down a dictation, ends as `stopped` with an `error`.
 - The replies of Talk use the same path, with `terminal` set. Two replies of one terminal play one after the other.
 
 ### Speed
@@ -63,13 +65,13 @@ The text rules: a block of code and a table are named once. A path is "a file" o
 - API, from the reference read on 2026-12-28: `POST /v1/text-to-speech/{voice}?output_format=pcm_24000` with `text`, `model_id` and `language_code` (not for the multilingual models), `GET /v2/voices` with pages, `GET /v1/models`, `GET /v1/user/subscription`, header `xi-api-key`. No redirects, because one would take the key to another server.
 - `elevenlabs.get`, `set`, `key.set`, `key.test`, `key.remove`, `voices`, `models` and `usage`. `get` has `text_leaves_machine: true` and `privacy`, the sentence for the screen.
 - The default model is `eleven_flash_v2_5`: it speaks both languages, takes a language code and is fast.
-- **A failure:** the local voice speaks the same sentence and the rest of the play. `voice.fallback {reason, message}` comes once for a play. The next play tries ElevenLabs again. One request takes at most 6 s.
+- **A failure:** the local voice speaks the same sentence and the rest of the play. `voice.fallback {reason, message}` comes once for a play. The next play tries ElevenLabs again. If the owner turns the switch off during a play, the rest of it stays on the machine. One request takes at most 6 s.
 - The usage is that of the whole account in its billing month. ElevenLabs gives no number for one program.
 
 ### The key
 
 - It goes into the Secret Service of the desktop through `oo7`, which GPUI already builds with these features. So `Cargo.lock` gets no new package. A system with no keyring gets `<config>/agentsi/elevenlabs.key` with mode 0600.
-- A keyring that is locked or fails is an error, and never a reason to use the file.
+- A keyring that is locked, fails or does not answer is an error, and never a reason to use the file. When the keyring is gone, a remove says that it can still hold the key.
 - The core opens the keyring only for a play or for a call of the owner, never at its start. A play waits 2 s at most and never asks for a password. A call of the owner can ask, for 90 s at most.
 - `voice.toml` says where the key is, and never holds it.
 - Errors have a text of ours for each reason. None quotes an answer of ElevenLabs, a header or the params of a call.

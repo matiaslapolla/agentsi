@@ -246,7 +246,7 @@ async fn connection(core: Arc<Core>, stream: UnixStream, owner_uid: u32) {
         } => {}
     }
     if session.end_events() && !core.has_subscriber(Topic::Dictation) {
-        core.speech.pill_gone(&core);
+        crate::dictate::pill_gone(&core);
     }
     session.stop_streams();
     drop(tx);

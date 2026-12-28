@@ -29,12 +29,17 @@ pub const VOICE_RATE: u32 = agentsi_voice::tts::RATE;
 const DRAIN_POLL: Duration = Duration::from_millis(10);
 /// The sentences of ElevenLabs that wait behind the one that sounds.
 const REMOTE_AHEAD: usize = 1;
+/// The sound of the local voice that waits, in seconds. More would fill the memory with an
+/// `@all` thread and use the CPU for sentences that a stop throws away.
+const LOCAL_AHEAD: usize = 60;
 /// The buffer that the pill asks of the stream: 20 ms. A stop is heard within about one buffer.
 const BUFFER_SECONDS: f32 = 0.02;
 /// How long the stream keeps running after the queue is empty. The device holds up to
 /// about 2 buffers, and a pause keeps them: the end of the reply would be cut, and would
 /// play at the next start. After this time the device holds only silence.
 const TAIL: Duration = Duration::from_millis(60);
+/// Why a play stopped before its first sound.
+pub const REFUSED: &str = "The microphone was in use. Play it again.";
 /// The line that the pill shows when the output device goes away.
 pub const OUTPUT_LOST: &str = "The audio output stopped";
 
@@ -263,7 +268,12 @@ impl Shared {
         let Some(i) = queue.live.iter().position(|p| &**p == play) else {
             return;
         };
-        queue.live.remove(i);
+        // The replies before this one have played: one of them can wait for a sound of this one
+        // that never came.
+        for before in queue.live.drain(..i) {
+            (self.report)(ended(&before, PlayState::Done, None));
+        }
+        queue.live.remove(0);
         (self.report)(ended(play, state, error));
     }
 
@@ -418,7 +428,7 @@ impl Speaker {
             Effect::SkipSpeech { by } => self.shared.skip(*by),
             Effect::SetSpeed(speed) => self.shared.set_speed(*speed),
             Effect::RefuseSpeech { play } => {
-                (self.shared.report)(ended(play, PlayState::Stopped, None))
+                (self.shared.report)(ended(play, PlayState::Stopped, Some(REFUSED.into())))
             }
             Effect::StopRecording
             | Effect::StartRecording { .. }
@@ -505,6 +515,13 @@ impl Worker {
             }
         }
         Ok(engine.as_mut().expect("set above"))
+    }
+
+    /// The first sentence starts again with the local voice, so its time limit does too.
+    fn again(&self) {
+        let _ = self
+            .events
+            .unbounded_send(LinkEvent::Input(Input::StartsAgain));
     }
 
     fn loading(&self, on: bool) {
@@ -639,7 +656,7 @@ impl Worker {
         for (p, part) in (0..).zip(&job.speech.parts) {
             for (n, sentence) in (0..).zip(&part.sentences) {
                 let place = (job.ticket, p, n);
-                if self.shared.epoch() != job.epoch {
+                if !self.room(job, remote.then_some(REMOTE_AHEAD), rate)? {
                     return Ok(false);
                 }
                 if self.shared.skipped(place) {
@@ -655,6 +672,9 @@ impl Worker {
                         Some(Err(e)) => {
                             eprintln!("agentsi-pill: the local voice speaks: {e}");
                             remote = false;
+                            if !playing {
+                                self.again();
+                            }
                         }
                     }
                 }
@@ -693,6 +713,29 @@ impl Worker {
         Ok(true)
     }
 
+    /// Waits until the queue has room for the next sentence: at most `sentences` wait, or else
+    /// [`LOCAL_AHEAD`]. `Ok(false)` when a stop made the job old. A lost device is an error here
+    /// too, because its queue never empties.
+    fn room(&self, job: &Job, sentences: Option<usize>, rate: u32) -> Result<bool, String> {
+        loop {
+            if self.shared.epoch() != job.epoch {
+                return Ok(false);
+            }
+            if self.shared.broken.load(Ordering::SeqCst) {
+                return Err(OUTPUT_LOST.into());
+            }
+            let full = match sentences {
+                // Each sentence costs credits, so only the next ones are asked for.
+                Some(n) => self.shared.sentences() > n,
+                None => self.shared.queued() > LOCAL_AHEAD * rate as usize,
+            };
+            if !full {
+                return Ok(true);
+            }
+            std::thread::sleep(DRAIN_POLL);
+        }
+    }
+
     /// `None` when a stop came first.
     fn render_remote(
         &self,
@@ -701,17 +744,7 @@ impl Worker {
         sentence: u32,
     ) -> Option<Result<Vec<f32>, String>> {
         let old = || self.shared.epoch() != job.epoch;
-        // Each sentence costs credits, so only the next ones are asked for.
-        while self.shared.sentences() > REMOTE_AHEAD && !old() {
-            std::thread::sleep(DRAIN_POLL);
-        }
-        if old() {
-            return None;
-        }
         let place = (job.ticket, part, sentence);
-        if self.shared.skipped(place) {
-            return Some(Ok(Vec::new()));
-        }
         let ask = SynthesizeParams {
             play: job.speech.play.clone(),
             part,
@@ -1751,6 +1784,59 @@ mod tests {
                 speech_api::Engine::Local
             ]
         );
+    }
+
+    #[test]
+    fn a_lost_device_fails_a_long_play_of_elevenlabs_too() {
+        let mut rig = rig_remote(
+            None,
+            None,
+            Policy::new(KeepTime::default()),
+            Box::new(|_, _| Some(Ok(vec![0.5; 2400]))),
+        );
+        let play = VoiceSpeakParams {
+            engine: speech_api::Engine::Elevenlabs,
+            ..thread(1)
+        };
+        rig.speaker.speak(1, &play);
+        rig.next_event();
+        rig.speaker.shared().broken.store(true, Ordering::SeqCst);
+        assert_eq!(
+            rig.next_event(),
+            Input::Speech {
+                ticket: 1,
+                event: SpeechEvent::Failed(OUTPUT_LOST.into())
+            }
+        );
+        assert_eq!(rig.states(), ["p1 Failed"]);
+    }
+
+    #[test]
+    fn a_failure_in_the_first_sentence_starts_the_limit_again() {
+        let mut rig = rig_remote(
+            None,
+            None,
+            Policy::new(KeepTime::default()),
+            Box::new(|_, _| Some(Err("no network".into()))),
+        );
+        let play = VoiceSpeakParams {
+            engine: speech_api::Engine::Elevenlabs,
+            ..lines(1, "one")
+        };
+        rig.speaker.speak(1, &play);
+        assert_eq!(rig.next_event(), Input::StartsAgain);
+    }
+
+    #[test]
+    fn a_reply_with_no_sound_ends_the_one_before_it_too() {
+        let mut rig = rig(None, None);
+        rig.open_gate(10);
+        rig.speaker.speak(1, &lines(1, "one"));
+        rig.speaker.speak(2, &lines(2, ""));
+        rig.next_event();
+        rig.play_all();
+        rig.next_event();
+        assert_eq!(rig.states(), ["p1 0.0", "p1 Done", "p2 Done"]);
     }
 
     #[test]

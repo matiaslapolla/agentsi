@@ -191,8 +191,12 @@ pub enum Input {
     Timeout { generation: u64 },
     /// A job waits for a voice model to load (`true`), or the load ended (`false`).
     Loading(bool),
+    /// ElevenLabs failed at the first sentence, and the local voice starts it now.
+    StartsAgain,
     /// The link to the core broke.
     Disconnected,
+    /// The core dropped events for this pill, so the speech and the microphone may be stale.
+    Lagged,
 }
 
 /// What the caller must do after an input.
@@ -699,6 +703,25 @@ impl Model {
                     self.generation += 1;
                 }
                 Vec::new()
+            }
+            Input::StartsAgain => {
+                if self.phase == Phase::Preparing {
+                    self.generation += 1;
+                }
+                Vec::new()
+            }
+            Input::Lagged => {
+                let talks = self.conversation.is_some();
+                let records = self.phase == Phase::Listening && !talks;
+                let mut effects = self.apply(Input::Disconnected);
+                // The core still runs. Without this, it thinks that the microphone is open, and
+                // refuses each play.
+                if talks {
+                    effects.push(Effect::EndConversation);
+                } else if records {
+                    effects.push(Effect::StopRecording);
+                }
+                effects
             }
             Input::Disconnected => {
                 if self.conversation.take().is_some() {
@@ -1721,6 +1744,33 @@ mod tests {
             [Effect::SkipSpeech { by: SkipBy::Part }]
         );
         assert_eq!(model.apply(Input::Speed(1.5)), [Effect::SetSpeed(1.5)]);
+    }
+
+    #[test]
+    fn missing_events_end_talk_and_a_dictation_at_the_core_too() {
+        let mut model = Model::in_phase(Phase::Waiting, None).with_conversation("t1");
+        assert!(
+            model
+                .apply(Input::Lagged)
+                .contains(&Effect::EndConversation)
+        );
+        assert_eq!(model.phase(), Phase::Hidden);
+        let mut model = Model::in_phase(Phase::Listening, None);
+        assert_eq!(
+            model.apply(Input::Lagged),
+            [Effect::CancelRecording, Effect::StopRecording]
+        );
+        assert!(Model::default().apply(Input::Lagged).is_empty());
+    }
+
+    #[test]
+    fn the_local_voice_gets_its_own_time_after_elevenlabs_failed() {
+        let mut model = Model::default();
+        model.apply(Input::Speak(script("p1", None)));
+        let old = model.generation();
+        model.apply(Input::StartsAgain);
+        assert!(model.apply(Input::Timeout { generation: old }).is_empty());
+        assert_eq!(model.phase(), Phase::Preparing);
     }
 
     #[test]

@@ -80,7 +80,8 @@ Each method that the CLI uses returns the same JSON as the `--json` output of th
 | `reflect` | `run`, `revert`, `cancel` |
 | `archive` | `archive`, `restore` |
 | `data` | `backup`, `audit`, `snapshot` |
-| `voice` | `mode {terminal, on?}`, `session {session, on?}`, `dictate {start\|stop}`, `transcript {text}` (U14) |
+| `voice` | `play`, `stop`, `skip`, `speed`, `status` (`redesign-v1-voice.md`), `converse`, `dictate {start\|stop}`, `transcript {text}` (U14) |
+| `elevenlabs` | `get`, `set`, `key.set`, `key.test`, `key.remove`, `voices`, `models`, `usage` (`redesign-v1-voice.md`) |
 | `vocabulary` | `get`, `set {entries}` (U14) |
 | `hook` | `event {terminal, session, event, payload}` |
 | `focus` | `report {terminal?}` |
@@ -143,29 +144,18 @@ These additions are also part of protocol 1:
 - When the program clears its state, the core sends `idle`. When the program stops in `working` or `blocked`, the core sends `idle`, then `terminal.exit`.
 - Errors: `not_found` for an unknown terminal id, `invalid` for bad params or a program that does not start, `conflict` for input to a program that stopped, and `busy` for input past the budget.
 
-#### Hook bridge and voice mode (U9)
+#### Hook bridge and the replies of Talk (U9)
+
+`redesign-v1-voice.md` removed voice mode. The bridge does nothing outside a pane of the app.
 
 These additions are also part of protocol 1:
 
-- `hook.event {terminal, session, event, payload}` returns `{context?}`. `event` is one of `SessionStart`, `UserPromptSubmit`, `Notification`, `PermissionRequest`, `PostToolUse` and `Stop`. `payload` is the JSON that Claude Code gave to the hook. An unknown terminal returns `not_found`. An empty `terminal` names a Claude Code session outside the app (see "Voice mode outside the app").
-- `context` is text that the bridge prints for Claude Code. It holds the voice style rules, on `UserPromptSubmit` with voice mode on. The bridge prints it as `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":<context>}}`. The bridge prints nothing else.
+- `hook.event {terminal, session, event, payload}` returns `{context?}`. `event` is one of `SessionStart`, `UserPromptSubmit`, `Notification`, `PermissionRequest`, `PostToolUse` and `Stop`. `payload` is the JSON that Claude Code gave to the hook. An unknown terminal returns `not_found`.
+- `context` is text that the bridge prints for Claude Code. It holds the voice style rules, on `UserPromptSubmit` while Talk runs with the terminal. The bridge prints it as `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":<context>}}`. The bridge prints nothing else.
 - The state from a hook: `SessionStart` gives `idle`, `UserPromptSubmit` gives `working`, `Stop` gives `done`, `PermissionRequest` gives `blocked` with kind `permission` and `msg` from `tool_name`, and `Notification` gives `blocked` with kind `permission` (type with "permission") or `question` (type with "elicitation") and `msg` from `message`. A `Notification` of any other type, or with no type, changes nothing. `PostToolUse` changes `blocked` to `working`, and changes no other state (U11). The hooks give no event when the owner grants a permission, so the tool that runs after it ends the wait.
 - A hook sets the state only if the program never sent an OSC 7501 record. After its first record, the hooks never change the state of that terminal.
-- `voice.mode {terminal, on?}` returns `{terminal, on}`. Without `on` it only reads. Voice mode is off for a new terminal. It is per terminal and lives as long as the core runs.
-- With voice mode on, `UserPromptSubmit` sends `voice.stop {terminal}` and saves the prompt. `Stop` saves the turn, then sends `voice.speak {terminal, role: "pm", text}`. `text` holds the spoken sentences, one on each line. A `Stop` with `stop_hook_active: true` is saved and not spoken.
+- While Talk runs with the terminal, `UserPromptSubmit` sends `voice.stop {terminal}`. `Stop` saves the turn, then sends `voice.speak` with the spoken sentences. A `Stop` with `stop_hook_active: true` is saved and not spoken.
 - The transcript of a session is `<data root>/voice/transcripts/<session>.md`. The session is `session_id` of the hook, else the terminal id.
-
-##### Voice mode outside the app
-
-Decided 2026-11-07. `agentsi voice on` in a plain Claude Code session (no `AGENTSI_TERMINAL`) uses `CLAUDE_CODE_SESSION_ID`. The TypeScript CLI used the same variable. A pane of the app wins when both are set.
-
-- `voice.session {session, on?}` returns `{session, on}`. Without `on` it only reads. An id that is not 1 to 100 ASCII letters, digits, `_` or `-`, with one letter or digit at least, returns `invalid`. Two ids never share a file.
-- The state is the empty file `<data root>/voice/sessions/<session>`. It survives a restart of the core. The folder is not the one that the TypeScript hook read (`<data root>/voice/<session>.json`), so the two never act on the same session.
-- Voice mode applies from the next prompt, as the voice skill says. The core keeps the prompt of a turn only if its `UserPromptSubmit` came with the file present. A `Stop` with no kept prompt is neither spoken nor saved. Turning voice mode off, or on from off, drops the kept prompt. Thus a reply is never paired with the prompt of an earlier turn. A forced second `Stop` of a turn that was kept is saved and not spoken.
-- The core removes files that no hook touched for 14 days when a session turns voice mode on. Each hook of a session with the file touches it.
-- The bridge with no `AGENTSI_TERMINAL` handles only `UserPromptSubmit` and `Stop`. It reads the folder first. With no file in it, it stops with exit code 0 before it reads stdin. With a file, it reads `session_id` from stdin and stops unless that session has its file. Otherwise it sends `hook.event` with an empty `terminal`. It never starts a core.
-- For an empty `terminal` the core does nothing unless the file exists. Then it does what it does for a pane with voice mode on, with the name `session:<session>` in place of the terminal id in `voice.speak` and `voice.stop`. The pill speaks that text. The core keeps no terminal state for such a session.
-- The pill speaks the reply, so `agentsi-pill` and the core must run. With no core, the bridge writes one line to `hook.log` and stops with exit code 0. `core.status` has the field `pill`, true while a client is subscribed to the `dictation` topic (only the pill does that). `agentsi voice on` prints one warning line on stderr when `pill` is false.
 - `voice.dictate {action: start|stop, at_us?}` returns `{}` and sends `dictation.start {at_us}` or `dictation.stop {at_us}` to the subscribers of the `dictation` topic. `agentsi-core dictate` sends `at_us` from its own clock. The core uses its clock when `at_us` is absent. The bind runs `start` and `stop` as two processes, so they can reach the core in the wrong order. The pill drops a `start` that is older than a `stop` it has seen. The pill is that subscriber. With no subscriber, the core returns `unavailable` ("the pill is not running"). A second `start` while the pill listens changes nothing in the pill.
 - `agentsi-core dictate start|stop` is the command-line form of `voice.dictate`. A compositor bind runs it. It never starts a core, and it exits with 1 and one line on stderr when the call fails.
 - `voice.transcript {text}` returns `{text, terminal}`. The pill calls it with the text of the model. The core applies the vocabulary, replaces each control character (Return, Escape, Tab) with a space, and types the result into the pane of the last `focus.report` with `terminal.input`. No Return follows, unless `send_return = true` is in `<config>/agentsi/dictation.toml`. `text` is the typed text. `terminal` is the pane that got it, or null when no pane has the focus (nothing is typed, and the pill copies the text).

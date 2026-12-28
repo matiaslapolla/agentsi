@@ -221,7 +221,7 @@ pub struct ReportParams {
     pub sentence: u32,
     #[serde(default)]
     pub engine: Engine,
-    /// Why a play failed.
+    /// Why a play failed, or stopped with no word of the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -255,7 +255,7 @@ impl Method for Synthesize {
     const DESCRIPTION: &'static str = "For the pill: one sentence of a play that runs, spoken by \
         ElevenLabs. The text of the sentence leaves the machine. On an error, the pill speaks the \
         sentence with the local voice, and the core sends voice.fallback. It answers conflict when \
-        the play has ended, or already fell back to the local voice.";
+        the play has ended, already fell back to the local voice, or ElevenLabs is off now.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::Conflict, ErrorKind::Unavailable];
     type Params = SynthesizeParams;
     type Result = SynthesizeResult;
@@ -338,7 +338,8 @@ pub struct VoiceStateParams {
     /// The sentence, as it is spoken.
     pub text: String,
     pub engine: Engine,
-    /// Why the play failed.
+    /// Why the play failed, or stopped with no word of the owner, for example because the pill
+    /// still wrote down a dictation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

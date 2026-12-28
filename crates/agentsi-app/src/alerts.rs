@@ -8,7 +8,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
+use agentsi_proto::Event as _;
 use agentsi_proto::desk_api::PendingDecision;
+use agentsi_proto::events::Lagged;
 use agentsi_proto::events::{ModelsError, ProgramState, TerminalExit, TerminalState};
 use agentsi_proto::meeting_api::MeetingProgress;
 use agentsi_proto::rpc::Notification;
@@ -535,6 +537,9 @@ impl AlertCenter {
 
     /// Reads `voice.state`. A sentence of another agent, and the end of the play, repaint once.
     fn hear_speech(&mut self, n: &Notification, cx: &mut Context<Self>) {
+        if n.method == Lagged::NAME && self.speaking.take().is_some() {
+            cx.notify();
+        }
         let Some(p) = n.parse::<VoiceState>() else {
             return;
         };

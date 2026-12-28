@@ -91,7 +91,7 @@ The desktop app:
 Voice, on your device:
 
 - Dictation into a terminal pane, by holding a key or by toggle.
-- Conversation mode: you talk to a Claude Code pane, and the pill speaks the reply.
+- Talk: you speak to a Claude Code pane, and the pill speaks the reply.
 - The models are Parakeet for speech in, Kokoro for speech out and Silero for the voice detector. They run on your machine. ElevenLabs is an option for speech out. It is off by default, because it sends the text to elevenlabs.io.
 
 The agency:

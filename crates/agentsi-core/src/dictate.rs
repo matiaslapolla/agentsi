@@ -64,6 +64,16 @@ pub fn command(core: &Core, action: DictateAction, at_us: Option<u64>) -> Result
     Ok(())
 }
 
+/// The pill is gone, and with it the microphone and the voice. Without this, a dictation or Talk
+/// that it left behind would refuse each play.
+pub fn pill_gone(core: &Core) {
+    core.speech.pill_gone(core);
+    crate::converse::end(core, None);
+    if core.set_dictating(false) {
+        core.publish::<VoiceMic>(&VoiceMicParams { open: false });
+    }
+}
+
 /// Microseconds since the Unix epoch. The bind starts both commands on this machine, so
 /// they share this clock.
 fn now_us() -> u64 {

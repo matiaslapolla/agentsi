@@ -205,6 +205,14 @@ fn a_play_needs_a_pill_and_something_to_say_and_ends_when_the_pill_goes() {
     let end = app.next_event("voice.state");
     assert_eq!(end["state"], "failed");
     assert_eq!(end["error"], "The voice stopped running.");
+    // A dictation that the pill left behind does not block the next pill.
+    let pill = rig.pill();
+    app.ok("voice.dictate", json!({"action": "start"}));
+    assert_eq!(app.next_event("voice.mic")["open"], true);
+    drop(pill);
+    assert_eq!(app.next_event("voice.mic")["open"], false);
+    let _pill = rig.pill();
+    app.ok("voice.play", message("pm", "Two."));
 }
 
 #[test]

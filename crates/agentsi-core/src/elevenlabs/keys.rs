@@ -85,7 +85,7 @@ impl Keys {
     pub fn remove(&self, place: KeyPlace) -> Result<(), KeyError> {
         match place {
             KeyPlace::Keyring => match self.keyring.remove() {
-                Ok(()) | Err(KeyError::Missing | KeyError::NoKeyring) => Ok(()),
+                Ok(()) | Err(KeyError::Missing) => Ok(()),
                 Err(e) => Err(e),
             },
             KeyPlace::File => self.remove_file(),
@@ -108,6 +108,7 @@ impl Keys {
 mod system {
     use super::{ApiKey, KeyError, Keyring};
     use oo7::dbus::{Collection, Error, Item, Service};
+    use oo7::zbus;
     use std::collections::HashMap;
     use std::future::Future;
     use std::time::Duration;
@@ -149,11 +150,36 @@ mod system {
         }
     }
 
-    /// No session bus, or no program on it that keeps secrets.
+    /// The session has no bus, or no program on it keeps secrets. A keyring that does not answer
+    /// is another thing: it can hold a key.
+    fn is_absent(e: &zbus::Error) -> bool {
+        use std::io::ErrorKind::{ConnectionRefused, NotFound};
+        match e {
+            zbus::Error::Address(_) => true,
+            zbus::Error::InputOutput(e) | zbus::Error::Connection(e, ..) => {
+                matches!(e.kind(), NotFound | ConnectionRefused)
+            }
+            zbus::Error::MethodError(name, ..) => name
+                .as_str()
+                .strip_prefix("org.freedesktop.DBus.Error.")
+                .is_some_and(|n| {
+                    n == "ServiceUnknown" || n == "NameHasNoOwner" || n.starts_with("Spawn.")
+                }),
+            zbus::Error::FDO(e) => matches!(
+                **e,
+                zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_)
+            ),
+            _ => false,
+        }
+    }
+
     async fn service() -> Result<Service, KeyError> {
-        Service::new().await.map_err(|e| {
-            eprintln!("core: this session has no keyring: {e}");
-            KeyError::NoKeyring
+        Service::new().await.map_err(|e| match &e {
+            Error::ZBus(z) | Error::Service(oo7::dbus::ServiceError::ZBus(z)) if is_absent(z) => {
+                eprintln!("core: this session has no keyring: {e}");
+                KeyError::NoKeyring
+            }
+            _ => failed(e),
         })
     }
 
@@ -305,6 +331,15 @@ pub mod tests {
             Ok(()),
             "a second remove is fine"
         );
+    }
+
+    #[test]
+    fn a_key_in_a_keyring_that_is_gone_is_not_called_deleted() {
+        let keys = Keys::new(
+            Box::new(Fake::new(Err(KeyError::NoKeyring))),
+            Err("x".into()),
+        );
+        assert_eq!(keys.remove(KeyPlace::Keyring), Err(KeyError::NoKeyring));
     }
 
     #[test]

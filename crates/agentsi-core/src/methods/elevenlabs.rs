@@ -54,7 +54,7 @@ fn key_error(e: KeyError) -> RpcError {
         ),
         KeyError::Failed(e) => (
             ErrorKind::Unavailable,
-            format!("The key cannot be stored or read: {e}."),
+            format!("The keyring or the key file has a problem: {e}."),
             "Check the keyring of your system, then try again.",
         ),
     };

@@ -124,7 +124,7 @@ static HEAD_MARK: LazyLock<Regex> = LazyLock::new(|| re(r"^\s{0,3}#{1,6}\s+"));
 static TASK: LazyLock<Regex> = LazyLock::new(|| re(r"^\[[ xX]\]\s+"));
 static ANGLE_LINK: LazyLock<Regex> = LazyLock::new(|| re(r"<(https?://[^>\s]+)>"));
 static BARE_URL: LazyLock<Regex> = LazyLock::new(|| re(r"https?://[^\s)>\]]*[^\s)>\].,;:!?]"));
-static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| re(r"``(.+?)``|`([^`]+)`"));
+static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| re(r"```(.+?)```|``(.+?)``|`([^`]+)`"));
 static TAG: LazyLock<Regex> = LazyLock::new(|| re(r"</?[a-zA-Z][^<>]*>|<!--.*?-->"));
 static FOOTNOTE: LazyLock<Regex> = LazyLock::new(|| re(r"\[\^?[0-9]+\]"));
 /// A word with its edge marks apart, so that the marks stay.
@@ -141,6 +141,10 @@ static JS_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Z][A-Za-z]*\.js$"));
 static COMMIT: LazyLock<Regex> = LazyLock::new(|| re(r"^[0-9a-f]{7,40}$"));
 static PLAIN_WORDS: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w.-]+(?: [\w.-]+){0,3}$"));
 static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z_$@#-][\w$.:-]*(?:\(\))?!?$"));
+static NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^[-+$€v~]?[0-9]+(?:[.,:][0-9]+)*\s?[%\w]{0,3}$"));
+static CHORD: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z]+(?:\+[A-Za-z0-9]+)+$"));
+static FENCE_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(`{3,}[^`]*|~{3,}.*)$"));
 static HUMP: LazyLock<Regex> = LazyLock::new(|| re(r"([a-z0-9])([A-Z])"));
 
 // One character for each thing that is named and not read, until the sentence is whole.
@@ -200,6 +204,13 @@ fn path_mark(word: &str, in_code: bool) -> Option<char> {
     if bare.chars().all(|c| c.is_ascii_digit() || c == '/') || bare.len() < 2 {
         return None;
     }
+    // `$5/month` is a price, and `/compact` is a command.
+    if bare.starts_with('$') && !bare[1..].starts_with(|c: char| c.is_alphabetic() || c == '{') {
+        return None;
+    }
+    if slashes == 1 && bare.starts_with('/') && !EXTENSION.is_match(last) {
+        return None;
+    }
     let rooted = ["/", "~/", "./", "../", "$"]
         .iter()
         .any(|p| bare.starts_with(p));
@@ -219,6 +230,13 @@ fn code_span(code: &str) -> String {
     if is_commit(code) {
         return COMMIT_MARK.into();
     }
+    if NUMBER.is_match(code) {
+        return code.into();
+    }
+    if CHORD.is_match(code) {
+        return code.replace('+', " ").replace("Ctrl", "Control");
+    }
+    let code = code.strip_prefix('/').unwrap_or(code);
     if NAME.is_match(code) || (PLAIN_WORDS.is_match(code) && !code.contains(" -")) {
         let words = name_words(code);
         if !words.is_empty() && words.split(' ').count() <= 5 {
@@ -235,10 +253,21 @@ fn is_commit(word: &str) -> bool {
 }
 
 /// One word of the prose: a path, a file or a commit gives its mark, and the marks of Markdown go.
-fn prose_word(word: &str) -> String {
+fn prose_word(word: &str, lang: Lang) -> String {
     let caps = WORD.captures(word).expect("the pattern matches any word");
     let (head, core, tail) = (&caps[1], &caps[2], &caps[3]);
-    let core = core.trim_matches(['*', '_', '~']);
+    let core = core.replace("~~", "");
+    let core = core.trim_matches(['*', '_']);
+    if let Some(number) = core
+        .strip_prefix('~')
+        .filter(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        let about = match lang {
+            Lang::En => "about",
+            Lang::Es => "unos",
+        };
+        return format!("{head}{about} {number}{tail}");
+    }
     let said = if let Some(mark) = path_mark(core, false) {
         mark.to_string()
     } else if is_commit(core) {
@@ -271,7 +300,12 @@ fn block_sentences(block: &str, lang: Lang, out: &mut Vec<String>) {
     });
     let text = ANGLE_LINK.replace_all(&text, LINK_MARK.to_string());
     let text = CODE_SPAN.replace_all(&text, |c: &Captures| {
-        code_span(c.get(1).or(c.get(2)).map_or("", |m| m.as_str()))
+        code_span(
+            c.get(1)
+                .or(c.get(2))
+                .or(c.get(3))
+                .map_or("", |m| m.as_str()),
+        )
     });
     let text = BARE_URL.replace_all(&text, LINK_MARK.to_string());
     let text = TAG.replace_all(&text, " ");
@@ -282,7 +316,7 @@ fn block_sentences(block: &str, lang: Lang, out: &mut Vec<String>) {
         .collect();
     let text = text
         .split_whitespace()
-        .map(prose_word)
+        .map(|word| prose_word(word, lang))
         .collect::<Vec<_>>()
         .join(" ");
     let text = NAMED_TWICE.replace_all(&text, "$1");
@@ -301,7 +335,7 @@ fn block_sentences(block: &str, lang: Lang, out: &mut Vec<String>) {
     let text = SPACE.replace_all(&text, " ");
     let text = BEFORE_PUNCT.replace_all(text.trim(), "$1");
     for sentence in split_sentences(&text) {
-        for piece in cut_long(sentence) {
+        for piece in cut_long(sentence, LONG) {
             if piece.chars().any(char::is_alphanumeric) {
                 out.push(upper_first(piece));
             }
@@ -318,15 +352,17 @@ fn upper_first(text: &str) -> String {
     }
 }
 
-/// The longest sentence that is rendered as one: the first sound waits for all of it.
+/// The longest sentence that is rendered as one, in characters.
 const LONG: usize = 240;
+/// The longest first sentence.
+const FIRST: usize = 120;
 
-/// Cuts a sentence of more than [`LONG`] characters after a comma, a semicolon or a colon, else
+/// Cuts a sentence of more than `limit` characters after a comma, a semicolon or a colon, else
 /// at a space.
-fn cut_long(sentence: &str) -> Vec<&str> {
+fn cut_long(sentence: &str, longest: usize) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = sentence.trim();
-    while let Some((limit, _)) = rest.char_indices().nth(LONG) {
+    while let Some((limit, _)) = rest.char_indices().nth(longest) {
         let head = &rest[..limit];
         let at = head
             .rmatch_indices([',', ';', ':'])
@@ -371,22 +407,30 @@ pub fn speech(markdown: &str, lang: Lang) -> Vec<String> {
             out.push(what.to_owned());
         }
     };
+    // Four spaces make a block of code after an empty line, but not inside a list.
+    let mut in_list = false;
     while i < lines.len() {
         let line = lines[i];
         // A block inside a list or a quote is a block too.
-        let inner = line.trim_start().trim_start_matches("> ").trim_start();
-        let fence = ["```", "~~~"].into_iter().find(|f| inner.starts_with(f));
-        let is_table = TABLE.is_match(line)
-            || (line.contains('|') && lines.get(i + 1).is_some_and(|l| TABLE_RULE.is_match(l)));
-        if fence.is_some() || is_table || inner.is_empty() || RULE.is_match(line) {
+        let inner = unquoted(line);
+        let fence = FENCE_OPEN.is_match(inner).then(|| fence_len(inner));
+        let is_table = TABLE.is_match(inner)
+            || (inner.contains('|')
+                && lines
+                    .get(i + 1)
+                    .is_some_and(|l| TABLE_RULE.is_match(unquoted(l))));
+        let indented = |l: &str| l.starts_with("    ") || l.starts_with('\t');
+        let is_indented =
+            !in_list && block.is_empty() && indented(line) && !inner.is_empty() && fence.is_none();
+        if fence.is_some() || is_table || inner.is_empty() || RULE.is_match(inner) {
             block_sentences(&std::mem::take(&mut block), lang, &mut out);
         }
-        if let Some(fence) = fence {
+        if let Some(open) = fence {
+            let mark = &inner[..1];
+            // The fence that closes is as long as the one that opens, with nothing after it.
             let close = lines[i + 1..].iter().position(|l| {
-                l.trim_start()
-                    .trim_start_matches("> ")
-                    .trim_start()
-                    .starts_with(fence)
+                let l = unquoted(l).trim_end();
+                l.len() >= open && l.chars().all(|c| mark.starts_with(c))
             });
             i = close.map_or(lines.len(), |n| i + n + 2);
             name_once(&mut out, code);
@@ -399,8 +443,20 @@ pub fn speech(markdown: &str, lang: Lang) -> Vec<String> {
             name_once(&mut out, table);
             continue;
         }
+        if is_indented {
+            while i < lines.len() && (indented(lines[i]) || lines[i].trim().is_empty()) {
+                i += 1;
+            }
+            name_once(&mut out, code);
+            continue;
+        }
+        if MARKER.is_match(line) {
+            in_list = true;
+        } else if !inner.is_empty() && !line.starts_with(char::is_whitespace) {
+            in_list = false;
+        }
         i += 1;
-        if inner.is_empty() || RULE.is_match(line) {
+        if inner.is_empty() || RULE.is_match(inner) {
             continue;
         }
         if HEADING.is_match(line) {
@@ -408,15 +464,34 @@ pub fn speech(markdown: &str, lang: Lang) -> Vec<String> {
             block_sentences(&HEAD_MARK.replace(line, ""), lang, &mut out);
             continue;
         }
-        let text = MARKER.replace(line, "");
-        if text.len() != line.len() && !line.trim_start().starts_with('>') {
+        let text = MARKER.replace(inner, "");
+        if text.len() != inner.len() {
             block_sentences(&std::mem::take(&mut block), lang, &mut out);
         }
         block.push(' ');
         block.push_str(&TASK.replace(text.trim(), ""));
     }
     block_sentences(&block, lang, &mut out);
+    // The first sound waits for the whole first sentence, so that one is short.
+    if let Some(first) = out.first().filter(|s| s.chars().count() > FIRST).cloned() {
+        out.splice(0..1, cut_long(&first, FIRST).into_iter().map(String::from));
+    }
     out
+}
+
+/// A line without the marks of a quote and the spaces around them.
+fn unquoted(line: &str) -> &str {
+    let mut rest = line.trim_start();
+    while let Some(inner) = rest.strip_prefix('>') {
+        rest = inner.trim_start();
+    }
+    rest
+}
+
+/// The number of marks of the fence that `line` opens.
+fn fence_len(line: &str) -> usize {
+    let mark = line.chars().next();
+    line.chars().take_while(|c| Some(*c) == mark).count()
 }
 
 /// The first lines of a transcript file.
@@ -629,6 +704,45 @@ mod tests {
     }
 
     #[test]
+    fn numbers_prices_commands_and_keys_keep_their_meaning() {
+        for (text, want) in [
+            ("Set `1.25` now.", "Set 1.25 now."),
+            ("Version `0.3.0` and `-1`.", "Version 0.3.0 and -1."),
+            ("It costs $5/month.", "It costs $5 month."),
+            ("Run `/compact` now.", "Run compact now."),
+            ("Press `Ctrl+Shift+M`.", "Press Control Shift M."),
+            ("Wait (~5 minutes).", "Wait (about 5 minutes)."),
+            ("See $HOME/notes.", "See a path."),
+            ("This ~~old~~ new way.", "This old new way."),
+        ] {
+            assert_eq!(en(text), [want], "{text}");
+        }
+    }
+
+    #[test]
+    fn code_and_tables_in_other_forms_stay_silent_and_the_rest_is_heard() {
+        let code = "There is code on the screen.";
+        let table = "There is a table on the screen.";
+        assert_eq!(
+            en("> | a | b |\n> |---|---|\n> | secret | 2 |\n\nEnd."),
+            [table, "End."]
+        );
+        assert_eq!(
+            en("Look:\n\n    let x = foo(bar);\n\n    x.unwrap();\n\nEnd."),
+            ["Look:", code, "End."]
+        );
+        assert_eq!(en("````md\n```sh\nls\n```\n````\nEnd."), [code, "End."]);
+        assert_eq!(
+            en("```cargo test``` passes now.\n\nAnd more."),
+            ["Cargo test passes now.", "And more."]
+        );
+        assert_eq!(
+            en("- one\n\n    still one\n\nEnd."),
+            ["One", "Still one", "End."]
+        );
+    }
+
+    #[test]
     fn each_list_item_is_a_sentence_and_the_screen_line_ends_the_speech() {
         assert_eq!(
             en(
@@ -646,10 +760,14 @@ mod tests {
         let cut = en(&text);
         assert!(cut.len() > 2);
         assert!(cut.iter().all(|s| s.chars().count() <= LONG));
-        assert!(cut[0].ends_with(','), "{}", cut[0]);
+        assert!(
+            cut[0].ends_with(',') && cut[0].chars().count() <= FIRST,
+            "{}",
+            cut[0]
+        );
         assert_eq!(cut.join(" ").to_lowercase(), text.to_lowercase());
         // Text with no space at all still ends.
-        assert_eq!(en(&"ñ".repeat(1000)).len(), 5);
+        assert_eq!(en(&"ñ".repeat(1000)).len(), 6);
     }
 
     #[test]

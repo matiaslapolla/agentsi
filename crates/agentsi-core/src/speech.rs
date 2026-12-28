@@ -84,6 +84,8 @@ impl Speech {
         parts: Vec<SpeakPart>,
         voicing: &Voicing,
     ) -> Result<String, RpcError> {
+        let mut live = lock(&self.live);
+        // Under the lock, so that `pill_gone` ends a play that starts as the pill goes.
         if !core.has_subscriber(Topic::Dictation) {
             return Err(RpcError::new(
                 ErrorKind::Unavailable,
@@ -91,7 +93,6 @@ impl Speech {
                 "Start agentsi-pill, which speaks and listens.",
             ));
         }
-        let mut live = lock(&self.live);
         // A dictation that starts now sets its flag first and then stops the live plays, so one
         // of the two sees the other.
         if core.dictating() {
@@ -113,6 +114,10 @@ impl Speech {
     /// Speaks the reply of the terminal that Talk is on. It plays after a reply that still plays.
     pub fn reply(&self, core: &Core, terminal: &str, sentences: Vec<String>, voicing: &Voicing) {
         let mut live = lock(&self.live);
+        // Talk can have ended while the transcript was written.
+        if crate::converse::target(core).as_deref() != Some(terminal) || core.dictating() {
+            return;
+        }
         end_all(core, &mut live, |l| {
             l.now.terminal.as_deref() != Some(terminal)
         });

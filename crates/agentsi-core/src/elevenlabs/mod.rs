@@ -6,7 +6,7 @@ pub mod keys;
 
 use crate::state::lock;
 use crate::voice_config::{self, ElevenLabsConfig};
-use agentsi_proto::elevenlabs_api::ApiKey;
+use agentsi_proto::elevenlabs_api::{ApiKey, KeyPlace};
 use agentsi_proto::speech_api::FallbackReason;
 use agentsi_voice::Lang;
 use client::{Client, Failure};
@@ -45,6 +45,18 @@ impl ElevenLabs {
     }
 
     pub fn store_key(&self, key: ApiKey) -> Result<(), KeyError> {
+        let before = voice_config::load()
+            .map_err(KeyError::Failed)?
+            .elevenlabs
+            .key;
+        if before == Some(KeyPlace::Keyring)
+            && self.keys.read(KeyPlace::Keyring, false) == Err(KeyError::NoKeyring)
+        {
+            // A file now would leave the old key in a keyring that nobody looks at again.
+            return Err(KeyError::Failed(
+                "the keyring that holds the old key is not there. Remove the key first".into(),
+            ));
+        }
         let place = self.keys.store(&key)?;
         voice_config::update(|c| c.elevenlabs.key = Some(place)).map_err(KeyError::Failed)?;
         *lock(&self.cached) = Some(key);
@@ -58,8 +70,18 @@ impl ElevenLabs {
         let config =
             voice_config::update(|c| c.elevenlabs.enabled = false).map_err(KeyError::Failed)?;
         if let Some(place) = config.elevenlabs.key {
-            self.keys.remove(place)?;
-            voice_config::update(|c| c.elevenlabs.key = None).map_err(KeyError::Failed)?;
+            let removed = self.keys.remove(place);
+            if matches!(removed, Ok(()) | Err(KeyError::NoKeyring)) {
+                voice_config::update(|c| c.elevenlabs.key = None).map_err(KeyError::Failed)?;
+            }
+            if removed == Err(KeyError::NoKeyring) {
+                return Err(KeyError::Failed(
+                    "AgentSI does not use the key any more, but the keyring is not there, so it \
+                     can still hold the key"
+                        .into(),
+                ));
+            }
+            removed?;
         }
         Ok(())
     }

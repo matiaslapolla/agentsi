@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use agentsi_proto::Event as _;
+use agentsi_proto::events::Lagged;
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::VoiceState;
 use agentsi_ui::tokens::WorkState;
@@ -188,6 +189,8 @@ impl Chime {
                     self.play = None;
                 }
             }
+            // The end of the play may be missing.
+            Lagged::NAME => self.play = None,
             "voice.mic" => {
                 self.mic = n.params.get("open").and_then(|o| o.as_bool()) == Some(true);
             }
@@ -454,6 +457,12 @@ mod tests {
         chime.hear(&state("p1", "stopped"));
         let later = t0 + Duration::from_secs(300);
         assert_eq!(chime.consider(&a, &c, scene(later)), Err(Skip::Speaking));
+        chime.hear(&note("core.lagged", json!({"missed": 1})));
+        assert!(
+            chime.play.is_none(),
+            "the end may be among the missing events"
+        );
+        chime.hear(&state("p2", "playing"));
         chime.hear(&state("p2", "done"));
         assert_eq!(chime.consider(&a, &c, scene(later)), Ok(Tone::Ready));
         let later = later + Duration::from_secs(5);

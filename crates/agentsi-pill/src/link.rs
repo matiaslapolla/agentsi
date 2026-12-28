@@ -91,7 +91,7 @@ pub fn translate(n: &Notification) -> Option<LinkEvent> {
     }
     // Events are missing. A speech in progress may be stale, so the pill hides it.
     if n.parse::<Lagged>().is_some() {
-        return Some(LinkEvent::Input(Input::Disconnected));
+        return Some(LinkEvent::Input(Input::Lagged));
     }
     None
 }
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn a_lagged_notice_hides_the_speech() {
         let n = Notification::of::<Lagged>(&LaggedParams { missed: 3 });
-        assert_eq!(translate(&n), Some(LinkEvent::Input(Input::Disconnected)));
+        assert_eq!(translate(&n), Some(LinkEvent::Input(Input::Lagged)));
     }
 
     #[test]

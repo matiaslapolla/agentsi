@@ -125,7 +125,11 @@ impl Method for Set {
         them. The switch needs a key. With no default voice, the switch takes the first voice of \
         the account, which needs the network. With the switch on, the text of each play leaves the \
         machine.";
-    const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid, ErrorKind::Unavailable];
+    const ERRORS: &'static [ErrorKind] = &[
+        ErrorKind::Invalid,
+        ErrorKind::NotFound,
+        ErrorKind::Unavailable,
+    ];
     type Params = SetParams;
     type Result = Settings;
 }

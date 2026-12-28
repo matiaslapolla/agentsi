@@ -7810,7 +7810,7 @@
             "$ref": "#/components/schemas/Engine"
           },
           "error": {
-            "description": "Why the play failed.",
+            "description": "Why the play failed, or stopped with no word of the owner, for example because the pill\nstill wrote down a dictation.",
             "type": [
               "string",
               "null"
@@ -9107,11 +9107,11 @@
           }
         },
         {
-          "description": "Why a play failed.",
+          "description": "Why a play failed, or stopped with no word of the owner.",
           "name": "error",
           "required": false,
           "schema": {
-            "description": "Why a play failed.",
+            "description": "Why a play failed, or stopped with no word of the owner.",
             "type": [
               "string",
               "null"
@@ -9163,7 +9163,7 @@
       }
     },
     {
-      "description": "For the pill: one sentence of a play that runs, spoken by ElevenLabs. The text of the sentence leaves the machine. On an error, the pill speaks the sentence with the local voice, and the core sends voice.fallback. It answers conflict when the play has ended, or already fell back to the local voice.",
+      "description": "For the pill: one sentence of a play that runs, spoken by ElevenLabs. The text of the sentence leaves the machine. On an error, the pill speaks the sentence with the local voice, and the core sends voice.fallback. It answers conflict when the play has ended, already fell back to the local voice, or ElevenLabs is off now.",
       "errors": [
         {
           "code": -32602,
@@ -9281,6 +9281,13 @@
             "kind": "internal"
           },
           "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
         },
         {
           "code": -32000,
@@ -17023,11 +17030,11 @@
           }
         },
         {
-          "description": "Why the play failed.",
+          "description": "Why the play failed, or stopped with no word of the owner, for example because the pill\nstill wrote down a dictation.",
           "name": "error",
           "required": false,
           "schema": {
-            "description": "Why the play failed.",
+            "description": "Why the play failed, or stopped with no word of the owner, for example because the pill\nstill wrote down a dictation.",
             "type": [
               "string",
               "null"
