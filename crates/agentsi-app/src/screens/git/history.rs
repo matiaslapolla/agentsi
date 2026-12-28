@@ -1,7 +1,7 @@
 //! The History tab: the commit list, and for the selected commit its files at the left and
 //! the diff of one file at the right, in the diff view of Changes.
 
-use super::{DiffPane, DiffView, GitScreen, day, letter_tone, patch_view, press, short};
+use super::{DiffPane, DiffView, GitScreen, day, from_top, letter_tone, patch_view, press, short};
 use crate::columns::{self, ScreenColumn};
 use crate::screens::detail::{self, Fetch};
 use agentsi_proto::git_api::{GitShow, GitShowFile, GitShowParams, GitShowResult};
@@ -42,6 +42,12 @@ pub fn file_patch(patch: &str, file: &GitShowFile) -> Option<String> {
         .find("\ndiff --git ")
         .map_or(patch.len(), |i| start + 1 + i + 1);
     Some(patch[start..end].to_string())
+}
+
+/// The command that shows the whole diff of a file in a commit. It works in any folder.
+fn whole_commit(repo: &str, id: &str, path: &str) -> String {
+    let repo = crate::format::shell_word(repo);
+    format!("git -C {repo} show {} -- {}", short(id), from_top(path))
 }
 
 impl GitScreen {
@@ -112,7 +118,7 @@ impl GitScreen {
                 patch_view(&patch, truncated, &mut self.history.diff, cx)
             }
             None if truncated => {
-                DiffView::Message("The patch of this file is past the 512 KiB cut.".into())
+                DiffView::Message("This file is past the 512 KiB that show here.".into())
             }
             None => DiffView::Message("This file has no text change to show.".into()),
         });
@@ -211,6 +217,7 @@ impl GitScreen {
             state: self.history.diff.as_ref(),
             truncated: show.truncated,
             cut: "git-commit-cut",
+            whole: whole_commit(&self.folder(), &show.commit.id, &path),
             wrap: !self.room.side_by_side(),
         };
         let again = press(cx, |this: &mut Self, _, cx| {

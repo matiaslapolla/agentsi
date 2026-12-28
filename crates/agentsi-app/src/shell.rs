@@ -44,6 +44,7 @@ use crate::prompt::{Prompt, PromptEvent};
 use crate::screens::decisions::DecisionsScreen;
 use crate::screens::git::{GitScreen, Tab as GitTab};
 use crate::screens::meeting;
+use crate::screens::news;
 use crate::screens::parts::{FIRST_SCREEN_READY, Live, first_screen_ready};
 use crate::screens::settings::{OpenedSection, Section, SettingsFeed, SettingsFeedGlobal};
 use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec};
@@ -167,6 +168,8 @@ pub struct Shell {
     toasts: Entity<kit::Toasts>,
     /// The notices about the data that the owner closed.
     seen_notices: Vec<String>,
+    /// The version of the last "What's new". `None` until the core said where its data is from.
+    seen_version: Option<String>,
     persist: Persist,
     /// false until the restore ended: a save before it would write an empty layout.
     restored: bool,
@@ -285,6 +288,7 @@ impl Shell {
             menu_link: None,
             toasts,
             seen_notices: Vec::new(),
+            seen_version: None,
             persist,
             restored: false,
             save: None,
@@ -437,6 +441,7 @@ impl Shell {
         let mut saved = saved.unwrap_or_default();
         self.recent = Recent::load(&saved.recent);
         self.seen_notices = std::mem::take(&mut saved.seen_notices);
+        self.seen_version = saved.seen_version.take();
         self.sidebar_closed = saved.sidebar_closed;
         let (tree, order) = (
             std::mem::take(&mut saved.tree),
@@ -497,6 +502,36 @@ impl Shell {
             first_screen_ready();
         }
         cx.notify();
+    }
+
+    /// After an update, opens "What's new" one time in the detail. `updated_data` says that the
+    /// data is older than this version, for a version that saved none.
+    fn news_once(&mut self, updated_data: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A bench and a window that saves nothing would show it at each start.
+        if !self.restored || !matches!(self.persist, Persist::Save(_)) {
+            return;
+        }
+        if news::is_new(self.seen_version.as_deref(), updated_data, news::VERSION) {
+            if kit::Frame::has_room(window, self.sidebar_shown(window)) {
+                // The focus stays in the centre.
+                let panel = self.screen(ScreenSpec::news(), window, cx);
+                self.show_detail(panel, cx);
+            } else {
+                // The detail would cover the centre.
+                let me = cx.weak_entity();
+                let text = format!("AgentSI is now version {}.", news::VERSION);
+                let toast = kit::Toast::info(text).action("What's new", move |window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.show_screen(ScreenSpec::news(), window, cx)
+                    });
+                });
+                self.toasts.update(cx, |t, cx| t.show(toast, cx));
+            }
+        }
+        if self.seen_version.as_deref() != Some(news::VERSION) {
+            self.seen_version = Some(news::VERSION.into());
+            self.schedule_save(cx);
+        }
     }
 
     /// The core still has the project and the conversation of `spec`.
@@ -603,6 +638,7 @@ impl Shell {
                 .filter(|n| notices.is_empty() || notices.contains(n))
                 .cloned()
                 .collect(),
+            seen_version: self.seen_version.clone(),
         };
         if let Err(e) = layout::write(to, &layout) {
             eprintln!("agentsi-app: cannot save the layout: {e}");
@@ -1084,11 +1120,10 @@ impl Shell {
             Centre::Nothing => self.empty_centre(cx),
             Centre::Screen(p) => p.clone().into_any_element(),
             Centre::Terminals(_) => match (self.dock(), self.plan.as_ref().and_then(|p| p.size)) {
-                (Some(dock), Some((w, h))) => div()
-                    .w(Pixels::from(w))
-                    .h(Pixels::from(h))
-                    .child(dock)
-                    .into_any_element(),
+                (Some(dock), Some((w, h))) => {
+                    let (w, h): (Pixels, Pixels) = (w.into(), h.into());
+                    div().w(w).h(h).child(dock).into_any_element()
+                }
                 (Some(dock), None) => dock.into_any_element(),
                 (None, _) => div().into_any_element(),
             },
@@ -1135,12 +1170,10 @@ impl Render for Shell {
                 let _ = me.update(cx, |this, cx| this.set_detail_width(width, cx));
             });
         }
-        kit::layout::surface()
+        kit::layout::fill()
             .id("shell")
             .track_focus(&self.focus)
             .key_context("Shell")
-            .size_full()
-            .relative()
             .on_action(cx.listener(|this, _: &actions::TogglePalette, window, cx| {
                 this.toggle_palette(window, cx)
             }))
@@ -1335,6 +1368,12 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &actions::OpenGuide, window, cx| {
                 this.show_screen(ScreenSpec::guide(), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::OpenNews, window, cx| {
+                match news::entry(news::VERSION) {
+                    Some(_) => this.show_screen(ScreenSpec::news(), window, cx),
+                    None => this.notice("This version has no list of changes.", cx),
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &actions::OpenGuideStart, window, cx| {

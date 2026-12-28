@@ -31,9 +31,6 @@ pub fn register(c: &mut Catalog) {
 pub const SPEED_MIN: f32 = 0.75;
 pub const SPEED_MAX: f32 = 2.0;
 
-/// The samples per second of `voice.synthesize`.
-pub const SAMPLE_RATE: u32 = 24_000;
-
 /// What makes the sound.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

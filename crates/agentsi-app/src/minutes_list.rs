@@ -1,9 +1,6 @@
-//! The minutes of a product as a virtual list, read only: the body of the Meetings page. The list takes focus as one element. The arrow keys move a cursor, `Enter`
-//! opens the minutes of the cursor, and a row has no focus handle of its own.
-//!
-//! A row whose minutes have a call shows a play mark, and a click on it opens the Call screen.
-//! The list has no field for the call, so it asks `call.get` for the rows in view, once for
-//! each row and each read of the list.
+//! The minutes of a product as a virtual list, read only: the body of the Meetings page. The list
+//! takes focus as one element. The arrow keys move a cursor, `Enter` opens the minutes of the
+//! cursor, and a row has no focus handle of its own.
 
 use agentsi_proto::desk_api::{self, MinutesListParams, MinutesRow};
 use agentsi_ui::bench::Bench;

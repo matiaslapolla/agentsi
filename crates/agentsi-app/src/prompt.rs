@@ -7,10 +7,8 @@
 //! the text, or with the suggestion under the cursor after `Down`. A choice prompt has the list
 //! only. `Escape` and a click outside cancel.
 
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, radius, shadow, size, space, surface, text, weight};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{self, Field, Line, Row, Text, layout};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
 /// One answer in the list of a prompt.
@@ -42,13 +40,15 @@ impl EventEmitter<PromptEvent> for Prompt {}
 pub struct Prompt {
     title: SharedString,
     hint: Option<SharedString>,
-    input: Option<Entity<InputState>>,
+    input: Option<Line>,
     choices: Vec<Choice>,
     /// The suggestion under the cursor, as an index into `choices`.
     cursor: Option<usize>,
     /// The owner typed: until then the list shows each suggestion, also with a value in the input.
     edited: bool,
     focus: FocusHandle,
+    /// The list, which keeps the cursor in view.
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -62,7 +62,7 @@ impl Prompt {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Prompt {
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = kit::line("", window, cx);
         input.update(cx, |s, cx| s.set_value(initial.to_string(), window, cx));
         let subscriptions = vec![cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
             InputEvent::PressEnter { .. } => this.answer(cx),
@@ -86,6 +86,7 @@ impl Prompt {
             cursor: None,
             edited: false,
             focus,
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -103,7 +104,7 @@ impl Prompt {
             let focus = focus.clone();
             move |window, cx| window.focus(&focus, cx)
         });
-        Prompt {
+        let prompt = Prompt {
             title: title.into(),
             hint: None,
             input: None,
@@ -111,8 +112,11 @@ impl Prompt {
             choices,
             edited: false,
             focus,
+            scroll: ScrollHandle::new(),
             _subscriptions: Vec::new(),
-        }
+        };
+        prompt.follow_cursor(cx);
+        prompt
     }
 
     /// A line under the list, for example while the choices load.
@@ -133,7 +137,16 @@ impl Prompt {
         self.cursor = (!choices.is_empty()).then(|| current.min(choices.len() - 1));
         self.choices = choices;
         self.hint = hint;
+        self.follow_cursor(cx);
         cx.notify();
+    }
+
+    /// Brings the row of the cursor into view.
+    fn follow_cursor(&self, cx: &App) {
+        let shown = self.shown(cx);
+        if let Some(at) = shown.iter().position(|i| Some(*i) == self.cursor) {
+            self.scroll.scroll_to_item(at);
+        }
     }
 
     /// The labels of the choices, for the tests.
@@ -193,6 +206,7 @@ impl Prompt {
                     (Some(i), false) => i.saturating_sub(1),
                 };
                 self.cursor = Some(shown[to]);
+                self.follow_cursor(cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -207,89 +221,60 @@ impl Prompt {
 
 impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown(cx);
-        let rows: Vec<AnyElement> = shown
-            .into_iter()
-            .map(|i| {
-                let c = &self.choices[i];
-                let on = self.cursor == Some(i);
-                let value = c.value.clone();
-                div()
-                    .id(("prompt-choice", i))
-                    .debug_selector({
-                        let key = if c.value.is_empty() {
-                            "none".to_string()
-                        } else {
-                            c.value.clone()
-                        };
-                        move || format!("prompt-choice:{key}")
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .h(control::height_md())
-                    .pad_x(space(2))
-                    .rounded(radius::md())
-                    .cursor_pointer()
-                    .text_size(size::base())
-                    .text_color(text::primary())
-                    .when(on, |el| el.bg(surface::raised()))
-                    .hover(|el| el.bg(surface::raised()))
-                    .child(c.label.clone())
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(PromptEvent::Answer(value.clone()))),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        div()
+        let me = cx.weak_entity();
+        let rows = self.shown(cx).into_iter().map(|i| {
+            let c = &self.choices[i];
+            let (me, value) = (me.clone(), c.value.clone());
+            let key = if value.is_empty() {
+                "none".to_string()
+            } else {
+                value.clone()
+            };
+            div()
+                .debug_selector(move || format!("prompt-choice:{key}"))
+                .child(
+                    Row::new(("prompt-choice", i), c.label.clone())
+                        .cursor(self.cursor == Some(i))
+                        .on_open(move |_, cx| {
+                            let value = value.clone();
+                            let _ = me.update(cx, |_, cx| cx.emit(PromptEvent::Answer(value)));
+                        }),
+                )
+        });
+        let title = self.title.clone();
+        let hint = self.hint.clone();
+        let (field, title, hint) = match &self.input {
+            Some(input) => {
+                let field = Field::line("prompt-text", title, input);
+                let field = match hint {
+                    Some(h) => field.hint(h),
+                    None => field,
+                };
+                (Some(field), None, None)
+            }
+            None => (None, Some(Text::heading(title)), hint.map(Text::meta)),
+        };
+        layout::over()
             .id("prompt")
             .debug_selector(|| "prompt".into())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(space(16))
-            .bg(surface::base().alpha(control::SCRIM_ALPHA))
-            .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PromptEvent::Cancel)),
             )
             .child(
-                div()
+                layout::question()
                     .track_focus(&self.focus)
                     .key_context("Prompt")
                     .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
-                    .w(control::PALETTE_WIDTH)
-                    .flex()
-                    .flex_col()
-                    .gap(space(2))
-                    .p(space(3))
-                    .rounded(radius::lg())
-                    .bg(surface::overlay())
-                    .shadow(shadow::md())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(title)
+                    .children(field)
                     .child(
-                        div()
-                            .text_size(size::md())
-                            .font_weight(weight::SEMIBOLD)
-                            .text_color(text::primary())
-                            .child(self.title.clone()),
+                        layout::choices("prompt-choices")
+                            .track_scroll(&self.scroll)
+                            .children(rows),
                     )
-                    .when_some(self.input.clone(), |el, i| el.child(Input::new(&i)))
-                    .children(rows)
-                    .when_some(self.hint.clone(), |el, h| {
-                        el.child(
-                            div()
-                                .text_size(size::xs())
-                                .text_color(text::tertiary())
-                                .child(h),
-                        )
-                    }),
+                    .children(hint),
             )
     }
 }

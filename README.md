@@ -4,8 +4,8 @@
 
 **Agent Super Intelligence**
 
-An agency of role agents for your own products.<br>
-A PM, a dev, a QA, a scout and a social role read your product, meet and rank what to do next.<br>
+An agency of agents for your own projects.<br>
+You chat with them, they meet and rank what to do next, and they change code in a copy of your project.<br>
 You approve every change.
 
 [![Rust](https://github.com/matiaslapolla/agentsi/actions/workflows/rust.yml/badge.svg)](https://github.com/matiaslapolla/agentsi/actions/workflows/rust.yml)
@@ -14,94 +14,60 @@ You approve every change.
 ![Voice](https://img.shields.io/badge/voice-on%20device-8b5cf6)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/guide/img/desk-conversation-light.png">
-  <img width="900" alt="The front desk of the product Lumen. The roles PM, Dev and QA show their state. On the right, a conversation with the front desk shows a pending decision with Approve and Reject, a cost table and an open ticket." src="docs/guide/img/desk-conversation.png">
-</picture>
-
-<sub>A conversation, in the version before the present one. You ask Claude about the product, and the answer shows decisions, tables and tickets that you act on.</sub>
-
 [Install](#install) · [Build](#build-from-source) · [Guide](docs/guide/README.md) · [Roadmap](ROADMAP.md)
 
 </div>
 
 ## Why AgentSI
 
-- **You decide.** The roles read and propose. Nothing changes in a product until you approve it.
-- **One place for each product.** Terminals, meetings, stories, tickets, git and voice sit in one native Linux app.
-- **Voice on your device.** You dictate, and the roles talk back. The speech models run on your machine.
-- **It works with Claude Code.** Run `/agentsi` in the repo of a product, and the same front desk opens in your terminal.
+- **You decide.** An agent reads and proposes. It changes files only in a copy of the project, and you apply the changes. A merge, a push and a delete always ask.
+- **One place for each project.** Chats, terminals, meetings, stories, tickets and git sit in one native Linux app.
+- **Voice on your device.** You dictate, and the agents talk back. The speech models run on your machine.
+- **It works with Claude Code.** Run `/agentsi` in the repo of a project to work with its agents from your terminal.
 
 ## A tour
 
 <table>
   <tr>
-    <td width="50%"><img alt="A meeting of Lumen. The agent cards of PM, Dev and QA show Working and Speaking. Each role pane shows its tool lines and answer." src="docs/guide/img/agent-cards.png"></td>
-    <td width="50%"><img alt="The Tickets screen of Lumen with 12 open tickets. Each row shows its id, author, owner, kind and state." src="docs/guide/img/tickets.png"></td>
+    <td width="50%"><img alt="The minutes of a meeting with its question, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage." src="docs/guide/img/minute.png"></td>
+    <td width="50%"><img alt="One story, Send a reminder the day before, with the buttons Accept and merge and Reject the session, and its criteria." src="docs/guide/img/story.png"></td>
   </tr>
   <tr>
-    <td><b>Meetings with agent cards.</b> Each role answers one question. Its card shows when it reads, writes and speaks. The PM writes the minutes.</td>
-    <td><b>Tickets.</b> Notes, todos and questions from you, the roles and the story sessions. You promote a ticket to a story.</td>
-  </tr>
-  <tr>
-    <td><img alt="The front desk with a toast that says the build failed with 2 errors. In the sidebar, the rows docs and diff have a colored border." src="docs/guide/img/alert-toast-glow.png"></td>
-    <td><img alt="The minutes of a meeting with its question, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage." src="docs/guide/img/minute.png"></td>
-  </tr>
-  <tr>
-    <td><b>Alerts.</b> A blocked pane or a failed build gets a border in its state color, a toast, a tone and a system notification.</td>
-    <td><b>Minutes.</b> A meeting ends in priorities and decisions. Play reads it aloud, with one voice for each agent.</td>
-  </tr>
-  <tr>
-    <td><img alt="One story, Send a reminder the day before, with the buttons Accept and merge and Reject the session, and its criteria." src="docs/guide/img/story.png"></td>
-    <td><img alt="The Tickets page of Lumen, with an add field and the open tickets." src="docs/guide/img/tickets.png"></td>
-  </tr>
-  <tr>
+    <td><b>Meetings.</b> Write <code>@all</code> and a question in a chat. Each agent answers, and a card has the decisions. Play reads it aloud.</td>
     <td><b>Stories.</b> A story runs in a sandboxed git worktree. You review the diff before anything merges.</td>
-    <td><b>Tickets.</b> Notes, tasks and questions of a project, from you and from the agents.</td>
+  </tr>
+  <tr>
+    <td><img alt="The Git screen of Lumen with the changed files, a diff and a field for the commit message." src="docs/guide/img/git.png"></td>
+    <td><img alt="The search with the letters meet typed." src="docs/guide/img/palette.png"></td>
+  </tr>
+  <tr>
+    <td><b>Git.</b> Changes, history, branches and a git config for each project. The app never forces a push.</td>
+    <td><b>Search.</b> One field finds chats, meetings, stories, tickets, files and commands.</td>
   </tr>
 </table>
 
 <details>
-<summary><b>More screens</b>: settings, health, light theme, git, palette</summary>
+<summary><b>The window of version 0.2.0</b></summary>
 <br>
 
 | | |
 |---|---|
-| ![The Settings screen with the sections Owner and Appearance.](docs/guide/img/settings.png) | ![Settings, section Health. Each check shows ok or fail, with Check again.](docs/guide/img/settings-health.png) |
-| ![Settings, section Appearance, in the light theme. Color theme and Motion show below Density, Corners and Text size.](docs/guide/img/settings-appearance-light.png) | ![The Tickets screen in the light theme.](docs/guide/img/tickets-light.png) |
-| ![The Git screen of Lumen with the changed files, a diff and a field for the commit message.](docs/guide/img/git.png) | ![The command palette with the letters meet typed.](docs/guide/img/palette.png) |
+| ![The front desk of 0.2.0 with a conversation.](docs/guide/img/desk-conversation.png) | ![The front desk of 0.2.0 in the light theme.](docs/guide/img/desk-conversation-light.png) |
+| ![A meeting of 0.2.0 with a card for each role.](docs/guide/img/agent-cards.png) | ![An alert of 0.2.0.](docs/guide/img/alert-toast-glow.png) |
+| ![The Tickets page of 0.2.0.](docs/guide/img/tickets.png) | ![The Tickets page of 0.2.0 in the light theme.](docs/guide/img/tickets-light.png) |
+| ![Settings of 0.2.0, section Health.](docs/guide/img/settings-health.png) | ![Settings of 0.2.0, section Appearance.](docs/guide/img/settings-appearance-light.png) |
 
 </details>
 
-## What exists today
+## What it does
 
-The desktop app:
-
-- One sidebar with what needs you in all projects, and with the chats and the terminals of each project.
-- One chat or up to four terminals in the middle, and one detail beside it: files, git, a ticket, a story or minutes.
-- The window opens with no core, and connects again by itself.
-- Chats with your agents. An agent reads the product, and the answer shows plans, decisions, stories, changes, tickets, tables and charts. You approve or reject a decision in place.
-- Tickets: notes, todos and questions, with filters. You promote a ticket to a story.
-- Meetings in a chat: write `@all` and a question. The answers come one by one, and then a card with the decisions.
-- Play on each message, with one voice for each agent.
-- Alerts: a border in the state color, toasts, tones, the list "Needs you", and system notifications.
-- A project from one click on its folder, one search for everything in it, and a record of what happened.
-- Actions that needed a command before: new decisions, archive and restore, reflect, and "Run in Claude".
-- Settings: owner, appearance (theme, text size, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
-- A git panel with a git config for each product, and context menus on projects, chats, terminals, stories and meetings.
-
-Voice, on your device:
-
-- Dictation into a terminal pane, by holding a key or by toggle.
-- Talk: you speak to a Claude Code pane, and the pill speaks the reply.
-- The models are Parakeet for speech in, Kokoro for speech out and Silero for the voice detector. They run on your machine. ElevenLabs is an option for speech out. It is off by default, because it sends the text to elevenlabs.io.
-
-The agency:
-
-- Meetings in which each role answers one question. The PM writes the minutes, and Play reads the answers aloud.
-- Stories that run in sandboxed git worktrees. You review the diff before anything merges.
-- MCP tools for tickets, so a Claude Code session can add and update tickets.
-- The Claude Code plugin. Run `/agentsi` in the repo of a product to open the front desk.
+- **Chats** with an agent in charge, in the modes Read, Ask and Auto-edit. Before a command or a change that needs you, you see exactly what it is.
+- **"Needs you"**: one list of what waits, failed or is ready to review, in all projects.
+- **Agents** from a template or from one sentence, with versions, memory that you can edit, and triggers: a schedule, a commit, a CI result or a ticket.
+- **Up to four terminals** side by side, and one detail beside them: files, git, a ticket, a story, minutes or the activity of the project.
+- **Voice**: dictation into a terminal, Talk with a Claude Code terminal, and Play on each message. Parakeet, Kokoro and Silero run on your machine. ElevenLabs is an option, and it is off by default because it sends the text away.
+- **Codex** can run an agent in place of Claude. This is experimental.
+- **MCP tools and a Claude Code plugin**, so a session in your terminal sees the tickets, the minutes and the decisions.
 
 ## Status
 
@@ -113,7 +79,7 @@ AgentSI is a personal tool, shared as it is. Linux is the only tested platform. 
 |---|---|
 | `agentsi` | The command line client of the core. |
 | `agentsi-core` | The daemon. It holds the data, the meetings, the stories and the terminals. |
-| `agentsi-app` | The desktop app. It starts the core when no core runs. |
+| `agentsi-app` | The desktop app. It starts the core when none runs. |
 | `agentsi-pill` | The small voice window. It listens for dictation and Talk, and it speaks. |
 
 ## Install

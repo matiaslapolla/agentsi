@@ -17,12 +17,11 @@ pub const LOAD_ALLOWANCE: Duration = Duration::from_secs(60);
 /// The longest recording of hold dictation. At this limit the pill ends the recording and
 /// transcribes it. Toggle dictation has no such limit: it sends a piece at each pause.
 pub const LISTENING_LIMIT: Duration = Duration::from_secs(120);
-/// How long toggle dictation listens with no speech before it stops.
+/// How long toggle dictation listens with no speech, and conversation mode with no turn, before it
+/// stops.
 pub const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The line when toggle dictation stops for lack of speech.
 pub const QUIET_STOPPED: &str = "Dictation stopped: no speech for 10 min";
-/// How long conversation mode listens with no turn before it stops.
-pub const TURN_QUIET_LIMIT: Duration = QUIET_LIMIT;
 /// The line when conversation mode stops for lack of a turn.
 pub const TURN_QUIET_STOPPED: &str = "Conversation stopped: no turn for 10 min";
 /// How long the pill waits for the reply of the pane. The Stop hook of the pane ends the wait.

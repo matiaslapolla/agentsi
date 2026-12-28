@@ -200,15 +200,6 @@ pub struct ReflectionEntry {
     pub cost_usd: Option<f64>,
 }
 
-impl ReflectionEntry {
-    /// An applied entry whose memory changed something, and that no later line reverted.
-    pub fn can_revert(&self) -> bool {
-        self.reverts.is_none()
-            && self.status == "applied"
-            && self.memory.iter().any(|m| !m.diff.trim().is_empty())
-    }
-}
-
 /// `Number.prototype.toFixed`: the exact decimal value of the float, with a half rounded up.
 pub fn to_fixed(v: f64, digits: usize) -> String {
     let exact = format!("{:.60}", v.abs());
@@ -422,22 +413,6 @@ mod tests {
         .unwrap();
         assert_eq!(e.proposal.unwrap().agent, "dev");
         assert!(e.memory.is_empty() && e.consumed.is_none());
-    }
-
-    #[test]
-    fn only_an_applied_entry_with_a_diff_can_be_reverted() {
-        let change = MemoryChange {
-            diff: "@@".into(),
-            ..MemoryChange::default()
-        };
-        let mut e = ReflectionEntry {
-            status: "applied".into(),
-            memory: vec![change],
-            ..ReflectionEntry::default()
-        };
-        assert!(e.can_revert());
-        e.status = "reverted".into();
-        assert!(!e.can_revert());
     }
 
     #[test]

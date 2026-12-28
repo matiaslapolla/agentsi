@@ -21,7 +21,7 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
 use super::detail::{self, Fetch};
-use super::parts::first_screen_ready;
+use super::parts::{first_screen_ready, role_label};
 use super::ticket_rows::story_state;
 use crate::delayed::{self, Dispatch};
 use crate::menus::{self, Target};
@@ -558,8 +558,11 @@ impl StoryScreen {
             .child(Text::title(s.title.clone()))
             .child(badges)
             .child(Text::meta(format!(
-                "owner {} · {} · approval {} · proposed by {}{minutes}",
-                s.owner_role, s.status, s.approval, s.proposed_by,
+                "agent {} · {} · {} · proposed by {}{minutes}",
+                role_label(&s.owner_role),
+                spoken(&s.status),
+                approval(&s.approval),
+                role_label(&s.proposed_by),
             )))
     }
 
@@ -743,10 +746,43 @@ impl StoryScreen {
     }
 }
 
+/// The word of a state without its underscore: `not implemented`.
+fn spoken(state: &str) -> String {
+    state.replace('_', " ")
+}
+
+fn approval(state: &str) -> String {
+    match state {
+        "pending" => "waits for your approval".into(),
+        other => spoken(other),
+    }
+}
+
+/// "As an owner," or "As a developer,". A text that starts with its own article keeps it.
+fn as_a(who: &str) -> String {
+    let who = who.trim();
+    let first = who.split_whitespace().next().unwrap_or_default();
+    if ["a", "an", "the"].contains(&first.to_lowercase().as_str()) {
+        return format!("As {who},");
+    }
+    // The sound decides: "a user", "an hour", and in short capitals the name of the letter.
+    let capitals = first.len() < 5 && first.chars().all(|c| c.is_ascii_uppercase());
+    if capitals {
+        let an = first.starts_with(|c| "AEFHILMNORSX".contains(c));
+        return format!("As {} {who},", if an { "an" } else { "a" });
+    }
+    let word = first.to_lowercase();
+    let consonant = ["uni", "use", "usa", "one", "eu"];
+    let vowel = ["hour", "honest", "heir"];
+    let starts = |list: &[&str]| list.iter().any(|w| word.starts_with(w));
+    let an = starts(&vowel) || word.starts_with(['a', 'e', 'i', 'o', 'u']) && !starts(&consonant);
+    format!("As {} {who},", if an { "an" } else { "a" })
+}
+
 fn want(s: &Story) -> Div {
     let mut lines = Vec::new();
     if let Some(a) = s.as_a.as_deref().filter(|a| !a.is_empty()) {
-        lines.push(format!("As a {a},"));
+        lines.push(as_a(a));
     }
     lines.push(format!("I want {},", s.i_want));
     lines.push(format!("so that {}.", s.so_that));
@@ -892,8 +928,27 @@ impl Render for StoryScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pending, last_lines, pending_lines};
+    use super::{Pending, approval, as_a, last_lines, pending_lines, spoken};
     use agentsi_proto::story_api::{Story, StoryConfig};
+
+    #[test]
+    fn a_story_reads_as_a_sentence() {
+        for (who, line) in [
+            ("owner", "As an owner,"),
+            ("developer", "As a developer,"),
+            ("user of the app", "As a user of the app,"),
+            ("hourly worker", "As an hourly worker,"),
+            ("UX designer", "As a UX designer,"),
+            ("HR lead", "As an HR lead,"),
+            ("an admin", "As an admin,"),
+            ("the PM", "As the PM,"),
+        ] {
+            assert_eq!(as_a(who), line);
+        }
+        assert_eq!(spoken("not_implemented"), "not implemented");
+        assert_eq!(approval("changes_requested"), "changes requested");
+        assert_eq!(approval("pending"), "waits for your approval");
+    }
 
     fn story() -> Story {
         serde_json::from_value(serde_json::json!({

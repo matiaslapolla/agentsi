@@ -11,12 +11,12 @@ use agentsi_proto::Event as _;
 use agentsi_proto::events::Lagged;
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::VoiceState;
-use agentsi_ui::tokens::WorkState;
 use gpui_kit::{App, Global};
 
 use crate::alerts::Alert;
 use crate::alerts_file::{AlertsConfig, Minute};
 use crate::sound::{self, RATE};
+use crate::work::WorkState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {

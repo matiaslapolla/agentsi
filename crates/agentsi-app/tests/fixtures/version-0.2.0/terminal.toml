@@ -1,0 +1,5 @@
+font_size = 15
+line_height = 1.4
+cursor_style = "bar"
+scrollback_mb = 20
+copy_on_select = true

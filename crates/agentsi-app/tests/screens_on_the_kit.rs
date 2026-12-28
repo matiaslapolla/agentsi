@@ -1,85 +1,80 @@
-//! A screen that moved to `agentsi_ui::kit` has no raw color, size or font value.
+//! The app draws with `agentsi_ui::kit`, so none of its files has a raw color, size or font value.
 #[path = "../../agentsi-ui/tests/raw_values/mod.rs"]
 mod raw_values;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use raw_values::{Rule, find_in};
 
-/// The files that moved, from `src/`. A unit that moves a screen adds its files here.
-const MOVED: &[&str] = &[
-    "files.rs",
-    "grid.rs",
-    "minutes_list.rs",
-    "screens/activity.rs",
-    "screens/activity/github.rs",
-    "screens/activity/run.rs",
-    "screens/add_project.rs",
-    "screens/agent/definition.rs",
-    "screens/agent/draft.rs",
-    "screens/agent/learning.rs",
-    "screens/agent/mod.rs",
-    "screens/agent/triggers.rs",
-    "screens/agent/versions.rs",
-    "screens/agent/words.rs",
-    "screens/agent_list.rs",
-    "screens/changes.rs",
-    "screens/chat/composer.rs",
-    "screens/chat/items.rs",
-    "screens/chat/meeting.rs",
-    "screens/chat/mod.rs",
-    "screens/chat/model.rs",
-    "screens/chat/parts.rs",
-    "screens/chat/rows.rs",
-    "screens/chat/suggest.rs",
-    "screens/decisions.rs",
-    "screens/detail.rs",
-    "screens/git.rs",
-    "screens/git/branches.rs",
-    "screens/git/history.rs",
-    "screens/git/sync.rs",
-    "screens/git_config.rs",
-    "screens/minute.rs",
-    "screens/minutes.rs",
-    "screens/project.rs",
-    "screens/project/forms.rs",
-    "screens/sessions.rs",
-    "screens/settings.rs",
-    "screens/settings/alerts.rs",
-    "screens/settings/appearance.rs",
-    "screens/settings/data.rs",
-    "screens/settings/devices.rs",
-    "screens/settings/dictation.rs",
-    "screens/settings/elevenlabs.rs",
-    "screens/settings/git.rs",
-    "screens/settings/github.rs",
-    "screens/settings/health.rs",
-    "screens/settings/keep.rs",
-    "screens/settings/keys.rs",
-    "screens/settings/models.rs",
-    "screens/settings/sample.rs",
-    "screens/settings/terminal.rs",
-    "screens/settings/vocabulary.rs",
-    "screens/settings/voice.rs",
-    "screens/settings/you.rs",
-    "screens/stories.rs",
-    "screens/story.rs",
-    "screens/ticket.rs",
-    "screens/tickets.rs",
-    "shell/detail.rs",
-    "shell/link.rs",
-    "shell/palette_actions.rs",
-    "sidebar.rs",
-    "verdicts.rs",
-    "voice.rs",
+/// What draws no screen: the bench turns the wheel by a number, and a test sets the size of its
+/// window.
+const NO_SCREEN: [&str; 3] = ["bench.rs", "shots.rs", "tests.rs"];
+
+/// What a file needs and the kit does not have, with the reason.
+const NEEDED: [(&str, &str, &str); 7] = [
+    ("keys.rs", "`gpui_kit::component::kbd`", "the name of a key"),
+    (
+        "columns.rs",
+        "`gpui_kit::component::resizable`",
+        "the edge that the owner drags",
+    ),
+    (
+        "centre.rs",
+        "`gpui_kit::component::Placement`",
+        "a side of a terminal",
+    ),
+    (
+        "menu_actions.rs",
+        "`gpui_kit::component::Placement`",
+        "a side of a terminal",
+    ),
+    (
+        "appearance.rs",
+        "`agentsi_ui::tokens`",
+        "the names of the bundled fonts",
+    ),
+    (
+        "alert_actions.rs",
+        "`gpui_kit::component::WindowExt`",
+        "a notification of the system",
+    ),
+    (
+        "alert_actions.rs",
+        "`gpui_kit::component::notification`",
+        "a notification of the system",
+    ),
 ];
 
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        if path.is_dir() {
+            if name != "tests" {
+                files(&path, out);
+            }
+        } else if name.ends_with(".rs") && !NO_SCREEN.contains(&name.as_str()) {
+            out.push(path);
+        }
+    }
+}
+
 #[test]
-fn no_screen_on_the_kit_has_a_raw_value() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let found: Vec<String> = MOVED
+fn no_file_of_the_app_has_a_raw_value() {
+    let mut all = Vec::new();
+    files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+    assert!(all.len() > 80, "{} files", all.len());
+    for moved in ["agents.rs", "pane.rs", "prompt.rs", "screens/meeting.rs"] {
+        assert!(all.iter().any(|f| f.ends_with(moved)), "{moved}");
+    }
+    let found: Vec<String> = all
         .iter()
-        .flat_map(|file| find_in(&src.join(file), Rule::Screen))
+        .flat_map(|f| find_in(f, Rule::Screen))
+        .filter(|problem| {
+            !NEEDED.iter().any(|(file, what, _)| {
+                problem.contains(&format!("/{file} ")) && problem.ends_with(what)
+            })
+        })
         .collect();
     assert!(found.is_empty(), "{}", found.join("\n"));
 }

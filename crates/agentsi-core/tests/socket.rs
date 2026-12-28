@@ -111,7 +111,10 @@ fn shutdown_replies_then_stops_the_core_and_removes_the_socket() {
 #[test]
 fn a_core_stops_when_its_socket_folder_is_deleted() {
     let dir = TempDir::new();
-    let mut core = CoreProc::start(&dir);
+    // The core opens its data while this test deletes the folder, so the data is in another one.
+    let data = TempDir::new();
+    let env = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"].map(|n| (n, &*data.0));
+    let mut core = CoreProc::start_with(&dir, &env);
     std::fs::remove_dir_all(&dir.0).unwrap();
     let child = core.child.as_mut().unwrap();
     wait_until("the core stops", || child.try_wait().unwrap().is_some());

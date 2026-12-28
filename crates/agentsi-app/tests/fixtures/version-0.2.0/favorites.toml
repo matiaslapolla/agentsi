@@ -1,0 +1,12 @@
+[[favorite]]
+label = "Front desk"
+product = "lumen"
+kind = "screen"
+target = "desk"
+
+[[favorite]]
+label = "Build"
+product = "@studio/demo"
+kind = "command"
+target = "cargo build --release"
+folder = "/home/ana/demo"

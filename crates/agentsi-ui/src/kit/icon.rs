@@ -47,11 +47,13 @@ pub enum Icon {
     Smaller,
     Stop,
     Table,
+    Talk,
     Terminal,
     Ticket,
     Trash,
     TryAgain,
     Undo,
+    Up,
     Wider,
 }
 
@@ -99,27 +101,24 @@ impl Icon {
             Icon::Smaller => IconName::Minimize2,
             Icon::Stop => IconName::Square,
             Icon::Table => IconName::Table,
+            Icon::Talk => IconName::Mic,
             Icon::Terminal => IconName::SquareTerminal,
             Icon::Ticket => IconName::Ticket,
             Icon::Trash => IconName::Trash,
             Icon::TryAgain => IconName::RotateCw,
             Icon::Undo => IconName::Undo2,
+            Icon::Up => IconName::ArrowUp,
             Icon::Wider => IconName::Maximize2,
         }
     }
 
     /// The icon in the color of the text around it, or in `color`.
     pub(super) fn draw(self, small: bool, color: Option<Hsla>) -> Drawn {
-        Icon::draw_path(self.path(), small, color)
-    }
-
-    pub(super) fn path(self) -> SharedString {
-        self.name().path()
-    }
-
-    /// The icon at a path of [`Assets`].
-    pub(super) fn draw_path(icon: SharedString, small: bool, color: Option<Hsla>) -> Drawn {
-        Drawn { icon, small, color }
+        Drawn {
+            icon: self.name().path(),
+            small,
+            color,
+        }
     }
 }
 
