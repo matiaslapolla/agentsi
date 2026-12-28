@@ -307,6 +307,36 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_before_2_1_257_says_how_to_update_and_does_not_fail_the_run() {
+        let mut f = healthy();
+        f.tools.insert("claude", "2.1.256 (Claude Code)");
+        let r = checks(&mut f);
+        assert!(passed(&r));
+        let line = lines(&r).pop().unwrap();
+        assert!(
+            line.starts_with("fail     claude version (optional)"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with(
+                "2.1.256 (Claude Code) is older than 2.1.257. Update it with \
+                 `claude update`. It blocks the option that gives a resumed desk conversation \
+                 its present instructions."
+            ),
+            "{line}"
+        );
+        f.tools.insert("claude", "hello");
+        let unread = checks(&mut f).pop().unwrap();
+        assert_eq!(unread.status, Status::Fail);
+        assert_eq!(
+            unread.detail,
+            "/bin/claude gives no version that AgentSI can read"
+        );
+        f.tools.insert("claude", "2.1.257 (Claude Code)");
+        assert_eq!(checks(&mut f).pop().unwrap().status, Status::Ok);
+    }
+
+    #[test]
     fn an_optional_failure_does_not_fail_the_run() {
         let mut f = healthy();
         f.tools.remove("espeak-ng");

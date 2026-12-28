@@ -12,13 +12,31 @@ use std::path::{Path, PathBuf};
 
 /// A fake `claude`. `auth status` prints `$dir/auth`. Else it counts its starts, keeps its
 /// arguments and answers each stdin line. A line with `hang` never ends its reply, and a line
-/// with `slow` ends it after two seconds, and a line with `crash` stops the program.
+/// with `slow` ends it after two seconds, and a line with `crash` stops the program. Like Claude
+/// Code, it gives a running total as the cost, from `$dir/saved` cents on a resume, and it keeps
+/// the first system prompt of the session unless the snapshot is off. `prompt-<n>` is the prompt
+/// that the model gets.
 const FAKE: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 if [ "$1" = auth ]; then cat "$dir/auth"; exit 0; fi
+if [ "$1" = --version ]; then cat "$dir/version"; exit 0; fi
 n=$(cat "$dir/starts" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$dir/starts"
 printf '%s\n' "$@" > "$dir/args-$n"
 echo "$$" >> "$dir/pids"
+cents=0; snapshot=on
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --system-prompt) prompt="$2";;
+    --system-prompt-snapshot) snapshot="$2";;
+    --resume) cents=$(cat "$dir/saved" 2>/dev/null || echo 0);;
+  esac
+  shift
+done
+if [ "$snapshot" = on ]; then
+  [ -f "$dir/recorded" ] || printf '%s' "$prompt" > "$dir/recorded"
+  prompt=$(cat "$dir/recorded")
+fi
+printf '%s' "$prompt" > "$dir/prompt-$n"
 echo '{"type":"system","subtype":"init"}'
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$dir/stdin"
@@ -29,7 +47,8 @@ while IFS= read -r line; do
   esac
   echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}'
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"},{"type":"tool_use","name":"mcp__agentsi__show_decisions","input":{"ids":[1]}}]}}'
-  echo '{"type":"result","is_error":false,"total_cost_usd":0.01,"duration_ms":5}'
+  cents=$((cents + 1))
+  printf '{"type":"result","is_error":false,"total_cost_usd":%d.%02d,"duration_ms":5}\n' $((cents / 100)) $((cents % 100))
 done
 "#;
 
@@ -73,6 +92,7 @@ fn setup(dir: &TempDir, auth: &str) -> World {
     std::fs::write(&fake, FAKE).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(bin.join("auth"), auth).unwrap();
+    std::fs::write(bin.join("version"), "2.1.358 (Claude Code)\n").unwrap();
     World { home, bin }
 }
 
@@ -256,6 +276,92 @@ fn after_a_core_restart_the_process_resumes_the_same_session() {
     let args = read(&w.bin.join("args-2"));
     assert!(args.contains(&format!("--resume\n{session}\n")), "{args}");
     assert!(!args.contains("--session-id"));
+}
+
+/// The costs of the stored `end` items, in cents.
+fn cents(history: &Value) -> Vec<i64> {
+    history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["item"]["cost_usd"].as_f64())
+        .map(|usd| (usd * 100.0).round() as i64)
+        .collect()
+}
+
+fn say(c: &mut Framed, text: &str) {
+    c.ok("desk.send", json!({"product": "alpha", "text": text}));
+    reply_ends(c);
+}
+
+#[test]
+fn each_turn_stores_its_own_cost_and_not_the_running_total() {
+    let dir = TempDir::new();
+    let w = setup(&dir, READY);
+    let config = dir.0.join("claude-config");
+    let core = start(&dir, &w, &[("CLAUDE_CONFIG_DIR", config.to_str().unwrap())]);
+    let mut c = connect(&core);
+    say(&mut c, "one");
+    say(&mut c, "two");
+    assert_eq!(cents(&history(&mut c)), [1, 1]);
+
+    // The core killed the process, so Claude Code saved no total: the count starts at zero.
+    c.ok("desk.stop", json!({"product": "alpha"}));
+    say(&mut c, "three");
+    assert_eq!(cents(&history(&mut c)), [1, 1, 1]);
+
+    // A process that ended by itself saved its total, and the next one counts from there.
+    c.ok("desk.stop", json!({"product": "alpha"}));
+    let session = history(&mut c)["session"].as_str().unwrap().to_string();
+    let project = config.join("projects/-repo");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join(format!("{session}.jsonl")),
+        "{\"type\":\"cost-state\",\"totalCostUSD\":0.4}\n",
+    )
+    .unwrap();
+    std::fs::write(w.bin.join("saved"), "40").unwrap();
+    say(&mut c, "four");
+    say(&mut c, "five");
+    assert_eq!(cents(&history(&mut c)), [1, 1, 1, 1, 1]);
+    assert_eq!(read(&w.bin.join("starts")).trim(), "3");
+}
+
+/// Two processes of one session, with another brief before the second. Gives the prompt that
+/// the model gets from the second one, and its arguments.
+fn resumed_with_a_new_brief(version: &str) -> (String, String) {
+    let dir = TempDir::new();
+    let w = setup(&dir, READY);
+    std::fs::write(w.bin.join("version"), version).unwrap();
+    let core = start(&dir, &w, &[]);
+    let mut c = connect(&core);
+    say(&mut c, "one");
+    c.ok("desk.stop", json!({"product": "alpha"}));
+    agentsi_store::db::open_writer(&w.home.join("agentsi.db"))
+        .unwrap()
+        .execute_batch(
+            "update briefs set data = replace(data, 'Reach ten owners', 'Reach fifty owners')",
+        )
+        .unwrap();
+    say(&mut c, "two");
+    (read(&w.bin.join("prompt-2")), read(&w.bin.join("args-2")))
+}
+
+#[test]
+fn a_resumed_session_gets_the_present_system_prompt() {
+    let (prompt, args) = resumed_with_a_new_brief("2.1.257 (Claude Code)");
+    assert!(args.contains("--resume\n"), "{args}");
+    assert!(prompt.contains("Reach fifty owners"), "{prompt}");
+    assert!(!prompt.contains("Reach ten owners"), "{prompt}");
+}
+
+#[test]
+fn an_older_claude_runs_the_desk_without_the_snapshot_flag() {
+    for version in ["2.1.256 (Claude Code)", "no version"] {
+        let (_, args) = resumed_with_a_new_brief(version);
+        assert!(args.contains("--resume\n"), "{args}");
+        assert!(!args.contains("--system-prompt-snapshot"), "{args}");
+    }
 }
 
 #[test]

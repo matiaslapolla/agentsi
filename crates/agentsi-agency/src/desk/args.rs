@@ -5,6 +5,7 @@
 //! because a restart of the core resumes the session.
 
 use agentsi_proto::desk_session_api::view_tools;
+use agentsi_proto::doctor::CLAUDE_FRESH_PROMPT;
 use serde_json::json;
 
 /// The built-in tools of the desk session. They only read.
@@ -42,6 +43,8 @@ pub struct DeskCall {
     pub session: String,
     /// True: `--resume` the stored session. False: `--session-id` starts it.
     pub resume: bool,
+    /// The version of the `claude` that runs. `None` counts as an old one.
+    pub claude: Option<[u32; 3]>,
 }
 
 /// The tools of `--allowedTools`: the read tools, the read tools of `agentsi mcp` and one
@@ -109,6 +112,11 @@ pub fn desk_args(c: &DeskCall) -> Vec<String> {
     args.extend(["--allowedTools".into(), allowed_tools().join(",")]);
     if let Some(e) = &c.effort {
         args.extend(["--effort".into(), e.clone()]);
+    }
+    // Without it, a resumed session keeps the system prompt of its first request. An older
+    // Claude Code refuses the flag.
+    if c.claude >= Some(CLAUDE_FRESH_PROMPT) {
+        args.extend(["--system-prompt-snapshot".into(), "off".into()]);
     }
     let session = if c.resume { "--resume" } else { "--session-id" };
     args.extend([session.into(), c.session.clone()]);
@@ -181,6 +189,7 @@ mod tests {
             socket: "/run/core.sock".into(),
             session: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
             resume,
+            claude: Some([2, 1, 257]),
         }
     }
 
@@ -205,6 +214,7 @@ mod tests {
         );
         assert_eq!(at("--model"), "opus");
         assert_eq!(at("--system-prompt"), "the system");
+        assert_eq!(at("--system-prompt-snapshot"), "off");
         assert_eq!(at("--permission-mode"), "dontAsk");
         assert_eq!(at("--permission-prompts"), "none");
         assert_eq!(at("--effort"), "high");

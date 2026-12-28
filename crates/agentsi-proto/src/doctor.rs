@@ -74,6 +74,16 @@ pub const CLAUDE_FLAGS: &[&str] = &[
     "--disable-slash-commands",
 ];
 
+/// The first Claude Code that can give a resumed desk conversation the present system prompt.
+pub const CLAUDE_FRESH_PROMPT: [u32; 3] = [2, 1, 257];
+
+/// The version in the output of `claude --version`, such as `2.1.257 (Claude Code)`.
+pub fn claude_version(text: &str) -> Option<[u32; 3]> {
+    let mut parts = text.split_whitespace().next()?.split('.');
+    let mut next = || parts.next()?.parse().ok();
+    Some([next()?, next()?, next()?])
+}
+
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_string()
 }
@@ -123,6 +133,11 @@ const CHECKS: &[Check] = &[
     check("espeak-ng", Level::Optional, "voice mode and calls"),
     check("voice models", Level::Optional, "voice mode and calls"),
     check("audio devices", Level::Optional, "voice mode and calls"),
+    check(
+        "claude version",
+        Level::Optional,
+        "the option that gives a resumed desk conversation its present instructions",
+    ),
 ];
 
 fn ok(detail: impl Into<String>) -> (Status, String) {
@@ -219,6 +234,21 @@ fn run_one(
             )),
         },
         "audio devices" => audio(p),
+        "claude version" => match run_found(p, "claude", &["--version"]) {
+            Err(e) => e,
+            Ok((_, version)) if claude_version(&version) >= Some(CLAUDE_FRESH_PROMPT) => {
+                ok(version)
+            }
+            Ok((program, version)) if claude_version(&version).is_none() => {
+                failed(format!("{program} gives no version that AgentSI can read"))
+            }
+            Ok((_, version)) => {
+                let [major, minor, patch] = CLAUDE_FRESH_PROMPT;
+                failed(format!(
+                    "{version} is older than {major}.{minor}.{patch}. Update it with `claude update`"
+                ))
+            }
+        },
         _ => missing(),
     }
 }
@@ -351,6 +381,17 @@ pub fn sandbox_starts() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claude_version_compares_by_number() {
+        let old = claude_version("2.1.99 (Claude Code)");
+        assert_eq!(old, Some([2, 1, 99]));
+        assert!(old < Some(CLAUDE_FRESH_PROMPT));
+        assert!(claude_version("2.1.257 (Claude Code)") >= Some(CLAUDE_FRESH_PROMPT));
+        assert!(claude_version("3.0.0") >= Some(CLAUDE_FRESH_PROMPT));
+        assert_eq!(claude_version("no version"), None);
+        assert_eq!(claude_version(""), None);
+    }
 
     #[test]
     fn a_tool_with_a_long_output_is_read_to_the_end() {

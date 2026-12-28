@@ -181,6 +181,7 @@ missing  codebase-memory-mcp (optional)  Not found. It blocks the code graph of 
 ok       espeak-ng (optional)            eSpeak NG text-to-speech: 1.52, <WORK>/bin/espeak-ng
 fail     voice models (optional)         0 of <N> downloaded. Download them in the app. It blocks voice mode and calls.
 ok       audio devices (optional)        1 output(s) (pactl)
+fail     claude version (optional)       2.1.0 (Claude Code) is older than 2.1.257. Update it with `claude update`. It blocks the option that gives a resumed desk conversation its present instructions.
 
 Every required check passes.
 ", latest());

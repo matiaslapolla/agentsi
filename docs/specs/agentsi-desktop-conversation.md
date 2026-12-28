@@ -56,6 +56,7 @@ The arguments have no `--bare` and no `--no-session-persistence`:
 --allowedTools Read,Grep,Glob,mcp__agentsi__search,mcp__agentsi__get_doc,
   mcp__agentsi__list_minutes,mcp__agentsi__pending_decisions,
   mcp__agentsi__role_memory,mcp__agentsi__show_decisions
+--system-prompt-snapshot off (Claude Code 2.1.257 or later)
 --session-id <uuid>          (new session)
 --resume <uuid>              (stored session)
 ```
@@ -67,7 +68,7 @@ The core reads each stdout line:
 | `stream_event` with a text delta | event `desk.delta` |
 | `assistant`, text block | item `reply` |
 | `assistant`, `tool_use` block | item `tool`, with one line such as `Read: docs/a.md`, as the meeting screen writes it. A tool of the AgentSI server shows its words, such as `Pending decisions`. A `show_*` tool makes no item |
-| `result` | item `end`, with `cost_usd`, `duration_ms` and `error` |
+| `result` | item `end`, with `cost_usd` (the cost of this reply, not the running total), `duration_ms` and `error` |
 
 ### Protocol
 
