@@ -249,6 +249,27 @@ pub const TABLES: &[Table] = &[
         ],
         key: &["product", "seq"],
     },
+    Table {
+        name: "activity",
+        columns: &[
+            c("id", Int),
+            c("product", Text),
+            c("at", Time),
+            c("type", Text),
+            c("key", Text),
+            c("actor", Text),
+            c("actor_kind", Text),
+            c("text", Text),
+            c("state", Text),
+            c("ref", Json),
+        ],
+        key: &["id"],
+    },
+    Table {
+        name: "activity_state",
+        columns: &[c("product", Text), c("key", Text), c("value", Text)],
+        key: &["product", "key"],
+    },
 ];
 
 pub fn table(name: &str) -> Option<&'static Table> {

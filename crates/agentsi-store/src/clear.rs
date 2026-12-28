@@ -17,7 +17,7 @@ use std::time::SystemTime;
 pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backups"];
 
 /// Each table, children first.
-pub const TABLES: [&str; 20] = [
+pub const TABLES: [&str; 22] = [
     "priorities",
     "usage",
     "documents",
@@ -37,6 +37,8 @@ pub const TABLES: [&str; 20] = [
     "tickets",
     "desk_items",
     "desk_sessions",
+    "activity",
+    "activity_state",
     "products",
 ];
 
@@ -363,6 +365,11 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "desk_sessions",
                     "delete from desk_sessions where product = ?1",
                 ),
+                ("activity", "delete from activity where product = ?1"),
+                (
+                    "activity_state",
+                    "delete from activity_state where product = ?1",
+                ),
                 ("products", "delete from products where id = ?1"),
             ] {
                 del(tx, t, table, sql, [product])?;
@@ -517,7 +524,19 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
         Kind::Backups => files.extend(old_backups(root)?),
         Kind::Everything => {
             for table in TABLES {
-                del(tx, &mut tables, table, &format!("delete from {table}"), [])?;
+                // The values of the whole machine are settings: they stay.
+                let kept = if table == "activity_state" {
+                    " where product <> ''"
+                } else {
+                    ""
+                };
+                del(
+                    tx,
+                    &mut tables,
+                    table,
+                    &format!("delete from {table}{kept}"),
+                    [],
+                )?;
             }
             for p in names(&root.join("workspace")) {
                 files.extend(sized(root, format!("workspace/{p}")));
@@ -580,6 +599,7 @@ pub fn product_ids(conn: &Connection) -> Result<Vec<String>> {
         "select distinct product from decisions",
         "select distinct product from tickets",
         "select product from desk_sessions",
+        "select distinct product from activity",
     ] {
         ids.extend(strings(conn, sql, [])?);
     }
@@ -712,7 +732,9 @@ mod tests {
              insert into tickets (product, id, kind, state, title, author, updated_by, created_at, updated_at)
                values ('{p}', 'C001', 'note', 'open', 't', '{{}}', '{{}}', 'x', 'x');
              insert into desk_sessions (product, session, created_at) values ('{p}', 'u-{p}', 'x');
-             insert into desk_items (product, seq, kind, body, at) values ('{p}', 1, 'owner', '{{}}', 'x');"
+             insert into desk_items (product, seq, kind, body, at) values ('{p}', 1, 'owner', '{{}}', 'x');
+             insert into activity (product, at, type, key, text, ref) values ('{p}', 'x', 'commit', 'k', 't', '{{}}');
+             insert into activity_state values ('{p}', 'since', '1');"
         ))
         .unwrap();
     }
