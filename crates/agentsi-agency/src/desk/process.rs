@@ -5,7 +5,7 @@ use crate::sandbox::{die_with_parent, kill_group};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,11 +41,29 @@ pub enum ProcEvent {
     Closed { stderr: String },
 }
 
+enum Msg {
+    Event(ProcEvent),
+    Wake,
+}
+
+/// Ends a wait in [`DeskProcess::next`] from another thread, so an owner of the process can
+/// wait without a poll.
+#[derive(Clone)]
+pub struct Waker(Sender<Msg>);
+
+impl Waker {
+    /// The current wait gives `None` now. Without a wait, the next one does.
+    pub fn wake(&self) {
+        let _ = self.0.send(Msg::Wake);
+    }
+}
+
 pub struct DeskProcess {
     child: Child,
     pid: u32,
     stdin: Option<ChildStdin>,
-    events: Receiver<ProcEvent>,
+    events: Receiver<Msg>,
+    waker: Waker,
     closed: bool,
 }
 
@@ -75,6 +93,7 @@ impl DeskProcess {
         let stderr = keep_tail(child.stderr.take().expect("stderr is piped"));
         let stdout = child.stdout.take().expect("stdout is piped");
         let (send, events) = mpsc::channel();
+        let waker = Waker(send.clone());
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut bytes = Vec::new();
@@ -83,7 +102,7 @@ impl DeskProcess {
                 match reader.read_until(b'\n', &mut bytes) {
                     Ok(n) if n > 0 => {
                         let line = String::from_utf8_lossy(&bytes).trim_end().to_string();
-                        if send.send(ProcEvent::Line(line)).is_err() {
+                        if send.send(Msg::Event(ProcEvent::Line(line))).is_err() {
                             return;
                         }
                     }
@@ -94,21 +113,26 @@ impl DeskProcess {
             // gives only what it wrote so far.
             std::thread::sleep(Duration::from_millis(50));
             let tail = stderr.lock().map(|b| b.clone()).unwrap_or_default();
-            let _ = send.send(ProcEvent::Closed {
+            let _ = send.send(Msg::Event(ProcEvent::Closed {
                 stderr: String::from_utf8_lossy(&tail).into_owned(),
-            });
+            }));
         });
         Ok(DeskProcess {
             child,
             pid,
             stdin,
             events,
+            waker,
             closed: false,
         })
     }
 
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    pub fn waker(&self) -> Waker {
+        self.waker.clone()
     }
 
     /// Writes one stdin line, such as `args::user_line`.
@@ -128,7 +152,8 @@ impl DeskProcess {
             return None;
         }
         match self.events.recv_timeout(wait) {
-            Ok(e) => {
+            Ok(Msg::Wake) => None,
+            Ok(Msg::Event(e)) => {
                 self.closed = matches!(e, ProcEvent::Closed { .. });
                 Some(e)
             }

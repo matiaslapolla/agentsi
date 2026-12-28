@@ -16,6 +16,7 @@ pub mod knowledge;
 pub mod marks;
 pub mod meeting;
 pub mod prompt_inputs;
+pub mod provider;
 pub mod reflect;
 pub mod registry;
 pub mod roles;

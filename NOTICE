@@ -12,6 +12,14 @@ compatibility rules. crates/agentsi-proto/src/compat.rs adapts the
 compatibility test of herdr-core (tests/compat.rs).
 
 --------------------------------------------------------------------
+OpenAI Codex CLI
+Copyright OpenAI. Licensed under the Apache License, Version 2.0.
+https://github.com/openai/codex
+crates/agentsi-agency/tests/fixtures/codex/schema.json holds a part of the
+JSON Schema that `codex app-server generate-json-schema` writes, without its
+descriptions. Only the tests use it.
+
+--------------------------------------------------------------------
 Kokoro-82M (model weights)
 Copyright hexgrad. Licensed under the Apache License, Version 2.0.
 https://huggingface.co/hexgrad/Kokoro-82M
