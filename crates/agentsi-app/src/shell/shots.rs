@@ -322,6 +322,96 @@ fn search(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     s.open_palette("retry", window, cx);
 }
 
+fn with_agents() -> Data {
+    let mut d = one();
+    let agent = |id: &str, parent: &str, kind: &str, task: &str, state: &str, end: Option<u64>| {
+        json!({"id": id, "parent": parent, "app": "claude-code", "agent_type": kind, "task": task,
+            "state": state, "started_ms": 1_798_468_000_000_u64, "ended_ms": end,
+            "tokens": {"input_tokens": 300, "output_tokens": 1234, "cache_read": 12_000,
+                "cache_write": 0}})
+    };
+    let end = Some(1_798_468_192_000);
+    let trees = json!({"trees": [{"id": "t1", "agents": [
+        agent("a", "", "Explore", "Find each place that puts a job in the queue", "working", None),
+        agent("a/b", "a", "general-purpose", "Read the tests of the queue", "done", end),
+        agent("c", "", "Plan", "Plan the retry", "error", end),
+    ]}]});
+    d.answers.insert("terminal.agents", trees);
+    d.answers.insert("roles.list", roster());
+    d
+}
+
+fn roster() -> Value {
+    let one = |id: &str| json!({"id": id, "role": null, "source": null, "model": null, "effort": null, "error": null});
+    json!({"product": "lumen", "roster": [one("pm"), one("dev"), one("qa")], "overlays": [],
+        "globals": [], "warnings": []})
+}
+
+/// Puts a meeting of three agents in the window, and opens its screen.
+fn meeting(s: &mut Shell, ended: bool, window: &mut Window, cx: &mut Context<Shell>) {
+    use super::fake::note;
+    let progress = |stage: &str, phase: &str, more: Value| {
+        let mut p = json!({"meeting": "m", "product": "lumen", "stage": stage, "phase": phase});
+        p.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        note("meeting.progress", p)
+    };
+    let said = |role: &str, text: &str| {
+        let line =
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+        note(
+            "meeting.event",
+            json!({"meeting": "m", "role": role, "line": line.to_string()}),
+        )
+    };
+    let mut events = vec![
+        progress(
+            "start",
+            "start",
+            json!({"note": "What do we do first in January?"}),
+        ),
+        progress("role", "start", json!({"role": "dev"})),
+        progress("role", "start", json!({"role": "qa"})),
+        said(
+            "dev",
+            "Read: docs/launch.md\nThe retry comes first.\nA job goes after one failure.\nThe fix is small: three waits and one test.",
+        ),
+        progress(
+            "warning",
+            "end",
+            json!({"note": "The index is 9 days old."}),
+        ),
+        progress(
+            "role",
+            "end",
+            json!({"role": "qa", "error": "Claude exited with 1: the session limit is reached."}),
+        ),
+    ];
+    if ended {
+        events.extend([
+            progress(
+                "role",
+                "end",
+                json!({"role": "dev", "seconds": 41.0, "cost_usd": 0.0312}),
+            ),
+            progress(
+                "done",
+                "end",
+                json!({"note": "2026-12-28-first-in-january", "cost_usd": 0.0921}),
+            ),
+        ]);
+    }
+    let feed = s.core.read(cx).meetings.clone().unwrap();
+    feed.update(cx, |f, cx| {
+        for e in &events {
+            f.0.apply(e);
+        }
+        cx.notify();
+    });
+    s.show_screen(ScreenSpec::meeting("lumen"), window, cx);
+}
+
 fn all() -> Vec<Shot> {
     let shot = |name, data, acts: &[Act]| Shot {
         name,
@@ -339,7 +429,66 @@ fn all() -> Vec<Shot> {
         shot("long-names", long(), &[]),
         shot("empty", Data::default(), &[]),
         shot("terminal", one(), &[first_terminal]),
+        shot("terminal-waits", needs(), &[first_terminal]),
         shot("four-terminals", four(), &[side_by_side]),
+        shot(
+            "meeting-none",
+            with_agents(),
+            &[|s, window, cx| s.show_screen(ScreenSpec::meeting("lumen"), window, cx)],
+        ),
+        shot(
+            "meeting-runs",
+            with_agents(),
+            &[|s, window, cx| meeting(s, false, window, cx)],
+        ),
+        shot(
+            "meeting-ended",
+            with_agents(),
+            &[|s, window, cx| meeting(s, true, window, cx)],
+        ),
+        shot(
+            "running-agents",
+            with_agents(),
+            &[|s, window, cx| s.show_screen(ScreenSpec::agents("lumen"), window, cx)],
+        ),
+        shot(
+            "running-agents-none",
+            one(),
+            &[|s, window, cx| s.show_screen(ScreenSpec::agents("lumen"), window, cx)],
+        ),
+        shot(
+            "guide",
+            one(),
+            &[|s, window, cx| s.show_screen(ScreenSpec::guide(), window, cx)],
+        ),
+        shot(
+            "question-text",
+            one(),
+            &[|s, window, cx| {
+                let what = super::Ask::NewTicket(ProductRef { id: "lumen".into() });
+                s.ask(what, window, cx)
+            }],
+        ),
+        shot(
+            "question-choice",
+            {
+                let mut d = one();
+                let branch = |name: &str, current: bool| {
+                    json!({"name": name, "head": "a1b2c3d", "subject": "Retry", "current": current,
+                        "upstream": null, "ahead": 0, "behind": 0, "worktree": null})
+                };
+                let list = [branch("main", true), branch("retry-of-the-queue", false)];
+                d.answers.insert(
+                    "git.branches",
+                    json!({"local": list, "remote": [], "worktrees": []}),
+                );
+                d
+            },
+            &[|s, window, cx| {
+                let what = super::Ask::SwitchBranch(ProductRef { id: "lumen".into() });
+                s.ask(what, window, cx)
+            }],
+        ),
         shot("detail-files", one(), &[open_files]),
         shot("detail-tickets", one(), &[open_files, open_tickets]),
         shot(

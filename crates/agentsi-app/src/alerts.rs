@@ -15,10 +15,10 @@ use agentsi_proto::events::{ModelsError, ProgramState, TerminalExit, TerminalSta
 use agentsi_proto::meeting_api::MeetingProgress;
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::{PlayState, VoiceState};
-use agentsi_ui::tokens::WorkState;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 
 use crate::model::{StorySessionItem, attention_text};
+use crate::work::WorkState;
 
 /// What an alert is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -578,8 +578,6 @@ impl Alerts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentsi_ui::components::state_icon;
-    use gpui_kit::assets::IconNamed as _;
     use serde_json::{Value, json};
 
     const REPLAY: &str = include_str!("../tests/fixtures/alerts-replay.jsonl");
@@ -621,7 +619,6 @@ mod tests {
                 .map(|a| {
                     json!({
                         "state": format!("{:?}", a.state),
-                        "icon": state_icon(a.state).unwrap().path().to_string(),
                         "line": a.line(),
                     })
                 })

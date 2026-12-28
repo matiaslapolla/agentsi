@@ -6,10 +6,7 @@
 //! here too, and a screen that opens late shows what the feed already has. A screen
 //! draws only when the feed changes.
 
-use agentsi_ui::components::{ScrollY, ScrollYExt as _};
-use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
 
 use agentsi_proto::agency_api::{DataSnapshot, SnapshotParams};
 use agentsi_proto::events::{Lagged, MeetingEvent};
@@ -19,19 +16,18 @@ use agentsi_proto::meeting_api::{
 };
 use agentsi_proto::roles_api::{RolesList, RolesListParams};
 use agentsi_proto::rpc::Notification;
-use agentsi_ui::components::{Button, Tag, status_tag};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{
-    Status, WorkState, control, font, radius, shadow, size, space, surface, text, weight,
+use agentsi_ui::kit::{
+    self, Button, Choice, Code, Field, Gap, Header, Select, Text, Tone, ToolLine, Work, layout,
 };
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::parts::{first_screen_ready, notice};
+use super::detail;
+use super::parts::{first_screen_ready, role_label};
+use crate::alerts::Alerts;
 use crate::link::CallError;
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
@@ -39,22 +35,8 @@ use crate::nav::{Nav, ScreenRequest};
 
 /// The lines that a role card keeps. A role that writes more loses its oldest lines.
 const ROLE_CARD_LINES: usize = 400;
-/// The most role cards in one row of the screen.
-const ROLE_CARD_COLUMNS: usize = 3;
-
-/// The role cards in one row of a grid `width` wide, with `gap` between the cards and at
-/// both sides: as many as fit at `control::ROLE_CARD_MIN_WIDTH`, from 1 to `ROLE_CARD_COLUMNS`.
-fn role_card_columns(width: Pixels, gap: Pixels) -> usize {
-    let (width, gap, card) = (
-        f32::from(width),
-        f32::from(gap),
-        f32::from(control::ROLE_CARD_MIN_WIDTH),
-    );
-    (1..=ROLE_CARD_COLUMNS)
-        .rev()
-        .find(|&n| card * n as f32 + gap * (n + 1) as f32 <= width)
-        .unwrap_or(1)
-}
+/// The lines of a run that show while its line is closed.
+const LAST_LINES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RoleState {
@@ -206,34 +188,27 @@ impl LiveMeeting {
         }
     }
 
-    /// The state and the words of the agent card of `role`, or none when the role has no run in
-    /// this meeting. Each word comes from an event that was seen.
-    pub fn card(&self, role: &str) -> Option<(WorkState, String)> {
+    /// The state and the words of the line of `role`, or none when the role has no run in this
+    /// meeting. Each word comes from an event that was seen. While the pill speaks for the role,
+    /// the line says so, unless the run failed or repairs the minutes.
+    pub fn card(&self, role: &str, speaking: bool) -> Option<(Work, String)> {
         let role_card = self.role_cards.iter().find(|p| p.role == role)?;
+        let working = |otherwise: &str| {
+            let word = role_card.activity.clone();
+            (Work::Running, word.unwrap_or_else(|| otherwise.into()))
+        };
         Some(match &role_card.state {
-            RoleState::Failed(_) => (WorkState::Failed, "Failed".into()),
-            RoleState::Done if self.checking && role == "pm" => {
-                (WorkState::Working, "Checking".into())
+            RoleState::Failed(_) => (Work::Failed, "Failed".into()),
+            RoleState::Running if role_card.repair => {
+                (Work::Running, "Repairing the minutes".into())
             }
-            RoleState::Done => (
-                WorkState::Done,
-                format!("Done, {}", card_figures(role_card)),
-            ),
-            RoleState::Running if role_card.repair => (WorkState::Repairing, String::new()),
+            _ if speaking => (Work::Running, "Speaking".into()),
+            RoleState::Done if self.checking && role == "pm" => (Work::Running, "Checking".into()),
+            RoleState::Done => (Work::Done, "Done".into()),
             RoleState::Running if role == "pm" && self.stage == "The PM writes the minutes" => {
-                let word = role_card.activity.clone();
-                (
-                    WorkState::Working,
-                    word.unwrap_or_else(|| "Writing the minutes".into()),
-                )
+                working("Writing the minutes")
             }
-            RoleState::Running => (
-                WorkState::Working,
-                role_card
-                    .activity
-                    .clone()
-                    .unwrap_or_else(|| "Starting".into()),
-            ),
+            RoleState::Running => working("Starting"),
         })
     }
 
@@ -520,14 +495,6 @@ pub fn take_start_reply(
     error
 }
 
-pub fn card_tag(state: &RoleState) -> Tag {
-    match state {
-        RoleState::Running => status_tag("running", Status::Info),
-        RoleState::Done => status_tag("done", Status::Ok),
-        RoleState::Failed(_) => status_tag("failed", Status::Danger),
-    }
-}
-
 /// The figures of a finished run: `12 s · $0.0312`.
 pub fn card_figures(p: &RoleCard) -> String {
     let mut parts = Vec::new();
@@ -555,7 +522,7 @@ pub struct MeetingScreen {
     product: String,
     core: Entity<CoreState>,
     feed: Option<Entity<MeetingFeed>>,
-    input: Option<Entity<InputState>>,
+    input: Option<kit::Line>,
     /// The focus of the screen while the question field is hidden. Without it, the focus stays
     /// on the hidden field and no key reaches the window.
     focus: FocusHandle,
@@ -563,14 +530,10 @@ pub struct MeetingScreen {
     starting: Option<String>,
     /// A failed `meeting.start` that reached no run.
     message: Option<String>,
-    scrolls: HashMap<String, ScrollHandle>,
-    /// The width of the role card grid at the last paint, and the column count drawn with it.
-    grid_width: Rc<Cell<Pixels>>,
-    grid_columns: Rc<Cell<usize>>,
     /// The agents of the roster and whether each attends. `pm` always attends.
     roster: Vec<(String, bool)>,
     /// The question field of "Ask one agent", and the role it asks.
-    ask_input: Option<Entity<InputState>>,
+    ask_input: Option<kit::Line>,
     ask_role: usize,
     /// The owner clicked "Ask" and the screen waits for the Confirm.
     ask_confirm: bool,
@@ -588,12 +551,12 @@ impl MeetingScreen {
         let feed = core.read(cx).meetings.clone();
         let mut subscriptions = Vec::new();
         if let Some(feed) = &feed {
-            subscriptions.push(cx.observe(feed, |this, _, cx| {
-                this.follow(cx);
-                cx.notify();
-            }));
+            subscriptions.push(cx.observe(feed, |_, _, cx| cx.notify()));
         }
-        subscriptions.extend(super::agent_row::watch(&core, cx));
+        subscriptions.push(cx.observe(&core, |_, _, cx| cx.notify()));
+        if let Some(center) = Alerts::try_get(cx) {
+            subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
+        }
         first_screen_ready();
         let mut screen = MeetingScreen {
             product,
@@ -603,9 +566,6 @@ impl MeetingScreen {
             focus: cx.focus_handle(),
             starting: None,
             message: None,
-            scrolls: HashMap::new(),
-            grid_width: Rc::default(),
-            grid_columns: Rc::new(Cell::new(1)),
             roster: Vec::new(),
             ask_input: None,
             ask_role: 0,
@@ -747,26 +707,11 @@ impl MeetingScreen {
         self.feed.as_ref()?.read(cx).0.live(&self.product)
     }
 
-    /// A role card that shows its last line keeps showing it as lines come.
-    fn follow(&self, cx: &App) {
-        let Some(run) = self.live(cx) else {
-            return;
-        };
-        for role_card in &run.role_cards {
-            if let Some(scroll) = self.scrolls.get(&role_card.role)
-                && scroll.offset().y <= -scroll.max_offset().y
-            {
-                scroll.scroll_to_bottom();
-            }
-        }
-    }
-
-    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> kit::Line {
         if let Some(input) = &self.input {
             return input.clone();
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("What should the agents answer?"));
+        let input = kit::line("What should the agents answer?", window, cx);
         self._subscriptions
             .push(cx.subscribe(&input, |this, _, e: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = e {
@@ -806,8 +751,7 @@ impl MeetingScreen {
         if self.ask_input.is_some() {
             return;
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Ask one agent a question"));
+        let input = kit::line("Your question", window, cx);
         self._subscriptions
             .push(cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
                 InputEvent::PressEnter { .. } => this.ask_role(cx),
@@ -871,343 +815,200 @@ impl MeetingScreen {
         cx.notify();
     }
 
-    fn toolbar(&self, run: Option<&LiveMeeting>, cx: &mut Context<Self>) -> Div {
-        let running = run.is_some_and(LiveMeeting::running);
-        let minutes = run.and_then(|r| match &r.state {
-            MeetingState::Done(id) => Some(id.clone()),
-            _ => None,
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(space(3))
-            .h(control::TOOLBAR_HEIGHT)
-            .flex_none()
-            .pad_x(space(4))
-            .child(
-                div()
-                    .text_size(size::md())
-                    .font_weight(weight::SEMIBOLD)
-                    .text_color(text::primary())
-                    .child("Meeting"),
-            )
-            .when_some(run, |el, r| {
-                el.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(size::sm())
-                        .text_color(text::tertiary())
-                        .child(status_line(r)),
-                )
-            })
-            .when(run.is_none(), |el| el.child(div().flex_1()))
-            .when(running, |el| {
-                el.child(
-                    Button::new("meeting-cancel")
-                        .danger()
-                        .small()
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cancel(&this.product, &this.core, cx);
-                        })),
-                )
-            })
-            .when_some(minutes, |el, id| {
-                el.child(
-                    Button::new("meeting-minutes")
-                        .secondary()
-                        .small()
-                        .label("Open the minutes")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            Nav::open(cx, ScreenRequest::minute(&this.product, &id));
-                        })),
-                )
-            })
+    fn press(
+        &self,
+        cx: &Context<Self>,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let me = cx.weak_entity();
+        move |_, cx| {
+            let _ = me.update(cx, |this, cx| f(this, cx));
+        }
     }
 
-    fn form(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> Div {
-        let starting = self.starting.is_some();
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(space(2))
-            .p(space(4))
+    fn header(&self, run: Option<&LiveMeeting>, cx: &Context<Self>) -> Header {
+        let header = Header::new("Meeting");
+        let Some(run) = run else {
+            return header;
+        };
+        let header = header.meta(status_line(run));
+        match &run.state {
+            MeetingState::Running => header.action(
+                Button::danger("meeting-cancel", "Cancel")
+                    .on_press(self.press(cx, |this, cx| cancel(&this.product, &this.core, cx))),
+            ),
+            MeetingState::Done(id) => {
+                let request = ScreenRequest::minute(&self.product, id);
+                header.action(
+                    Button::secondary("meeting-minutes", "Open the minutes")
+                        .on_press(move |_, cx| Nav::open(cx, request.clone())),
+                )
+            }
+            MeetingState::Failed(_) => header,
+        }
+    }
+
+    fn form(&self, input: &kit::Line, cx: &Context<Self>) -> Div {
+        let context = if self.context.is_some() {
+            "Hide the context"
+        } else {
+            "Show the context"
+        };
+        layout::column(Gap::Large)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .child(div().flex_1().min_w_0().child(Input::new(input)))
+                Field::line("meeting-question", "Question", input)
+                    .hint("A meeting runs each agent, then the summary. It costs money and takes minutes.")
+                    .error(self.message.clone()),
+            )
+            .children((!self.roster.is_empty()).then(|| self.attendees_row(cx)))
+            .child(
+                layout::line(Gap::Small)
                     .child(
-                        Button::new("meeting-start")
-                            .primary()
-                            .small()
-                            .label("Start the meeting")
-                            .disabled(starting)
-                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                        Button::primary("meeting-start", "Start the meeting")
+                            .loading(self.starting.is_some())
+                            .on_press(self.press(cx, |this, cx| this.start(cx))),
+                    )
+                    .child(
+                        Button::quiet("meeting-context", context)
+                            .on_press(self.press(cx, |this, cx| this.show_context(cx))),
                     ),
             )
-            .child(
+            .children(self.context.clone().map(|c| {
                 div()
-                    .text_size(size::sm())
-                    .text_color(text::tertiary())
-                    .child("A meeting runs one Claude call for each agent, then the synthesis. It costs money and takes minutes."),
-            )
-            .when_some(self.message.clone(), |el, m| {
-                el.child(div().text_size(size::sm()).text_color(text::secondary()).child(m))
-            })
-            .child(self.attendees_row(cx))
-            .child(self.ask_row(cx))
-            .child(
-                div().child(
-                    Button::new("meeting-context")
-                        .ghost()
-                        .small()
-                        .label(if self.context.is_some() { "Hide the context" } else { "Show the context" })
-                        .on_click(cx.listener(|this, _, _, cx| this.show_context(cx))),
-                ),
-            )
-            .when_some(self.context.clone(), |el, c| el.child(self.panel("meeting-context-panel", c)))
-            .when_some(self.answer.clone(), |el, (role, a)| {
-                el.child(self.panel("meeting-answer", a.map(|a| format!("{role}: {a}"))))
-            })
-    }
-
-    fn attendees_row(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(space(3))
-            .child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .child("Agents that attend"),
-            )
-            .children(self.roster.iter().enumerate().map(|(i, (id, on))| {
-                let pm = id == "pm";
-                Checkbox::new(("meeting-attends", i))
-                    .label(super::parts::role_label(id))
-                    .checked(*on)
-                    .disabled(pm)
-                    .on_click(
-                        cx.listener(move |this, c: &bool, _, cx| this.toggle_attendee(i, *c, cx)),
-                    )
+                    .debug_selector(|| "meeting-context-panel".into())
+                    .child(match c {
+                        Ok(text) => Code::new("meeting-context-text", "Context", text)
+                            .into_any_element(),
+                        Err(why) => Text::ui(why).tone(Tone::Danger).into_any_element(),
+                    })
             }))
+            .children(self.ask_row(cx))
     }
 
-    fn ask_row(&self, cx: &mut Context<Self>) -> Div {
-        let Some(input) = &self.ask_input else {
-            return div();
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
+    fn attendees_row(&self, cx: &Context<Self>) -> Div {
+        layout::column(Gap::Tight)
+            .child(Text::ui("Agents that attend").strong())
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(space(2))
-                    .child(
-                        div()
-                            .text_size(size::sm())
-                            .text_color(text::secondary())
-                            .child("Ask one agent"),
-                    )
-                    .children(self.roster.iter().enumerate().map(|(i, (id, _))| {
-                        let b = Button::new(("meeting-ask-role", i))
-                            .small()
-                            .label(super::parts::role_label(id))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                layout::line(Gap::Medium).children(self.roster.iter().enumerate().map(
+                    |(i, (id, on))| {
+                        let me = cx.weak_entity();
+                        Choice::check(
+                            ("meeting-attends", i),
+                            role_label(id),
+                            *on,
+                            move |on, _, cx| {
+                                let _ = me.update(cx, |this, cx| this.toggle_attendee(i, on, cx));
+                            },
+                        )
+                        .disabled(id == "pm")
+                    },
+                )),
+            )
+    }
+
+    fn ask_row(&self, cx: &Context<Self>) -> Option<Div> {
+        let input = self.ask_input.as_ref()?;
+        if self.roster.is_empty() {
+            return None;
+        }
+        let me = cx.weak_entity();
+        let agents = self.roster.iter().map(|(id, _)| role_label(id));
+        let cost = "This is one call of the model. It costs money. Press Confirm to ask.";
+        let answer = self.answer.clone().map(|(role, answer)| {
+            div()
+                .debug_selector(|| "meeting-answer".into())
+                .child(match answer {
+                    Ok(text) => layout::column(Gap::Tight)
+                        .child(Text::meta(role_label(&role)))
+                        .child(kit::agent_text(TextView::markdown("answer", text))),
+                    Err(why) => layout::said(Work::Failed, why),
+                })
+        });
+        Some(
+            layout::column(Gap::Medium)
+                .child(layout::separator())
+                .child(Text::heading("Ask one agent"))
+                .child(
+                    Select::new("meeting-ask-role", "Agent", agents, Some(self.ask_role))
+                        .on_choose(move |i, _, cx| {
+                            let _ = me.update(cx, |this, cx| {
                                 this.ask_role = i;
                                 this.ask_confirm = false;
                                 cx.notify();
-                            }));
-                        if i == self.ask_role {
-                            b.primary()
-                        } else {
-                            b.secondary()
-                        }
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .child(div().flex_1().min_w_0().child(Input::new(input)))
-                    .child(
-                        Button::new("meeting-ask")
-                            .secondary()
-                            .small()
-                            .label(if self.ask_confirm { "Confirm" } else { "Ask" })
-                            .disabled(self.ask_running)
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_role(cx))),
-                    ),
-            )
-            .when(self.ask_confirm, |el| {
-                el.child(
-                    div()
-                        .text_size(size::sm())
-                        .text_color(Status::Warn.color())
-                        .child("This is one Claude call. It costs money. Click Confirm to ask."),
+                            });
+                        }),
                 )
-            })
-    }
-
-    /// A bordered text panel that scrolls: the context or the answer of one role.
-    fn panel(&self, id: &'static str, body: Result<String, String>) -> ScrollY {
-        let (text_color, body) = match body {
-            Ok(b) => (text::primary(), b),
-            Err(e) => (Status::Danger.color(), e),
-        };
-        div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .max_h(space(80))
-            .scroll_y()
-            .scroll_id(id)
-            .p(space(3))
-            .rounded(radius::md())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .font_family(font::mono())
-            .text_size(size::xs())
-            .text_color(text_color)
-            .child(body)
-    }
-
-    fn role_card(&mut self, role_card: &RoleCard, i: usize) -> Stateful<Div> {
-        let scroll = self
-            .scrolls
-            .entry(role_card.role.clone())
-            .or_default()
-            .clone();
-        let failure = match &role_card.state {
-            RoleState::Failed(e) => Some(e.clone()),
-            _ => None,
-        };
-        let empty = role_card.lines.is_empty() && failure.is_none();
-        div()
-            .id(("meeting-role-card", i))
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .min_w_0()
-            .rounded(radius::lg())
-            .shadow(shadow::sm())
-            .bg(surface::raised())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_none()
-                    .gap(space(2))
-                    .p(space(2))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(font::mono())
-                            .text_size(size::sm())
-                            .text_color(text::primary())
-                            .child(role_card.role.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(size::xs())
-                            .text_color(text::tertiary())
-                            .child(card_figures(role_card)),
-                    )
-                    .child(card_tag(&role_card.state)),
-            )
-            .child(
-                div()
-                    .id(("meeting-role-card-lines", i))
-                    .scroll_y_with(&scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(space(1))
-                    .p(space(2))
-                    .text_size(size::sm())
-                    .text_color(text::secondary())
-                    .children(role_card.lines.iter().map(|l| div().child(l.clone())))
-                    .when(empty, |el| {
-                        el.child(
-                            div()
-                                .text_color(text::tertiary())
-                                .child("Waiting for the first line…"),
+                .child(Field::line("meeting-ask-question", "Question", input))
+                .children(self.ask_confirm.then(|| layout::said(Work::NeedsYou, cost)))
+                .child(
+                    layout::line(Gap::Small).child(
+                        Button::secondary(
+                            "meeting-ask",
+                            if self.ask_confirm { "Confirm" } else { "Ask" },
                         )
-                    })
-                    .when_some(failure, |el, e| el.child(div().child(e))),
-            )
+                        .loading(self.ask_running)
+                        .on_press(self.press(cx, |this, cx| this.ask_role(cx))),
+                    ),
+                )
+                .children(answer),
+        )
     }
 
-    /// The role cards in a grid whose column count follows its width. The width is known
-    /// only after a paint, so a paint that changes the count draws the screen again.
-    fn role_cards(&mut self, run: &LiveMeeting, me: EntityId) -> Div {
-        let gap = space(2);
-        let columns = role_card_columns(self.grid_width.get(), gap)
-            .min(run.role_cards.len())
-            .max(1);
-        self.grid_columns.set(columns);
-        let rows = run.role_cards.len().div_ceil(columns).max(1);
-        let cells: Vec<_> = run
-            .role_cards
-            .iter()
-            .enumerate()
-            .map(|(i, p)| self.role_card(p, i).min_h(control::ROLE_CARD_MIN_HEIGHT))
-            .collect();
-        let (width, drawn) = (self.grid_width.clone(), self.grid_columns.clone());
-        let cards = run.role_cards.len();
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        width.set(bounds.size.width);
-                        let fit = role_card_columns(bounds.size.width, gap).min(cards).max(1);
-                        if fit != drawn.get() {
-                            drawn.set(fit);
-                            cx.defer(move |cx| cx.notify(me));
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+    /// What the meeting said about itself: the question, why it stopped and its warnings.
+    fn notes(run: &LiveMeeting) -> Div {
+        let lost = "The core dropped some events, so an agent can miss lines.";
+        layout::column(Gap::Small)
+            .children((!run.question.is_empty()).then(|| Text::heading(run.question.clone())))
+            .children(match &run.state {
+                MeetingState::Failed(why) => Some(layout::said(Work::Failed, why.clone())),
+                _ => None,
+            })
+            .children(
+                run.warnings
+                    .iter()
+                    .map(|w| Text::ui(w.clone()).tone(Tone::Warn)),
             )
-            .child(
-                div()
-                    .id("meeting-role-cards")
-                    .debug_selector(move || format!("meeting-role-cards:{columns}"))
-                    .scroll_y()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .grid()
-                            .grid_cols(columns as u16)
-                            .grid_rows_min_content(rows as u16)
-                            .gap(gap)
-                            .min_h_full()
-                            .p(gap)
-                            .children(cells),
+            .children(run.lost_events.then(|| Text::ui(lost).tone(Tone::Warn)))
+    }
+
+    /// One line for each agent with a run, in the order of the roster. An agent with no run shows
+    /// nothing, because no event set its state.
+    fn agents(&self, run: &LiveMeeting, cx: &App) -> Div {
+        let center = Alerts::try_get(cx);
+        let place = |role: &str| {
+            let at = self.roster.iter().position(|(id, _)| id == role);
+            at.unwrap_or(self.roster.len())
+        };
+        let mut cards: Vec<&RoleCard> = run.role_cards.iter().collect();
+        cards.sort_by_key(|c| place(&c.role));
+        layout::column(Gap::Medium).children(cards.into_iter().filter_map(|c| {
+            let speaking = center
+                .as_ref()
+                .is_some_and(|a| a.read(cx).is_speaking(&c.role));
+            let (work, word) = run.card(&c.role, speaking)?;
+            let what = format!("{}: {word}", role_label(&c.role));
+            let id = SharedString::from(format!("meeting-agent:{}", c.role));
+            let mut line = ToolLine::new(id, what, work).note(card_figures(c));
+            if let RoleState::Failed(why) = &c.state {
+                line = line.error(why.clone());
+            }
+            let last = c.lines.len().saturating_sub(LAST_LINES);
+            let live = c.state == RoleState::Running;
+            if !c.lines.is_empty() {
+                let lines: Vec<&str> = c.lines.iter().map(String::as_str).collect();
+                line = line.output(lines.join("\n"));
+            }
+            Some(layout::column(Gap::Tight).child(line).when(live, |el| {
+                el.child(
+                    layout::inset().children(
+                        c.lines
+                            .iter()
+                            .skip(last)
+                            .map(|l| Text::meta(l.clone()).one_line()),
                     ),
-            )
+                )
+            }))
+        }))
     }
 }
 
@@ -1231,54 +1032,20 @@ impl Render for MeetingScreen {
         let product = ProductRef {
             id: self.product.clone(),
         };
-        let root = div()
+        let content = layout::column(Gap::Wide)
+            .children(
+                run.as_ref()
+                    .map(|run| Self::notes(run).child(self.agents(run, cx))),
+            )
+            .when(!running, |el| el.child(self.form(&input, cx)));
+        detail::frame()
             .debug_selector(|| "meeting-screen".into())
             .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(surface::panel())
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                 menus::request(cx, Target::Product(product.clone()), e.position)
             })
-            .child(self.toolbar(run.as_ref(), cx))
-            .when(!running, |el| el.child(self.form(&input, cx)));
-        let Some(run) = run else {
-            return root.child(notice(
-                "No meeting on this project since the app started.",
-                Some("Write a question above, or run agentsi meet in a terminal.".into()),
-            ));
-        };
-        let roster: Vec<String> = self.roster.iter().map(|(id, _)| id.clone()).collect();
-        let mut notes: Vec<String> = Vec::new();
-        if !run.question.is_empty() {
-            notes.push(run.question.clone());
-        }
-        if let MeetingState::Failed(e) = &run.state {
-            notes.push(e.clone());
-        }
-        notes.extend(run.warnings.iter().cloned());
-        if run.lost_events {
-            notes.push("The core dropped some events, so an agent card can miss lines.".into());
-        }
-        root.child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(space(1))
-                .pad_x(space(4))
-                .pt(space(2))
-                .text_size(size::sm())
-                .text_color(text::secondary())
-                .children(notes.into_iter().map(|n| div().child(n))),
-        )
-        .child(
-            super::agent_row::row(super::agent_row::meeting_cards(&run, &roster, cx))
-                .pad_x(space(4))
-                .pt(space(2)),
-        )
-        .child(self.role_cards(&run, cx.entity_id()))
+            .child(self.header(run.as_ref(), cx))
+            .child(detail::body("meeting-body", "Meeting", content))
     }
 }
 
@@ -1288,7 +1055,7 @@ mod tests {
     use super::{
         Lagged, MeetingEvent, MeetingFeed, MeetingProgress, MeetingProgressParams, MeetingScreen,
         MeetingState, Meetings, Notification, ROLE_CARD_LINES, RoleCard, RoleState, activity,
-        cancel, card_figures, card_lines, role_card_columns, status_line,
+        cancel, card_figures, card_lines, status_line,
     };
     use crate::link::Link;
     use crate::link::tests::FakeCore;
@@ -1673,18 +1440,18 @@ mod tests {
 
     #[test]
     fn a_card_shows_only_what_an_event_set() {
-        use agentsi_ui::tokens::WorkState::{Done, Failed, Repairing, Working};
+        use agentsi_ui::kit::Work::{Done, Failed, Running};
         let mut m = Meetings::default();
         m.apply(&progress("start", "start", |_| {}));
         assert_eq!(
-            m.live("alpha").unwrap().card("dev"),
+            m.live("alpha").unwrap().card("dev", false),
             None,
             "no event for dev yet"
         );
         m.apply(&progress("role", "start", |p| p.role = Some("dev".into())));
         assert_eq!(
-            m.live("alpha").unwrap().card("dev"),
-            Some((Working, "Starting".into()))
+            m.live("alpha").unwrap().card("dev", false),
+            Some((Running, "Starting".into()))
         );
         let read = note::<MeetingEvent>(&MeetingEventParams {
             meeting: "m1".into(),
@@ -1693,8 +1460,8 @@ mod tests {
         });
         m.apply(&read);
         assert_eq!(
-            m.live("alpha").unwrap().card("dev"),
-            Some((Working, "Reading b.rs".into()))
+            m.live("alpha").unwrap().card("dev", false),
+            Some((Running, "Reading b.rs".into()))
         );
         m.apply(&progress("role", "end", |p| {
             p.role = Some("dev".into());
@@ -1702,15 +1469,15 @@ mod tests {
             p.cost_usd = Some(0.03);
         }));
         assert_eq!(
-            m.live("alpha").unwrap().card("dev"),
-            Some((Done, "Done, 12 s · $0.0300".into()))
+            m.live("alpha").unwrap().card("dev", false),
+            Some((Done, "Done".into()))
         );
         m.apply(&progress("role", "end", |p| {
             p.role = Some("qa".into());
             p.error = Some("boom".into());
         }));
         assert_eq!(
-            m.live("alpha").unwrap().card("qa"),
+            m.live("alpha").unwrap().card("qa", false),
             Some((Failed, "Failed".into()))
         );
         // The PM: minutes, then the check, then the repair.
@@ -1718,25 +1485,31 @@ mod tests {
             p.role = Some("pm".into())
         }));
         assert_eq!(
-            m.live("alpha").unwrap().card("pm"),
-            Some((Working, "Writing the minutes".into()))
+            m.live("alpha").unwrap().card("pm", false),
+            Some((Running, "Writing the minutes".into()))
         );
         m.apply(&progress("synthesis", "end", |p| {
             p.role = Some("pm".into())
         }));
         m.apply(&progress("check", "start", |_| {}));
         assert_eq!(
-            m.live("alpha").unwrap().card("pm"),
-            Some((Working, "Checking".into()))
+            m.live("alpha").unwrap().card("pm", false),
+            Some((Running, "Checking".into()))
         );
         m.apply(&progress("synthesis", "start", |p| {
             p.role = Some("pm".into());
             p.note = Some("repair".into());
         }));
         assert_eq!(
-            m.live("alpha").unwrap().card("pm").map(|c| c.0),
-            Some(Repairing)
+            m.live("alpha").unwrap().card("pm", true),
+            Some((Running, "Repairing the minutes".into())),
+            "a repair matters more than the voice"
         );
+        assert_eq!(
+            m.live("alpha").unwrap().card("dev", true),
+            Some((Running, "Speaking".into()))
+        );
+        assert_eq!(m.live("alpha").unwrap().card("qa", true).unwrap().0, Failed);
     }
 
     #[test]
@@ -1799,14 +1572,6 @@ mod tests {
         p.push((0..ROLE_CARD_LINES + 5).map(|i| i.to_string()).collect());
         assert_eq!(p.lines.len(), ROLE_CARD_LINES);
         assert_eq!(p.lines[0], "5");
-    }
-
-    #[test]
-    fn the_role_card_grid_takes_3_2_or_1_columns_by_width() {
-        let gap = gpui::Pixels::from(8.);
-        let columns = [1200., 800., 400.].map(|w| role_card_columns(gpui::Pixels::from(w), gap));
-        assert_eq!(columns, [3, 2, 1]);
-        assert_eq!(role_card_columns(gpui::Pixels::from(100.), gap), 1);
     }
 
     #[test]

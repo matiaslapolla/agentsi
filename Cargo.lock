@@ -293,6 +293,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "gpui_renderer_wgpu",
  "schemars",
  "serde",
  "serde_json",

@@ -1,7 +1,7 @@
 //! Where things go: the areas of a window and the space between their parts.
 use gpui_kit::*;
 
-use super::scale::{Gap, Type, ink, measure, radius};
+use super::scale::{self, Gap, Type, ink, measure, radius};
 use super::status::Work;
 use super::text::Text;
 use super::touch::{bar, first_line, floating, stack};
@@ -90,6 +90,12 @@ pub fn panel(gap: Gap) -> Div {
 /// measures it can lie over it.
 pub fn fill() -> Div {
     surface().relative().size_full().min_h_0().overflow_hidden()
+}
+
+/// The root of what draws over all of its own room: a terminal, or a view of another part. It is
+/// `relative`, so an edge or a tint can lie over it.
+pub fn ground() -> Div {
+    canvas().relative().flex_col().size_full()
 }
 
 /// A part with a small space at its left and right: a row of a list at the edge of a panel.
@@ -237,6 +243,96 @@ pub fn preview() -> Div {
 /// The size of a [`preview`], for the place where a thing can go.
 pub fn preview_size() -> Size<Pixels> {
     size(measure::TAB_MAX, measure::ROW)
+}
+
+/// What lies over the whole window, near its top: the search or a question. The window behind it
+/// takes no press.
+pub fn over() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .justify_center()
+        .items_start()
+        .pt(measure::OVER_TOP)
+        .pl(Gap::Large.px())
+        .pr(Gap::Large.px())
+        .bg(ink().canvas.alpha(scale::SCRIM))
+        .occlude()
+}
+
+/// A menu at a place of the window. It stays inside the window.
+pub fn menu_at(place: Point<Pixels>, menu: impl IntoElement) -> impl IntoElement {
+    anchored()
+        .position(place)
+        .snap_to_window_with_margin(Gap::Small.px())
+        .anchor(Anchor::TopLeft)
+        .child(menu)
+}
+
+/// How far under the top of the window a menu opens that the pointer did not ask for.
+pub fn menu_top() -> Pixels {
+    measure::HEADER * 2.
+}
+
+/// The box of a small question, for [`over`].
+pub fn question() -> Div {
+    floating()
+        .occlude()
+        .w(measure::PALETTE)
+        .max_w_full()
+        .p(Gap::Medium.px())
+        .gap(Gap::Small.px())
+        .font_family(font::ui())
+}
+
+/// The choices of a [`question`]. Many of them scroll.
+pub fn choices(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .max_h(measure::PALETTE_LIST)
+        .overflow_y_scroll()
+}
+
+/// The first size of the window.
+pub fn window_size() -> Size<Pixels> {
+    let (width, height) = measure::WINDOW;
+    size(width, height)
+}
+
+/// The first width of a side column with a list of places.
+pub fn places_width() -> Pixels {
+    measure::PLACES
+}
+
+/// The first width of a side column with a list of files or commits.
+pub fn list_width() -> Pixels {
+    measure::LIST
+}
+
+/// The width of a side column that the owner wants, in a row of the width `row`: not less than
+/// the least one, and at most a half of the row.
+pub fn column_width(wanted: Pixels, row: Option<Pixels>) -> Pixels {
+    match row {
+        Some(row) => wanted
+            .min(row * measure::COLUMN_MOST)
+            .max(measure::COLUMN_LEAST),
+        None => wanted.max(measure::COLUMN_LEAST),
+    }
+}
+
+/// A side column of this width. In a narrow row it takes a half.
+pub fn side_column(width: Pixels) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .h_full()
+        .w(width)
+        .max_w(relative(measure::COLUMN_MOST))
 }
 
 /// The place of something that draws itself in a fixed height: a terminal.

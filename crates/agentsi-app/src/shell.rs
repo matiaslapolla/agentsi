@@ -1084,11 +1084,10 @@ impl Shell {
             Centre::Nothing => self.empty_centre(cx),
             Centre::Screen(p) => p.clone().into_any_element(),
             Centre::Terminals(_) => match (self.dock(), self.plan.as_ref().and_then(|p| p.size)) {
-                (Some(dock), Some((w, h))) => div()
-                    .w(Pixels::from(w))
-                    .h(Pixels::from(h))
-                    .child(dock)
-                    .into_any_element(),
+                (Some(dock), Some((w, h))) => {
+                    let (w, h): (Pixels, Pixels) = (w.into(), h.into());
+                    div().w(w).h(h).child(dock).into_any_element()
+                }
                 (Some(dock), None) => dock.into_any_element(),
                 (None, _) => div().into_any_element(),
             },
@@ -1135,12 +1134,10 @@ impl Render for Shell {
                 let _ = me.update(cx, |this, cx| this.set_detail_width(width, cx));
             });
         }
-        kit::layout::surface()
+        kit::layout::fill()
             .id("shell")
             .track_focus(&self.focus)
             .key_context("Shell")
-            .size_full()
-            .relative()
             .on_action(cx.listener(|this, _: &actions::TogglePalette, window, cx| {
                 this.toggle_palette(window, cx)
             }))

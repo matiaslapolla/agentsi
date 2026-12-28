@@ -1,7 +1,7 @@
 //! The palette: the colors of the app, the terminal pane and the pill.
 //!
 //! `palette.json` is the only place that names a color. To change the palette, change that file:
-//! no component changes. The tests of `tokens` and of the kit check the contrast of what it holds.
+//! no component changes. The tests of this file, of `tokens` and of the kit check the contrast of what it holds.
 //! It has the shape of one entry of `docs/research/redesign-0.3/palettes/palettes.json`.
 use std::cell::Cell;
 use std::sync::LazyLock;
@@ -59,7 +59,7 @@ impl From<Color> for Hsla {
     }
 }
 
-/// So a screen writes `.bg(surface::panel())` with no conversion.
+/// So a component writes `.bg(ink().surface)` with no conversion.
 impl From<Color> for gpui_kit::Fill {
     fn from(c: Color) -> Self {
         c.hsla().into()
@@ -114,8 +114,18 @@ pub struct Palette {
     pub terminal: [Color; 16],
     /// The slot of `terminal` that programs also use as a ground, so it reaches 3:1 only.
     pub terminal_ground_slot: usize,
-    /// The label colors of the old look, made from the terminal colors. They go with the labels.
-    pub hues: [Color; 8],
+    pub code: Code,
+}
+
+/// The colors of code, one for each kind of word. They come from the terminal colors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Code {
+    pub word: Color,
+    pub text: Color,
+    pub number: Color,
+    pub call: Color,
+    pub kind: Color,
+    pub name: Color,
 }
 
 const TERMINAL: [&str; 16] = [
@@ -199,41 +209,38 @@ impl Palette {
             danger_tint: token("danger-tint")?,
             terminal,
             terminal_ground_slot,
-            hues: [Color(0); 8],
+            code: Code {
+                word: Color(0),
+                text: Color(0),
+                number: Color(0),
+                call: Color(0),
+                kind: Color(0),
+                name: Color(0),
+            },
         };
-        palette.hues = palette.make_hues();
+        palette.code = palette.make_code();
         Ok(palette)
     }
 
-    /// Opacity of the tint of a label over the surface behind it.
-    pub(crate) const HUE_TINT_ALPHA: f32 = 0.14;
-
-    fn make_hues(&self) -> [Color; 8] {
+    fn make_code(&self) -> Code {
         let [_, red, green, yellow, blue, magenta, cyan, ..] = self.terminal;
-        let between = |a: Color, b: Color| a.over(b, 0.5);
-        [
-            red,
-            between(red, yellow),
-            yellow,
-            between(yellow, green),
-            between(green, cyan),
-            blue,
-            between(blue, magenta),
-            magenta,
-        ]
-        .map(|hue| self.readable(hue))
+        let between = |a: Color, b: Color| self.readable(a.over(b, 0.5));
+        Code {
+            word: self.readable(blue),
+            text: self.readable(yellow),
+            number: between(red, yellow),
+            call: between(green, cyan),
+            kind: between(yellow, green),
+            name: between(blue, magenta),
+        }
     }
 
-    /// `hue` moved to the text color until it reads on each surface and on its own tint.
+    /// `hue` moved to the text color until it reads on each surface.
     fn readable(&self, hue: Color) -> Color {
         let grounds = [self.canvas, self.surface, self.raised, self.hover];
         (0..=20)
             .map(|step| self.text.over(hue, step as f32 * 0.05))
-            .find(|c| {
-                grounds.iter().all(|&g| {
-                    contrast(*c, g) >= 4.5 && contrast(*c, c.over(g, Self::HUE_TINT_ALPHA)) >= 4.5
-                })
-            })
+            .find(|c| grounds.iter().all(|&g| contrast(*c, g) >= 4.5))
             .unwrap_or(self.text)
     }
 }
@@ -283,6 +290,33 @@ mod tests {
         let text = FILE.replace("#fe7a6e", "red");
         let error = Pair::parse(&text).unwrap_err();
         assert!(error.starts_with("dark: terminal.red"), "{error}");
+    }
+
+    #[test]
+    fn code_reads_on_each_surface() {
+        for p in [Palette::light(), Palette::dark()] {
+            let c = &p.code;
+            for color in [c.word, c.text, c.number, c.call, c.kind, c.name] {
+                for ground in [p.canvas, p.surface, p.raised, p.hover] {
+                    assert!(contrast(color, ground) >= 4.5, "{color:?} on {ground:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_surface_reads_apart_from_the_next() {
+        for p in [Palette::light(), Palette::dark()] {
+            // `surface` and `raised` can be equal: a line and a shadow lift what floats.
+            for (name, a, b) in [
+                ("canvas and surface", p.canvas, p.surface),
+                ("surface and hover", p.surface, p.hover),
+                ("raised and hover", p.raised, p.hover),
+            ] {
+                let c = contrast(a, b);
+                assert!(c >= 1.06, "{name}: {c:.3} to 1");
+            }
+        }
     }
 
     #[test]

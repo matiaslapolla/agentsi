@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use agentsi_ui::components::Kbd;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::{
     Action as _, App, Context, Global, KeyBinding, Keystroke, Subscription, WeakEntity, Window,
 };

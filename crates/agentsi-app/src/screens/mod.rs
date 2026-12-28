@@ -26,7 +26,6 @@ pub mod activity;
 pub mod add_project;
 pub mod agent;
 pub mod agent_list;
-pub mod agent_row;
 pub mod changes;
 pub mod chat;
 pub mod decisions;
@@ -50,8 +49,7 @@ pub mod tickets;
 use gpui_kit::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use agentsi_ui::style;
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit;
 
 use crate::alerts::{AlertTarget, Alerts};
 use crate::files::FileTree;
@@ -684,25 +682,22 @@ impl Focusable for ScreenPanel {
 
 impl Render for ScreenPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().track_focus(&self.focus).size_full();
+        let root = kit::layout::ground().track_focus(&self.focus);
         let fade = self
             .alert_target()
             .zip(Alerts::try_get(cx))
             .and_then(|(t, c)| c.read(cx).fade(&t));
         // A cached view draws again only when it notifies itself: a terminal event
         // elsewhere must not rebuild a screen.
-        root.relative()
-            .child(
-                self.view
-                    .any()
-                    .cached(StyleRefinement::default().size_full()),
-            )
-            .when_some(fade, |el, (state, alert)| {
-                el.child(style::tint_fade(
-                    format!("screen-tint:{}:{alert}", self.kind.name()),
-                    state,
-                ))
-            })
+        root.child(
+            self.view
+                .any()
+                .cached(StyleRefinement::default().size_full()),
+        )
+        .children(fade.map(|(state, alert)| {
+            let id = format!("screen-tint:{}:{alert}", self.kind.name());
+            kit::tint_fade(id, state.shown())
+        }))
     }
 }
 

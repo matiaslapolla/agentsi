@@ -1,44 +1,37 @@
-//! The agent trees in the app: the badge of a terminal in the terminal navigation, and the
-//! Agents page with the trees of the terminals of one product.
+//! The page of the agents that run: the trees of the subagents of the terminals of one product.
 //!
 //! The core sends the whole tree of a terminal with `terminal.agents`, and `CoreState` keeps
 //! it. This module only reads it.
 
-use agentsi_ui::components::{ScrollY, ScrollYExt as _};
 use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 
 use agentsi_proto::events::ProgramState;
 use agentsi_proto::terminal_api::{AgentRecord, AgentTokens};
-use agentsi_ui::components::StateMark;
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{WorkState, control, radius, size, space, surface, text, weight};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{Button, Header, Row, Rows, Work, layout};
 use gpui_kit::*;
 
+use crate::actions::NewClaude;
 use crate::alerts_file::{format_time, local_minute};
 use crate::format::compact;
 use crate::model::CoreState;
+use crate::screens::detail;
 use crate::shell::PaneRef;
 
-/// The deepest indent of a row. A deeper agent draws at this depth.
-const MAX_DEPTH: usize = 6;
-
-/// The work state of an agent record.
-pub fn work_state(s: ProgramState) -> WorkState {
+fn work(s: ProgramState) -> Work {
     match s {
-        ProgramState::Blocked => WorkState::Blocked,
-        ProgramState::Error => WorkState::Failed,
-        ProgramState::Working => WorkState::Working,
-        ProgramState::Done => WorkState::Done,
-        ProgramState::Idle => WorkState::Off,
+        ProgramState::Blocked => Work::NeedsYou,
+        ProgramState::Error => Work::Failed,
+        ProgramState::Working => Work::Running,
+        ProgramState::Done => Work::Done,
+        ProgramState::Idle => Work::Idle,
     }
 }
 
 /// The records of a tree in the order of the pane, each with its depth: a record under its
 /// parent, siblings in the order of the tree. A record whose parent is not in the tree sits
 /// at the top.
-pub fn ordered(agents: &[AgentRecord]) -> Vec<(usize, &AgentRecord)> {
+fn ordered(agents: &[AgentRecord]) -> Vec<(usize, &AgentRecord)> {
     fn walk<'a>(
         at: &'a AgentRecord,
         depth: usize,
@@ -59,7 +52,7 @@ pub fn ordered(agents: &[AgentRecord]) -> Vec<(usize, &AgentRecord)> {
 }
 
 /// `45s`, `3m 12s`, `1h 5m`.
-pub fn duration(ms: u64) -> String {
+fn duration(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..60 => format!("{s}s"),
@@ -81,7 +74,7 @@ fn time_of(a: &AgentRecord) -> String {
 }
 
 /// `12.3k in · 1.2k out`. The input counts the cache reads and writes.
-pub fn tokens(t: &AgentTokens) -> String {
+fn tokens(t: &AgentTokens) -> String {
     let input = t.input_tokens + t.cache_read + t.cache_write;
     format!(
         "{} in \u{b7} {} out",
@@ -123,94 +116,27 @@ fn trees(core: &CoreState, product: &str) -> Vec<Tree> {
     out
 }
 
-/// The rows of `shown`, each tree under the title of its terminal. A click on a row calls
-/// `on_click` with the terminal of the row.
-fn tree_list(shown: &[Tree], on_click: impl Fn(PaneRef, &mut App) + Clone + 'static) -> ScrollY {
-    let mut list = div()
-        .id("agents-list")
-        .debug_selector(|| "agents-list".into())
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .scroll_y()
-        .pad_x(space(3));
-    if shown.is_empty() {
-        return list.child(
-            div()
-                .debug_selector(|| "agents-empty".into())
-                .py(space(2))
-                .text_size(size::sm())
-                .text_color(text::tertiary())
-                .child("No subagent runs in the terminals of this project."),
-        );
-    }
-    let mut n: usize = 0;
+/// One row for each agent, each tree under the title of its terminal. A row opens its terminal.
+fn rows(shown: &[Tree]) -> Rows {
+    let mut rows = Rows::new("agents-list", "Running agents").scrolls();
     for tree in shown {
-        list = list.child(
-            div()
-                .pt(space(2))
-                .pb(space(1))
-                .text_size(size::xs())
-                .font_weight(weight::MEDIUM)
-                .text_color(text::secondary())
-                .truncate()
-                .child(tree.title.clone()),
-        );
+        let id = |part: &str| SharedString::from(format!("agent-row:{}:{part}", tree.pane.id));
+        rows = rows.row(Row::heading(id("title"), tree.title.clone()));
         for (depth, a) in &tree.rows {
-            let (pane, on_click) = (tree.pane.clone(), on_click.clone());
-            let selector = format!("agent-row:{}:{}", tree.pane.id, a.id);
-            list = list.child(
-                div()
-                    .id(("agent-row", n))
-                    .debug_selector(move || selector)
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .py(space(1))
-                    .pl(space(3) * (*depth).min(MAX_DEPTH) as f32)
-                    .rounded(radius::md())
-                    .cursor_pointer()
-                    .text_size(size::sm())
-                    .child(StateMark::new(work_state(a.state)).compact())
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(weight::MEDIUM)
-                            .text_color(text::primary())
-                            .child(a.agent_type.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(text::secondary())
-                            .child(a.task.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(size::xs())
-                            .text_color(text::tertiary())
-                            .child(time_of(a)),
-                    )
-                    .when_some(a.tokens.as_ref(), |el, t| {
-                        el.child(
-                            div()
-                                .flex_none()
-                                .text_size(size::xs())
-                                .text_color(text::tertiary())
-                                .child(tokens(t)),
-                        )
-                    })
-                    .on_click(move |_, _, cx| on_click(pane.clone(), cx)),
+            let pane = tree.pane.clone();
+            let mut detail = vec![a.task.clone(), time_of(a)];
+            detail.extend(a.tokens.as_ref().map(tokens));
+            detail.retain(|part| !part.is_empty());
+            rows = rows.row(
+                Row::new(id(&a.id), a.agent_type.clone())
+                    .detail(detail.join(" \u{b7} "))
+                    .status(work(a.state))
+                    .depth(*depth)
+                    .on_open(move |_, cx| crate::nav::Terminals::focus(cx, pane.clone())),
             );
-            n += 1;
         }
     }
-    list
+    rows
 }
 
 /// The Agents page: the agent trees of the terminals of one product. It draws again only when
@@ -246,37 +172,23 @@ impl AgentsScreen {
 impl Render for AgentsScreen {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let count: usize = self.shown.iter().map(|t| t.rows.len()).sum();
-        div()
-            .debug_selector(|| "agents-page".into())
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(surface::panel())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(3))
-                    .h(control::TOOLBAR_HEIGHT)
-                    .flex_none()
-                    .pad_x(space(4))
-                    .child(
-                        div()
-                            .text_size(size::md())
-                            .font_weight(weight::SEMIBOLD)
-                            .text_color(text::primary())
-                            .child("Agents"),
-                    )
-                    .child(
-                        div()
-                            .text_size(size::sm())
-                            .text_color(text::tertiary())
-                            .child(format!("{count} subagents")),
-                    ),
+        let list = if self.shown.is_empty() {
+            detail::empty(
+                "No subagent runs in the terminals of this project.",
+                Button::secondary("new-claude", "New Claude session")
+                    .on_press(|window, cx| window.dispatch_action(Box::new(NewClaude), cx)),
             )
-            .child(tree_list(&self.shown, |pane, cx| {
-                crate::nav::Terminals::focus(cx, pane)
+            .into_any_element()
+        } else {
+            rows(&self.shown).into_any_element()
+        };
+        detail::frame()
+            .debug_selector(|| "agents-page".into())
+            .child(Header::new("Running agents").meta(match count {
+                1 => "1 subagent".to_string(),
+                n => format!("{n} subagents"),
             }))
+            .child(layout::rest().child(list))
     }
 }
 

@@ -64,6 +64,7 @@ fn has_title(kind: ScreenKind) -> bool {
             | ScreenKind::Decisions
             | ScreenKind::Roles
             | ScreenKind::Agent
+            | ScreenKind::Agents
     )
 }
 

@@ -23,3 +23,7 @@ serde_json = { workspace = true }
 agentsi-core = { path = "../agentsi-core" }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+gpui = { workspace = true, features = ["test-support"] }
+# The images of the pill, with no display.
+gpui_platform = { workspace = true, features = ["test-support"] }
+gpui_renderer_wgpu = { workspace = true }

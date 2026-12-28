@@ -1,11 +1,8 @@
-//! Pieces that the screens share: the load state, a notice and the outcome of a write.
-//! Each color and size comes from `agentsi_ui::tokens`.
+//! Pieces that the screens share: the first screen that is ready, the words of a row and the
+//! outcome of a write.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, size, space, text};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::minutes_list::MinutesList;
@@ -38,28 +35,6 @@ impl<T> Load<T> {
             Err(e) => Load::Failed(e),
         };
     }
-}
-
-/// A centered line of text: the loading state, an empty list or an error.
-pub fn notice(message: impl Into<SharedString>, hint: Option<String>) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(space(2))
-        .p(space(8))
-        .text_color(text::secondary())
-        .child(div().text_size(size::base()).child(message.into()))
-        .when_some(hint, |el, h| {
-            el.child(
-                div()
-                    .text_size(size::sm())
-                    .text_color(text::tertiary())
-                    .child(h),
-            )
-        })
 }
 
 /// The meta line of a minutes row: id, date, `decisions: 1 waiting, 2 approved` and `heard`.
@@ -243,20 +218,6 @@ impl Live {
             l.update(cx, |s, cx| s.reload(cx));
         }
     }
-}
-
-/// The width of the content column of a screen: long lines read badly.
-pub fn column() -> Div {
-    div()
-        .debug_selector(|| "screen-column".into())
-        .w_full()
-        .max_w(control::CONTENT_WIDTH)
-        .mx_auto()
-        .flex()
-        .flex_col()
-        .gap(space(8))
-        .pad_x(space(8))
-        .py(space(8))
 }
 
 #[cfg(test)]

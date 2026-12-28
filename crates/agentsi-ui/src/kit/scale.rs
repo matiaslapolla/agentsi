@@ -8,36 +8,36 @@ use crate::appearance::current;
 use crate::palette::{Palette, current_palette};
 
 /// The palette in effect.
-pub(super) fn ink() -> &'static Palette {
+pub(crate) fn ink() -> &'static Palette {
     current_palette()
 }
 
 /// One step of the type scale: the size and the height of a line. Both follow the text size
 /// that the owner picks.
 #[derive(Clone, Copy)]
-pub(super) struct Type {
+pub(crate) struct Type {
     size: f32,
     line: f32,
-    pub(super) weight: FontWeight,
+    pub(crate) weight: FontWeight,
 }
 
 impl Type {
-    pub(super) const META: Type = Type::of(12., 16., FontWeight::NORMAL);
-    pub(super) const UI: Type = Type::of(14., 20., FontWeight::NORMAL);
-    pub(super) const READING: Type = Type::of(15., 24., FontWeight::NORMAL);
-    pub(super) const HEADING: Type = Type::of(16., 24., FontWeight::SEMIBOLD);
-    pub(super) const TITLE: Type = Type::of(20., 28., FontWeight::SEMIBOLD);
-    pub(super) const UI_SIZE: Pixels = px(14.);
-    pub(super) const STRONG: FontWeight = FontWeight::MEDIUM;
+    pub(crate) const META: Type = Type::of(12., 16., FontWeight::NORMAL);
+    pub(crate) const UI: Type = Type::of(14., 20., FontWeight::NORMAL);
+    pub(crate) const READING: Type = Type::of(15., 24., FontWeight::NORMAL);
+    pub(crate) const HEADING: Type = Type::of(16., 24., FontWeight::SEMIBOLD);
+    pub(crate) const TITLE: Type = Type::of(20., 28., FontWeight::SEMIBOLD);
+    pub(crate) const UI_SIZE: Pixels = px(14.);
+    pub(crate) const STRONG: FontWeight = FontWeight::MEDIUM;
     const fn of(size: f32, line: f32, weight: FontWeight) -> Type {
         Type { size, line, weight }
     }
 
-    pub(super) fn size(self) -> Pixels {
+    pub(crate) fn size(self) -> Pixels {
         px(self.size + f32::from(current().text_offset))
     }
 
-    pub(super) fn line(self) -> Pixels {
+    pub(crate) fn line(self) -> Pixels {
         let grown = self.line * f32::from(self.size()) / self.size;
         px(grown.round())
     }
@@ -61,7 +61,7 @@ pub enum Gap {
 }
 
 impl Gap {
-    pub(super) const fn px(self) -> Pixels {
+    pub(crate) const fn px(self) -> Pixels {
         px(match self {
             Gap::Tight => 4.,
             Gap::Small => 8.,
@@ -73,14 +73,14 @@ impl Gap {
     }
 }
 
-pub(super) mod radius {
+pub(crate) mod radius {
     use super::*;
     pub const CONTROL: Pixels = px(6.);
     pub const SURFACE: Pixels = px(10.);
     pub const FULL: Pixels = px(9999.);
 }
 
-pub(super) mod measure {
+pub(crate) mod measure {
     use super::*;
     /// The least height of a control and of a row. Larger text makes them higher.
     pub const CONTROL: Pixels = px(32.);
@@ -139,29 +139,46 @@ pub(super) mod measure {
     pub const NOTICES: f32 = 0.22;
     pub const CHART_BAR: Pixels = px(8.);
     pub const CHART_HEIGHT: Pixels = px(200.);
+    /// The first size of the window.
+    pub const WINDOW: (Pixels, Pixels) = (px(1280.), px(820.));
+    /// The side columns that the owner drags: a list of places, and a list of files or commits.
+    pub const PLACES: Pixels = px(200.);
+    pub const LIST: Pixels = px(248.);
+    pub const COLUMN_LEAST: Pixels = px(180.);
+    /// The most of its row that a side column takes.
+    pub const COLUMN_MOST: f32 = 0.5;
+    /// From the top of the window to a question or the search.
+    pub const OVER_TOP: Pixels = px(64.);
     /// A line of a loading block.
     pub const SKELETON: Pixels = px(10.);
 }
 
 /// An icon beside UI text, and one beside meta text. It grows with the text.
-pub(super) fn icon(small: bool) -> Pixels {
+pub(crate) fn icon(small: bool) -> Pixels {
     let offset = f32::from(current().text_offset).max(0.);
     px(if small { 14. } else { 16. } + offset)
 }
 
-pub(super) const DISABLED: f32 = 0.45;
+pub(crate) const DISABLED: f32 = 0.45;
 /// What was true some time ago. The text still reaches 4.5:1 on the canvas.
-pub(super) const STALE: f32 = 0.85;
+pub(crate) const STALE: f32 = 0.85;
 /// How far a hovered and a pressed ink fill move to the surface.
-pub(super) const INK_HOVER: f32 = 0.12;
-pub(super) const INK_PRESS: f32 = 0.22;
+pub(crate) const INK_HOVER: f32 = 0.12;
+pub(crate) const INK_PRESS: f32 = 0.22;
 /// How far a pressed quiet fill moves to the text, and a danger fill to the danger color.
-pub(super) const PRESS: f32 = 0.04;
-pub(super) const DANGER_PRESS: f32 = 0.08;
+pub(crate) const PRESS: f32 = 0.04;
+pub(crate) const DANGER_PRESS: f32 = 0.08;
 /// The canvas behind a dialog.
-pub(super) const SCRIM: f32 = 0.7;
+pub(crate) const SCRIM: f32 = 0.7;
+/// The accent over a selected text, and over a place where a thing can drop.
+pub(crate) const SELECTION: f32 = 0.32;
+pub(crate) const DROP: f32 = 0.12;
+/// The edge of a glow at rest: it still reaches 3:1 on each surface.
+pub(crate) const GLOW: f32 = 0.75;
+/// The tint of a state at the start of its fade.
+pub(crate) const TINT: f32 = 0.35;
 
-pub(super) mod motion {
+pub(crate) mod motion {
     use super::Duration;
     pub const HOVER: Duration = Duration::from_millis(100);
     pub const OVERLAY_IN: Duration = Duration::from_millis(160);
@@ -170,10 +187,14 @@ pub(super) mod motion {
     pub const LOADING_DELAY: Duration = Duration::from_millis(300);
     pub const TOAST: Duration = Duration::from_secs(6);
     pub const COPIED: Duration = Duration::from_secs(2);
+    /// One rise and fall of a glow, and the most frames of it in a second.
+    pub const PULSE: Duration = Duration::from_millis(1200);
+    pub const PULSE_FPS: f32 = 30.;
+    pub const TINT: Duration = Duration::from_millis(260);
 }
 
 /// The one shadow. Only what floats has it.
-pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
+pub(crate) fn overlay_shadow() -> Vec<BoxShadow> {
     let dark = std::ptr::eq(ink(), Palette::dark());
     vec![BoxShadow {
         color: black().opacity(if dark { 0.40 } else { 0.16 }),
@@ -184,6 +205,6 @@ pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
     }]
 }
 
-pub(super) const NONE: Pixels = px(0.);
+pub(crate) const NONE: Pixels = px(0.);
 /// The part keeps its place and does not show.
-pub(super) const HIDDEN: f32 = 0.;
+pub(crate) const HIDDEN: f32 = 0.;
