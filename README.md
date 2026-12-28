@@ -14,6 +14,8 @@ You approve every change.
 ![Voice](https://img.shields.io/badge/voice-on%20device-8b5cf6)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
+<img width="900" alt="The window with the sidebar at the left and a chat of the project Lumen in the middle. The agent PM answers with two numbered points." src="docs/guide/img/window.png">
+
 [Install](#install) · [Build](#build-from-source) · [Guide](docs/guide/README.md) · [Roadmap](ROADMAP.md)
 
 </div>
@@ -29,33 +31,40 @@ You approve every change.
 
 <table>
   <tr>
-    <td width="50%"><img alt="The minutes of a meeting with its question, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage." src="docs/guide/img/minute.png"></td>
-    <td width="50%"><img alt="One story, Send a reminder the day before, with the buttons Accept and merge and Reject the session, and its criteria." src="docs/guide/img/story.png"></td>
+    <td width="50%"><img alt="The card of a meeting in a chat, with the answers, one approved decision and a disagreement." src="docs/guide/img/meeting.png"></td>
+    <td width="50%"><img alt="A permission card for a command, with the buttons Allow, Allow in this chat and Deny." src="docs/guide/img/permission.png"></td>
   </tr>
   <tr>
-    <td><b>Meetings.</b> Write <code>@all</code> and a question in a chat. Each agent answers, and a card has the decisions. Play reads it aloud.</td>
-    <td><b>Stories.</b> A story runs in a sandboxed git worktree. You review the diff before anything merges.</td>
+    <td><b>Meetings in a chat.</b> Each agent answers one question. A card has the result and the decisions.</td>
+    <td><b>You approve.</b> An agent asks before it runs a command.</td>
   </tr>
   <tr>
-    <td><img alt="The Git screen of Lumen with the changed files, a diff and a field for the commit message." src="docs/guide/img/git.png"></td>
-    <td><img alt="The search with the letters meet typed." src="docs/guide/img/palette.png"></td>
+    <td width="50%"><img alt="The changes of a chat, with a diff and the buttons Discard and Apply." src="docs/guide/img/changes.png"></td>
+    <td width="50%"><img alt="The Tickets screen beside a chat." src="docs/guide/img/tickets.png"></td>
   </tr>
   <tr>
-    <td><b>Git.</b> Changes, history, branches and a git config for each project. The app never forces a push.</td>
-    <td><b>Search.</b> One field finds chats, meetings, stories, tickets, files and commands.</td>
+    <td><b>Changes in a copy.</b> You read the diff before anything reaches your branch.</td>
+    <td><b>Tickets.</b> Notes, todos and questions of a project, from you and from the agents.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img alt="A story that is ready to review, with the buttons Accept and merge and Reject the session." src="docs/guide/img/story.png"></td>
+    <td width="50%"><img alt="The sidebar with the list Needs you above the projects." src="docs/guide/img/needs-you.png"></td>
+  </tr>
+  <tr>
+    <td><b>Stories.</b> A story runs in a separate branch and a sandbox.</td>
+    <td><b>Needs you.</b> One list of what waits for you in all projects.</td>
   </tr>
 </table>
 
 <details>
-<summary><b>The window of version 0.2.0</b></summary>
+<summary><b>More screens</b>: terminals, search, triggers, activity, settings</summary>
 <br>
 
 | | |
 |---|---|
-| ![The front desk of 0.2.0 with a conversation.](docs/guide/img/desk-conversation.png) | ![The front desk of 0.2.0 in the light theme.](docs/guide/img/desk-conversation-light.png) |
-| ![A meeting of 0.2.0 with a card for each role.](docs/guide/img/agent-cards.png) | ![An alert of 0.2.0.](docs/guide/img/alert-toast-glow.png) |
-| ![The Tickets page of 0.2.0.](docs/guide/img/tickets.png) | ![The Tickets page of 0.2.0 in the light theme.](docs/guide/img/tickets-light.png) |
-| ![Settings of 0.2.0, section Health.](docs/guide/img/settings-health.png) | ![Settings of 0.2.0, section Appearance.](docs/guide/img/settings-appearance-light.png) |
+| ![Four terminals of one project side by side.](docs/guide/img/terminals.png) | ![The search box with results in groups.](docs/guide/img/search.png) |
+| ![The triggers of an agent.](docs/guide/img/triggers.png) | ![The activity record of a project.](docs/guide/img/activity.png) |
+| ![The section ElevenLabs of the Settings.](docs/guide/img/elevenlabs.png) | ![The section Keys of the Settings.](docs/guide/img/keys.png) |
 
 </details>
 

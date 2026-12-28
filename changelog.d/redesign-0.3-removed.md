@@ -6,7 +6,7 @@ Removed
 - **The screens Setup, Roles, Memory and Alerts.** "Add a project", "Agents" and "Needs you" replace them. Your briefs, agents and stories stay.
 - **The switches of Settings, Features, and the choice of where the terminals show.** Each page is always there: in "Details", in the menu of the project and in the search. Your choices stay in the database, and nothing reads them.
 - **SSH hosts.** Use the AgentSI of the other machine there. The data of a host stays on that host, and `hosts.toml` stays on the disk. `agentsi-core connect` is gone too.
-- **The import from Postgres.** Nothing replaces it. If you still have data in Postgres, import it with version 0.2.0 before this update. The guide has the steps in "Old data in Postgres". AgentSI changes nothing in Postgres.
+- **The import from Postgres.** Nothing replaces it. If you still have data in Postgres, import it before this update, with `agentsi-core import-postgres <url>` of version 0.2.0 (tag `v0.2.0`). AgentSI changes nothing in Postgres.
 - **The marks of priorities** (Accept, Change, Reject and New) and `agentsi mark`. Approve or reject the decisions: agents learn from that now. The old marks stay in the database.
 - **The audio call of a meeting**, with `agentsi render` and `agentsi meet --audio`. Play takes its place. The files of your old calls stay, and "Audio of calls" in Settings, Data deletes them when you want the space.
 - **Voice mode**, with its key, `agentsi voice` and `/agentsi:voice`. Talk replaces it in the terminals of the app. Nothing replaces it for a Claude Code session outside the app. Your transcripts stay.

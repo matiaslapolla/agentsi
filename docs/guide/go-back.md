@@ -8,9 +8,9 @@ An update can change the form of your data. Before that, AgentSI writes a comple
 
 Read this first. The old version sees your data as it was at the moment of the update.
 
-- **You lose all the work since the update:** meetings, decisions, tickets, stories, conversations, role memory, each product that you added and each setting that you changed.
+- **You lose all the work since the update:** chats, meetings, decisions, tickets, stories, the memory of the agents, each project that you added and each setting that you changed.
 - **Your open terminals end**, because the core stops.
-- **You keep** your repos, branches and worktrees, the audio of the calls and the voice models. AgentSI did not put them in the database.
+- **You keep** your repos, branches, worktrees and voice models. AgentSI did not put them in the database.
 
 The steps delete nothing, and the data of the newer version stays. So you can change your mind.
 
@@ -55,10 +55,12 @@ You need the tarball of the previous version. Do all the steps in one terminal t
    cd "${XDG_DATA_HOME:-$HOME/.local/share}/agentsi/data" && pwd -P
    ```
 
+   If the file `~/.config/agentsi/home` starts with `~`, the first command prints an error. Then write your home folder in place of `~`, and run `cd <that folder> && pwd -P`.
+
    The first line is the folder of version 0.2.0 and older. The second line is the folder of version 0.3.0 and newer.
 
    - **You go back to 0.2.0 or older, and the two lines are different.** The update copied your data to the second folder and did not change the first one. So the old version finds its data as it was. Go to step 9.
-   - **In each other case**, the two versions use the second folder. Do the steps 6 to 9. If the first command prints an error, this is your case too.
+   - **In each other case**, the two versions use the second folder. Do the steps 6 to 9. If there is no file `~/.config/agentsi/home`, this is your case too.
 6. List the backups from before an update:
 
    ```sh
@@ -83,7 +85,7 @@ You need the tarball of the previous version. Do all the steps in one terminal t
    ```
 
    If `mkdir` says that the folder exists, use another name in the first two lines. Leave the file `agentsi.config.json` where it is: version 0.2.0 reads it, and the newer version did not change it.
-9. Start the core and the pill, then open AgentSI. Your products and your meetings from before the update are there.
+9. Start the core and the pill, then open AgentSI. Your projects and your meetings from before the update are there.
 
    ```sh
    systemctl --user start agentsi-core agentsi-pill
