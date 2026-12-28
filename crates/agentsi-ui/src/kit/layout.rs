@@ -44,6 +44,15 @@ pub fn fill() -> Div {
     surface().relative().size_full().min_h_0().overflow_hidden()
 }
 
+/// A part with a small space at its left and right: a row of a list at the edge of a panel.
+pub fn inset() -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .pl(Gap::Small.px())
+        .pr(Gap::Small.px())
+}
+
 /// The part of a panel that takes the rest of the height, or of the width.
 pub fn rest() -> Div {
     div().flex().flex_col().flex_1().min_w_0().min_h_0()
