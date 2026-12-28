@@ -6,16 +6,16 @@
 
 use super::{Ctx, Router};
 use agentsi_agency::registry::{Product, Registry};
-use agentsi_agency::roles::{self, Error as RolesError, apply, reset};
+use agentsi_agency::roles::{self, Error as RolesError, apply, brief, reset};
 use agentsi_agency::{Error as AgencyError, agents, roster};
 use agentsi_proto::RpcError;
 use agentsi_proto::desk_api::Objective;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::roles_api::{
     BriefView, Registration, RolesApply, RolesApplyParams, RolesApplyResult, RolesBrief,
-    RolesBriefParams, RolesBriefResult, RolesList, RolesListParams, RolesListResult, RolesReset,
-    RolesResetParams, RolesResetResult, RolesValidate, RolesValidateParams, RolesValidateResult,
-    SourceOfTruth,
+    RolesBriefParams, RolesBriefResult, RolesBriefSet, RolesBriefSetParams, RolesList,
+    RolesListParams, RolesListResult, RolesReset, RolesResetParams, RolesResetResult,
+    RolesValidate, RolesValidateParams, RolesValidateResult, SourceOfTruth,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::Store;
@@ -26,6 +26,7 @@ use std::sync::Arc;
 pub fn register(r: Router) -> Router {
     r.add(RolesList, roles_list)
         .add(RolesBrief, roles_brief)
+        .add(RolesBriefSet, roles_brief_set)
         .add(RolesValidate, roles_validate)
         .add(RolesApply, roles_apply)
         .add(RolesReset, roles_reset)
@@ -211,6 +212,30 @@ async fn roles_brief(ctx: Ctx, p: RolesBriefParams) -> Result<RolesBriefResult, 
         })
     })
     .await
+}
+
+async fn roles_brief_set(ctx: Ctx, p: RolesBriefSetParams) -> Result<RolesBriefResult, RpcError> {
+    let product = p.product.clone();
+    let done = blocking(&ctx, move |w| {
+        let product = w.registry.product(&p.product)?.clone();
+        let stored = write(&w.store, move |tx| {
+            brief::set(tx, &product, &p.brief)?;
+            let stored = agentsi_store::read::brief(tx, &product.id);
+            Ok((product.id, stored.map_err(AgencyError::from)?))
+        })?;
+        Ok(RolesBriefResult {
+            product: stored.0,
+            brief: stored.1.map(brief_view),
+        })
+    })
+    .await?;
+    // A process holds the brief of its start in its system prompt.
+    crate::threads::refresh(&ctx.core, Some(&product), None);
+    ctx.core.publish::<DataChanged>(&DataChangedParams {
+        product,
+        kind: "product".into(),
+    });
+    Ok(done)
 }
 
 async fn roles_validate(ctx: Ctx, p: RolesValidateParams) -> Result<RolesValidateResult, RpcError> {

@@ -18,7 +18,7 @@ pub fn from_block(product: &Product, block: Option<&Value>) -> Result<StoryConfi
     let id = &product.id;
     let Some(block) = block else {
         return Err(Error::invalid(format!(
-            "Stories mode is off for {id}: turn it on in the setup of the product"
+            "Stories mode is off for {id}: turn it on in the brief of the project"
         )));
     };
     let repo = match block.get("repo") {

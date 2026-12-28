@@ -815,6 +815,39 @@ fn the_palette_goes_to_the_first_result_of_a_new_search(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn results_that_come_later_do_not_move_the_row_that_the_owner_chose(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let late = Rc::new(Cell::new(false));
+    let (l, more) = (log.clone(), late.clone());
+    let cx = show(cx, move |window, cx| {
+        let query = window.use_keyed_state("q", cx, gpui_kit::component::input::InputState::new);
+        let found = |n: &'static str, group: &'static str| Found::new(n, "", l.on(n)).group(group);
+        let mut all = vec![found("cmd 1", "Commands"), found("cmd 2", "Commands")];
+        if more.get() {
+            all.splice(0..0, [found("chat 1", "Chats"), found("chat 2", "Chats")]);
+        }
+        all.push(found("more", "Commands").stays());
+        Palette::new("p", &query, all, l.on("close"))
+    });
+    press(cx, "tab");
+    let arrive = |cx: &mut VisualTestContext, on| {
+        late.set(on);
+        cx.update(|window, _| window.refresh());
+        settle(cx);
+    };
+    arrive(cx, true);
+    press(cx, "enter");
+    assert_eq!(log.take(), ["close", "chat 1"], "the best one comes first");
+    arrive(cx, false);
+    press(cx, "down");
+    arrive(cx, true);
+    press(cx, "enter");
+    assert_eq!(log.take(), ["close", "cmd 2"]);
+    press(cx, "down enter");
+    assert_eq!(log.take(), ["more"], "it stays open");
+}
+
+#[gpui::test]
 fn a_select_in_the_composer_keeps_its_own_keys(cx: &mut TestAppContext) {
     let log = Log::default();
     let l = log.clone();

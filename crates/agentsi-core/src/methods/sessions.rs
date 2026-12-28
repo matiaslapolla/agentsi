@@ -53,6 +53,7 @@ fn view(s: Session) -> LocalSession {
         title: s.title,
         at: agentsi_agency::clock::iso(s.at),
         folder: s.folder.map(|f| f.to_string_lossy().into_owned()),
+        branch: s.branch,
         problem: s.problem,
     }
 }

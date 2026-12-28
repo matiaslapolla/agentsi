@@ -8,13 +8,10 @@ use futures::StreamExt as _;
 use gpui_kit::*;
 
 use super::{Ask, Confirmed, Shell, shell_argv};
-use crate::chats;
 use crate::menus::Question;
 use crate::model::{CoreState, ProductRef};
-use crate::needs::Go;
 use crate::palette::{Closed, Opened};
 use crate::prompt::{Choice, Prompt};
-use crate::screens::ScreenSpec;
 use crate::screens::desk_model::Field as DeskField;
 use crate::screens::git::Tab as GitTab;
 use crate::screens::parts::Live;
@@ -26,13 +23,6 @@ fn desk_field(what: &Ask) -> Option<DeskField> {
         Ask::DeskEffort => Some(DeskField::Effort),
         _ => None,
     }
-}
-
-/// A conversation or a terminal, for the palette.
-pub struct Place {
-    pub product: Option<ProductRef>,
-    pub title: String,
-    pub go: Go,
 }
 
 /// The choices of a switch: the local branches, the current one first and marked, then the
@@ -66,30 +56,6 @@ pub(super) fn installed(exe: std::path::PathBuf) -> std::path::PathBuf {
 }
 
 impl Shell {
-    /// The conversations and the terminals of each project: the newest conversations first.
-    pub(crate) fn places(&self, cx: &App) -> Vec<Place> {
-        let core = self.core.read(cx);
-        let mut chats: Vec<_> = core
-            .chats
-            .all()
-            .filter(|t| t.archived_at.is_none())
-            .collect();
-        chats.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        let chats = chats.into_iter().map(|t| Place {
-            product: Some(ProductRef {
-                id: t.product.clone(),
-            }),
-            title: chats::title(t),
-            go: Go::Screen(ScreenSpec::chat(&t.product, &t.id)),
-        });
-        let terminals = core.terminals.values().map(|t| Place {
-            product: t.product.clone().map(|id| ProductRef { id }),
-            title: crate::pane::title(core, &t.id),
-            go: Go::Terminal(t.id.clone()),
-        });
-        chats.chain(terminals).collect()
-    }
-
     /// Opens a file of a product with the program of the system, as the file tree opens it, and
     /// keeps it in the recent targets. The path comes from the product itself, not from the tree.
     pub(crate) fn open_file(

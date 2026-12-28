@@ -22,6 +22,8 @@
 //! The layout saves a screen as `{"kind": <name>, "product": <id>}`, with `"arg"` when the screen
 //! has one.
 
+pub mod activity;
+pub mod add_project;
 pub mod agent_row;
 pub mod call;
 pub mod desk;
@@ -40,11 +42,11 @@ pub mod memory;
 pub mod minute;
 pub mod minutes;
 pub mod parts;
+pub mod project;
 pub mod roles;
 pub mod roles_report;
+pub mod sessions;
 pub mod settings;
-pub mod setup;
-pub mod setup_stage;
 pub mod stories;
 pub mod story;
 pub mod ticket;
@@ -102,8 +104,14 @@ pub enum ScreenKind {
     Tickets,
     /// One ticket. Its id is the argument of the panel.
     Ticket,
-    /// The setup of a new product, or of the brief of the product of the panel.
-    Setup,
+    /// A folder becomes a product. It belongs to no product: its product is "".
+    AddProject,
+    /// The name, the folders, the brief and the stories of a product.
+    Project,
+    /// The activity record of a product, with its checks and pull requests.
+    Activity,
+    /// The sessions of Claude Code and Codex in the folders of a product.
+    Sessions,
     /// The agent trees of the terminals of a product.
     Agents,
 }
@@ -126,7 +134,10 @@ impl ScreenKind {
             ScreenKind::Guide => "guide",
             ScreenKind::Tickets => "tickets",
             ScreenKind::Ticket => "ticket",
-            ScreenKind::Setup => "setup",
+            ScreenKind::AddProject => "add-project",
+            ScreenKind::Project => "project",
+            ScreenKind::Activity => "activity",
+            ScreenKind::Sessions => "sessions",
             ScreenKind::Agents => "agents",
         }
     }
@@ -148,22 +159,29 @@ impl ScreenKind {
             "guide" => Some(ScreenKind::Guide),
             "tickets" => Some(ScreenKind::Tickets),
             "ticket" => Some(ScreenKind::Ticket),
-            "setup" => Some(ScreenKind::Setup),
+            "add-project" => Some(ScreenKind::AddProject),
+            "project" => Some(ScreenKind::Project),
+            "activity" => Some(ScreenKind::Activity),
+            "sessions" => Some(ScreenKind::Sessions),
             "agents" => Some(ScreenKind::Agents),
             _ => None,
         }
     }
 
-    /// The settings and the guide belong to no product.
+    /// The settings, the guide and "Add a project" belong to no product.
     pub fn of_no_product(self) -> bool {
-        matches!(self, ScreenKind::Settings | ScreenKind::Guide)
+        matches!(
+            self,
+            ScreenKind::Settings | ScreenKind::Guide | ScreenKind::AddProject
+        )
     }
 
     pub fn place(self) -> Place {
         match self {
-            ScreenKind::Desk | ScreenKind::Settings | ScreenKind::Guide | ScreenKind::Setup => {
-                Place::Centre
-            }
+            ScreenKind::Desk
+            | ScreenKind::Settings
+            | ScreenKind::Guide
+            | ScreenKind::AddProject => Place::Centre,
             _ => Place::Detail,
         }
     }
@@ -186,7 +204,10 @@ impl ScreenKind {
             ScreenKind::Guide => "Guide".into(),
             ScreenKind::Tickets => "Tickets".into(),
             ScreenKind::Ticket => arg.unwrap_or("Ticket").into(),
-            ScreenKind::Setup => "Project".into(),
+            ScreenKind::AddProject => "Add a project".into(),
+            ScreenKind::Project => "Project".into(),
+            ScreenKind::Activity => "Activity".into(),
+            ScreenKind::Sessions => "Local sessions".into(),
             ScreenKind::Agents => "Running agents".into(),
         }
     }
@@ -231,8 +252,7 @@ impl ScreenSpec {
             self.kind,
             ScreenKind::Minute | ScreenKind::Story | ScreenKind::Call | ScreenKind::Ticket
         );
-        let product = self.kind.of_no_product() || self.kind == ScreenKind::Setup;
-        (!one || self.arg.is_some()) && (product || !self.product.is_empty())
+        (!one || self.arg.is_some()) && (self.kind.of_no_product() || !self.product.is_empty())
     }
 }
 
@@ -253,7 +273,10 @@ enum ScreenView {
     Guide(Entity<guide::GuideScreen>),
     Tickets(Entity<tickets::TicketsScreen>),
     Ticket(Entity<ticket::TicketScreen>),
-    Setup(Entity<setup::SetupScreen>),
+    AddProject(Entity<add_project::AddProjectScreen>),
+    Project(Entity<project::ProjectScreen>),
+    Activity(Entity<activity::ActivityScreen>),
+    Sessions(Entity<sessions::SessionsScreen>),
     Agents(Entity<crate::agents::AgentsScreen>),
 }
 
@@ -312,8 +335,17 @@ impl ScreenView {
                 let id = spec.arg.clone().unwrap_or_default();
                 ScreenView::Ticket(cx.new(|cx| ticket::TicketScreen::new(product, id, core, cx)))
             }
-            ScreenKind::Setup => {
-                ScreenView::Setup(cx.new(|cx| setup::SetupScreen::new(product, core, cx)))
+            ScreenKind::AddProject => {
+                ScreenView::AddProject(cx.new(|cx| add_project::AddProjectScreen::new(core, cx)))
+            }
+            ScreenKind::Project => {
+                ScreenView::Project(cx.new(|cx| project::ProjectScreen::new(product, core, cx)))
+            }
+            ScreenKind::Activity => {
+                ScreenView::Activity(cx.new(|cx| activity::ActivityScreen::new(product, core, cx)))
+            }
+            ScreenKind::Sessions => {
+                ScreenView::Sessions(cx.new(|cx| sessions::SessionsScreen::new(product, core, cx)))
             }
             ScreenKind::Agents => {
                 ScreenView::Agents(cx.new(|cx| crate::agents::AgentsScreen::new(product, core, cx)))
@@ -338,7 +370,10 @@ impl ScreenView {
             ScreenView::Guide(v) => v.clone().into(),
             ScreenView::Tickets(v) => v.clone().into(),
             ScreenView::Ticket(v) => v.clone().into(),
-            ScreenView::Setup(v) => v.clone().into(),
+            ScreenView::AddProject(v) => v.clone().into(),
+            ScreenView::Project(v) => v.clone().into(),
+            ScreenView::Activity(v) => v.clone().into(),
+            ScreenView::Sessions(v) => v.clone().into(),
             ScreenView::Agents(v) => v.clone().into(),
         }
     }
@@ -354,6 +389,7 @@ impl ScreenView {
             ScreenView::Call(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Git(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Settings(v) => v.update(cx, |s, cx| s.show(shown, cx)),
+            ScreenView::Sessions(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             _ => {}
         }
     }
@@ -372,7 +408,10 @@ impl ScreenView {
             ScreenView::Git(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Tickets(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Ticket(v) => v.update(cx, |s, cx| s.reload(cx)),
-            ScreenView::Setup(v) => v.update(cx, |s, cx| s.reload(cx)),
+            ScreenView::AddProject(v) => v.update(cx, |s, cx| s.reload(cx)),
+            ScreenView::Project(v) => v.update(cx, |s, cx| s.reload(cx)),
+            ScreenView::Activity(v) => v.update(cx, |s, cx| s.reload(cx)),
+            ScreenView::Sessions(v) => v.update(cx, |s, cx| s.reload(cx)),
             // The events keep these screens current.
             ScreenView::Meeting(_) | ScreenView::Agents(_) => {}
             ScreenView::Files(v) => v.update(cx, |s, cx| s.reload(cx)),
@@ -633,6 +672,10 @@ impl Focusable for ScreenPanel {
             ScreenView::Meeting(v) => v.read(cx).focus_handle(),
             ScreenView::Tickets(v) => v.read(cx).focus_handle(),
             ScreenView::Ticket(v) => v.read(cx).focus_handle(),
+            ScreenView::AddProject(v) => v.read(cx).focus_handle(),
+            ScreenView::Project(v) => v.read(cx).focus_handle(),
+            ScreenView::Activity(v) => v.read(cx).focus_handle(),
+            ScreenView::Sessions(v) => v.read(cx).focus_handle(),
             _ => self.focus.clone(),
         }
     }
@@ -668,7 +711,7 @@ mod tests {
 
     use super::{ScreenKind, ScreenSpec, short};
 
-    const KINDS: [ScreenKind; 17] = [
+    const KINDS: [ScreenKind; 20] = [
         ScreenKind::Desk,
         ScreenKind::Files,
         ScreenKind::Minutes,
@@ -684,7 +727,10 @@ mod tests {
         ScreenKind::Guide,
         ScreenKind::Tickets,
         ScreenKind::Ticket,
-        ScreenKind::Setup,
+        ScreenKind::AddProject,
+        ScreenKind::Project,
+        ScreenKind::Activity,
+        ScreenKind::Sessions,
         ScreenKind::Agents,
     ];
 
@@ -710,7 +756,7 @@ mod tests {
     #[test]
     fn a_screen_of_one_thing_needs_its_id_and_a_screen_of_a_product_its_product() {
         assert!(ScreenSpec::story("demo", "S1").is_whole());
-        assert!(ScreenSpec::settings().is_whole() && ScreenSpec::setup("").is_whole());
+        assert!(ScreenSpec::settings().is_whole() && ScreenSpec::add_project().is_whole());
         let bare = |kind, product: &str| ScreenSpec {
             kind,
             product: product.into(),

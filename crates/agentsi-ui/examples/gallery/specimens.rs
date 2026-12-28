@@ -651,10 +651,16 @@ fn overlays(l: &mut List) {
             let query = text_line(id, value, window, cx);
             let found = found.then(|| {
                 [
-                    Found::new(t("Move the launch to March"), "Conversation", nothing)
+                    Found::new(t("Move the launch to March"), t("Lumen"), nothing)
+                        .group("Chats")
+                        .detail(t("the retry of the queue must come first"))
                         .icon(Icon::Message),
-                    Found::new(t("S001 Reminder queue"), "Story", nothing).icon(Icon::Book),
-                    Found::new(t("New terminal"), "Command", nothing).keys("Ctrl+Shift+N"),
+                    Found::new(t("S001 Reminder queue"), t("Lumen"), nothing)
+                        .group("Stories")
+                        .icon(Icon::Book),
+                    Found::new(t("New terminal"), "", nothing)
+                        .group("Commands")
+                        .keys("Ctrl+Shift+N"),
                 ]
             });
             Palette::new("palette", &query, found.into_iter().flatten(), nothing)
@@ -663,7 +669,9 @@ fn overlays(l: &mut List) {
         palette("q", "re", true, window, cx)
     });
     l.add("palette", "loading", move |window, cx| {
-        palette("q", "re", false, window, cx).loading(true)
+        palette("q", "re", true, window, cx)
+            .note(t("The files did not load: the folder was not found."))
+            .loading(true)
     });
     l.add("palette", "empty", move |window, cx| {
         palette("q", "zebra", false, window, cx)

@@ -211,7 +211,7 @@ fn the_first_start_shows_one_sentence_and_one_button(cx: &mut TestAppContext) {
     assert!(r.shows("centre-empty"));
     // The button is the one thing in the centre that the Tab key reaches after the sidebar.
     r.act(|s, window, cx| s.add_project(window, cx));
-    assert_eq!(r.centre(), "setup");
+    assert_eq!(r.centre(), "add-project");
 }
 
 #[gpui::test]
@@ -819,10 +819,10 @@ impl Rig<'_> {
 #[gpui::test]
 fn the_palette_finds_a_chat_and_a_terminal_and_opens_them(cx: &mut TestAppContext) {
     let mut r = rig(cx, two());
-    assert_eq!(r.search("@plan of"), ["Plan of the week · Lumen"]);
+    assert_eq!(r.search("week plan"), ["Plan of the week"]);
     r.keys("enter");
     assert_eq!(r.centre(), "chat c2");
-    assert_eq!(r.search("@zsh"), ["zsh · Orchard"]);
+    assert_eq!(r.search("zsh"), ["zsh"]);
     r.keys("enter");
     assert_eq!(r.centre(), "terminals orchard t9");
     let active = r.core.read_with(r.cx, |s, _| s.active.clone());
@@ -833,6 +833,226 @@ fn the_palette_finds_a_chat_and_a_terminal_and_opens_them(cx: &mut TestAppContex
         }),
         "its project is the active one"
     );
+}
+
+/// The labels of the search as it is open now.
+fn labels(r: &mut Rig<'_>) -> Vec<String> {
+    r.shell.read_with(r.cx, |s, cx| {
+        let query = s.palette.as_ref().unwrap().query().to_string();
+        crate::palette::items(&query, s, cx)
+            .iter()
+            .map(|i| format!("{}: {}", i.kind.name(), i.label))
+            .collect()
+    })
+}
+
+/// The pause in the typing, and the answers.
+fn pause(r: &mut Rig<'_>) {
+    r.cx.executor().advance_clock(Duration::from_millis(200));
+    r.settle();
+}
+
+fn hit(product: &str, id: &str, title: &str) -> Value {
+    json!({"product": product, "id": id, "title": title, "at": "2026-12-20T10:00:00Z",
+        "snippet": "the words\n around it"})
+}
+
+#[gpui::test]
+fn the_search_finds_each_kind_of_thing_in_the_order_of_the_groups(cx: &mut TestAppContext) {
+    let mut d = two();
+    d.hits.insert(
+        "minutes".into(),
+        vec![hit("lumen", "m1", "The retry of the queue")],
+    );
+    d.hits
+        .insert("story".into(), vec![hit("orchard", "S004", "Retry")]);
+    d.hits.insert(
+        "ticket".into(),
+        vec![hit("lumen", "C014", "Retry a reminder")],
+    );
+    d.found_files = vec!["src/retry.rs".into()];
+    d.found_threads = vec![
+        json!({"thread": thread("c3", "lumen", Some("Names for the paid plan"), "idle", "2026-12-22T09:00:00Z"),
+        "in_title": false, "messages": [{"seq": 4, "owner": true, "at": "2026-12-22T09:00:00Z",
+            "parts": [{"text": "a ", "hit": false}, {"text": "retry", "hit": true}]}]}),
+    ];
+    let mut r = rig(cx, d);
+    r.act(|s, window, cx| s.open_palette("", window, cx));
+    r.cx.simulate_input("retry");
+    r.settle();
+    // What the app knows is there with the key, and nothing waits for the core.
+    assert_eq!(labels(&mut r), ["Terminals: claude: retry of the queue"]);
+    pause(&mut r);
+    assert_eq!(
+        labels(&mut r),
+        [
+            "Chats: Names for the paid plan",
+            "Terminals: claude: retry of the queue",
+            "Meetings: The retry of the queue",
+            "Stories: S004 Retry",
+            "Tickets: C014 Retry a reminder",
+            "Files: retry.rs",
+        ]
+    );
+    let asked: Vec<_> = r.params_of("search.find");
+    assert_eq!(
+        asked.len(),
+        3,
+        "one call for each group, after the pause and not for each key"
+    );
+    // Enter opens the thing in its place.
+    r.keys("down down down enter");
+    assert_eq!(r.detail(), Some(ScreenSpec::story("orchard", "S004")));
+    assert!(r.shell.read_with(r.cx, |s, _| s.palette.is_none()));
+}
+
+#[gpui::test]
+fn a_slow_or_a_failed_part_of_the_search_holds_up_no_other(cx: &mut TestAppContext) {
+    let mut d = one();
+    d.hits.insert(
+        "ticket".into(),
+        vec![hit("lumen", "C014", "Retry a reminder")],
+    );
+    d.silent = vec!["files.find"];
+    d.fails.insert("threads.search", "The search is not ready.");
+    let mut r = rig(cx, d);
+    r.act(|s, window, cx| s.open_palette("reminder", window, cx));
+    pause(&mut r);
+    assert_eq!(labels(&mut r), ["Tickets: C014 Retry a reminder"]);
+    r.keys("enter");
+    assert_eq!(r.detail(), Some(ScreenSpec::ticket("lumen", "C014")));
+}
+
+#[gpui::test]
+fn an_answer_for_an_earlier_query_does_not_show(cx: &mut TestAppContext) {
+    let mut d = one();
+    d.hits.insert(
+        "ticket".into(),
+        vec![hit("lumen", "C014", "Retry a reminder")],
+    );
+    let mut r = rig(cx, d);
+    r.act(|s, window, cx| s.open_palette("reminder", window, cx));
+    pause(&mut r);
+    // The words of the new query are not in the old result, so it goes at once.
+    r.fake.data.silent = vec!["search.find"];
+    r.cx.simulate_input(" blue");
+    r.settle();
+    assert!(labels(&mut r).is_empty());
+    r.fake.data.silent.clear();
+    r.act(|s, window, cx| s.close_palette(window, cx));
+    r.act(|s, window, cx| s.open_palette("", window, cx));
+    assert!(
+        r.params_of("search.find").len() <= 6,
+        "an empty query asks nothing"
+    );
+}
+
+#[gpui::test]
+fn a_long_group_shows_five_and_the_rest_with_one_press(cx: &mut TestAppContext) {
+    let mut d = one();
+    let many = (10..20).map(|n| hit("lumen", &format!("C0{n}"), "Reminder"));
+    d.hits.insert("ticket".into(), many.collect());
+    let mut r = rig(cx, d);
+    r.act(|s, window, cx| s.open_palette("reminder", window, cx));
+    pause(&mut r);
+    // The sixth row shows the rest, and the search stays open.
+    r.keys("down down down down down enter");
+    assert!(r.shell.read_with(r.cx, |s, _| s.palette.is_some()));
+    r.keys("enter");
+    assert_eq!(r.detail(), Some(ScreenSpec::ticket("lumen", "C015")));
+}
+
+#[gpui::test]
+fn a_command_runs_from_the_search(cx: &mut TestAppContext) {
+    let mut r = rig(cx, one());
+    r.act(|s, window, cx| s.open_palette("open the activity", window, cx));
+    r.keys("enter");
+    assert_eq!(r.detail(), Some(ScreenSpec::activity("lumen")));
+}
+
+#[gpui::test]
+fn one_press_on_a_repo_makes_the_first_project_and_opens_a_chat(cx: &mut TestAppContext) {
+    let mut d = Data::default();
+    d.repos = vec![json!({"path": "/home/ana/code/lumen", "name": "lumen"})];
+    let mut r = rig(cx, d);
+    r.act(|s, window, cx| s.add_project(window, cx));
+    // The page has the focus: the button, the path, its button, the list.
+    r.keys("tab tab tab tab enter");
+    assert_eq!(
+        r.params_of("registry.add"),
+        [json!({"path": "/home/ana/code/lumen"})]
+    );
+    assert_eq!(r.centre(), "chat made-1");
+    assert_eq!(r.params_of("activity.open"), [json!({"product": "lumen"})]);
+    assert!(
+        r.params_of("roles.brief_set").is_empty(),
+        "no setup comes before the chat"
+    );
+}
+
+#[gpui::test]
+fn a_project_whose_folder_moved_needs_the_owner_and_opens_its_page(cx: &mut TestAppContext) {
+    let mut d = one();
+    let folder = |state: &str| {
+        json!({"id": "lumen", "name": "Lumen", "paths": ["/x"], "status": "active",
+            "folders": [{"path": "/x", "state": state}]})
+    };
+    d.folders = vec![folder("not_found")];
+    let mut r = rig(cx, d);
+    assert_eq!(r.needs(), ["folder:lumen"]);
+    let need = r
+        .shell
+        .read_with(r.cx, |s, cx| s.sidebar.read(cx).needs(cx).remove(0));
+    r.act(|s, window, cx| s.go(need.go, window, cx));
+    assert_eq!(r.detail(), Some(ScreenSpec::project("lumen")));
+    assert_eq!(r.params_of("registry.candidates").len(), 1);
+    assert!(
+        r.params_of("registry.relink").is_empty(),
+        "nothing changes without the owner"
+    );
+    // The folder is back.
+    r.fake.data.folders = vec![folder("found")];
+    r.fake.send(
+        "data.changed",
+        json!({"product": "lumen", "kind": "product"}),
+    );
+    r.settle();
+    assert!(r.needs().is_empty());
+}
+
+#[gpui::test]
+fn the_state_of_github_follows_the_core(cx: &mut TestAppContext) {
+    use agentsi_proto::activity_api::GithubState;
+    let mut r = rig(cx, one());
+    let state = |r: &mut Rig<'_>| {
+        r.core
+            .read_with(r.cx, |s, _| s.github.get("lumen").copied())
+    };
+    assert_eq!(
+        state(&mut r),
+        Some(GithubState::Ok),
+        "it asked when the project opened"
+    );
+    r.fake.send(
+        "activity.github",
+        json!({"product": "lumen", "state": "no_login"}),
+    );
+    r.settle();
+    assert_eq!(state(&mut r), Some(GithubState::NoLogin));
+}
+
+#[gpui::test]
+fn a_commit_of_the_record_opens_in_the_git_screen(cx: &mut TestAppContext) {
+    let mut r = rig(cx, one());
+    let at = crate::screens::git::GitAt::Commit {
+        repo: "/home/ana/code/lumen".into(),
+        sha: "a1b2c3d".into(),
+    };
+    r.act(|s, window, cx| s.show_screen(ScreenSpec::git_at("lumen", &at), window, cx));
+    assert_eq!(r.detail(), Some(ScreenSpec::git("lumen")), "one git screen");
+    let asked = r.params_of("git.show");
+    assert_eq!(asked[0]["commit"], "a1b2c3d");
+    assert_eq!(asked[0]["repo"], "/home/ana/code/lumen");
 }
 
 #[gpui::test]

@@ -26,9 +26,9 @@ mod ops;
 mod reflect;
 mod registry;
 mod roles;
+mod search;
 mod sessions;
 mod settings;
-mod setup;
 mod speech;
 mod story;
 mod terminal;
@@ -77,7 +77,7 @@ pub fn router() -> Router {
         .group(tickets::register)
         .group(registry::register)
         .group(settings::register)
-        .group(setup::register)
+        .group(search::register)
 }
 
 /// What a handler can use: the core, and the state of its connection.

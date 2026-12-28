@@ -5,6 +5,7 @@
 use agentsi_proto::desk_session_api::{
     DeskChoice, DeskEntry, DeskHistoryResult, DeskItem, DeskState,
 };
+use agentsi_proto::permission_api::PermissionState;
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::threads_api::{
     StepStatus, ThreadItem, ThreadState, ThreadView, ThreadsChanged, ThreadsDelta,
@@ -98,6 +99,16 @@ pub fn item(i: ThreadItem) -> DeskItem {
         ThreadItem::Note { text, .. } | ThreadItem::Info { text } => DeskItem::Note { text },
         ThreadItem::Link { name, title, .. } => DeskItem::Note {
             text: format!("Another chat, with {name}: {title}"),
+        },
+        ThreadItem::Permission { permission: p } => DeskItem::Note {
+            text: match p.state {
+                PermissionState::Waiting => format!("Waits for you: {}", p.title),
+                PermissionState::Allowed | PermissionState::AllowedInChat => {
+                    format!("You allowed: {}", p.title)
+                }
+                PermissionState::Denied => format!("You denied: {}", p.title),
+                PermissionState::Ended => format!("Not done: {}", p.title),
+            },
         },
         ThreadItem::End {
             cost_usd,

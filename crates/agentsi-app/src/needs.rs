@@ -81,7 +81,8 @@ impl Need {
 }
 
 /// Each source of the list.
-const SOURCES: &[fn(&CoreState) -> Vec<Need>] = &[terminals, conversations, decisions, stories];
+const SOURCES: &[fn(&CoreState) -> Vec<Need>] =
+    &[terminals, conversations, folders, decisions, stories];
 
 /// The items that the owner put aside in this run.
 #[derive(Default)]
@@ -177,6 +178,22 @@ fn decisions(core: &CoreState) -> Vec<Need> {
             .collect::<Vec<_>>()
     };
     core.decisions.iter().flat_map(of).collect()
+}
+
+/// A project whose folder is not at its place. Its agents cannot work, and the terminals open in
+/// the home folder.
+fn folders(core: &CoreState) -> Vec<Need> {
+    core.products
+        .iter()
+        .filter(|p| core.lost_folder(&p.id).is_some())
+        .map(|p| Need {
+            id: format!("folder:{}", p.id),
+            why: Why::Blocked,
+            title: format!("The folder of {} is not there", p.name),
+            product: Some(p.id.clone()),
+            go: Go::Screen(ScreenSpec::project(&p.id)),
+        })
+        .collect()
 }
 
 /// A story whose work is ready to review, or failed.

@@ -10,12 +10,11 @@
 use agentsi_proto::agency_api::{AuditParams, AuditReport, DataAudit};
 use agentsi_proto::method::Method;
 use agentsi_proto::roles_api::{
-    ApplyPlan, BriefView, ChangeStatus, GeneralCreate, GeneralDelete, GeneralDeleteParams,
-    GeneralEntry, GeneralList, GeneralListParams, GeneralListResult, GeneralPromote,
-    GeneralPromoteParams, GeneralRole, GeneralUpdate, ResetPlan, RoleDef, RoleSource, RolesBrief,
-    RolesBriefParams, RolesList, RolesListParams, RolesListResult, RolesReset, RolesResetParams,
-    RolesRoster, RolesRosterParams, RolesValidate, RolesValidateParams, RolesValidateResult,
-    RosterEntry,
+    BriefView, GeneralCreate, GeneralDelete, GeneralDeleteParams, GeneralEntry, GeneralList,
+    GeneralListParams, GeneralListResult, GeneralPromote, GeneralPromoteParams, GeneralRole,
+    GeneralUpdate, ResetPlan, RoleDef, RoleSource, RolesBrief, RolesBriefParams, RolesList,
+    RolesListParams, RolesListResult, RolesReset, RolesResetParams, RolesRoster, RolesRosterParams,
+    RolesValidate, RolesValidateParams, RolesValidateResult, RosterEntry,
 };
 use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
 use agentsi_ui::components::{ScrollY, ScrollYExt as _};
@@ -132,39 +131,6 @@ pub fn reset_lines(plan: &ResetPlan) -> Vec<String> {
             plan.roster_after.join(", ")
         ));
     }
-    lines
-}
-
-/// The lines that describe an apply plan.
-pub fn apply_lines(plan: &ApplyPlan) -> Vec<String> {
-    let mut lines = vec![format!(
-        "Roster: {} → {}",
-        if plan.roster_before.is_empty() {
-            "(none)".to_string()
-        } else {
-            plan.roster_before.join(", ")
-        },
-        plan.roster_after.join(", ")
-    )];
-    if plan.stories_changed {
-        let on = |s: &Option<serde_json::Value>| if s.is_some() { "on" } else { "off" };
-        lines.push(format!(
-            "Stories: {} → {}",
-            on(&plan.stories_before),
-            on(&plan.stories_after)
-        ));
-    }
-    if plan.changes.is_empty() {
-        lines.push("The brief and the overlays do not change.".into());
-    }
-    lines.extend(plan.changes.iter().map(|c| {
-        let verb = match c.status {
-            ChangeStatus::New => "New",
-            ChangeStatus::Changed => "Changed",
-            ChangeStatus::Removed => "Removed",
-        };
-        format!("{verb} {}", c.path)
-    }));
     lines
 }
 
@@ -995,7 +961,7 @@ impl Render for RolesScreen {
                             .small()
                             .label("Update the brief")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                Nav::open(cx, ScreenSpec::setup(&this.product))
+                                Nav::open(cx, ScreenSpec::project(&this.product))
                             })),
                     )
                     .child(

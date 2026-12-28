@@ -30,6 +30,10 @@ pub struct LocalSession {
     pub at: String,
     /// The folder where it ran. Null when the file does not say it.
     pub folder: Option<String>,
+    /// The git branch where it last ran, or where Codex started it. Null when the file does not
+    /// say it.
+    #[serde(default)]
+    pub branch: Option<String>,
     /// Why it cannot be read or resumed, as one sentence. Null: it can.
     pub problem: Option<String>,
 }

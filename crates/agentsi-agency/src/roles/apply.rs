@@ -198,7 +198,8 @@ pub fn normal_stories(block: &Value) -> Value {
     Value::Object(out)
 }
 
-fn stories_problems(product: &Product, block: &Value) -> Vec<String> {
+/// Why the stories block `block` cannot be the one of `product`.
+pub fn stories_problems(product: &Product, block: &Value) -> Vec<String> {
     let allowed = ["repo", "test", "gate", "budget_usd"];
     let extra: Vec<&str> = block
         .as_object()

@@ -34,6 +34,16 @@ pub fn expand_home(path: &str) -> String {
     }
 }
 
+/// `path` with `~` in place of the home folder, for the eye.
+pub fn short_home(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    match path.strip_prefix(home.trim_end_matches('/')) {
+        Some("") if !home.is_empty() => "~".into(),
+        Some(rest) if !home.is_empty() && rest.starts_with('/') => format!("~{rest}"),
+        _ => path.into(),
+    }
+}
+
 pub fn file_url(file: &std::path::Path) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut url = String::from("file://");

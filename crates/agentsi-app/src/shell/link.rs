@@ -371,6 +371,11 @@ impl Shell {
             );
         }
         self.after_terminals_left(window, cx);
+        // A new core asked GitHub nothing yet.
+        self.core.update(cx, |s, _| s.github.clear());
+        if let Some(p) = self.core.read(cx).active.clone() {
+            self.look_at(&p, cx);
+        }
         Self::read_sessions(self.core.clone(), cx);
         self.reload_screens(cx);
         self.grids_changed(cx);

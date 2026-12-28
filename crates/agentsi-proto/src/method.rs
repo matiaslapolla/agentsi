@@ -130,7 +130,7 @@ pub fn catalog() -> Catalog {
     crate::ticket_api::register(&mut c);
     crate::registry_api::register(&mut c);
     crate::settings_api::register(&mut c);
-    crate::setup_api::register(&mut c);
+    crate::search_api::register(&mut c);
     crate::activity_api::register(&mut c);
     crate::events::register(&mut c);
     c

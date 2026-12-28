@@ -1,100 +1,94 @@
-//! The command palette: its sources, its prefixes, the recent targets and its second step.
-//! Spec: `docs/specs/agentsi-desktop-palette-more.md`.
+//! Search: one field that finds the projects, the chats, the terminals, the meetings, the stories,
+//! the tickets, the files of the active project and the commands, with no prefix. Spec:
+//! `docs/specs/redesign-u3-project.md`.
 //!
-//! The palette filters its items itself, so the `Command` of gpui-component shows each item that
-//! a source gives. A prefix limits the palette to one source. With no query, the recent targets
-//! come first, then the actions. The files source asks the core with `files.find`, only with the
-//! prefix `/`, and only after a pause in the typing.
+//! The app knows the projects, the titles of the chats, the terminals and the commands, so those
+//! show with each key. The core looks for the rest after a pause in the typing: one call for each
+//! group (`palette/remote.rs`), so a slow one holds up no other. The groups keep their order.
 //!
-//! An entry that asks a question opens a [`PaletteStep`]: the question of `Shell::ask`, with the
-//! query of the palette under it. Escape in the question opens the palette again at that query.
+//! An entry that asks a question opens a [`PaletteStep`]: the question of `Shell::ask`. Escape in
+//! the question opens the search again at that query.
 
 mod recent;
+mod remote;
 mod sources;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub use recent::{Closed, ClosedTerminal, Opened, Recent};
-pub use sources::source;
+pub use sources::items;
 
-use std::rc::Rc;
-use std::time::Duration;
+use std::collections::BTreeSet;
 
-use agentsi_proto::files_api::{FilesFind, FilesFindParams, FilesFindResult};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{control, radius, shadow, size, space, surface, text};
+use agentsi_ui::kit::{self, Line};
+use agentsi_ui::tokens::{control, space, surface};
 use gpui_kit::component::IconName;
-use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
 use crate::model::ProductRef;
 use crate::needs::Go;
 use crate::shell::Shell;
 
-/// The pause in the typing before the files source asks the core.
-pub const FIND_DELAY: Duration = Duration::from_millis(150);
-/// The most files that the files source shows.
-const FIND_LIMIT: usize = 50;
+/// The results of a group before "Show all".
+const SHOWN: usize = 5;
 
-/// One kind of result of the palette.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A group of results, in the order of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    /// What the owner opened last, with no query.
     Recent,
-    Actions,
-    /// The conversations and the terminals.
-    Places,
-    Settings,
+    Projects,
+    Chats,
+    Terminals,
+    Meetings,
+    Stories,
+    Tickets,
     Files,
+    Commands,
 }
 
-/// Each prefix, the source it limits the palette to, and its word in the footer.
-pub const PREFIXES: [(char, Kind, &str); 4] = [
-    ('>', Kind::Actions, "actions"),
-    ('@', Kind::Places, "chats and terminals"),
-    ('#', Kind::Settings, "settings"),
-    ('/', Kind::Files, "files"),
-];
-
-/// The source that the prefix of `query` names, and the query after the prefix.
-pub fn split(query: &str) -> (Option<Kind>, &str) {
-    let query = query.trim_start();
-    let mut chars = query.chars();
-    match chars
-        .next()
-        .and_then(|c| PREFIXES.iter().find(|p| p.0 == c))
-    {
-        Some(p) => (Some(p.1), chars.as_str().trim()),
-        None => (None, query.trim_end()),
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Recent => "Recent",
+            Kind::Projects => "Projects",
+            Kind::Chats => "Chats",
+            Kind::Terminals => "Terminals",
+            Kind::Meetings => "Meetings",
+            Kind::Stories => "Stories",
+            Kind::Tickets => "Tickets",
+            Kind::Files => "Files",
+            Kind::Commands => "Commands",
+        }
     }
 }
 
-/// The sources of a query, in the order of the list.
-pub fn kinds(query: &str) -> Vec<Kind> {
-    match split(query) {
-        (Some(k), _) => vec![k],
-        (None, "") => vec![Kind::Recent, Kind::Actions, Kind::Settings],
-        (None, _) => vec![Kind::Recent, Kind::Actions, Kind::Places, Kind::Settings],
-    }
+/// The words of a query, in lowercase.
+fn words(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .map(String::from)
+        .collect()
 }
 
-/// True when `query` is in the label or in a keyword, with no regard to case. An empty query
-/// matches each item. The palette matched its entries so before it had sources.
+/// True when each word of `query` is in the label or in a keyword, with no regard to case. An
+/// empty query matches each item.
 pub fn matches<S: AsRef<str>>(label: &str, keywords: &[S], query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    let query = query.to_lowercase();
-    label.to_lowercase().contains(&query)
-        || keywords
-            .iter()
-            .any(|k| k.as_ref().to_lowercase().contains(&query))
+    let label = label.to_lowercase();
+    words(query).iter().all(|w| {
+        label.contains(w.as_str())
+            || keywords
+                .iter()
+                .any(|k| k.as_ref().to_lowercase().contains(w.as_str()))
+    })
 }
 
 /// What an item does.
+#[derive(Debug)]
 pub enum Run {
-    /// `Command` dispatches the action itself.
     Action(Box<dyn Action>),
-    /// A product past the ninth, which has no action.
     Product(ProductRef),
     /// An archived product.
     Restore(ProductRef),
@@ -103,96 +97,72 @@ pub enum Run {
     Recent(Opened),
 }
 
+impl Clone for Run {
+    fn clone(&self) -> Run {
+        match self {
+            Run::Action(a) => Run::Action(a.boxed_clone()),
+            Run::Product(p) => Run::Product(p.clone()),
+            Run::Restore(p) => Run::Restore(p.clone()),
+            Run::Go(go) => Run::Go(go.clone()),
+            Run::File(p, path) => Run::File(p.clone(), path.clone()),
+            Run::Recent(t) => Run::Recent(t.clone()),
+        }
+    }
+}
+
+/// The icon of a thing, or the one that a command names.
+#[derive(Clone)]
+pub enum Mark {
+    Kit(kit::Icon),
+    Command(IconName),
+}
+
 pub struct PaletteItem {
+    /// It names the thing between two searches.
+    pub id: SharedString,
+    pub kind: Kind,
     pub label: SharedString,
-    pub icon: IconName,
-    pub keywords: Vec<SharedString>,
-    pub source: Kind,
+    /// The words around what was found.
+    pub detail: Option<SharedString>,
+    /// Its project, or its state.
+    pub note: SharedString,
+    pub keys: Option<SharedString>,
+    pub icon: Mark,
     pub run: Run,
 }
 
-impl PaletteItem {
-    pub fn new(source: Kind, label: impl Into<SharedString>, icon: IconName, run: Run) -> Self {
-        PaletteItem {
-            label: label.into(),
-            icon,
-            keywords: Vec::new(),
-            source,
-            run,
-        }
-    }
-
-    pub fn keywords<S: Into<SharedString>>(mut self, k: impl IntoIterator<Item = S>) -> Self {
-        self.keywords = k.into_iter().map(Into::into).collect();
-        self
-    }
-
-    fn matches(&self, query: &str) -> bool {
-        matches(&self.label, &self.keywords, query)
-    }
-
-    fn command_item(&self) -> CommandItem {
-        let item = CommandItem::new()
-            .label(self.label.clone())
-            .icon(self.icon.clone())
-            .keywords(self.keywords.iter().cloned());
-        match &self.run {
-            Run::Action(a) => item.action(a.boxed_clone()),
-            _ => item,
-        }
-    }
-}
-
-/// One kind of result: the items of a query, and what an item does.
-pub trait PaletteSource {
-    /// The items that match `query`, which has no prefix, best first.
-    fn items(&self, query: &str, shell: &Shell, cx: &App) -> Vec<PaletteItem>;
-    /// Runs an item of this source. The palette closes after it, unless the item opened a
-    /// question or the palette again.
-    fn run(&self, run: Run, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>);
-}
-
-/// Each item of `query`, in the order of the sources.
-pub fn items(query: &str, shell: &Shell, cx: &App) -> Vec<PaletteItem> {
-    let (_, rest) = split(query);
-    kinds(query)
-        .into_iter()
-        .flat_map(|k| source(k).items(rest, shell, cx))
-        .collect()
-}
-
-/// The answer of the core for the files source.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Found {
-    pub product: Option<ProductRef>,
-    pub query: String,
-    pub paths: Vec<String>,
-    pub truncated: bool,
-    /// The core did not answer yet.
-    pub waiting: bool,
-    pub error: Option<String>,
-}
-
-/// The open palette.
+/// The open search.
 pub struct Palette {
-    pub state: Entity<CommandState>,
+    line: Line,
     query: String,
-    pub files: Found,
-    find: Option<Task<()>>,
+    remote: remote::Remote,
+    /// The groups that show all their results.
+    whole: BTreeSet<Kind>,
+    _typed: Subscription,
 }
 
 impl Palette {
-    pub fn new(query: &str, window: &mut Window, cx: &mut Context<Shell>) -> Palette {
-        let state = cx.new(|cx| CommandState::new(window, cx));
-        state.update(cx, |s, cx| {
-            s.set_query(query.to_string(), window, cx);
-            s.focus(window, cx);
+    fn new(query: &str, window: &mut Window, cx: &mut Context<Shell>) -> Palette {
+        let line = kit::line(
+            "Search chats, meetings, tickets, files and commands",
+            window,
+            cx,
+        );
+        line.update(cx, |l, cx| l.set_value(query.to_string(), window, cx));
+        let focus = line.focus_handle(cx);
+        window.focus(&focus, cx);
+        let typed = cx.subscribe(&line, |this, line, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                let query = line.read(cx).value().to_string();
+                this.palette_query(&query, cx);
+            }
         });
         Palette {
-            state,
+            line,
             query: query.to_string(),
-            files: Found::default(),
-            find: None,
+            remote: remote::Remote::default(),
+            whole: BTreeSet::new(),
+            _typed: typed,
         }
     }
 
@@ -201,224 +171,62 @@ impl Palette {
     }
 }
 
-/// The second step of the palette: an entry asked a question. Escape in the question opens the
-/// palette again at `query`.
+/// The second step of the search: an entry asked a question. Escape in the question opens the
+/// search again at `query`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaletteStep {
     pub query: String,
 }
 
 impl Shell {
-    /// Opens the palette at `query`, in place of an open one.
+    /// Opens the search at `query`, in place of an open one.
     pub(crate) fn open_palette(
         &mut self,
         query: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let palette = Palette::new(query, window, cx);
-        self.palette = Some(palette);
-        self.palette_query(query, cx);
+        self.palette = Some(Palette::new(query, window, cx));
+        self.search_core(cx);
+        cx.notify();
     }
 
-    /// The owner typed in the palette.
+    /// The owner typed.
     fn palette_query(&mut self, query: &str, cx: &mut Context<Self>) {
-        let Some(p) = self.palette.as_mut() else {
+        let Some(p) = self.palette.as_mut().filter(|p| p.query != query) else {
             return;
         };
         p.query = query.to_string();
-        if let (Some(Kind::Files), rest) = split(query) {
-            let rest = rest.to_string();
-            self.find_files(rest, cx);
-        }
+        p.whole.clear();
+        self.search_core(cx);
         cx.notify();
     }
 
-    /// Asks the core for the files of the active product that match `query`, after a pause. A
-    /// new key press drops the request that waits.
-    fn find_files(&mut self, query: String, cx: &mut Context<Self>) {
-        let product = self.core.read(cx).active.clone();
-        let core = product.is_some().then(|| self.core.clone());
-        let Some(palette) = self.palette.as_mut() else {
-            return;
-        };
-        if palette.files.query == query && palette.files.product == product {
-            return;
-        }
-        let (Some(product), Some(core), false) = (product.clone(), core, query.is_empty()) else {
-            palette.files = Found {
-                product,
-                query,
-                ..Found::default()
-            };
-            palette.find = None;
-            return;
-        };
-        palette.files = Found {
-            product: Some(product.clone()),
-            query: query.clone(),
-            waiting: true,
-            ..Found::default()
-        };
-        let link = core.read(cx).link.clone();
-        palette.find = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FIND_DELAY).await;
-            let params = FilesFindParams {
-                product: product.id.clone(),
-                query: query.clone(),
-                limit: Some(FIND_LIMIT),
-            };
-            let result = link.call::<FilesFind>(&params).await;
-            let result = result.map_err(|e| e.to_string());
-            let _ = this.update(cx, |this, cx| {
-                this.files_found(&product, &query, result, cx)
-            });
-        }));
-    }
-
-    /// The answer of `files.find`. An answer to an older query is dropped.
-    pub(crate) fn files_found(
+    /// Runs what the owner chose. The search is closed, and the focus is in the centre.
+    fn palette_run(
         &mut self,
-        product: &ProductRef,
-        query: &str,
-        result: Result<FilesFindResult, String>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(p) = self.palette.as_mut() else {
-            return;
-        };
-        if p.files.query != query || p.files.product.as_ref() != Some(product) {
-            return;
-        }
-        p.files.waiting = false;
-        match result {
-            Ok(r) => {
-                p.files.paths = r.paths;
-                p.files.truncated = r.truncated;
-            }
-            Err(e) => p.files.error = Some(e),
-        }
-        cx.notify();
-    }
-
-    /// The line that shows when no item matches.
-    fn palette_empty(&self, palette: &Palette) -> String {
-        let f = &palette.files;
-        match split(&palette.query) {
-            (Some(Kind::Files), "") => "Type a part of a file name.".into(),
-            (Some(Kind::Files), _) if f.product.is_none() => {
-                "Choose a project in the sidebar first.".into()
-            }
-            (Some(Kind::Files), _) if f.waiting => "Reading the files…".into(),
-            (Some(Kind::Files), _) if f.error.is_some() => {
-                format!(
-                    "The files cannot be read: {}",
-                    f.error.clone().unwrap_or_default()
-                )
-            }
-            _ => "Nothing matches.".into(),
-        }
-    }
-
-    pub(crate) fn palette_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let palette = self.palette.as_ref()?;
-        let state = palette.state.clone();
-        let items = Rc::new(items(&palette.query, self, cx));
-        let empty = SharedString::from(self.palette_empty(palette));
-        let commands: Vec<CommandItem> = items.iter().map(PaletteItem::command_item).collect();
-        let this = cx.weak_entity();
-        let (cancel, query) = (this.clone(), this.clone());
-        let confirmed = state.entity_id();
-        let element = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(space(16))
-            .bg(surface::base().alpha(control::SCRIM_ALPHA))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
-            )
-            .child(
-                div()
-                    .w(control::PALETTE_WIDTH)
-                    .h_auto()
-                    .rounded(radius::lg())
-                    .bg(surface::overlay())
-                    .shadow(shadow::md())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        Command::new(&state)
-                            .items(commands)
-                            .filterable(false)
-                            .placeholder("Type a command, a chat, a setting, or / and a file")
-                            .empty(move |_, _, _| {
-                                div()
-                                    .p(space(3))
-                                    .text_size(size::sm())
-                                    .text_color(text::tertiary())
-                                    .child(empty.clone())
-                            })
-                            .footer(|_, _, _| footer())
-                            .on_query(move |q, _, cx| {
-                                let _ = query.update(cx, |this, cx| this.palette_query(q, cx));
-                            })
-                            .on_confirm(move |ix, window, cx| {
-                                let items = items.clone();
-                                let _ = this.update(cx, |this, cx| {
-                                    let focused =
-                                        this.palette_confirmed(&items, ix.row, window, cx);
-                                    // An entry that opened the palette again keeps it.
-                                    let same = this
-                                        .palette
-                                        .as_ref()
-                                        .is_some_and(|p| p.state.entity_id() == confirmed);
-                                    if same && focused {
-                                        this.palette = None;
-                                        cx.notify();
-                                    } else if same {
-                                        this.close_palette(window, cx);
-                                    }
-                                });
-                            })
-                            .on_cancel(move |window, cx| {
-                                let _ =
-                                    cancel.update(cx, |this, cx| this.close_palette(window, cx));
-                            }),
-                    ),
-            )
-            .into_any_element();
-        Some(element)
-    }
-
-    /// Runs the item at `row`. `Command` dispatched an action already. True when the item put
-    /// the focus on a chat or a terminal, which the palette then keeps.
-    fn palette_confirmed(
-        &mut self,
-        items: &Rc<Vec<PaletteItem>>,
-        row: usize,
+        run: Run,
+        query: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(item) = items.get(row) else {
-            return false;
-        };
-        let focused = matches!(item.run, Run::Product(_) | Run::Go(_) | Run::Recent(_));
-        let run = match &item.run {
-            Run::Action(_) => return false,
-            Run::Product(p) => Run::Product(p.clone()),
-            Run::Restore(p) => Run::Restore(p.clone()),
-            Run::Go(go) => Run::Go(go.clone()),
-            Run::File(p, path) => Run::File(p.clone(), path.clone()),
-            Run::Recent(t) => Run::Recent(t.clone()),
-        };
-        source(item.source).run(run, self, window, cx);
-        focused && self.asking.is_none()
+    ) {
+        match run {
+            Run::Action(a) => window.dispatch_action(a, cx),
+            Run::Product(p) => self.select_product(&p, window, cx),
+            Run::Restore(p) => self.restore_product(p, cx),
+            Run::Go(go) => self.go(go, window, cx),
+            Run::File(p, path) => self.open_file(p, path, window, cx),
+            Run::Recent(t) => self.open_recent(t, window, cx),
+        }
+        // The action runs after this, and it can ask a question.
+        let me = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            let _ = me.update(cx, |this, _| {
+                if let Some(asking) = this.asking.as_mut() {
+                    asking.step.get_or_insert(PaletteStep { query });
+                }
+            });
+        });
     }
 
     /// Puts `target` first in the recent targets, and saves the layout.
@@ -429,30 +237,86 @@ impl Shell {
     }
 
     /// Opens a recent target again.
-    pub(crate) fn open_recent(
-        &mut self,
-        target: Opened,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_recent(&mut self, target: Opened, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             Opened::File(product, path) => self.open_file(product, path, window, cx),
             Opened::Screen(spec) => self.show_screen(spec, window, cx),
         }
     }
-}
 
-fn footer() -> impl IntoElement {
-    div()
-        .flex()
-        .gap(space(4))
-        .pad_x(space(3))
-        .py(space(2))
-        .text_size(size::xs())
-        .text_color(text::tertiary())
-        .children(
-            PREFIXES
-                .iter()
-                .map(|(c, _, word)| div().child(format!("{c} {word}"))),
+    pub(crate) fn palette_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let mut found: Vec<kit::Found> = Vec::new();
+        let items = items(&palette.query, self, cx);
+        let typed = !palette.query.trim().is_empty();
+        for group in items.chunk_by(|a, b| a.kind == b.kind) {
+            let kind = group[0].kind;
+            let whole = !typed || palette.whole.contains(&kind) || group.len() <= SHOWN;
+            let shown = if whole { group.len() } else { SHOWN };
+            for item in &group[..shown] {
+                let (me, run) = (cx.weak_entity(), item.run.clone());
+                let query = palette.query.clone();
+                let mut row =
+                    kit::Found::new(item.label.clone(), item.note.clone(), move |window, cx| {
+                        let (run, query) = (run.clone(), query.clone());
+                        let _ = me.update(cx, |this, cx| this.palette_run(run, query, window, cx));
+                    })
+                    .id(item.id.clone())
+                    .group(kind.name());
+                row = match item.icon.clone() {
+                    Mark::Kit(icon) => row.icon(icon),
+                    Mark::Command(icon) => row.icon_name(icon),
+                };
+                if let Some(detail) = item.detail.clone() {
+                    row = row.detail(detail);
+                }
+                if let Some(keys) = item.keys.clone() {
+                    row = row.keys(keys);
+                }
+                found.push(row);
+            }
+            if !whole {
+                let me = cx.weak_entity();
+                let text = format!("Show {} more", group.len() - SHOWN);
+                found.push(
+                    kit::Found::new(text, "", move |_, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            if let Some(p) = &mut this.palette {
+                                p.whole.insert(kind);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .id(format!("more:{}", kind.name()))
+                    .group(kind.name())
+                    .icon(kit::Icon::More)
+                    .stays(),
+                );
+            }
+        }
+        let me = cx.weak_entity();
+        let mut view = kit::Palette::new("search", &palette.line, found, move |window, cx| {
+            let _ = me.update(cx, |this, cx| this.close_palette(window, cx));
+        })
+        .loading(palette.remote.waits());
+        for note in palette.remote.notes() {
+            view = view.note(note);
+        }
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(space(16))
+                .px(space(4))
+                .bg(surface::base().alpha(control::SCRIM_ALPHA))
+                .occlude()
+                .child(view)
+                .into_any_element(),
         )
+    }
 }

@@ -4,6 +4,7 @@
 use futures::channel::mpsc;
 use gpui_kit::{App, Global};
 
+use crate::screens::git::GitAt;
 use crate::screens::settings::Section;
 use crate::screens::{ScreenKind, ScreenSpec};
 use crate::shell::PaneRef;
@@ -71,10 +72,36 @@ impl ScreenSpec {
         }
     }
 
-    /// The setup screen. An empty `product` registers a new one.
-    pub fn setup(product: &str) -> Self {
+    /// The screen that makes a project from a folder.
+    pub fn add_project() -> Self {
         ScreenSpec {
-            kind: ScreenKind::Setup,
+            kind: ScreenKind::AddProject,
+            product: String::new(),
+            arg: None,
+        }
+    }
+
+    /// The name, the folders and the brief of a product.
+    pub fn project(product: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Project,
+            product: product.into(),
+            arg: None,
+        }
+    }
+
+    pub fn activity(product: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Activity,
+            product: product.into(),
+            arg: None,
+        }
+    }
+
+    /// The local sessions of Claude Code and Codex of a product.
+    pub fn sessions(product: &str) -> Self {
+        ScreenSpec {
+            kind: ScreenKind::Sessions,
             product: product.into(),
             arg: None,
         }
@@ -110,6 +137,23 @@ impl ScreenSpec {
             product: product.into(),
             arg: None,
         }
+    }
+
+    /// The git screen at one commit or branch. The place is no part of the screen, as with the
+    /// section of the settings.
+    pub fn git_at(product: &str, at: &GitAt) -> Self {
+        ScreenSpec {
+            arg: serde_json::to_string(at).ok(),
+            ..ScreenSpec::git(product)
+        }
+    }
+
+    /// Takes the place that a request for the git screen asks for.
+    pub fn take_git_at(&mut self) -> Option<GitAt> {
+        if self.kind != ScreenKind::Git {
+            return None;
+        }
+        serde_json::from_str(&self.arg.take()?).ok()
     }
 
     pub fn meeting(product: &str) -> Self {

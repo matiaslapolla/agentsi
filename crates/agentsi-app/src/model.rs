@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use agentsi_proto::Event as _;
-use agentsi_proto::activity_api::{ActivityLine, ActivityLineEvent, ActivityLines};
+use agentsi_proto::activity_api::{
+    ActivityEntry, ActivityEntryEvent, ActivityGithubEvent, ActivityLine, ActivityLineEvent,
+    ActivityLines, GithubState,
+};
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::desk_api::{
     PendingDecision, ProductDesk, ProductDeskParams, ProductInfo, ProductList,
@@ -14,6 +17,7 @@ use agentsi_proto::events::{
     DataChanged, Lagged, ProgramState, TerminalAgents, TerminalExit, TerminalState,
     TerminalStateParams, TerminalTitle, VoiceMic,
 };
+use agentsi_proto::registry_api::{FolderState, RegistryFolder, RegistryGet};
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::speech_api::{PlayState, VoiceState};
 use agentsi_proto::story_api::{Story, StoryList, StoryListParams};
@@ -180,6 +184,12 @@ pub struct FilesNotice(pub Notification);
 
 impl EventEmitter<FilesNotice> for CoreState {}
 
+/// A new or a changed entry of an activity record, for its view.
+#[derive(Debug, Clone)]
+pub struct ActivityNotice(pub ActivityEntry);
+
+impl EventEmitter<ActivityNotice> for CoreState {}
+
 pub struct CoreState {
     pub link: Arc<Link>,
     pub link_state: LinkState,
@@ -199,6 +209,10 @@ pub struct CoreState {
     pub chats: Chats,
     /// The line of live activity of each product.
     pub lines: BTreeMap<String, ActivityLine>,
+    /// What the core knows about the GitHub of each product that the owner opened.
+    pub github: BTreeMap<String, GithubState>,
+    /// The folders of each product, with the ones that are not at their place.
+    pub folders: BTreeMap<String, Vec<RegistryFolder>>,
     /// The decisions that wait for the owner, by product.
     pub decisions: BTreeMap<String, Vec<PendingDecision>>,
     /// What the core said about the data at its start, for example an old file that it could not
@@ -237,6 +251,8 @@ impl CoreState {
             agents: BTreeMap::new(),
             chats: Chats::default(),
             lines: BTreeMap::new(),
+            github: BTreeMap::new(),
+            folders: BTreeMap::new(),
             decisions: BTreeMap::new(),
             data_notices: Vec::new(),
             active: None,
@@ -307,6 +323,15 @@ impl CoreState {
 
     pub fn product(&self, id: &str) -> Option<&ProductInfo> {
         self.products.iter().find(|p| p.id == id)
+    }
+
+    /// The first folder of `product` that is not at its place, with its position.
+    pub fn lost_folder(&self, product: &str) -> Option<(usize, &RegistryFolder)> {
+        let folders = self.folders.get(product)?;
+        folders
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.state == FolderState::NotFound)
     }
 
     /// The active product after a change of the list: `active` while the core lists it, else
@@ -443,6 +468,18 @@ pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp)
     if let Some(line) = n.parse::<ActivityLineEvent>() {
         core.update(cx, |s, cx| {
             if s.lines.insert(line.product.clone(), line.clone()) != Some(line) {
+                cx.notify();
+            }
+        });
+        return;
+    }
+    if let Some(p) = n.parse::<ActivityEntryEvent>() {
+        core.update(cx, |_, cx| cx.emit(ActivityNotice(p.entry)));
+        return;
+    }
+    if let Some(p) = n.parse::<ActivityGithubEvent>() {
+        core.update(cx, |s, cx| {
+            if s.github.insert(p.product, p.state) != Some(p.state) {
                 cx.notify();
             }
         });
@@ -662,6 +699,23 @@ pub async fn read_facts(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     for product in products {
         read_desk(core, &product, cx).await;
     }
+    read_folders(core, cx).await;
+}
+
+/// Reads where the folders of the projects are. No event says that a folder moved, so the shell
+/// asks again when the owner opens a project.
+pub async fn read_folders(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    let call = core.read_with(cx, |s, _| s.link.call::<RegistryGet>(&Empty {}));
+    let Ok(r) = call.await else {
+        return;
+    };
+    let folders = r.products.into_iter().map(|p| (p.id, p.folders)).collect();
+    core.update(cx, |s, cx| {
+        if s.folders != folders {
+            s.folders = folders;
+            cx.notify();
+        }
+    });
 }
 
 /// Reads the pending decisions of `product` and tells the alert center.

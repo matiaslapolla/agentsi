@@ -29,6 +29,14 @@ pub struct Data {
     pub items: Vec<Value>,
     pub notices: Vec<String>,
     pub files: Vec<Value>,
+    /// The answer of `registry.get`, `search.find`, `files.find` and `registry.suggest`.
+    pub folders: Vec<Value>,
+    pub hits: BTreeMap<String, Vec<Value>>,
+    pub found_files: Vec<String>,
+    pub found_threads: Vec<Value>,
+    pub repos: Vec<Value>,
+    /// The methods that do not answer.
+    pub silent: Vec<&'static str>,
     /// The first screen of a terminal, by its id.
     pub screens: BTreeMap<String, String>,
     /// The methods that fail, with the message.
@@ -50,7 +58,7 @@ pub fn thread(id: &str, product: &str, title: Option<&str>, state: &str, at: &st
     json!({"id": id, "product": product, "title": title, "state": state,
         "agent": {"id": "pm", "name": "PM", "model": "opus", "effort": null,
             "provider": {"id": "claude", "name": "Claude", "experimental": false}},
-        "created_at": at, "updated_at": at, "archived_at": null, "parent": null, "queued": 0,
+        "created_at": at, "updated_at": at, "archived_at": null, "parent": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "queued": 0,
         "model": null, "effort": null})
 }
 
@@ -150,6 +158,9 @@ impl FakeCore {
             let id = request["id"].clone();
             let params = request["params"].clone();
             self.asked.push(request);
+            if self.data.silent.contains(&method.as_str()) {
+                continue;
+            }
             if let Some(why) = self.data.fails.get(method.as_str()) {
                 self.link.take(
                     &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000,
@@ -209,6 +220,22 @@ impl FakeCore {
                 "notices": self.data.notices, "database": null}),
             "activity.lines" => json!({"lines": self.data.lines}),
             "activity.open" => json!({"github": "ok"}),
+            "activity.list" => json!({"entries": [], "next": null, "agents": []}),
+            "registry.get" => json!({"owner": {"name": "Ana", "language": "English"},
+                "products": self.data.folders}),
+            "registry.suggest" => json!({"folders": self.data.repos, "complete": true}),
+            "registry.add" => {
+                let path = params["path"].as_str()?;
+                let name = path.rsplit('/').next()?.to_string();
+                self.data.products.push(super::fake::product(&name, &name));
+                json!({"product": name, "added": true})
+            }
+            "threads.search" => json!({"threads": self.data.found_threads}),
+            "search.find" => {
+                let hits = self.data.hits.get(params["kind"].as_str()?).cloned();
+                json!({"hits": hits.unwrap_or_default()})
+            }
+            "files.find" => json!({"paths": self.data.found_files, "truncated": false}),
             "story.list" => {
                 json!({"product": product, "stories": self.data.stories.get(&product).cloned().unwrap_or_default()})
             }
@@ -263,12 +290,12 @@ impl FakeCore {
                 } else {
                     Value::Null
                 };
-                json!({"thread": t})
+                json!({"thread": t, "work": {"result": "none"}})
             }
             "threads.delete" => {
                 let id = params["thread"].clone();
                 self.data.threads.retain(|t| t["id"] != id);
-                json!({})
+                json!({"work": {"result": "none"}})
             }
             _ => return None,
         })
