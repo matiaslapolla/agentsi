@@ -1,0 +1,82 @@
+{
+  "id": "tinta",
+  "name": "Tinta",
+  "light": {
+    "tokens": {
+      "canvas": "#f3f3f5",
+      "surface": "#ffffff",
+      "raised": "#ffffff",
+      "hover": "#e5eaf2",
+      "selected": "#d6e4fc",
+      "text": "#0d2254",
+      "text-2": "#394f79",
+      "text-3": "#4c638f",
+      "line": "#d2d9e7",
+      "control-border": "#677fac",
+      "accent": "#0a50e3",
+      "ok": "#02542e",
+      "warn": "#8a5907",
+      "danger": "#a50536",
+      "ok-tint": "#ddf6e4",
+      "warn-tint": "#faedd3",
+      "danger-tint": "#fee9e8"
+    },
+    "terminal": {
+      "black": "#1a2e55",
+      "red": "#be2726",
+      "green": "#077333",
+      "yellow": "#7e5e09",
+      "blue": "#1362b9",
+      "magenta": "#9f3b8e",
+      "cyan": "#096e77",
+      "white": "#566e9a",
+      "bright-black": "#435a85",
+      "bright-red": "#9c000e",
+      "bright-green": "#025826",
+      "bright-yellow": "#604805",
+      "bright-blue": "#044a93",
+      "bright-magenta": "#881578",
+      "bright-cyan": "#08545a",
+      "bright-white": "#738cba"
+    }
+  },
+  "dark": {
+    "tokens": {
+      "canvas": "#161719",
+      "surface": "#1d1e1f",
+      "raised": "#262628",
+      "hover": "#282e38",
+      "selected": "#273c64",
+      "text": "#dbe9fd",
+      "text-2": "#afc6e9",
+      "text-3": "#94abcc",
+      "line": "#2f343e",
+      "control-border": "#758bab",
+      "accent": "#73a9fd",
+      "ok": "#49e5b0",
+      "warn": "#cea60a",
+      "danger": "#ff8387",
+      "ok-tint": "#1c3726",
+      "warn-tint": "#3b2e12",
+      "danger-tint": "#442727"
+    },
+    "terminal": {
+      "black": "#516684",
+      "red": "#fe7a6e",
+      "green": "#56b56e",
+      "yellow": "#c69c36",
+      "blue": "#5fa4fc",
+      "magenta": "#e37fcf",
+      "cyan": "#38b1be",
+      "white": "#a7bfe1",
+      "bright-black": "#6f84a4",
+      "bright-red": "#feada3",
+      "bright-green": "#6fd788",
+      "bright-yellow": "#eabb4d",
+      "bright-blue": "#98c5fe",
+      "bright-magenta": "#fea4ea",
+      "bright-cyan": "#51d3e0",
+      "bright-white": "#d3e5fe"
+    }
+  }
+}

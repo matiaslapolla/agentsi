@@ -5,7 +5,6 @@ use gpui_kit::{App, Global};
 
 use crate::favorites::{self, Favorite, Saved};
 use crate::layout::RecentSave;
-use crate::look;
 use crate::model::ProductRef;
 use crate::screens::{ScreenKind, ScreenSpec};
 
@@ -30,7 +29,6 @@ impl Opened {
             return None;
         }
         let product = (!spec.kind.of_no_product()).then(|| ProductRef {
-            host: spec.host.clone(),
             id: spec.product.clone(),
         });
         let saved = Saved::Screen(spec.kind, spec.arg.clone());
@@ -57,7 +55,7 @@ impl Opened {
     }
 
     fn save(&self) -> RecentSave {
-        let product = self.product().map(|p| look::key(p.host.as_deref(), &p.id));
+        let product = self.product().map(|p| p.id.clone());
         match self {
             Opened::Saved(f) => {
                 let (kind, target, folder) = f.fields();
@@ -81,7 +79,9 @@ impl Opened {
 
     fn load(s: &RecentSave) -> Option<Opened> {
         if s.kind == "file" {
-            let product = look::product_of_key(s.product.as_deref()?);
+            let product = ProductRef {
+                id: s.product.clone()?,
+            };
             return Some(Opened::File(product, s.target.clone()));
         }
         favorites::from_fields(|k| match k {
@@ -142,7 +142,6 @@ pub enum ClosedTab {
     /// A terminal tab kills its terminal, so it opens again as a new terminal with the same
     /// program in the same folder.
     Terminal {
-        host: Option<String>,
         product: Option<String>,
         argv: Vec<String>,
         cwd: String,
@@ -174,10 +173,7 @@ mod tests {
     use super::*;
 
     fn product(id: &str) -> ProductRef {
-        ProductRef {
-            host: None,
-            id: id.into(),
-        }
+        ProductRef { id: id.into() }
     }
 
     fn file(path: &str) -> Opened {
@@ -218,7 +214,7 @@ mod tests {
     #[test]
     fn the_list_round_trips_through_the_layout_rows_and_a_bad_row_is_skipped() {
         let mut r = Recent::default();
-        r.push(Opened::screen(&ScreenSpec::git("a").on(Some("studio".into()))).unwrap());
+        r.push(Opened::screen(&ScreenSpec::git("a")).unwrap());
         r.push(Opened::Saved(Favorite {
             label: "Build".into(),
             product: Some(product("a")),
@@ -231,7 +227,7 @@ mod tests {
         let mut saved = r.save();
         assert_eq!(saved[0].kind, "file");
         assert_eq!(saved[0].label, "main.rs");
-        assert_eq!(saved[2].product.as_deref(), Some("@studio/a"));
+        assert_eq!(saved[2].product.as_deref(), Some("a"));
         saved.push(RecentSave {
             label: "x".into(),
             product: None,

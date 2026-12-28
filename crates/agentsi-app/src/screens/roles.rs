@@ -995,7 +995,7 @@ impl Render for RolesScreen {
                             .small()
                             .label("Update the brief")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                Nav::open(cx, &this.core, ScreenSpec::setup(&this.product))
+                                Nav::open(cx, ScreenSpec::setup(&this.product))
                             })),
                     )
                     .child(

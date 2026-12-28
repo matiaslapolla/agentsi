@@ -7,7 +7,7 @@ use agentsi_proto::git_api::{GitBranches, GitBranchesResult, GitRepoParams};
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
-use super::{Ask, Shell, shell_argv_for};
+use super::{Ask, Shell, shell_argv};
 use crate::favorites::FavoritesGlobal;
 use crate::look::LookGlobal;
 use crate::model::ProductRef;
@@ -109,9 +109,8 @@ impl Shell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let abs = (product.host.is_none())
-            .then(|| self.folder_of(&product, cx))
-            .flatten()
+        let abs = self
+            .folder_of(&product, cx)
             .map(|dir| std::path::Path::new(&dir).join(&path));
         let Some(abs) = abs else {
             self.notice("This product has no folder on this device.", cx);
@@ -130,7 +129,7 @@ impl Shell {
     ) -> Option<Entity<Prompt>> {
         match what {
             Ask::SwitchBranch(p) => {
-                let core = self.cores.of(p.host.as_deref())?.clone();
+                let core = self.core.clone();
                 let name = self
                     .products(cx)
                     .into_iter()
@@ -268,22 +267,13 @@ impl Shell {
         };
         match tab {
             ClosedTab::Screen(spec) => self.show_screen(spec, window, cx),
-            ClosedTab::Terminal {
-                host,
-                product,
-                argv,
-                cwd,
-            } => {
-                let Some(core) = self.cores.of(host.as_deref()).cloned() else {
-                    self.notice("The host of that tab is gone from this window.", cx);
-                    return;
-                };
+            ClosedTab::Terminal { product, argv, cwd } => {
                 let argv = if argv.is_empty() {
-                    shell_argv_for(host.is_some(), cx)
+                    shell_argv(cx)
                 } else {
                     argv
                 };
-                self.create_terminal(core, cwd, argv, product, None, window, cx);
+                self.create_terminal(cwd, argv, product, None, window, cx);
             }
         }
     }

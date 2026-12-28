@@ -18,10 +18,7 @@ use crate::model::ProductRef;
 type Events = Rc<RefCell<Vec<Option<ProductRef>>>>;
 
 fn product(id: &str) -> ProductRef {
-    ProductRef {
-        host: None,
-        id: id.into(),
-    }
+    ProductRef { id: id.into() }
 }
 
 /// An alert of terminal `id` of `product`.
@@ -36,7 +33,6 @@ fn raise(cx: &mut VisualTestContext, id: &str, product: &str) {
         let center = Alerts::try_get(cx).expect("the fixture installs the center");
         center.update(cx, |c, cx| {
             c.take(
-                None,
                 &n,
                 &|_| Name {
                     title: "zsh".into(),
@@ -118,15 +114,7 @@ fn a_terminal_of_b_focused_from_the_main_area_focuses_b(cx: &mut TestAppContext)
     let (f, cx, events) = setup(cx, "focus-main");
     assert_eq!(alert_rows(cx), 1, "the focused product a has one alert");
     // A row of the Agents page asks for the terminal through the shell.
-    cx.update(|_, cx| {
-        crate::nav::Terminals::focus(
-            cx,
-            PaneRef {
-                host: None,
-                id: "t3-b".into(),
-            },
-        )
-    });
+    cx.update(|_, cx| crate::nav::Terminals::focus(cx, PaneRef { id: "t3-b".into() }));
     redraw(cx);
     follows_b(&f, cx, &events);
 }
@@ -194,7 +182,7 @@ fn files_open_reads_the_folder_of_the_focused_product(cx: &mut TestAppContext) {
     let (mut f, cx, _) = setup(cx, "focus-files");
     cx.dispatch_action(actions::ShowFiles);
     redraw(cx);
-    let _ = crate::model::two_cores::methods(&mut f.core_end);
+    let _ = crate::model::test_core::methods(&mut f.core_end);
     f.shell.update_in(cx, |s, window, cx| {
         s.select_product(&product("b"), window, cx)
     });
@@ -245,7 +233,7 @@ fn files_saved_open_reads_the_folder_of_the_restored_product(cx: &mut TestAppCon
     }
     let (mut f, cx) = super::tests::fixture(cx, Persist::File(layout_file), &look_file);
     with_path(&f, cx);
-    let _ = crate::model::two_cores::methods(&mut f.core_end);
+    let _ = crate::model::test_core::methods(&mut f.core_end);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
     assert_eq!(

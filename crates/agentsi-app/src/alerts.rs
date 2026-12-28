@@ -22,25 +22,21 @@ use crate::tree::ItemKey;
 /// The alerts that the log keeps.
 pub const LOG_MAX: usize = 200;
 
-/// What an alert is about. A host is `None` for the core of this device.
+/// What an alert is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AlertTarget {
     Pane {
-        host: Option<String>,
         id: String,
     },
     Meeting {
-        host: Option<String>,
         product: String,
     },
     Story {
-        host: Option<String>,
         product: String,
         id: String,
     },
     /// The decisions that wait for the owner, for one product.
     Decisions {
-        host: Option<String>,
         product: String,
     },
     Model {
@@ -50,41 +46,25 @@ pub enum AlertTarget {
 
 impl AlertTarget {
     /// The target that an item row of the tree opens.
-    pub fn of_item(host: Option<&str>, product: &str, key: &ItemKey) -> Option<AlertTarget> {
-        let host = host.map(str::to_string);
+    pub fn of_item(product: &str, key: &ItemKey) -> Option<AlertTarget> {
         let product = product.to_string();
         match key {
-            ItemKey::Pane(id) => Some(AlertTarget::Pane {
-                host,
-                id: id.clone(),
-            }),
-            ItemKey::Meeting => Some(AlertTarget::Meeting { host, product }),
+            ItemKey::Pane(id) => Some(AlertTarget::Pane { id: id.clone() }),
+            ItemKey::Meeting => Some(AlertTarget::Meeting { product }),
             ItemKey::Story(id) => Some(AlertTarget::Story {
-                host,
                 product,
                 id: id.clone(),
             }),
             ItemKey::Reflection => None,
             ItemKey::Screen(kind, arg) => match (kind, arg) {
-                (ScreenKind::Meeting, _) => Some(AlertTarget::Meeting { host, product }),
+                (ScreenKind::Meeting, _) => Some(AlertTarget::Meeting { product }),
                 (ScreenKind::Story, Some(id)) => Some(AlertTarget::Story {
-                    host,
                     product,
                     id: id.clone(),
                 }),
-                (ScreenKind::Desk, _) => Some(AlertTarget::Decisions { host, product }),
+                (ScreenKind::Desk, _) => Some(AlertTarget::Decisions { product }),
                 _ => None,
             },
-        }
-    }
-
-    pub fn host(&self) -> Option<&str> {
-        match self {
-            AlertTarget::Pane { host, .. }
-            | AlertTarget::Meeting { host, .. }
-            | AlertTarget::Story { host, .. }
-            | AlertTarget::Decisions { host, .. } => host.as_deref(),
-            AlertTarget::Model { .. } => None,
         }
     }
 
@@ -129,10 +109,9 @@ impl Alert {
     }
 }
 
-/// The work state of each target of one core, and what the last read showed.
+/// The work state of each target, and what the last read showed.
 #[derive(Debug, Default)]
 pub struct AlertState {
-    host: Option<String>,
     states: HashMap<AlertTarget, WorkState>,
     /// The story lists that were read, by product: the first read makes no alert.
     stories: HashSet<String>,
@@ -142,13 +121,6 @@ pub struct AlertState {
 }
 
 impl AlertState {
-    pub fn new(host: Option<String>) -> AlertState {
-        AlertState {
-            host,
-            ..AlertState::default()
-        }
-    }
-
     /// The work state that the alert center knows for `target`.
     #[cfg(test)]
     pub fn state_of(&self, target: &AlertTarget) -> Option<WorkState> {
@@ -209,15 +181,11 @@ impl AlertState {
     }
 
     fn pane(&self, id: &str) -> AlertTarget {
-        AlertTarget::Pane {
-            host: self.host.clone(),
-            id: id.to_string(),
-        }
+        AlertTarget::Pane { id: id.to_string() }
     }
 
     fn meeting(&self, product: &str) -> AlertTarget {
         AlertTarget::Meeting {
-            host: self.host.clone(),
             product: product.to_string(),
         }
     }
@@ -254,7 +222,6 @@ impl AlertState {
                 _ => WorkState::Working,
             };
             let target = AlertTarget::Story {
-                host: self.host.clone(),
                 product: product.to_string(),
                 id: item.id.clone(),
             };
@@ -277,7 +244,6 @@ impl AlertState {
         let now: HashSet<i64> = pending.iter().map(|d| d.id).collect();
         let before = self.decisions.insert(product.to_string(), now.clone());
         let target = AlertTarget::Decisions {
-            host: self.host.clone(),
             product: product.to_string(),
         };
         let new: Vec<&PendingDecision> = match &before {
@@ -426,7 +392,7 @@ pub fn apply(st: &mut AlertState, n: &Notification) -> Vec<Alert> {
 /// The center: the active alerts, which make the glow, and the log.
 #[derive(Default)]
 pub struct AlertCenter {
-    states: HashMap<Option<String>, AlertState>,
+    state: AlertState,
     /// The alerts whose glow runs: the last alert of each target that the owner did not open.
     active: HashMap<AlertTarget, Alert>,
     /// The newest alert first.
@@ -435,7 +401,7 @@ pub struct AlertCenter {
     /// The alert that the owner just opened, for the fade of the tint. The id is the alert id.
     fades: HashMap<AlertTarget, (WorkState, u64)>,
     /// The pane that the microphone or the conversation listens to.
-    listening: Option<(Option<String>, String)>,
+    listening: Option<String>,
     /// The role whose speech the pill plays, and the terminal that asked for it.
     speaking: Option<Speech>,
 }
@@ -443,7 +409,6 @@ pub struct AlertCenter {
 /// One speech of the pill, as far as the events tell it.
 #[derive(Debug, Clone, PartialEq)]
 struct Speech {
-    host: Option<String>,
     terminal: String,
     role: String,
     /// The guessed end: no event tells it.
@@ -464,66 +429,40 @@ pub struct Raised(pub Alert);
 impl EventEmitter<Raised> for AlertCenter {}
 
 impl AlertCenter {
-    fn state(&mut self, host: Option<&str>) -> &mut AlertState {
-        self.states
-            .entry(host.map(str::to_string))
-            .or_insert_with(|| AlertState::new(host.map(str::to_string)))
-    }
-
-    /// Takes one event of the core of `host`.
-    pub fn take(
-        &mut self,
-        host: Option<&str>,
-        n: &Notification,
-        names: &dyn Fn(&str) -> Name,
-        cx: &mut Context<Self>,
-    ) {
-        let alerts = apply(self.state(host), n);
-        self.finish(host, alerts, names, cx);
+    /// Takes one event of the core.
+    pub fn take(&mut self, n: &Notification, names: &dyn Fn(&str) -> Name, cx: &mut Context<Self>) {
+        let alerts = apply(&mut self.state, n);
+        self.finish(alerts, names, cx);
     }
 
     pub fn take_stories(
         &mut self,
-        host: Option<&str>,
         product: &str,
         items: &[StorySessionItem],
         cx: &mut Context<Self>,
     ) {
-        let alerts = self.state(host).stories(product, items);
-        self.finish(host, alerts, &|_| Name::default(), cx);
+        let alerts = self.state.stories(product, items);
+        self.finish(alerts, &|_| Name::default(), cx);
     }
 
     pub fn take_desk(
         &mut self,
-        host: Option<&str>,
         product: &str,
         pending: &[PendingDecision],
         cx: &mut Context<Self>,
     ) {
-        let alerts = self.state(host).desk(product, pending);
-        self.finish(host, alerts, &|_| Name::default(), cx);
+        let alerts = self.state.desk(product, pending);
+        self.finish(alerts, &|_| Name::default(), cx);
     }
 
     /// A terminal bell in pane `id`.
-    pub fn bell(
-        &mut self,
-        host: Option<&str>,
-        id: &str,
-        names: &dyn Fn(&str) -> Name,
-        cx: &mut Context<Self>,
-    ) {
-        let alert = self.state(host).bell(id);
-        self.finish(host, vec![alert], names, cx);
+    pub fn bell(&mut self, id: &str, names: &dyn Fn(&str) -> Name, cx: &mut Context<Self>) {
+        let alert = self.state.bell(id);
+        self.finish(vec![alert], names, cx);
     }
 
-    fn finish(
-        &mut self,
-        host: Option<&str>,
-        alerts: Vec<Alert>,
-        names: &dyn Fn(&str) -> Name,
-        cx: &mut Context<Self>,
-    ) {
-        let ended = self.state(host).take_ended();
+    fn finish(&mut self, alerts: Vec<Alert>, names: &dyn Fn(&str) -> Name, cx: &mut Context<Self>) {
+        let ended = self.state.take_ended();
         let mut changed = false;
         for target in ended {
             changed |= self.active.remove(&target).is_some();
@@ -586,22 +525,20 @@ impl AlertCenter {
     }
 
     /// True while the microphone or the conversation listens to pane `id`.
-    pub fn is_listening(&self, host: Option<&str>, id: &str) -> bool {
-        self.listening
-            .as_ref()
-            .is_some_and(|(h, p)| h.as_deref() == host && p == id)
+    pub fn is_listening(&self, id: &str) -> bool {
+        self.listening.as_ref().is_some_and(|p| p == id)
     }
 
-    /// True while the pill speaks with the voice of `role` for the core of `host`.
-    pub fn is_speaking(&self, host: Option<&str>, role: &str) -> bool {
-        self.speaking.as_ref().is_some_and(|s| {
-            s.host.as_deref() == host && s.role == role && std::time::Instant::now() < s.until
-        })
+    /// True while the pill speaks with the voice of `role`.
+    pub fn is_speaking(&self, role: &str) -> bool {
+        self.speaking
+            .as_ref()
+            .is_some_and(|s| s.role == role && std::time::Instant::now() < s.until)
     }
 
     /// Reads `voice.speak` and `voice.stop`. The speech ends at `voice.stop`, or after the
     /// guess of the chime, and the center then repaints once.
-    fn hear_speech(&mut self, host: Option<&str>, n: &Notification, cx: &mut Context<Self>) {
+    fn hear_speech(&mut self, n: &Notification, cx: &mut Context<Self>) {
         let text = |k: &str| n.params.get(k).and_then(|v| v.as_str()).map(str::to_string);
         match n.method.as_str() {
             "voice.speak" => {
@@ -611,7 +548,6 @@ impl AlertCenter {
                 let wait = crate::chime::speech_guess(n);
                 let until = std::time::Instant::now() + wait;
                 self.speaking = Some(Speech {
-                    host: host.map(str::to_string),
                     terminal,
                     role,
                     until,
@@ -629,9 +565,10 @@ impl AlertCenter {
                 cx.notify();
             }
             "voice.stop" => {
-                let same = self.speaking.as_ref().is_some_and(|s| {
-                    s.host.as_deref() == host && Some(&s.terminal) == text("terminal").as_ref()
-                });
+                let same = self
+                    .speaking
+                    .as_ref()
+                    .is_some_and(|s| Some(&s.terminal) == text("terminal").as_ref());
                 if same {
                     self.speaking = None;
                     cx.notify();
@@ -643,14 +580,8 @@ impl AlertCenter {
 
     /// Reads the events that open or close the microphone. `focused` is the pane that the
     /// owner uses, which `voice.mic` does not name.
-    pub fn hear(
-        &mut self,
-        host: Option<&str>,
-        n: &Notification,
-        focused: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        self.hear_speech(host, n, cx);
+    pub fn hear(&mut self, n: &Notification, focused: Option<&str>, cx: &mut Context<Self>) {
+        self.hear_speech(n, cx);
         let now = match n.method.as_str() {
             "voice.mic" => match n.params.get("open").and_then(|o| o.as_bool()) {
                 Some(true) => focused.map(str::to_string),
@@ -667,19 +598,15 @@ impl AlertCenter {
             },
             _ => return,
         };
-        let next = now.map(|id| (host.map(str::to_string), id));
-        if self.listening != next {
-            self.listening = next;
+        if self.listening != now {
+            self.listening = now;
             cx.notify();
         }
     }
 
     /// The owner focused pane `id`: the glow of its alert ends.
-    pub fn focused(&mut self, host: Option<&str>, id: &str, cx: &mut Context<Self>) {
-        let target = AlertTarget::Pane {
-            host: host.map(str::to_string),
-            id: id.to_string(),
-        };
+    pub fn focused(&mut self, id: &str, cx: &mut Context<Self>) {
+        let target = AlertTarget::Pane { id: id.to_string() };
         self.opened(&target, cx);
     }
 
@@ -748,7 +675,7 @@ mod tests {
 
     #[test]
     fn the_replay_gives_the_alerts_of_the_state_map() {
-        let mut st = AlertState::new(None);
+        let mut st = AlertState::default();
         for (n, line) in REPLAY.lines().enumerate() {
             let step: Value = serde_json::from_str(line).unwrap();
             let got = if let Some(s) = step.get("stories") {
@@ -779,7 +706,7 @@ mod tests {
 
     #[test]
     fn a_check_with_failures_moves_the_meeting_to_repairing_and_makes_no_alert() {
-        let mut st = AlertState::new(None);
+        let mut st = AlertState::default();
         let n = note(
             "meeting.progress",
             json!({"meeting": "m", "product": "p", "stage": "check", "phase": "end",
@@ -787,7 +714,6 @@ mod tests {
         );
         assert!(apply(&mut st, &n).is_empty());
         let target = AlertTarget::Meeting {
-            host: None,
             product: "p".into(),
         };
         assert_eq!(st.state_of(&target), Some(WorkState::Repairing));
@@ -797,7 +723,7 @@ mod tests {
 
     #[test]
     fn the_first_story_list_and_the_first_desk_read_make_no_alert() {
-        let mut st = AlertState::new(None);
+        let mut st = AlertState::default();
         let ready = StorySessionItem {
             id: "S1".into(),
             title: "A".into(),
@@ -825,7 +751,7 @@ mod tests {
 
     #[test]
     fn a_blocked_pane_that_works_again_ends_its_alert() {
-        let mut st = AlertState::new(None);
+        let mut st = AlertState::default();
         let blocked = note(
             "terminal.state",
             json!({"id": "t1", "state": "blocked", "kind": "question"}),
@@ -834,18 +760,12 @@ mod tests {
         assert!(st.take_ended().is_empty());
         let working = note("terminal.state", json!({"id": "t1", "state": "working"}));
         apply(&mut st, &working);
-        assert_eq!(
-            st.take_ended(),
-            [AlertTarget::Pane {
-                host: None,
-                id: "t1".into()
-            }]
-        );
+        assert_eq!(st.take_ended(), [AlertTarget::Pane { id: "t1".into() }]);
     }
 
     #[test]
     fn an_unknown_kind_of_blocked_is_not_an_alert() {
-        let mut st = AlertState::new(None);
+        let mut st = AlertState::default();
         let n = note(
             "terminal.state",
             json!({"id": "t1", "state": "blocked", "kind": "other"}),
@@ -858,23 +778,19 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let center = cx.new(|_| AlertCenter::default());
-        let pane = AlertTarget::Pane {
-            host: None,
-            id: "t1".into(),
-        };
+        let pane = AlertTarget::Pane { id: "t1".into() };
         let meeting = AlertTarget::Meeting {
-            host: None,
             product: "p".into(),
         };
         let none = |_: &str| Name::default();
         center.update(cx, |c, cx| {
-            c.bell(None, "t1", &none, cx);
+            c.bell("t1", &none, cx);
             let failed = note(
                 "meeting.progress",
                 json!({"meeting": "m", "product": "p", "stage": "done", "phase": "end",
                        "error": "boom"}),
             );
-            c.take(None, &failed, &none, cx);
+            c.take(&failed, &none, cx);
         });
         center.read_with(cx, |c, _| {
             assert_eq!(c.glow_id(&pane).map(|g| g.0), Some(WorkState::Blocked));
@@ -882,7 +798,7 @@ mod tests {
             assert_eq!(c.unseen(), 2);
         });
         center.update(cx, |c, cx| {
-            c.focused(None, "t1", cx);
+            c.focused("t1", cx);
             c.opened(&meeting, cx);
             c.mark_seen(cx);
         });
@@ -904,7 +820,7 @@ mod tests {
         let center = cx.new(|_| AlertCenter::default());
         center.update(cx, |c, cx| {
             for i in 0..LOG_MAX + 5 {
-                c.bell(None, &format!("t{i}"), &|_| Name::default(), cx);
+                c.bell(&format!("t{i}"), &|_| Name::default(), cx);
             }
         });
         center.read_with(cx, |c, _| {
@@ -913,7 +829,6 @@ mod tests {
             assert_eq!(
                 first.target,
                 AlertTarget::Pane {
-                    host: None,
                     id: format!("t{}", LOG_MAX + 4)
                 }
             );
@@ -926,18 +841,11 @@ mod tests {
     ) {
         let center = cx.new(|_| AlertCenter::default());
         let none = |_: &str| Name::default();
-        let bell = AlertTarget::Pane {
-            host: None,
-            id: "bell".into(),
-        };
-        let blocked = AlertTarget::Pane {
-            host: None,
-            id: "t1".into(),
-        };
+        let bell = AlertTarget::Pane { id: "bell".into() };
+        let blocked = AlertTarget::Pane { id: "t1".into() };
         center.update(cx, |c, cx| {
-            c.bell(None, "bell", &none, cx);
+            c.bell("bell", &none, cx);
             c.take(
-                None,
                 &note(
                     "terminal.state",
                     json!({"id": "t1", "state": "blocked", "kind": "auth"}),
@@ -965,7 +873,7 @@ mod tests {
             assert_eq!(c.fade(&blocked), Some((WorkState::Blocked, blocked_id)));
         });
         // A second bell has a new id, so its glow pulses again.
-        center.update(cx, |c, cx| c.bell(None, "bell", &none, cx));
+        center.update(cx, |c, cx| c.bell("bell", &none, cx));
         center.read_with(cx, |c, _| assert_ne!(c.glow_id(&bell).unwrap().1, bell_id));
     }
 
@@ -975,12 +883,12 @@ mod tests {
     ) {
         let center = cx.new(|_| AlertCenter::default());
         let hear = |cx: &mut gpui::TestAppContext, n: Notification, focused: Option<&str>| {
-            center.update(cx, |c, cx| c.hear(None, &n, focused, cx));
+            center.update(cx, |c, cx| c.hear(&n, focused, cx));
         };
         hear(cx, note("voice.mic", json!({"open": true})), Some("t1"));
-        center.read_with(cx, |c, _| assert!(c.is_listening(None, "t1")));
+        center.read_with(cx, |c, _| assert!(c.is_listening("t1")));
         hear(cx, note("voice.mic", json!({"open": false})), Some("t1"));
-        center.read_with(cx, |c, _| assert!(!c.is_listening(None, "t1")));
+        center.read_with(cx, |c, _| assert!(!c.is_listening("t1")));
         hear(
             cx,
             note(
@@ -990,7 +898,7 @@ mod tests {
             None,
         );
         center.read_with(cx, |c, _| {
-            assert!(c.is_listening(None, "t2") && !c.is_listening(None, "t1"))
+            assert!(c.is_listening("t2") && !c.is_listening("t1"))
         });
         hear(
             cx,
@@ -1001,7 +909,7 @@ mod tests {
             None,
         );
         center.read_with(cx, |c, _| {
-            assert!(c.is_listening(None, "t2"), "a silent reply keeps listening")
+            assert!(c.is_listening("t2"), "a silent reply keeps listening")
         });
         hear(
             cx,
@@ -1011,17 +919,17 @@ mod tests {
             ),
             None,
         );
-        center.read_with(cx, |c, _| assert!(!c.is_listening(None, "t2")));
+        center.read_with(cx, |c, _| assert!(!c.is_listening("t2")));
         // A mic with no focused pane marks nothing.
         hear(cx, note("voice.mic", json!({"open": true})), None);
-        center.read_with(cx, |c, _| assert!(!c.is_listening(None, "t2")));
+        center.read_with(cx, |c, _| assert!(!c.is_listening("t2")));
     }
 
     #[gpui::test]
     fn the_pill_speech_marks_the_card_of_its_role_until_it_stops(cx: &mut gpui::TestAppContext) {
         let center = cx.new(|_| AlertCenter::default());
         let hear = |cx: &mut gpui::TestAppContext, n: Notification| {
-            center.update(cx, |c, cx| c.hear(None, &n, None, cx));
+            center.update(cx, |c, cx| c.hear(&n, None, cx));
         };
         let speak = note(
             "voice.speak",
@@ -1029,21 +937,18 @@ mod tests {
         );
         hear(cx, speak);
         center.read_with(cx, |c, _| {
-            assert!(c.is_speaking(None, "dev"));
-            assert!(!c.is_speaking(None, "qa"));
-            assert!(!c.is_speaking(Some("host"), "dev"), "another core");
+            assert!(c.is_speaking("dev"));
+            assert!(!c.is_speaking("qa"));
         });
         hear(cx, note("voice.stop", json!({"terminal": "t2"})));
-        center.read_with(cx, |c, _| {
-            assert!(c.is_speaking(None, "dev"), "another terminal")
-        });
+        center.read_with(cx, |c, _| assert!(c.is_speaking("dev"), "another terminal"));
         hear(cx, note("voice.stop", json!({"terminal": "t1"})));
-        center.read_with(cx, |c, _| assert!(!c.is_speaking(None, "dev")));
+        center.read_with(cx, |c, _| assert!(!c.is_speaking("dev")));
     }
 
     #[test]
     fn a_pane_that_finishes_work_makes_a_done_alert_for_the_tone_only() {
-        let mut st = AlertState::new(None);
+        let mut st = AlertState::default();
         apply(
             &mut st,
             &note("terminal.state", json!({"id": "t1", "state": "working"})),
@@ -1064,7 +969,6 @@ mod tests {
         center.update(cx, |c, cx| {
             for state in ["working", "done"] {
                 c.take(
-                    None,
                     &note("terminal.state", json!({"id": "t1", "state": state})),
                     &none,
                     cx,
@@ -1073,13 +977,7 @@ mod tests {
         });
         center.read_with(cx, |c, _| {
             assert_eq!((c.log().count(), c.unseen()), (0, 0));
-            assert_eq!(
-                c.glow_id(&AlertTarget::Pane {
-                    host: None,
-                    id: "t1".into()
-                }),
-                None
-            );
+            assert_eq!(c.glow_id(&AlertTarget::Pane { id: "t1".into() }), None);
         });
     }
 }

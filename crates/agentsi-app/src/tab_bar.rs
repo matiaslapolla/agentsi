@@ -204,10 +204,7 @@ impl Render for TabPreview {
 fn target_of(panel: &Arc<dyn BasePanelView>, cx: &App) -> Target {
     let state = panel.dump(cx);
     match layout::terminal_of(&state) {
-        Some(id) => Target::Pane(PaneRef {
-            host: layout::host_of(&state).map(String::from),
-            id: id.to_string(),
-        }),
+        Some(id) => Target::Pane(PaneRef { id: id.to_string() }),
         None => Target::Tab(panel.panel_id(cx)),
     }
 }

@@ -376,7 +376,7 @@ impl TicketScreen {
 
     fn open_link(&self, link: &Link, cx: &mut Context<Self>) {
         match link_action(&self.product, link) {
-            LinkAction::Screen(r) => Nav::open(cx, &self.core, r),
+            LinkAction::Screen(r) => Nav::open(cx, r),
             LinkAction::Url(u) => cx.open_url(&u),
             LinkAction::Copy(c) => cx.write_to_clipboard(ClipboardItem::new_string(c)),
         }
@@ -611,7 +611,6 @@ impl Render for TicketScreen {
         let menu = self.ticket().map(|t| {
             Target::Ticket(
                 ProductRef {
-                    host: self.core.read(cx).remote.clone(),
                     id: self.product.clone(),
                 },
                 t.id.clone(),

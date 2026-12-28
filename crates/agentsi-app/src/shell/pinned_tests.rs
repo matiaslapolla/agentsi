@@ -13,10 +13,7 @@ use crate::model::ProductRef;
 use crate::tabs::SpaceId;
 
 fn product(id: &str) -> ProductRef {
-    ProductRef {
-        host: None,
-        id: id.into(),
-    }
+    ProductRef { id: id.into() }
 }
 
 fn select(f: &Fixture, cx: &mut VisualTestContext, id: &str) {
@@ -27,10 +24,7 @@ fn select(f: &Fixture, cx: &mut VisualTestContext, id: &str) {
 }
 
 fn pin(f: &Fixture, cx: &mut VisualTestContext, id: &str) {
-    let pane = Target::Pane(PaneRef {
-        host: None,
-        id: id.into(),
-    });
+    let pane = Target::Pane(PaneRef { id: id.into() });
     f.shell.update_in(cx, |s, window, cx| {
         s.run_menu(pane, Cmd::PinTab, window, cx)
     });
@@ -45,9 +39,8 @@ fn shown(f: &Fixture, cx: &mut VisualTestContext) -> SpaceId {
 fn three_tabs(f: &Fixture, cx: &mut VisualTestContext) {
     select(f, cx, "a");
     with_tabs(f, cx);
-    f.shell.update_in(cx, |s, window, cx| {
-        s.focus_terminal(None, "t3-b", window, cx)
-    });
+    f.shell
+        .update_in(cx, |s, window, cx| s.focus_terminal("t3-b", window, cx));
     redraw(cx);
     select(f, cx, "a");
 }

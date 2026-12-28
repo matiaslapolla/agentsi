@@ -9,22 +9,22 @@ use gpui_kit::base::motion::Easing;
 
 use crate::appearance::Appearance;
 use crate::tokens::{
-    Color, accent, font, line, motion, radius, size, state, status, surface, switch, text,
+    Color, accent, font, ink, line, motion, radius, size, state, status, surface, switch, text,
 };
 
 /// The bundled font files (SIL Open Font License 1.1, see `fonts/`).
 const FONTS: [&[u8]; 5] = [
-    include_bytes!("../fonts/Inter-Regular.ttf"),
-    include_bytes!("../fonts/Inter-Medium.ttf"),
-    include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-Medium.ttf"),
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
     include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../fonts/JetBrainsMono-Bold.ttf"),
 ];
 
-/// Registers the bundled fonts with the text system.
 /// The toasts that show at once.
 pub const MAX_TOASTS: usize = 3;
 
+/// Registers the bundled fonts with the text system.
 fn load_fonts(cx: &mut App) -> Result<(), String> {
     cx.text_system()
         .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())
@@ -41,7 +41,7 @@ pub(crate) fn apply_metrics(cx: &mut App) {
     });
 }
 
-/// Sets the families of the theme from the fonts in effect.
+/// Sets the families of the theme.
 pub(crate) fn apply_fonts(cx: &mut App) {
     Theme::update(cx, |t| {
         t.font_family = font::ui();
@@ -85,10 +85,10 @@ pub(crate) fn apply(cx: &mut App, mode: ThemeMode) {
         t.overlay = surface::base().alpha(0.6);
         t.window_border = c(line::border());
 
-        t.primary = c(accent::base());
-        t.primary_hover = c(accent::hover());
-        t.primary_active = c(accent::pressed());
-        t.primary_foreground = c(accent::on());
+        t.primary = c(ink::base());
+        t.primary_hover = c(ink::hover());
+        t.primary_active = c(ink::pressed());
+        t.primary_foreground = c(ink::on());
         t.secondary = c(surface::raised());
         t.secondary_hover = c(surface::overlay());
         t.secondary_active = c(state::pressed(surface::overlay()));

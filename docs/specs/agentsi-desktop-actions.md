@@ -1,5 +1,7 @@
 # AgentSI desktop: every action from the app
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** draft · **Source:** `docs/ideas/desktop-actions.md`, `docs/ideas/desktop-actions-eval.md`, owner decisions of 2026-11-09
 
 ## Problem

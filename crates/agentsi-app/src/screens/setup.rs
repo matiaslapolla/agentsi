@@ -1025,7 +1025,7 @@ impl SetupScreen {
         self.applied_id = Some(id.clone());
         self.message = Some(Ok(format!("{id} is set up.")));
         cx.notify();
-        Nav::open(cx, &self.core, ScreenSpec::front_desk(&id));
+        Nav::open(cx, ScreenSpec::front_desk(&id));
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
@@ -1173,16 +1173,13 @@ impl SetupScreen {
     }
 
     fn folder_step(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let local = self.core.read(cx).remote.is_none();
         let path = self.input("path", "/home/you/dev/my-product", window, cx);
         let busy = self.busy;
         card()
             .child(section("The folder of the product", None))
-            .child(hint(if local {
-                "Type the absolute path, or browse. The app reads the folder and writes nothing."
-            } else {
-                "Type the absolute path on the host. The app reads the folder and writes nothing."
-            }))
+            .child(hint(
+                "Type the absolute path, or browse. The app reads the folder and writes nothing.",
+            ))
             .child(Input::new(&path))
             .child(
                 div()
@@ -1200,15 +1197,13 @@ impl SetupScreen {
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.scan_now(cx))),
                     )
-                    .when(local, |el| {
-                        el.child(
-                            Button::new("setup-browse")
-                                .secondary()
-                                .small()
-                                .label("Browse…")
-                                .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
-                        )
-                    }),
+                    .child(
+                        Button::new("setup-browse")
+                            .secondary()
+                            .small()
+                            .label("Browse…")
+                            .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                    ),
             )
     }
 
@@ -1716,8 +1711,8 @@ impl SetupScreen {
                         .primary()
                         .small()
                         .label("Open the front desk")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            Nav::open(cx, &this.core, ScreenSpec::front_desk(&id))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            Nav::open(cx, ScreenSpec::front_desk(&id))
                         })),
                 ),
             )
