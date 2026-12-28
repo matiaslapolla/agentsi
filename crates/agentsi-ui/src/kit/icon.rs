@@ -1,0 +1,148 @@
+use gpui_kit::assets::{Assets as KitAssets, IconName, icon_assets};
+use gpui_kit::*;
+
+use super::scale;
+
+/// The icons that a screen can use. Each name says what the icon means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Add,
+    Agent,
+    Attach,
+    Book,
+    Branch,
+    Chart,
+    Check,
+    Close,
+    Copy,
+    Done,
+    Edit,
+    Failed,
+    File,
+    Folder,
+    Idle,
+    Info,
+    Merge,
+    Message,
+    More,
+    NeedsYou,
+    Next,
+    Open,
+    OpenList,
+    Play,
+    Running,
+    Search,
+    Send,
+    Settings,
+    Stop,
+    Table,
+    Terminal,
+    Ticket,
+    Trash,
+    TryAgain,
+    Undo,
+}
+
+impl Icon {
+    fn name(self) -> IconName {
+        match self {
+            Icon::Add => IconName::Plus,
+            Icon::Agent => IconName::Bot,
+            Icon::Attach => IconName::AtSign,
+            Icon::Book => IconName::BookOpen,
+            Icon::Branch => IconName::GitBranch,
+            Icon::Chart => IconName::ChartColumn,
+            Icon::Check => IconName::Check,
+            Icon::Close => IconName::Close,
+            Icon::Copy => IconName::Copy,
+            Icon::Done => IconName::CircleCheck,
+            Icon::Edit => IconName::Pencil,
+            Icon::Failed => IconName::CircleX,
+            Icon::File => IconName::File,
+            Icon::Folder => IconName::Folder,
+            Icon::Idle => IconName::Circle,
+            Icon::Info => IconName::Info,
+            Icon::Merge => IconName::GitMerge,
+            Icon::Message => IconName::MessageSquare,
+            Icon::More => IconName::Ellipsis,
+            Icon::NeedsYou => IconName::TriangleAlert,
+            Icon::Next => IconName::ChevronRight,
+            Icon::Open => IconName::ArrowUpRight,
+            Icon::OpenList => IconName::ChevronDown,
+            Icon::Play => IconName::Play,
+            Icon::Running => IconName::CircleDot,
+            Icon::Search => IconName::Search,
+            Icon::Send => IconName::ArrowUp,
+            Icon::Settings => IconName::Settings,
+            Icon::Stop => IconName::Square,
+            Icon::Table => IconName::Table,
+            Icon::Terminal => IconName::SquareTerminal,
+            Icon::Ticket => IconName::Ticket,
+            Icon::Trash => IconName::Trash,
+            Icon::TryAgain => IconName::RotateCw,
+            Icon::Undo => IconName::Undo2,
+        }
+    }
+
+    /// The icon in the color of the text around it, or in `color`.
+    pub(super) fn draw(self, small: bool, color: Option<Hsla>) -> Drawn {
+        Drawn {
+            icon: self,
+            small,
+            color,
+        }
+    }
+}
+
+#[derive(IntoElement)]
+pub(super) struct Drawn {
+    icon: Icon,
+    small: bool,
+    color: Option<Hsla>,
+}
+
+impl RenderOnce for Drawn {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        svg()
+            .path(self.icon.name().path())
+            .flex_none()
+            .size(scale::icon(self.small))
+            .text_color(self.color.unwrap_or_else(|| window.text_style().color))
+    }
+}
+
+icon_assets!(
+    OwnIcons,
+    [
+        ArrowUpRight,
+        AtSign,
+        ChartColumn,
+        Circle,
+        CircleDot,
+        GitBranch,
+        GitMerge,
+        MessageSquare,
+        Pencil,
+        Table,
+        Ticket,
+        Trash
+    ]
+);
+
+/// The icons of the kit and of `gpui-component`. An app gives it to `with_assets`.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match OwnIcons.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => KitAssets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut icons = OwnIcons.list(path)?;
+        icons.extend(KitAssets.list(path)?);
+        Ok(icons)
+    }
+}

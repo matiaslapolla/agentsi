@@ -1,21 +1,25 @@
 # agentsi-ui
 
-The design system of the AgentSI app: tokens, the theme of `gpui-component`, components and the bench mode. Spec: `docs/specs/agentsi-desktop-ui.md`.
+The design system of the AgentSI app. It has two parts until the redesign ends:
 
-![The gallery](screens/gallery.png)
+- `kit`: the 19 components of the 0.3 redesign. New screens use only this. See [KIT.md](KIT.md).
+- `tokens` and `components`: the look of the present screens. Each one stays until its screen moves to the kit, and unit Z1 deletes the rest.
+
+Both parts read their colors from `palette.json`. Specs: `docs/specs/redesign-k1-kit.md` and `docs/specs/agentsi-desktop-ui.md`.
 
 ## Run
 
 ```sh
 export CARGO_TARGET_DIR=~/.cache/agentsi-target
-cargo run -p agentsi-ui --example gallery --release
+cargo run -p agentsi-ui --example gallery --release            # the old components
+cargo run -p agentsi-ui --example gallery --release -- --kit   # the kit
 cargo run -p agentsi-ui --example gallery --release -- --bench idle --seconds 10 --json
 cargo test -p agentsi-ui
 ```
 
 `AGENTSI_LIFETIME=<s>` closes the gallery after that many seconds. `examples/frame_probe.rs` is the minimal window of the U2 gate. It prints the frames of each second.
 
-## Use
+## Use the old components
 
 1. In `Application::run`, call `agentsi_ui::init(cx)`. It initializes `gpui-component`, loads the bundled fonts and sets the theme.
 2. Take each color, size, space, radius and duration from `agentsi_ui::tokens`.
@@ -25,15 +29,15 @@ A screen never writes `rgb(…)`, `hsla(…)` or `px(…)`. A token color goes s
 
 ## Tokens
 
-`src/tokens.rs` holds each token. The test `each_text_and_fill_pair_reaches_4_5_to_1` checks each text color on each fill where the components draw it. If you add a color, add its pairs to `text_pairs`.
+`src/tokens.rs` gives the old names to the colors of `palette.json`. The test `each_text_and_fill_pair_reaches_4_5_to_1` checks each text color on each fill where the components draw it. If you add a color, add its pairs to `text_pairs`.
 
 | Group | Values |
 |---|---|
-| Surfaces | `BASE` `#040506`, `PANEL` `#0e0f13`, `RAISED` `#17181e`, `OVERLAY` `#1e2027`. A pressed fill is `state::pressed(fill)`: the fill with a 4 % light layer |
-| Text | `PRIMARY` `#e8e9ed`, `SECONDARY` `#a4a8b2`, `TERTIARY` `#8a8f9a` |
-| Accent | `BASE` `#8b7cf6`, `HOVER` `#9d90f8`, `PRESSED` `#7a6af0`, `SUBTLE` (16 % over `PANEL`) |
-| Status | `OK` `#4ade80`, `WARN` `#f2b84b`, `DANGER` `#f87171`, `INFO` `#60a5fa`, `OFF` `#9a9faa`, each with a 14 % tint |
-| Type | Inter for the UI, JetBrains Mono for terminals and ids. Sizes 12, 13, 14, 16, 20 and 28 px |
+| Surfaces | `base`, `panel`, `raised`, `overlay`: the `canvas`, `surface`, `raised` and `hover` of the palette. A pressed fill is `state::pressed(fill)` |
+| Text | `primary`, `secondary`, `tertiary` |
+| Accent | `accent::base` for selection, focus and running work. `ink` for the main action |
+| Status | `ok`, `warn`, `danger`, `info`, `off`, each with a tint |
+| Type | Atkinson Hyperlegible Next for the UI, JetBrains Mono for terminals and ids. Sizes 12, 13, 14, 16, 20 and 28 px |
 | Space and radius | `space(n)` is `4 × n` px. Radius 6, 8 and 12 px |
 | Motion | Hover and press 120 ms, panels 180 ms, dialogs 260 ms, all ease-out |
 
@@ -85,15 +89,18 @@ The bench measures 0 frames per second on an idle window. These rules keep it at
 
 ## Images with no display
 
-`examples/headless.rs` renders components to PNG files with no compositor and no window:
+`gallery --shots` writes one PNG file for each component of the kit, light and dark, with no compositor and no window:
 
 ```sh
 sudo apt-get install mesa-vulkan-drivers fonts-dejavu-core
-cargo build -p agentsi-ui --example headless
+cargo build -p agentsi-ui --example gallery
 env -u DISPLAY -u WAYLAND_DISPLAY VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
-  $CARGO_TARGET_DIR/debug/examples/headless <dir>
+  $CARGO_TARGET_DIR/debug/examples/gallery --shots <dir>
 ```
 
+- `--only <name>` takes only the components with this name. `--long` gives each text 200 characters. `--text 4` uses the largest text size.
+- All 40 images take about 50 s in a debug build. Runs with a different `--only` can go at the same time.
+- Look at the images after each change of the kit. No test compares them.
 - `gpui` 0.3.0 with `test-support` gives `HeadlessAppContext`. `gpui_platform` 0.3.0 with `test-support` gives `current_headless_renderer`. `gpui_renderer_wgpu` 0.3.0 gives `CosmicTextSystem`. The three are dev-dependencies.
 - The images have 2 pixels for each `px`.
 - Use `CosmicTextSystem::new`, not `new_without_system_fonts`: `gpui_kit::init` looks for a font of the system and panics when there is none. The components still draw with the bundled fonts.
@@ -112,4 +119,4 @@ The first `wtype` keeps a virtual keyboard on the seat. Without a keyboard no wi
 
 ## Fonts
 
-`fonts/` holds Inter 4.1 (Regular, Medium, SemiBold) and JetBrains Mono 2.304 (Regular, Bold). Both use the SIL Open Font License 1.1. The license texts are `fonts/OFL-Inter.txt` and `fonts/OFL-JetBrainsMono.txt`.
+`fonts/` holds Atkinson Hyperlegible Next 2.001 (Regular, Medium, SemiBold) and JetBrains Mono 2.304 (Regular, Bold). Both use the SIL Open Font License 1.1. The license texts are `fonts/OFL-AtkinsonHyperlegibleNext.txt` and `fonts/OFL-JetBrainsMono.txt`.

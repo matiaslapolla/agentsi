@@ -212,7 +212,7 @@ impl RenderOnce for ListRow {
                             .truncate()
                             .child(self.title),
                     )
-                    .when_some(self.meta.filter(|_| control::shows_meta()), |el, m| {
+                    .when_some(self.meta, |el, m| {
                         el.child(
                             div()
                                 .text_size(size::xs())

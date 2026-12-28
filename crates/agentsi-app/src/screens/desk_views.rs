@@ -1070,7 +1070,7 @@ mod tests {
     use crate::nav::{Nav, ScreenRequest};
     use crate::screens::parts::Flash;
     use agentsi_proto::desk_session_api::{DeskPageResult, DeskSeqResult};
-    use agentsi_ui::tokens::{control, grid};
+    use agentsi_ui::tokens::{control, space};
 
     pub(in crate::screens) fn minutes(mark: Option<&str>) -> MinutesDetail {
         serde_json::from_value(json!({
@@ -1348,7 +1348,7 @@ mod tests {
         let conv = conv.clone();
         cx.draw(
             gpui::Point::default(),
-            gpui::size(control::DESK_CONVERSATION_WIDTH, grid(1000)),
+            gpui::size(control::DESK_CONVERSATION_WIDTH, space(1000)),
             |_, cx| {
                 use gpui::{AppContext as _, IntoElement as _};
                 gpui::AnyView::from(cx.new(|_| AllRows(conv))).into_any_element()

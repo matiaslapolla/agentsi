@@ -6,7 +6,7 @@ use gpui_kit::*;
 use super::{
     ClickHandler, Force, Look, fade, focus_handle, focus_ring, look, use_interaction, wire,
 };
-use crate::tokens::{Color, accent, control, grid, radius, state, switch};
+use crate::tokens::{Color, accent, control, radius, space, state, switch};
 
 type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -85,7 +85,7 @@ impl RenderOnce for Switch {
         let x = fade(
             &self.id,
             "thumb",
-            if self.checked { travel } else { grid(0) },
+            if self.checked { travel } else { space(0) },
             window,
             cx,
         );
