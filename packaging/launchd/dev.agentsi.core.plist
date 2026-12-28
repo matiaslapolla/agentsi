@@ -1,24 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- AgentSI core, as a launchd user agent.
-     packaging/install.sh copies this file to ~/Library/LaunchAgents/ and replaces @BINDIR@ and @HOME@.
-     It loads the agent only when the user asks for it (the enable option). -->
+     packaging/install.sh copies this file to ~/Library/LaunchAgents/.
+     launchd expands no variable, so a shell starts the core from $HOME. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
   <string>dev.agentsi.core</string>
   <key>ProgramArguments</key>
   <array>
-    <string>@BINDIR@/agentsi-core</string>
-    <string>serve</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
+    <string>/bin/sh</string>
+    <string>-c</string>
     <!-- At start the core adds the folders of the login shell PATH ($SHELL -l -i) to this
          one. This PATH is the base when that read fails. -->
-    <key>PATH</key>
-    <string>@BINDIR@:@HOME@/.cargo/bin:@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-  </dict>
+    <string>PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" exec "$HOME/.local/bin/agentsi-core" serve &gt;&gt;"$HOME/Library/Logs/agentsi-core.log" 2&gt;&amp;1</string>
+  </array>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -28,9 +24,5 @@
   </dict>
   <key>ThrottleInterval</key>
   <integer>5</integer>
-  <key>StandardErrorPath</key>
-  <string>@HOME@/Library/Logs/agentsi-core.log</string>
-  <key>StandardOutPath</key>
-  <string>@HOME@/Library/Logs/agentsi-core.log</string>
 </dict>
 </plist>

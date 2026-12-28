@@ -65,39 +65,26 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
 
 ### Steps
 
-1. Build the programs. Follow [CONTRIBUTING.md](../../CONTRIBUTING.md) for the system packages, Rust and Zig. Then run `cargo build --release`.
-2. Install them: `packaging/install.sh --enable`.
-3. Choose a data root. Write its path in `~/.config/agentsi/home`, or set `AGENTSI_HOME`.
-4. Write your products in `agentsi.config.json` in the data root. See [Products](#products).
-5. Run `agentsi doctor`. It checks each tool and names the feature that a missing tool blocks.
-6. Run `agentsi-app`. The window opens.
+1. Run this command on Linux x86_64. It lists what it will change and asks.
 
-```sh
-cargo build --release
-packaging/install.sh --enable
-agentsi doctor
-agentsi-app
-```
+   ```sh
+   wget -nv -O- https://github.com/matiaslapolla/agentsi/releases/latest/download/get-agentsi.sh | sh
+   ```
 
-The install script changes nothing outside your home folder. Run it with `--dry-run` to see each step first.
+2. Open AgentSI from the launcher, or run `agentsi-app`.
+3. Write your products in `agentsi.config.json` in the data root, or add one on the Setup screen. See [Products](#products).
+4. Run `agentsi doctor`. It checks each tool and names the feature that a missing tool blocks.
 
-- It copies `agentsi`, `agentsi-core`, `agentsi-app` and `agentsi-pill` to `~/.local/bin`.
-- On Linux, it writes the systemd user units `agentsi-core.service` and `agentsi-pill.service`.
-- With `--enable`, it starts the core service, and the pill service when the pill is installed.
-- On macOS, it writes a launchd agent for the core.
+The command installs the programs in `~/.local/bin`, the systemd user services, the desktop entry and the Claude Code plugin. It changes nothing outside your home folder, and it never replaces a file that AgentSI did not write.
 
-If you build into another folder, pass it with `--from <dir>`. The app starts the core by itself when no core runs.
+- To update, run the same command again.
+- To remove AgentSI and keep your data, run `agentsi-uninstall`.
+
+To install your own build, follow [CONTRIBUTING.md](../../CONTRIBUTING.md), then run `make release` and `make install`. The app starts the core by itself when no core runs.
 
 ### The Claude Code plugin
 
-The plugin gives Claude Code the `/agentsi` front desk. Install it from your checkout:
-
-```sh
-claude plugin marketplace add /path/to/agentsi
-claude plugin install agentsi@agentsi
-```
-
-The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Claude Code.
+The plugin gives Claude Code the `/agentsi` front desk. The install command adds it from GitHub, at the version of the programs. It needs Claude Code and `git`. The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Claude Code.
 
 ## The window
 
@@ -658,7 +645,7 @@ The second row, "Conversation key", starts and stops conversation mode. It uses 
 
 ## Data
 
-The data root is the folder that holds your registry and your data. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. The install script makes `~/.local/share/agentsi/data` and names it there.
+The data root is the folder that holds your registry and your data. `AGENTSI_HOME` or `~/.config/agentsi/home` names it. The install script makes `~/.local/share/agentsi/data` and names it there, relative to your home folder.
 
 | In the data root | What it holds |
 |---|---|
@@ -753,7 +740,7 @@ The plugin also gives Claude Code the roles as subagents and the `agentsi` MCP s
 
 A hook asks before each `git push` and `gh pr create` while the plugin is on. It is a prompt, not a security boundary. To turn it off, run `claude plugin disable agentsi@agentsi`.
 
-After you change a global role, update the plugin copy with `claude plugin marketplace update agentsi` and `claude plugin update agentsi@agentsi`.
+A global role that you change or add stays in your data folder, and the app and `agentsi` use it. The subagents of the plugin are the roles of the release.
 
 ---
 

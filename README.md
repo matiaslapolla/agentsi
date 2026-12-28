@@ -21,7 +21,7 @@ You approve every change.
 
 <sub>The front desk. You ask Claude about the product, and the answer shows decisions, tables and tickets that you act on.</sub>
 
-[Install](#install-from-a-release-tarball) · [Build](#build-from-source) · [Guide](docs/guide/README.md) · [Roadmap](ROADMAP.md)
+[Install](#install) · [Build](#build-from-source) · [Guide](docs/guide/README.md) · [Roadmap](ROADMAP.md)
 
 </div>
 
@@ -114,24 +114,22 @@ AgentSI is a personal tool, shared as it is. Linux is the only tested platform. 
 | `agentsi-app` | The desktop app. It starts the core when no core runs. |
 | `agentsi-pill` | The small voice window. It listens for dictation and conversation mode. |
 
-## Install from a release tarball
+## Install
 
-Download the tarball and its `.sha256` file from [Releases](https://github.com/matiaslapolla/agentsi/releases). Pick the tarball whose name ends with the output of `uname -m`: `x86_64` or `aarch64`. The tarball holds the built programs. You need no Rust and no build. [`packaging/INSTALL.md`](packaging/INSTALL.md) has the full steps and the fixes for common failures.
+On Linux x86_64, run this command:
 
-1. Install the runtime packages and Claude Code. `packaging/INSTALL.md` lists the packages for Arch and Ubuntu.
-2. Unpack the tarball and go into its folder.
-3. Run `./install.sh --enable`. It copies the programs to `~/.local/bin` and starts the core and the pill as systemd user services. It also adds the desktop entry and the app icon, so the launcher lists AgentSI.
-4. Add the plugin to Claude Code. Run these commands inside the tarball folder:
+```sh
+wget -nv -O- https://github.com/matiaslapolla/agentsi/releases/latest/download/get-agentsi.sh | sh
+```
 
-   ```sh
-   claude plugin marketplace add ./
-   claude plugin install agentsi@agentsi
-   ```
+It downloads the package of the newest release, checks its SHA-256, lists what it will change and asks. Then it installs the programs, the systemd user services, the desktop entry and the Claude Code plugin. You need no Rust, no build and no `sudo`.
 
-5. Open AgentSI from the launcher, or run `agentsi-app`.
-6. Open Settings with `Ctrl+,`. In "Voice models", download the speech-in model, the voice and the voice detector.
+- Before you run it, install [Claude Code](https://code.claude.com/docs/en/setup) and `git`. The plugin comes from GitHub, and Claude Code needs `git` for that. Without them, the command installs the rest and says what is missing.
+- Run the same command again to update. It deletes no data, and it keeps each file that you changed.
+- To skip the question, end the command with `| sh -s -- --yes`.
+- To remove AgentSI and keep your data, run `agentsi-uninstall`.
 
-To update, unpack the new tarball and run `./install.sh` again. The script restarts the core and the pill when they run, so they use the new programs.
+[`packaging/INSTALL.md`](packaging/INSTALL.md) has the runtime packages, the steps after the install and the fixes for common failures.
 
 ## Build from source
 
@@ -155,12 +153,12 @@ Then run these commands from the repo:
 
 ```sh
 make release
-make install ENABLE=1
+make install
 make dist-portable
 ```
 
 - `make release` builds the four programs in `target/release`. The first build takes several minutes.
-- `make install ENABLE=1` copies the programs to `~/.local/bin`, adds the desktop entry and the app icon and starts the services. A second run restarts the active services.
+- `make install` installs your build in the same way as the command above. It lists the changes and asks. The plugin then comes from the `main` branch on GitHub.
 - `make dist-portable` builds in an `ubuntu:24.04` container and packs a tarball in `dist/`. The tarball runs on glibc 2.39 or newer. It has the CPU of the machine that builds it, so an aarch64 machine makes the aarch64 tarball.
 
 `make help` lists all targets. `CONTRIBUTING.md` has the details of the build.

@@ -196,3 +196,49 @@ fn the_check_asks_for_a_fragment_when_the_code_changes() {
     let (ok, err) = run(root, &["check", "main"]);
     assert!(!ok && err.contains("changelog.d/redesign/"), "{err}");
 }
+
+#[test]
+fn a_release_tag_needs_one_version_in_the_manifests_and_the_changelog() {
+    let dir = checkout();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace.package]\nversion = \"0.2.0\"\n\n[workspace.dependencies]\n",
+    );
+    write(
+        root,
+        "plugin/.claude-plugin/plugin.json",
+        "{\n  \"version\": \"0.2.0\"\n}\n",
+    );
+    assert!(run(root, &["tag", "v0.2.0"]).0);
+    let notes = Command::new("sh")
+        .arg(root.join("scripts/changelog.sh"))
+        .args(["notes", "0.2.0"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&notes.stdout), "- Old.\n");
+
+    for tag in ["ghostty-vt-abc", "v0.3.0", "0.2.0", "v0.2"] {
+        assert!(!run(root, &["tag", tag]).0, "{tag}");
+    }
+    write(
+        root,
+        "plugin/.claude-plugin/plugin.json",
+        "{\n  \"version\": \"0.1.0\"\n}\n",
+    );
+    let (ok, err) = run(root, &["tag", "v0.2.0"]);
+    assert!(!ok && err.contains("plugin.json"), "{err}");
+    write(
+        root,
+        "plugin/.claude-plugin/plugin.json",
+        "{\n  \"version\": \"0.2.0\"\n}\n",
+    );
+    write(
+        root,
+        "CHANGELOG.md",
+        &CHANGELOG.replace("## [0.2.0]", "## [0.1.9]"),
+    );
+    let (ok, err) = run(root, &["tag", "v0.2.0"]);
+    assert!(!ok && err.contains("CHANGELOG.md"), "{err}");
+}

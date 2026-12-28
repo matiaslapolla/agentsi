@@ -1,7 +1,7 @@
 # AgentSI pill, as a systemd user service. The pill speaks the replies of voice mode and records
 # the dictation. It needs the graphical session (Wayland display) and the audio server.
-# packaging/install.sh copies this file to ~/.config/systemd/user/ and replaces @BINDIR@.
-# It enables the service only with --enable. By hand: systemctl --user enable --now agentsi-pill
+# packaging/install.sh copies this file to ~/.config/systemd/user/. %h is the home of the user.
+# By hand: systemctl --user enable --now agentsi-pill
 [Unit]
 Description=AgentSI pill (speech out and dictation)
 Documentation=https://github.com/matiaslapolla/agentsi
@@ -11,7 +11,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart="@BINDIR@/agentsi-pill"
+ExecStart="%h/.local/bin/agentsi-pill"
 Restart=on-failure
 RestartSec=2
 

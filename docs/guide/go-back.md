@@ -35,10 +35,18 @@ You need the tarball of the previous version. Do all the steps in one terminal t
    ```sh
    ./install.sh
    ```
+
+   Then put back the plugin of that version, in the same folder:
+
+   ```sh
+   claude plugin marketplace remove agentsi
+   claude plugin marketplace add ./
+   claude plugin install agentsi@agentsi
+   ```
 4. Go into the folder of your data:
 
    ```sh
-   cd "$(head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home")"
+   cd && cd "$(head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home")"
    ls agentsi.db
    ```
 
