@@ -26,16 +26,20 @@ pub(super) struct ElevenState {
     pub(super) check: Option<Load<KeyTestResult>>,
     /// The section asked for the voices, the models and the use of this key.
     asked: bool,
+    /// Grows with each test and each new key, so a late answer about the key before does nothing.
+    turn: u64,
     pub(super) voices: Load<Vec<Voice>>,
     pub(super) models: Load<Vec<Model>>,
     pub(super) usage: Load<UsageResult>,
     /// The field of a new key. It exists only while the owner adds or replaces a key.
-    typed: Option<kit::Line>,
+    typed: Option<(kit::Line, Subscription)>,
     /// The owner replaces a key that works.
     replaces: bool,
     /// The core tests or stores the typed key.
     pub(super) storing: bool,
     pub(super) key_error: Option<String>,
+    /// Grows when the form closes, so a key that waits for its test is not stored after that.
+    form: u64,
     asks_remove: bool,
     /// Why ElevenLabs did not speak the last time.
     last_failure: Option<String>,
@@ -68,7 +72,7 @@ impl State {
             State::Refused(FallbackReason::BadKey) => (Work::Failed, "The key does not work"),
             State::Refused(FallbackReason::Network) => (Work::Failed, "No answer"),
             State::Refused(_) => (Work::Failed, "It does not work now"),
-            State::KeyUnread => (Work::NeedsYou, "The key is locked"),
+            State::KeyUnread => (Work::NeedsYou, "The key cannot be read"),
             State::NoCredits => (Work::NeedsYou, "No credits are left"),
         };
         kit::Status::tag(work).text(word)
@@ -109,6 +113,7 @@ impl ElevenState {
 
     /// What the account gave belongs to the key before.
     fn new_key(&mut self) {
+        self.turn += 1;
         self.check = None;
         self.asked = false;
         self.voices = Load::Loading;
@@ -130,7 +135,7 @@ impl ElevenState {
 
     #[cfg(test)]
     pub(super) fn typed(&self) -> Option<&kit::Line> {
-        self.typed.as_ref()
+        self.typed.as_ref().map(|(line, _)| line)
     }
 }
 
@@ -188,9 +193,13 @@ impl SettingsScreen {
     /// Tests the stored key. If it works and the switch is on, reads the voices, the models and
     /// the use.
     pub(super) fn test_key(&mut self, cx: &mut Context<Self>) {
+        self.eleven.turn += 1;
+        let turn = self.eleven.turn;
         self.eleven.check = Some(Load::Loading);
-        self.ask::<KeyTest>(&KeyTestParams::default(), cx, |this, result, cx| {
-            this.key_tested(result, cx)
+        self.ask::<KeyTest>(&KeyTestParams::default(), cx, move |this, result, cx| {
+            if this.eleven.turn == turn {
+                this.key_tested(result, cx)
+            }
         });
         cx.notify();
     }
@@ -218,20 +227,29 @@ impl SettingsScreen {
     }
 
     fn load_account_voices(&mut self, cx: &mut Context<Self>) {
-        self.ask::<Voices>(&Empty {}, cx, |this, result, _| {
-            this.eleven.voices.settle(result.map(|r| r.voices))
+        let turn = self.eleven.turn;
+        self.ask::<Voices>(&Empty {}, cx, move |this, result, _| {
+            if this.eleven.turn == turn {
+                this.eleven.voices.settle(result.map(|r| r.voices))
+            }
         });
     }
 
     fn load_account_models(&mut self, cx: &mut Context<Self>) {
-        self.ask::<Models>(&Empty {}, cx, |this, result, _| {
-            this.eleven.models.settle(result.map(|r| r.models))
+        let turn = self.eleven.turn;
+        self.ask::<Models>(&Empty {}, cx, move |this, result, _| {
+            if this.eleven.turn == turn {
+                this.eleven.models.settle(result.map(|r| r.models))
+            }
         });
     }
 
     fn load_usage(&mut self, cx: &mut Context<Self>) {
-        self.ask::<Usage>(&Empty {}, cx, |this, result, _| {
-            this.eleven.usage.settle(result)
+        let turn = self.eleven.turn;
+        self.ask::<Usage>(&Empty {}, cx, move |this, result, _| {
+            if this.eleven.turn == turn {
+                this.eleven.usage.settle(result)
+            }
         });
     }
 
@@ -267,6 +285,8 @@ impl SettingsScreen {
 
     /// The typed key goes, with the history of its field.
     pub(super) fn forget_typed_key(&mut self, cx: &mut Context<Self>) {
+        self.eleven.form += 1;
+        self.eleven.storing = false;
         self.eleven.typed = None;
         self.eleven.replaces = false;
         self.eleven.asks_remove = false;
@@ -277,7 +297,7 @@ impl SettingsScreen {
     /// Tests the typed key and stores it. A key that ElevenLabs refuses is not stored. When
     /// ElevenLabs does not answer, the key is stored and the section says that no test ran.
     pub(super) fn add_key(&mut self, cx: &mut Context<Self>) {
-        let Some(line) = self.eleven.typed.as_ref().filter(|_| !self.eleven.storing) else {
+        let Some((line, _)) = self.eleven.typed.as_ref().filter(|_| !self.eleven.storing) else {
             return;
         };
         let Some(key) = ApiKey::new(line.read(cx).value().as_ref()) else {
@@ -291,7 +311,10 @@ impl SettingsScreen {
         let params = KeyTestParams {
             key: Some(key.clone()),
         };
-        self.ask::<KeyTest>(&params, cx, |this, result, cx| match result {
+        let form = self.eleven.form;
+        self.ask::<KeyTest>(&params, cx, move |this, result, cx| match result {
+            // The owner left before the core had the key.
+            _ if this.eleven.form != form => {}
             Ok(r) if r.reason == Some(FallbackReason::BadKey) => {
                 this.eleven.storing = false;
                 this.eleven.key_error = Some(format!("{} It was not stored.", r.message));
@@ -306,16 +329,25 @@ impl SettingsScreen {
     }
 
     fn store_key(&mut self, key: ApiKey, tested: KeyTestResult, cx: &mut Context<Self>) {
-        self.ask::<KeySet>(&KeySetParams { key }, cx, |this, result, cx| {
-            this.eleven.storing = false;
+        let form = self.eleven.form;
+        self.ask::<KeySet>(&KeySetParams { key }, cx, move |this, result, cx| {
+            let here = this.eleven.form == form;
             match result {
                 Ok(settings) => {
                     this.eleven.new_key();
                     this.eleven.settings = Load::Ready(settings);
-                    this.forget_typed_key(cx);
+                    if here {
+                        this.forget_typed_key(cx);
+                    }
                     this.key_tested(Ok(tested), cx);
                 }
-                Err(e) => this.eleven.key_error = Some(e),
+                Err(e) if here => {
+                    this.eleven.storing = false;
+                    this.eleven.key_error = Some(e);
+                }
+                Err(e) => {
+                    this.refused.insert("key".into(), e);
+                }
             }
         });
     }
@@ -467,7 +499,10 @@ impl SettingsScreen {
     ) -> impl IntoElement {
         let section = kit::Section::new("API key");
         if settings.key.is_none() || self.eleven.replaces {
-            return section.child(self.key_form(settings.key.is_some(), window, cx));
+            // A remove can say that the keyring still holds the key.
+            return section
+                .children(problem(self.refusal("key")))
+                .child(self.key_form(settings.key.is_some(), window, cx));
         }
         let place = match settings.key {
             Some(KeyPlace::File) => {
@@ -515,7 +550,7 @@ impl SettingsScreen {
 
     fn key_form(&mut self, replaces: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let line = match &self.eleven.typed {
-            Some(line) => line.clone(),
+            Some((line, _)) => line.clone(),
             None => {
                 let line = kit::secret("Paste the key", window, cx);
                 let taken = cx.subscribe_in(&line, window, |this, _, e, _, cx| {
@@ -523,8 +558,7 @@ impl SettingsScreen {
                         this.add_key(cx);
                     }
                 });
-                self._inputs.push(taken);
-                self.eleven.typed = Some(line.clone());
+                self.eleven.typed = Some((line.clone(), taken));
                 line
             }
         };
@@ -542,7 +576,7 @@ impl SettingsScreen {
             .hint("AgentSI tests the key, stores it in the keyring of your system, and never shows it again. Your system can ask you to unlock the keyring.")
             .error(self.eleven.key_error.clone())
             .read_only(storing);
-        if replaces {
+        if replaces && !storing {
             field = field.on_cancel(cancel(self, cx));
         }
         layout::form()

@@ -37,7 +37,7 @@ You, Appearance, Terminal, Voice, ElevenLabs, Dictate and Talk, Alerts, Keys, Gi
 - A section reads the core when it opens. Nothing polls.
 - The settings of the window (`appearance`, `terminal`, `alerts`, `features`, `keys`) go through `shelf.rs`, as before. When the core refuses one, the reason shows at the top of its section and the old value comes back.
 - `SettingsScreen::write` sends the others one after the other, because the core runs two calls at once. The screen shows the new value at once. A refusal shows under the control. After the last change, the screen reads what the core has.
-- A text field applies with Enter and when it loses the focus. The forms that add a thing to a list (a word, a git key, an API key) have a button that names the action.
+- A text field applies with Enter and when it loses the focus. The forms that add a thing to a list (a word, a git key, an API key) have a button that names the action. The next save of a list waits for the answer of the one before.
 
 ### ElevenLabs
 
@@ -55,8 +55,9 @@ You, Appearance, Terminal, Voice, ElevenLabs, Dictate and Talk, Alerts, Keys, Gi
 
 - The privacy sentence is `PRIVACY` of the protocol, under the switch, always in view.
 - "Add key" tests the key first. A key that ElevenLabs refuses is not stored. If ElevenLabs does not answer, the key is stored and the state says so.
-- The typed key is only in a field that shows no letter and gives nothing to a copy. The field goes when the core has the key, when the owner opens another section and when the tab is hidden, and its undo history goes with it.
-- The last `voice.fallback` shows until ElevenLabs speaks a play to its end. If the local voice is not downloaded, the section says that nothing speaks then.
+- The typed key is only in a field that shows no letter and gives nothing to a copy. The field goes when the core has the key, when the owner opens another section and when the tab is hidden, and its undo history goes with it. A key that still waits for its test is then not stored.
+- A late answer about an old key changes nothing.
+- A `voice.fallback` starts a new test, so the state at the top fits. Its reason shows until ElevenLabs speaks a play to its end. If the local voice is not downloaded, the section says that nothing speaks then.
 
 ### Voice
 

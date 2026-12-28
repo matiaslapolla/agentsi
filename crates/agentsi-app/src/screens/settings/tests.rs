@@ -48,6 +48,15 @@ pub(super) mod support {
             self.screen.update(cx, |s, cx| s.open_section(section, cx));
             draw(cx);
         }
+
+        /// The core answers the request `asked`.
+        pub fn answer(&self, cx: &mut VisualTestContext, asked: &Value, result: Value) {
+            let link = self
+                .screen
+                .read_with(cx, |s, cx| s.core.read(cx).link.clone());
+            link.take(&serde_json::json!({"jsonrpc": "2.0", "id": asked["id"], "result": result}));
+            draw(cx);
+        }
     }
 
     /// Draws until a popup is in its place.
@@ -343,6 +352,84 @@ fn the_tab_key_reaches_each_control_and_brings_it_into_view(cx: &mut TestAppCont
         }
         assert!(stops.len() > 8, "{section:?}: {} stops", stops.len());
     }
+}
+
+#[gpui::test]
+fn the_page_keys_scroll_the_section_from_the_page_and_from_the_list(cx: &mut TestAppContext) {
+    let (t, cx) = setup(cx, None);
+    t.open(cx, Section::Keys);
+    let size = gpui::size(gpui::Pixels::from(1280.), gpui::Pixels::from(500.));
+    cx.simulate_resize(size);
+    draw(cx);
+    let at = |cx: &mut gpui::VisualTestContext| {
+        t.screen
+            .read_with(cx, |s, _| f32::from(-s.scroll.offset().y))
+    };
+    let focus = t.screen.read_with(cx, |s, _| s.focus_handle());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    support::keys(cx, "pagedown");
+    let page = at(cx);
+    assert!(page > 300., "{page}");
+    support::keys(cx, "end");
+    let end = at(cx);
+    assert!(end > page);
+    support::keys(cx, "pagedown");
+    assert_eq!(at(cx), end, "the end stops it");
+    support::keys(cx, "home");
+    support::keys(cx, "pageup");
+    assert_eq!(at(cx), 0., "the top stops it");
+    // The Tab key goes to the list, and the same keys scroll the page.
+    cx.update(|window, cx| window.blur(cx));
+    support::keys(cx, "tab");
+    support::keys(cx, "pagedown");
+    assert_eq!(at(cx), page);
+    t.open(cx, Section::Terminal);
+    assert_eq!(at(cx), 0., "a section starts at its top");
+}
+
+#[gpui::test]
+fn an_answer_that_came_during_a_change_is_asked_again(cx: &mut TestAppContext) {
+    use agentsi_proto::settings_api::{SettingsSet, SettingsSetParams};
+    let (mut t, cx) = setup(cx, None);
+    t.screen.update(cx, |s, cx| {
+        s.write::<SettingsSet>("a", SettingsSetParams::default(), cx)
+    });
+    t.open(cx, Section::GitHub);
+    sent(&mut t);
+    t.screen.update(cx, |s, cx| s.next_write(cx));
+    assert_eq!(methods(&mut t), ["activity.settings"]);
+}
+
+#[gpui::test]
+fn a_key_that_waits_for_its_test_is_not_stored_after_the_owner_leaves(cx: &mut TestAppContext) {
+    let (mut t, cx) = setup(cx, None);
+    t.open(cx, Section::ElevenLabs);
+    t.screen.update(cx, |s, cx| {
+        s.eleven.settings = super::Load::Ready(
+            serde_json::from_value(json!({"enabled": false, "text_leaves_machine": true,
+                "privacy": "", "key": null, "model": "m", "default_voice": null, "agents": {}}))
+            .unwrap(),
+        );
+        cx.notify();
+    });
+    draw(cx);
+    let line = t
+        .screen
+        .read_with(cx, |s, _| s.eleven.typed().cloned())
+        .unwrap();
+    line.update_in(cx, |l, window, cx| l.set_value("sk_0123456789", window, cx));
+    sent(&mut t);
+    support::press(cx, "key-add");
+    let asked = sent(&mut t);
+    assert_eq!(asked[0]["method"], "elevenlabs.key.test");
+    t.open(cx, Section::You);
+    t.screen.read_with(cx, |s, _| {
+        assert!(s.eleven.typed().is_none() && !s.eleven.storing)
+    });
+    sent(&mut t);
+    // The answer comes after that.
+    t.answer(cx, &asked[0], json!({"ok": true, "message": "ok"}));
+    assert!(methods(&mut t).is_empty(), "no key.set");
 }
 
 #[gpui::test]

@@ -248,6 +248,8 @@ pub struct SettingsScreen {
     section: Section,
     /// The page takes it when the screen opens, and while a key row waits.
     focus: FocusHandle,
+    /// The position of the page. Each section starts with a new one, at its top.
+    scroll: ScrollHandle,
     /// Why the last change of a control did not apply, by the name of the control.
     refused: BTreeMap<SharedString, String>,
     /// The changes that wait for the one before them. The core runs two calls at once, so this
@@ -288,6 +290,7 @@ impl SettingsScreen {
                 .try_global::<OpenedSection>()
                 .map_or(Section::ALL[0], |s| s.0),
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             refused: BTreeMap::new(),
             writes: VecDeque::new(),
             writing: false,
@@ -331,6 +334,7 @@ impl SettingsScreen {
         if self.section != section {
             self.leave(cx);
             self.section = section;
+            self.scroll = ScrollHandle::new();
             self.reload(cx);
         }
         if cx.try_global::<OpenedSection>() != Some(&OpenedSection(section)) {
@@ -417,6 +421,7 @@ impl SettingsScreen {
                 self.load_voice(cx);
                 self.reread_eleven(cx);
             }
+            Section::GitHub => self.load_github(cx),
             _ => {}
         }
     }
@@ -504,6 +509,12 @@ impl SettingsScreen {
         layout::area()
             .debug_selector(|| "settings-nav".into())
             .size_full()
+            // The page keys scroll the section from the list too. The list has Home and End.
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if kit::scroll_page(&this.scroll, &e.keystroke, window) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(kit::Text::title("Settings"))
             .child(div().flex_1().min_h_0().child(rows))
     }
@@ -606,6 +617,7 @@ impl Render for SettingsScreen {
         let content = self.content(window, cx);
         let page = kit::Page::new(now.id())
             .focus(&self.focus)
+            .scroll(&self.scroll)
             .child(
                 layout::column(Gap::Small)
                     .child(kit::Text::title(now.title()))

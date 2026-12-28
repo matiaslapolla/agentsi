@@ -18,6 +18,8 @@ pub(super) struct VocabState {
     /// The entry that the form replaces, or none for a new one.
     editing: Option<usize>,
     error: Option<String>,
+    /// A list is on its way. The next one starts from its answer, so no word comes back.
+    saving: bool,
 }
 
 /// The forms in a "heard as" field: separated by commas or lines.
@@ -82,6 +84,8 @@ impl SettingsScreen {
         cx: &mut Context<Self>,
     ) {
         self.vocab_form.error = None;
+        self.vocab_form.saving = true;
+        cx.notify();
         let call = self
             .core
             .read(cx)
@@ -90,6 +94,7 @@ impl SettingsScreen {
         cx.spawn_in(window, async move |this, cx| {
             let result = call.await.map_err(|e| super::why(&e));
             let _ = this.update_in(cx, |this, window, cx| {
+                this.vocab_form.saving = false;
                 match result {
                     Ok(list) => {
                         this.vocab = Load::Ready(list);
@@ -119,6 +124,9 @@ impl SettingsScreen {
         let (Some((term, heard)), Load::Ready(list)) = (&self.vocab_form.lines, &self.vocab) else {
             return;
         };
+        if self.vocab_form.saving {
+            return;
+        }
         let term = term.read(cx).value().trim().to_string();
         if term.is_empty() {
             self.vocab_form.error = Some("Write the word first.".into());
@@ -153,6 +161,9 @@ impl SettingsScreen {
         let Load::Ready(list) = &self.vocab else {
             return;
         };
+        if self.vocab_form.saving {
+            return;
+        }
         let mut entries = list.entries.clone();
         if i < entries.len() {
             entries.remove(i);
@@ -213,6 +224,7 @@ impl SettingsScreen {
                         .child(named(
                             format!("word-delete:{i}"),
                             kit::Button::quiet(("word-delete", i), "Delete")
+                                .disabled(self.vocab_form.saving)
                                 .small()
                                 .on_press(delete),
                         )),

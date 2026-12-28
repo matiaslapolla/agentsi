@@ -89,8 +89,9 @@ impl SettingsScreen {
             _ => return,
         }
         if name.is_empty() {
-            let empty = "Write a name. The one before stays.".to_string();
+            let empty = "A name cannot be empty, so the one before is back.".to_string();
             self.refused.insert("name".into(), empty);
+            self.you.fill = true;
             cx.notify();
             return;
         }

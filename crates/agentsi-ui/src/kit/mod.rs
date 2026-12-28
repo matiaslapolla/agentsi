@@ -50,7 +50,7 @@ pub use message::{Body, Message, Reply};
 pub use notice::Notice;
 pub use object::{Object, ObjectBlock};
 pub use overlay::{Dialog, Menu, MenuItem, Popover};
-pub use page::{Page, Sides};
+pub use page::{Page, Sides, scroll_page};
 pub use palette::{Found, Palette};
 pub use progress::Progress;
 pub use row::{Row, Rows};

@@ -9,6 +9,7 @@ use common::elevenlabs::{KEY, Mode, Server};
 use common::framed::Framed;
 use common::{CoreProc, TempDir, wait_until};
 use serde_json::{Value, json};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 

@@ -36,7 +36,29 @@ pub(super) fn note_focus() -> impl IntoElement {
 pub struct Page {
     id: ElementId,
     focus: Option<FocusHandle>,
+    scroll: Option<ScrollHandle>,
     children: Vec<AnyElement>,
+}
+
+/// Page Up, Page Down, Home and End move the page of `scroll`. False: another key.
+pub fn scroll_page(scroll: &ScrollHandle, key: &Keystroke, window: &mut Window) -> bool {
+    if key.modifiers.modified() {
+        return false;
+    }
+    let page = scroll.bounds().size.height - Type::UI.line();
+    let most = scroll.max_offset().y;
+    let at = -scroll.offset().y;
+    let to = match key.key.as_str() {
+        "pageup" => at - page,
+        "pagedown" => at + page,
+        "home" => Pixels::ZERO,
+        "end" => most,
+        _ => return false,
+    };
+    let to = to.max(Pixels::ZERO).min(most);
+    scroll.set_offset(point(scroll.offset().x, -to));
+    window.refresh();
+    true
 }
 
 impl Page {
@@ -45,12 +67,18 @@ impl Page {
         Page {
             id: id.into(),
             focus: None,
+            scroll: None,
             children: Vec::new(),
         }
     }
     /// The page takes this focus when it opens, so the page keys reach it.
     pub fn focus(mut self, focus: &FocusHandle) -> Page {
         self.focus = Some(focus.clone());
+        self
+    }
+    /// The screen keeps the position, for keys that come from outside: [`scroll_page`].
+    pub fn scroll(mut self, scroll: &ScrollHandle) -> Page {
+        self.scroll = Some(scroll.clone());
         self
     }
 }
@@ -77,10 +105,8 @@ fn offset_to_show(ring: Bounds<Pixels>, view: Bounds<Pixels>, now: Pixels, room:
 impl RenderOnce for Page {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let scroll = window
-            .use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
+        let own = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new());
+        let scroll = self.scroll.unwrap_or_else(|| own.read(cx).clone());
         let seen = window
             .use_keyed_state((id.clone(), "seen"), cx, |_, _| {
                 Rc::new(RefCell::new(None::<FocusHandle>))
@@ -104,23 +130,9 @@ impl RenderOnce for Page {
                     .track_scroll(&scroll)
                     .when_some(self.focus, |el, f| el.track_focus(&f))
                     .on_key_down(move |event, window, cx| {
-                        if event.keystroke.modifiers.modified() {
-                            return;
+                        if scroll_page(&keys, &event.keystroke, window) {
+                            cx.stop_propagation();
                         }
-                        let page = keys.bounds().size.height - Type::UI.line();
-                        let most = keys.max_offset().y;
-                        let at = -keys.offset().y;
-                        let to = match event.keystroke.key.as_str() {
-                            "pageup" => at - page,
-                            "pagedown" => at + page,
-                            "home" => Pixels::ZERO,
-                            "end" => most,
-                            _ => return,
-                        };
-                        let to = to.max(Pixels::ZERO).min(most);
-                        keys.set_offset(point(keys.offset().x, -to));
-                        window.refresh();
-                        cx.stop_propagation();
                     })
                     .child(page),
             )

@@ -8,7 +8,7 @@ use agentsi_proto::speech_api::{
 use agentsi_ui::kit::{self, Gap, layout};
 use gpui_kit::*;
 
-use super::{Load, SettingsScreen, named};
+use super::{Load, Section, SettingsScreen, named};
 
 #[derive(Default)]
 pub(super) struct SampleState {
@@ -16,8 +16,9 @@ pub(super) struct SampleState {
     now: Option<SharedString>,
     /// The id of the play, once the core gave it.
     play: Option<String>,
-    /// The last play that ended. A short one can end before the core answers the call.
-    ended: Option<String>,
+    /// The last play that ended, and why it failed. A short one can end before the core answers
+    /// the call.
+    ended: Option<(String, Option<String>)>,
     /// The control of the last sample that failed, and why.
     error: Option<(SharedString, String)>,
     /// Grows at each press, so a late answer of an old one does nothing.
@@ -113,8 +114,12 @@ impl SettingsScreen {
                 }
                 return;
             }
+            let ended = this.sample.ended.take();
             match result {
-                Ok(r) if this.sample.ended.as_ref() == Some(&r.play) => this.sample.now = None,
+                Ok(r) if ended.as_ref().is_some_and(|(play, _)| *play == r.play) => {
+                    this.sample.now = None;
+                    this.sample.error = ended.and_then(|(_, why)| Some((id, why?)));
+                }
                 Ok(r) => this.sample.play = Some(r.play),
                 Err(e) => {
                     this.sample.now = None;
@@ -144,6 +149,10 @@ impl SettingsScreen {
     pub(super) fn on_play_event(&mut self, n: &Notification, cx: &mut Context<Self>) {
         if let Some(f) = n.parse::<VoiceFallback>() {
             self.eleven.fell_back(&f);
+            // The state at the top of the section must not say that it works.
+            if self.section == Section::ElevenLabs {
+                self.test_key(cx);
+            }
             cx.notify();
             return;
         }
@@ -158,7 +167,7 @@ impl SettingsScreen {
             return;
         }
         if self.sample.play.as_ref() != Some(&s.play) {
-            self.sample.ended = Some(s.play);
+            self.sample.ended = Some((s.play, s.error));
             return;
         }
         let id = self.sample.now.take();
@@ -192,7 +201,7 @@ mod tests {
     }
 
     /// The screen with a voice that runs, and no request in the queue.
-    fn voice<'a>(cx: &'a mut TestAppContext) -> (Setup, &'a mut VisualTestContext) {
+    fn voice(cx: &mut TestAppContext) -> (Setup, &mut VisualTestContext) {
         let (mut t, cx) = setup(cx, None);
         t.open(cx, Section::Voice);
         t.screen.update(cx, |s, cx| {

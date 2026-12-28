@@ -26,6 +26,8 @@ pub(super) struct TerminalState {
     /// The first draw of the section makes both, with the window.
     sample: Option<Entity<TerminalPane>>,
     shell: Option<kit::Line>,
+    /// The program that the field got from the settings.
+    shell_shown: SharedString,
 }
 
 /// The line heights in hundredths, from 1.00 to 1.60.
@@ -100,18 +102,26 @@ impl SettingsScreen {
     }
 
     fn shell_line(&mut self, window: &mut Window, cx: &mut Context<Self>) -> kit::Line {
-        if let Some(line) = &self.terminal.shell {
-            return line.clone();
-        }
-        let line = kit::line("Your login shell", window, cx);
-        let now = TerminalSettings::get(cx).shell;
-        line.update(cx, |l, cx| l.set_value(now, window, cx));
-        self.on_text(&line, window, cx, |this, shell, cx| {
-            if TerminalSettings::get(cx).shell != shell.as_str() {
-                this.change_terminal("shell", |t| t.shell = shell.into(), cx)
+        let line = match &self.terminal.shell {
+            Some(line) => line.clone(),
+            None => {
+                let line = kit::line("Your login shell", window, cx);
+                self.on_text(&line, window, cx, |this, shell, cx| {
+                    // A field that the owner did not change writes nothing.
+                    if this.terminal.shell_shown != shell.as_str() {
+                        this.terminal.shell_shown = shell.clone().into();
+                        this.change_terminal("shell", |t| t.shell = shell.into(), cx)
+                    }
+                });
+                self.terminal.shell = Some(line.clone());
+                line
             }
-        });
-        self.terminal.shell = Some(line.clone());
+        };
+        let now = TerminalSettings::get(cx).shell;
+        if self.terminal.shell_shown != now && !line.focus_handle(cx).is_focused(window) {
+            self.terminal.shell_shown = now.clone();
+            line.update(cx, |l, cx| l.set_value(now, window, cx));
+        }
         line
     }
 
@@ -257,7 +267,7 @@ mod tests {
 
     use super::line_heights;
     use crate::screens::settings::Section;
-    use crate::screens::settings::tests::support::{pick, press_at, setup};
+    use crate::screens::settings::tests::support::{draw, pick, press_at, setup};
     use crate::shelf::Doc;
 
     #[test]
@@ -287,6 +297,39 @@ mod tests {
             crate::terminal_settings::read(&Doc::file(&file)),
             (now, None)
         );
+    }
+
+    #[gpui::test]
+    fn the_program_follows_a_change_from_outside_and_a_look_at_it_writes_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::component::input::InputEvent;
+        let (t, cx) = setup(cx, None);
+        let file = t.file.with_file_name("terminal.toml");
+        cx.update(|_, cx| crate::terminal_settings::install(cx, Some(Doc::file(&file))));
+        t.open(cx, Section::Terminal);
+        std::fs::write(&file, "shell = \"/bin/fish\"\n").unwrap();
+        let line = t
+            .screen
+            .read_with(cx, |s, _| s.terminal.shell.clone().unwrap());
+        // The owner leaves the field before it shows the new program.
+        cx.update(|_, cx| crate::terminal_settings::reload(cx));
+        line.update(cx, |_, cx| cx.emit(InputEvent::Blur));
+        draw(cx);
+        let shell = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| TerminalSettings::get(cx).shell.to_string())
+        };
+        assert_eq!(shell(cx), "/bin/fish");
+        assert_eq!(
+            line.read_with(cx, |l, _| l.value().to_string()),
+            "/bin/fish"
+        );
+        line.update_in(cx, |l, window, cx| {
+            l.set_value("/bin/zsh", window, cx);
+            cx.emit(InputEvent::Blur);
+        });
+        draw(cx);
+        assert_eq!(shell(cx), "/bin/zsh");
     }
 
     #[gpui::test]

@@ -23,6 +23,8 @@ pub(super) struct GitState {
     /// A table that waits for a yes, with its keys that start a program.
     asks: Option<(Vec<GitConfigEntry>, Vec<String>)>,
     error: Option<String>,
+    /// A table is on its way. The next one starts from its answer, so no key comes back.
+    saving: bool,
 }
 
 impl SettingsScreen {
@@ -75,6 +77,9 @@ impl SettingsScreen {
         let Load::Ready(table) = &self.git.table else {
             return;
         };
+        if self.git.saving {
+            return;
+        }
         self.git.error = None;
         let programs = programs_added(table, &next);
         if programs.is_empty() {
@@ -92,6 +97,7 @@ impl SettingsScreen {
         cx: &mut Context<Self>,
     ) {
         self.git.asks = None;
+        self.git.saving = true;
         let call = self
             .core
             .read(cx)
@@ -114,6 +120,7 @@ impl SettingsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.git.saving = false;
         match result {
             Ok(r) => {
                 // A key that another row removed leaves the form alone.
@@ -195,6 +202,7 @@ impl SettingsScreen {
                             .child(named(
                                 format!("git-remove:{i}"),
                                 kit::Button::quiet(("git-remove", i), "Remove")
+                                    .disabled(self.git.saving)
                                     .small()
                                     .on_press(remove),
                             )),
@@ -223,7 +231,9 @@ impl SettingsScreen {
                         .children(self.git_question(cx))
                         .child(named(
                             "git-save",
-                            kit::Button::secondary("git-save", "Use this key").on_press(save),
+                            kit::Button::secondary("git-save", "Use this key")
+                                .loading(self.git.saving)
+                                .on_press(save),
                         )),
                 ),
             )

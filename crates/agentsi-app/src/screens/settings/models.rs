@@ -358,4 +358,27 @@ mod tests {
         assert_eq!(bytes(12_000), "12.0 KB");
         assert_eq!(bytes(999), "999 B");
     }
+
+    #[gpui::test]
+    fn an_event_that_comes_before_the_list_applies_after_it(cx: &mut gpui::TestAppContext) {
+        use crate::screens::settings::tests::support::{sent, setup};
+        use crate::screens::settings::{Load, Section};
+        let (mut t, cx) = setup(cx, None);
+        t.open(cx, Section::Voice);
+        let asked = sent(&mut t);
+        let list = asked.iter().find(|r| r["method"] == "models.list").unwrap();
+        // The core read its list while the download ran, and the end came first.
+        let done = note("models.done", json!({"id": "kokoro"}));
+        t.screen.update(cx, |s, cx| s.on_event(&done, cx));
+        let old = json!({"root": "/m", "models": [{"id": "kokoro", "name": "Kokoro",
+            "kind": "speech-out", "license": "Apache-2.0", "description": "", "size": 100,
+            "state": "downloading", "bytes": 10, "total": 100, "verifying": false}]});
+        t.answer(cx, list, old);
+        t.screen.read_with(cx, |s, _| {
+            let Load::Ready(list) = &s.models.list else {
+                panic!("the list is there");
+            };
+            assert_eq!(list.models[0].state, ModelState::Downloaded);
+        });
+    }
 }
