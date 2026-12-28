@@ -1,21 +1,24 @@
-//! `mark.*`, `decision.*` and `archive.*`: the writes of the owner (U20). The
+//! `decision.*` and `archive.*`: the writes of the owner. The
 //! logic is in `agentsi-agency`. Each handler runs one transaction on the
 //! writer thread of the store, off the event loop, and sends `data.changed`
 //! for each product that it changed once the transaction committed.
 
 use super::{Ctx, Router};
+use crate::state::Core;
+use agentsi_agency::agents;
 use agentsi_agency::archive as archive_records;
-use agentsi_agency::marks::{self, Error as MarksError, decide, mark, pending};
+use agentsi_agency::marks::{self, Error as MarksError, decide, pending};
 use agentsi_agency::registry::Registry;
 use agentsi_agency::{Error as AgencyError, clock};
 use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams};
 use agentsi_proto::marks_api::{
-    ArchiveArchive, ArchiveParams, ArchiveRestore, ArchiveResult, ArchivedDecision, DecideParams,
-    DecideResult, DecisionAdd, DecisionAddParams, DecisionAddResult, DecisionArchived,
-    DecisionArchivedParams, DecisionArchivedResult, DecisionDecide, DecisionGet, DecisionGetParams,
-    DecisionGetResult, DecisionInfo, MarkPending, MarkPendingParams, MarkPendingResult, MarkSet,
-    MarkSetParams, MarkSetResult, Outcome,
+    ArchiveArchive, ArchiveParams, ArchiveRestore, ArchiveResult, ArchivedDecision, DELAY_MAX_MS,
+    DecideParams, DecideResult, DecisionAdd, DecisionAddParams, DecisionAddResult,
+    DecisionArchived, DecisionArchivedParams, DecisionArchivedResult, DecisionDecide, DecisionGet,
+    DecisionGetParams, DecisionGetResult, DecisionPending, DecisionPendingParams,
+    DecisionPendingResult, DecisionShares, DecisionSharesParams, DecisionSharesResult,
+    DecisionUndo, DecisionUndoParams, DecisionUndoResult, Outcome, REASON_MAX,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::Store;
@@ -23,9 +26,10 @@ use rusqlite::Transaction;
 use std::sync::Arc;
 
 pub fn register(r: Router) -> Router {
-    r.add(MarkPending, mark_pending)
-        .add(MarkSet, mark_set)
+    r.add(DecisionPending, decision_pending)
         .add(DecisionDecide, decision_decide)
+        .add(DecisionUndo, decision_undo)
+        .add(DecisionShares, decision_shares)
         .add(DecisionAdd, decision_add)
         .add(DecisionArchived, decision_archived)
         .add(DecisionGet, decision_get)
@@ -38,17 +42,13 @@ fn rpc(e: MarksError) -> RpcError {
         MarksError::NotFound(m) => RpcError::new(
             ErrorKind::NotFound,
             m,
-            "Use mark.pending or minutes.list for the ids that exist.",
+            "Use decision.pending or minutes.list for the ids that exist.",
         ),
-        MarksError::Invalid(m) => RpcError::new(
-            ErrorKind::Invalid,
-            m,
-            "Fix the id or the marks and try again.",
-        ),
+        MarksError::Invalid(m) => RpcError::new(ErrorKind::Invalid, m, "Fix the id and try again."),
         MarksError::Conflict(m) => RpcError::new(
             ErrorKind::Conflict,
             m,
-            "Read the state again with mark.pending, then decide what to do.",
+            "Read the decision again, then decide what to do.",
         ),
         MarksError::Unavailable(m) => {
             RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
@@ -111,45 +111,35 @@ async fn desk_note(ctx: &Ctx, product: &str, text: String) {
     let _ = crate::blocking::spawn(move || crate::threads::note(&core, &product, &text)).await;
 }
 
-async fn mark_pending(ctx: Ctx, p: MarkPendingParams) -> Result<MarkPendingResult, RpcError> {
+async fn decision_pending(
+    ctx: Ctx,
+    p: DecisionPendingParams,
+) -> Result<DecisionPendingResult, RpcError> {
+    known_product(&ctx, p.product.clone()).await?;
     crate::blocking::spawn(move || {
-        registry(&ctx.core)?.product(&p.product).map_err(agency)?;
-        let store = open_store(&ctx.core)?;
-        store
+        open_store(&ctx.core)?
             .read(|c| Ok(pending::pending(c, &p.product)))
-            .map_err(|e| rpc(e.into()))
+            .map_err(|e| rpc(e.into()))?
+            .map(|decisions| DecisionPendingResult { decisions })
+            .map_err(rpc)
     })
     .await
     .map_err(join)?
 }
 
-async fn mark_set(ctx: Ctx, p: MarkSetParams) -> Result<MarkSetResult, RpcError> {
-    let unmarked_only = p.unmarked_only;
-    let marks: Vec<String> = p
-        .entries
-        .iter()
-        .map(|e| {
-            format!(
-                "priority {} of minutes {} as {}",
-                e.idx + 1,
-                e.minutes_id,
-                e.mark.as_str()
-            )
-        })
-        .collect();
-    let done = write(&ctx, move |tx| mark::set(tx, &p.entries, unmarked_only)).await?;
-    for product in &done.products {
-        changed(&ctx, product, "minutes");
-        desk_note(
-            &ctx,
-            product,
-            format!("The owner marked {}.", marks.join(", ")),
-        )
-        .await;
-    }
-    Ok(MarkSetResult {
-        marked: done.marked,
+async fn decision_shares(
+    ctx: Ctx,
+    p: DecisionSharesParams,
+) -> Result<DecisionSharesResult, RpcError> {
+    known_product(&ctx, p.product.clone()).await?;
+    crate::blocking::spawn(move || {
+        open_store(&ctx.core)?
+            .read(|c| Ok(decide::shares(c, &p.product)?))
+            .map(|agents| DecisionSharesResult { agents })
+            .map_err(|e| rpc(e.into()))
     })
+    .await
+    .map_err(join)?
 }
 
 async fn decision_decide(ctx: Ctx, p: DecideParams) -> Result<DecideResult, RpcError> {
@@ -161,23 +151,75 @@ async fn decision_decide(ctx: Ctx, p: DecideParams) -> Result<DecideResult, RpcE
         .unwrap_or_default();
     let id = p.decision;
     let verdict = p.status;
+    let reason = p.reason;
+    if reason
+        .as_ref()
+        .is_some_and(|r| r.chars().count() > REASON_MAX)
+    {
+        return Err(RpcError::invalid_params(format!(
+            "A reason has at most {REASON_MAX} characters."
+        )));
+    }
+    let delay = p.delay_ms.filter(|ms| *ms > 0);
+    if delay.is_some_and(|ms| ms > DELAY_MAX_MS) {
+        return Err(RpcError::invalid_params(format!(
+            "A delay has at most {DELAY_MAX_MS} ms."
+        )));
+    }
     let done = write(&ctx, move |tx| {
         if archive_records::archived_decision_product(tx, &products, id)?.is_some() {
             return Err(MarksError::Conflict(format!(
                 "Decision {id} is archived. Run agentsi restore {id} first, then decide."
             )));
         }
-        decide::decide(tx, id, verdict, clock::now_ms())
+        let now = clock::now_ms();
+        match delay {
+            Some(ms) => decide::delay(tx, id, verdict, reason.as_deref(), now + i64::from(ms)),
+            None => decide::decide(tx, id, verdict, reason.as_deref(), now),
+        }
     })
     .await?;
-    changed(&ctx, &done.product, "decision");
-    if done.minutes_id.is_some() {
-        changed(&ctx, &done.product, "minutes");
+    if let Some(due_at) = &done.applies_at {
+        apply_later(&ctx.core, id, due_at.clone());
+        let (core, done) = (ctx.core.clone(), done.clone());
+        let told = crate::blocking::spawn(move || {
+            tell(&core, &done.product, done.minutes_id.as_deref(), false);
+        });
+        told.await.map_err(join)?;
+    } else {
+        let (core, done) = (ctx.core.clone(), done.clone());
+        crate::blocking::spawn(move || decided(&core, id, &done))
+            .await
+            .map_err(join)?;
     }
+    Ok(done)
+}
+
+/// Tells the clients that a decision changed. `agent`: an agent has another version too.
+fn tell(core: &Core, product: &str, minutes: Option<&str>, agent: bool) {
+    let mut kinds = vec!["decision"];
+    if minutes.is_some() {
+        kinds.push("minutes");
+    }
+    if agent {
+        kinds.push("roles");
+    }
+    for kind in kinds {
+        core.publish::<DataChanged>(&DataChangedParams {
+            product: product.to_string(),
+            kind: kind.to_string(),
+        });
+    }
+    if let Some(minutes) = minutes {
+        crate::threads::card_changed(core, minutes);
+    }
+}
+
+/// A verdict applied: the clients and the conversations hear of it.
+fn decided(core: &Core, id: i64, done: &DecideResult) {
     // An approved proposal of a reflection made a version of an agent.
-    if done.minutes_id.is_none() && done.status == Outcome::Approved {
-        changed(&ctx, &done.product, "roles");
-    }
+    let agent = done.minutes_id.is_none() && done.status == Outcome::Approved;
+    tell(core, &done.product, done.minutes_id.as_deref(), agent);
     let note = match done.status {
         Outcome::Approved => format!("The owner approved decision {id}."),
         Outcome::Rejected => format!("The owner rejected decision {id}."),
@@ -185,8 +227,84 @@ async fn decision_decide(ctx: Ctx, p: DecideParams) -> Result<DecideResult, RpcE
             format!("The owner approved decision {id}, but its target changed: it is stale.")
         }
     };
-    desk_note(&ctx, &done.product, note).await;
-    Ok(done)
+    crate::threads::note(core, &done.product, &note);
+}
+
+/// Applies a verdict at `due_at`. The time is in the store, so a core that stops before it
+/// applies the verdict at its next start: see [`resume_delays`].
+fn apply_later(core: &Arc<Core>, id: i64, due_at: String) {
+    let core = Arc::downgrade(core);
+    tokio::spawn(async move {
+        let due = clock::parse_iso_ms(&due_at).unwrap_or_default();
+        let wait = u64::try_from(due - clock::now_ms()).unwrap_or(0);
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        let Some(core) = core.upgrade() else {
+            return;
+        };
+        let applied = crate::blocking::spawn(move || {
+            let store = core.store_or_create().map_err(|e| e.to_string())?;
+            let due = due_at.clone();
+            let done = store
+                .try_write(move |tx| decide::apply_delayed(tx, id, &due, clock::now_ms()))
+                .map_err(|e| e.to_string())?;
+            match done {
+                Ok(Some(done)) => decided(&core, id, &done),
+                Ok(None) => {}
+                Err(e) => {
+                    // Its target changed during the delay. The decision waits for the owner again.
+                    let back = store
+                        .try_write(move |tx| decide::drop_delayed(tx, id, &due_at))
+                        .map_err(|e| e.to_string())?
+                        .map_err(|e| e.to_string())?;
+                    if let Some(d) = back {
+                        tell(&core, &d.product, d.minutes_id.as_deref(), false);
+                    }
+                    return Err(e.to_string());
+                }
+            }
+            Ok::<_, String>(())
+        });
+        if let Ok(Err(e)) = applied.await {
+            eprintln!("core: the verdict on decision {id} was not applied: {e}");
+        }
+    });
+}
+
+/// Takes up the verdicts that waited when the core stopped. Call it from the event loop.
+pub async fn resume_delays(core: Arc<Core>) {
+    let shared = core.clone();
+    let found = crate::blocking::spawn(move || {
+        let store = shared.store().ok().flatten()?;
+        store.read(|c| Ok(decide::delayed(c))).ok()?.ok()
+    });
+    for (id, due_at) in found.await.ok().flatten().unwrap_or_default() {
+        apply_later(&core, id, due_at);
+    }
+}
+
+async fn decision_undo(ctx: Ctx, p: DecisionUndoParams) -> Result<DecisionUndoResult, RpcError> {
+    let id = p.decision;
+    let (decision, waited, product) = write(&ctx, move |tx| {
+        let waited = decide::undo(tx, id, clock::now_ms())?;
+        let product = tx.query_row("select product from decisions where id = ?1", [id], |r| {
+            r.get::<_, String>(0)
+        })?;
+        Ok((decide::get(tx, id)?, waited, product))
+    })
+    .await?;
+    let (core, minutes) = (ctx.core.clone(), decision.minutes_id.clone());
+    let agent = decision.kind == "reflection" && !waited;
+    crate::blocking::spawn(move || {
+        tell(&core, &product, minutes.as_deref(), agent);
+        // Nobody heard of a verdict that still waited.
+        if !waited {
+            let note = format!("The owner took the verdict on decision {id} back. It waits again.");
+            crate::threads::note(&core, &product, &note);
+        }
+    })
+    .await
+    .map_err(join)?;
+    Ok(DecisionUndoResult { decision })
 }
 
 async fn decision_add(ctx: Ctx, p: DecisionAddParams) -> Result<DecisionAddResult, RpcError> {
@@ -199,11 +317,27 @@ async fn decision_add(ctx: Ctx, p: DecisionAddParams) -> Result<DecisionAddResul
     let action = p.action.map(|a| a.trim().to_string());
     known_product(&ctx, p.product.clone()).await?;
     let product = p.product;
+    let agent = p
+        .agent
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
     let note_text = text.clone();
     let id = {
         let product = product.clone();
         write(&ctx, move |tx| {
-            decide::add(tx, &product, &text, &why, action.as_deref())
+            if let Some(agent) = &agent
+                && let Err(e) = agents::resolve(tx, &product, agent)
+            {
+                return Err(MarksError::Invalid(e.to_string()));
+            }
+            decide::add(
+                tx,
+                &product,
+                &text,
+                &why,
+                action.as_deref(),
+                agent.as_deref(),
+            )
         })
         .await?
     };
@@ -264,21 +398,23 @@ async fn decision_get(ctx: Ctx, p: DecisionGetParams) -> Result<DecisionGetResul
             .filter(|r| r.kind == "decision")
             .map(|r| r.reference)
             .collect();
-        let decisions = p
+        let found: Vec<agentsi_store::read::Decision> = p
             .ids
             .iter()
-            .filter_map(|id| rows.iter().find(|d| d.id == *id))
-            .map(|d| DecisionInfo {
-                id: d.id,
-                kind: d.kind.clone(),
-                minutes_id: d.minutes_id.clone(),
-                text: d.text.clone().unwrap_or_default(),
-                why: d.why.clone(),
-                action: d.action.clone(),
-                status: d.status.clone(),
-                archived: archived.contains(&d.id.to_string()),
-            })
+            .filter_map(|id| rows.iter().find(|d| d.id == *id).cloned())
             .collect();
+        let decisions = store
+            .read(move |c| {
+                Ok(found
+                    .into_iter()
+                    .map(|d| {
+                        let hidden = archived.contains(&d.id.to_string());
+                        decide::info(c, d, hidden)
+                    })
+                    .collect::<marks::Result<Vec<_>>>())
+            })
+            .map_err(|e| rpc(e.into()))?
+            .map_err(rpc)?;
         Ok(DecisionGetResult { decisions })
     })
     .await

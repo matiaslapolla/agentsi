@@ -1,59 +1,24 @@
-//! The methods of `agentsi mark`, `decide`, `decision add`, `archive` and
-//! `restore` (U20): `mark.pending`, `mark.set`, `decision.decide`,
-//! `decision.add`, `archive.archive` and `archive.restore`. `decision.archived` lists
-//! the archived decisions of a product.
+//! The verdicts of the owner: `decision.*`, and the archive: `archive.*`. Spec:
+//! `docs/specs/redesign-m1-meetings.md`.
 //!
 //! Each write runs in one transaction of the store and sends `data.changed`
-//! for each product that it changed. The field order of `PendingItem` is the
-//! key order of `agentsi mark --pending --json`.
+//! for each product that it changed.
 
 use crate::method::{Catalog, Method};
 use crate::rpc::ErrorKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub fn register(c: &mut Catalog) {
-    c.method::<MarkPending>()
-        .method::<MarkSet>()
+    c.method::<DecisionPending>()
         .method::<DecisionDecide>()
+        .method::<DecisionUndo>()
+        .method::<DecisionShares>()
         .method::<DecisionAdd>()
         .method::<DecisionArchived>()
         .method::<DecisionGet>()
         .method::<ArchiveArchive>()
         .method::<ArchiveRestore>();
-}
-
-/// The verdict of the owner on one priority.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Mark {
-    Accepted,
-    Changed,
-    Rejected,
-}
-
-impl Mark {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Mark::Accepted => "accepted",
-            Mark::Changed => "changed",
-            Mark::Rejected => "rejected",
-        }
-    }
-}
-
-/// A priority that has no mark yet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PendingPriority {
-    pub minutes_id: String,
-    pub idx: u32,
-    pub title: String,
-    pub why: String,
-    pub owner_role: String,
-    pub objective: Option<String>,
-    /// The sources of the priority, as the minutes JSON holds them.
-    pub sources: Vec<Value>,
 }
 
 /// A decision that waits for the owner.
@@ -64,86 +29,31 @@ pub struct PendingDecisionItem {
     pub text: String,
     pub why: Option<String>,
     pub action: Option<String>,
-    /// The unmarked priorities that the decision links in its minutes.
-    pub priorities: Vec<u32>,
+    /// The id of the agent that proposed it. Null when nothing says it.
+    pub agent: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PendingItem {
-    Priority(PendingPriority),
-    Decision(PendingDecisionItem),
-}
-
-pub struct MarkPending;
+pub struct DecisionPending;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkPendingParams {
+pub struct DecisionPendingParams {
     pub product: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkPendingResult {
-    /// The unmarked priorities of the valid minutes, oldest minutes first, each followed by the
-    /// pending decisions of that minutes. The decisions of no minutes come last.
-    pub items: Vec<PendingItem>,
-    /// Set when the decisions could not be read. `items` then holds what was read before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decisions_error: Option<String>,
+pub struct DecisionPendingResult {
+    /// The decisions of the oldest minutes first. The decisions of no minutes come last.
+    pub decisions: Vec<PendingDecisionItem>,
 }
 
-impl Method for MarkPending {
-    const NAME: &'static str = "mark.pending";
-    const DESCRIPTION: &'static str = "Lists what waits for the owner in a product: the unmarked \
-        priorities and the pending decisions that are not archived. It is what \
-        `agentsi mark --pending --json` prints. It never writes.";
+impl Method for DecisionPending {
+    const NAME: &'static str = "decision.pending";
+    const DESCRIPTION: &'static str = "Lists the decisions of a project that wait for the owner \
+        and that are not archived. One whose verdict waits for its delay is not here. It only \
+        reads.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
-    type Params = MarkPendingParams;
-    type Result = MarkPendingResult;
-}
-
-pub struct MarkSet;
-
-/// One mark to set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkEntry {
-    pub minutes_id: String,
-    /// The position of the priority in its minutes, from 0.
-    pub idx: u32,
-    pub mark: Mark,
-    /// true: the owner did not have this priority in mind.
-    #[serde(default)]
-    pub is_new: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkSetParams {
-    pub entries: Vec<MarkEntry>,
-    /// true: refuse a priority that already has another mark. The same mark again passes.
-    #[serde(default)]
-    pub unmarked_only: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MarkSetResult {
-    /// The number of entries that were set.
-    pub marked: u32,
-}
-
-impl Method for MarkSet {
-    const NAME: &'static str = "mark.set";
-    const DESCRIPTION: &'static str = "Sets the marks of some priorities in one transaction. \
-        The `priorities` rows and the minutes JSON change together, or none changes. A repeated \
-        priority, a missing minutes or a missing priority is an error. Sends `data.changed` for \
-        each product.";
-    const ERRORS: &'static [ErrorKind] = &[
-        ErrorKind::NotFound,
-        ErrorKind::Invalid,
-        ErrorKind::Conflict,
-        ErrorKind::Unavailable,
-    ];
-    type Params = MarkSetParams;
-    type Result = MarkSetResult;
+    type Params = DecisionPendingParams;
+    type Result = DecisionPendingResult;
 }
 
 /// What the owner decides about a decision.
@@ -179,7 +89,20 @@ pub struct DecisionDecide;
 pub struct DecideParams {
     pub decision: i64,
     pub status: Verdict,
+    /// Why, in the words of the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Milliseconds before the verdict applies, at most 60,000. `decision.undo` takes it back
+    /// in that time as if nothing was. The core keeps the time, so the verdict also applies
+    /// when the client closes or the core restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u32>,
 }
+
+/// The longest delay of a verdict.
+pub const DELAY_MAX_MS: u32 = 60_000;
+/// The most characters of a reason.
+pub const REASON_MAX: usize = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DecideResult {
@@ -192,13 +115,17 @@ pub struct DecideResult {
     /// a client reports this text as an error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// Set: the verdict waits until this time. Nothing changed yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_at: Option<String>,
 }
 
 impl Method for DecisionDecide {
     const NAME: &'static str = "decision.decide";
     const DESCRIPTION: &'static str = "Approves or rejects a decision. The `decisions` row and \
         the decision inside the minutes JSON change in one transaction. An archived decision is \
-        refused. A reflection decision settles its reflection. Sends `data.changed`.";
+        refused. A reflection decision settles its reflection. Another verdict on a decided one \
+        replaces it. Sends `data.changed`, and again when a delay ends.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
         ErrorKind::Conflict,
@@ -206,6 +133,69 @@ impl Method for DecisionDecide {
     ];
     type Params = DecideParams;
     type Result = DecideResult;
+}
+
+pub struct DecisionUndo;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DecisionUndoParams {
+    pub decision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DecisionUndoResult {
+    /// The decision, which waits again.
+    pub decision: DecisionInfo,
+}
+
+impl Method for DecisionUndo {
+    const NAME: &'static str = "decision.undo";
+    const DESCRIPTION: &'static str = "Takes a verdict back, in its delay or later, so the \
+        decision waits again. For a prompt change that a reflection proposed, the agent gets its \
+        text of before as a new version. `conflict` when nothing was decided, or when the agent \
+        changed since. Sends `data.changed`.";
+    const ERRORS: &'static [ErrorKind] = &[
+        ErrorKind::NotFound,
+        ErrorKind::Conflict,
+        ErrorKind::Unavailable,
+    ];
+    type Params = DecisionUndoParams;
+    type Result = DecisionUndoResult;
+}
+
+/// How many of the decisions of an agent the owner approved.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DecisionShare {
+    /// The id of the agent that proposed them.
+    pub agent: String,
+    pub approved: u64,
+    pub rejected: u64,
+    /// They wait for the owner, and the share does not count them.
+    pub pending: u64,
+    /// `approved` of `approved` and `rejected`, from 0 to 1. Null before the first verdict.
+    pub share: Option<f64>,
+}
+
+pub struct DecisionShares;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DecisionSharesParams {
+    pub product: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DecisionSharesResult {
+    /// Each agent that proposed a decision, by its id.
+    pub agents: Vec<DecisionShare>,
+}
+
+impl Method for DecisionShares {
+    const NAME: &'static str = "decision.shares";
+    const DESCRIPTION: &'static str = "The share of the decisions of each agent that the owner \
+        approved in a project, with the counts. A decision with no agent counts for nobody.";
+    const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
+    type Params = DecisionSharesParams;
+    type Result = DecisionSharesResult;
 }
 
 pub struct DecisionAdd;
@@ -218,6 +208,9 @@ pub struct DecisionAddParams {
     /// What to run once the decision is approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// The id of the agent that proposes it. Without it, nobody gets the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -294,6 +287,25 @@ pub struct DecisionInfo {
     pub status: Option<String>,
     /// True when the archive record holds the decision.
     pub archived: bool,
+    /// The id of the agent that proposed it. Null when nothing says it.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Why the owner approved or rejected it.
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub decided_at: Option<String>,
+    /// A verdict that waits for the end of its delay.
+    #[serde(default)]
+    pub waiting: Option<WaitingVerdict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitingVerdict {
+    pub status: Verdict,
+    pub reason: Option<String>,
+    /// When it applies. ISO 8601 UTC.
+    pub at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -380,45 +392,4 @@ impl Method for ArchiveRestore {
     ];
     type Params = ArchiveParams;
     type Result = ArchiveResult;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pending_item_prints_its_kind_first_and_keeps_the_typescript_key_order() {
-        let item = PendingItem::Decision(PendingDecisionItem {
-            id: 2,
-            minutes_id: None,
-            text: "t".into(),
-            why: None,
-            action: None,
-            priorities: vec![],
-        });
-        assert_eq!(
-            serde_json::to_string(&item).unwrap(),
-            r#"{"kind":"decision","id":2,"minutes_id":null,"text":"t","why":null,"action":null,"priorities":[]}"#
-        );
-        let item = PendingItem::Priority(PendingPriority {
-            minutes_id: "m".into(),
-            idx: 0,
-            title: "t".into(),
-            why: "w".into(),
-            owner_role: "pm".into(),
-            objective: None,
-            sources: vec![],
-        });
-        assert_eq!(
-            serde_json::to_string(&item).unwrap(),
-            r#"{"kind":"priority","minutes_id":"m","idx":0,"title":"t","why":"w","owner_role":"pm","objective":null,"sources":[]}"#
-        );
-    }
-
-    #[test]
-    fn is_new_defaults_to_false() {
-        let e: MarkEntry =
-            serde_json::from_str(r#"{"minutes_id":"m","idx":1,"mark":"changed"}"#).unwrap();
-        assert!(!e.is_new);
-    }
 }

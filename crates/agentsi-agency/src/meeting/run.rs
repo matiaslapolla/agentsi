@@ -1,10 +1,12 @@
 //! The flow of a meeting and of one question. The rules copy `runMeeting` and
 //! `askRole` of `packages/core/src/meeting.ts`.
 
-use super::check::{check, resolve_source, source_context};
+use super::check::{SourceContext, check, marked_source, source_context};
 use super::claude::{Cancel, total_input_tokens};
 use super::log::{AgentAnswerLog, build_log_entry, js_number, sha256};
-use super::minutes::{MinutesMeta, build_minutes, empty_answer, new_minutes_id, to_role_answer};
+use super::minutes::{
+    MinutesMeta, Missing, build_minutes, empty_answer, new_minutes_id, to_role_answer,
+};
 use super::prompts::{
     Repair, RoleContext, SynthesisContext, compact_snapshot, role_call, synthesis_call,
 };
@@ -13,14 +15,14 @@ use crate::agents::{self, LEAD};
 use crate::knowledge::repos::repo_targets;
 use crate::knowledge::{code_graph, index_product};
 use crate::prompt_inputs::memory_for_prompt;
-use crate::provider::{Answer, Fault, Providers, Watch};
+use crate::provider::{Answer, Fault, FaultKind, Providers, Watch};
 use crate::registry::{Product, Registry};
 use crate::story::claude::Call;
 use crate::{clock, snapshot};
 use agentsi_proto::meeting_api::{MeetingProgressParams, MeetingUsage};
 use agentsi_proto::roles_api::RoleDef;
 use agentsi_store::meeting::{self as write, MinutesHead, UsageWrite};
-use agentsi_store::{Store, read};
+use agentsi_store::{Store, learning, read};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,23 @@ pub trait Sink: Sync {
     fn progress(&self, event: MeetingProgressParams);
     /// One stream-json line of one role.
     fn line(&self, role: &str, line: &str);
+    /// One agent ended. It comes at once, before the others end.
+    fn answered(&self, _answer: &Answered) {}
+}
+
+/// What one agent of a meeting said, or why it said nothing.
+pub struct Answered<'a> {
+    pub agent: &'a str,
+    /// The answer, with `valid` in each source, and its usage.
+    pub result: std::result::Result<(&'a Value, &'a MeetingUsage), &'a Fault>,
+}
+
+/// The conversation of a meeting. There, an agent that cannot run does not stop the others.
+#[derive(Debug, Clone)]
+pub struct InThread {
+    pub thread: String,
+    /// The `seq` of the owner message.
+    pub turn: i64,
 }
 
 /// What a meeting runs on.
@@ -51,10 +70,13 @@ pub struct MeetingOptions {
     pub product: String,
     pub scope: Option<String>,
     pub question: String,
+    /// What goes with the question, for the agents only. Empty: nothing.
+    pub context: String,
     /// The agents that attend. Empty: the roster.
     pub roles: Vec<String>,
     /// The id of stored minutes: the meeting reads their frozen snapshot and does not index.
     pub frozen: Option<String>,
+    pub thread: Option<InThread>,
 }
 
 pub struct MeetingOutcome {
@@ -62,6 +84,8 @@ pub struct MeetingOutcome {
     /// In the order in which the runs ended.
     pub usage: Vec<MeetingUsage>,
     pub total_cost_usd: f64,
+    /// Set: the call for the synthesis failed, so the minutes have the answers only.
+    pub summary_error: Option<String>,
 }
 
 pub struct AskOutcome {
@@ -114,21 +138,57 @@ fn usage_of(role: &str, r: &Answer) -> MeetingUsage {
 struct Agent {
     def: RoleDef,
     memory: String,
+    learns: bool,
 }
 
-/// The definition and the memory of each agent, and the pm that writes the synthesis.
-/// It fails before any call is paid.
-fn prepare_agents(c: &Connection, product: &str, ids: &[String]) -> Result<(Vec<Agent>, RoleDef)> {
+/// The definition and the memory of one agent.
+fn prepare(c: &Connection, product: &str, id: &str) -> Result<Agent> {
+    Ok(Agent {
+        def: agents::load(c, product, id)?,
+        memory: memory_for_prompt(c, product, id)?,
+        learns: !learning::is_off(c, product, id)?,
+    })
+}
+
+/// The agents that can answer, those that cannot with the reason, and the agent that writes the
+/// synthesis. Outside a conversation, an agent that cannot answer fails the meeting before any
+/// call is paid.
+type Team = (Vec<Agent>, Vec<(String, Fault)>, RoleDef);
+
+fn team(env: &Env, product: &str, ids: &[String], lenient: bool) -> Result<Team> {
     let mut agents = Vec::new();
+    let mut unable = Vec::new();
     for id in ids {
-        let def = agents::load(c, product, id)?;
-        agents.push(Agent {
-            def,
-            memory: memory_for_prompt(c, product, id)?,
+        let found = reading(env.store, |c| prepare(c, product, id)).and_then(|agent| {
+            env.providers.check([&agent.def]).map_err(Error::Failed)?;
+            Ok(agent)
         });
+        match found {
+            Ok(agent) => agents.push(agent),
+            Err(e) if lenient => {
+                // The kind says that the program is missing, when it is.
+                let missing = reading(env.store, |c| Ok(agents::load(c, product, id)?))
+                    .ok()
+                    .and_then(|def| env.providers.get(def.provider).installed().err());
+                unable.push((
+                    id.clone(),
+                    missing.unwrap_or_else(|| Fault::new(FaultKind::Unsupported, e.to_string())),
+                ));
+            }
+            Err(e) => return Err(e),
+        }
     }
-    let pm = agents::load(c, product, LEAD)?;
-    Ok((agents, pm))
+    let lead = reading(env.store, |c| Ok(agents::load(c, product, LEAD)?)).and_then(|lead| {
+        env.providers.check([&lead]).map_err(Error::Failed)?;
+        Ok(lead)
+    });
+    let lead = match (lead, agents.first()) {
+        (Ok(lead), _) => lead,
+        // Another agent writes the card when the pm cannot.
+        (Err(_), Some(first)) if lenient => first.def.clone(),
+        (Err(e), _) => return Err(e),
+    };
+    Ok((agents, unable, lead))
 }
 
 /// Emits the events of one meeting.
@@ -312,20 +372,37 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
     } else {
         o.roles.clone()
     };
-    let (agents, pm) = reading(env.store, |c| prepare_agents(c, &product.id, &role_names))?;
-    env.providers
-        .check(agents.iter().map(|a| &a.def).chain([&pm]))
-        .map_err(Error::Failed)?;
+    let lenient = o.thread.is_some();
+    let (agents, unable, pm) = team(env, &product.id, &role_names, lenient)?;
+    let mut missing: Vec<Missing> = Vec::new();
+    for (id, fault) in &unable {
+        env.sink.answered(&Answered {
+            agent: id,
+            result: Err(fault),
+        });
+        missing.push(Missing {
+            agent: id.clone(),
+            reason: fault.message.clone(),
+        });
+    }
+    if agents.is_empty() {
+        return Err(Error::Failed(nobody(&missing)));
+    }
     let cwd = product_cwd(&product, scope)?;
     let brief = reading(env.store, |c| Ok(read::brief(c, &product.id)?))?;
     let (snap, code_graph_projects) = context_of(env, emit, &product, scope, o.frozen.as_deref())?;
 
     let usage: Mutex<Vec<MeetingUsage>> = Mutex::new(Vec::new());
+    let asked = if o.context.is_empty() {
+        o.question.clone()
+    } else {
+        format!("{}\n\n{}", o.question, o.context)
+    };
     let calls: Vec<Call> = agents
         .iter()
         .map(|a| {
             let ctx = RoleContext {
-                question: &o.question,
+                question: &asked,
                 snapshot: &snap,
                 memory: &a.memory,
                 scope,
@@ -333,6 +410,7 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
                 brief: brief.as_ref(),
                 owner: &owner,
                 code_graph: &code_graph_projects,
+                learns: a.learns,
             };
             role_call(&a.def, &ctx, true)
         })
@@ -343,12 +421,15 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
             ..emit.event("role", "start")
         });
     }
+    // The resolvers ask git and gh. Each answer is checked on the thread of its agent, so no
+    // answer waits for another one.
+    let sources = reading(env.store, |c| Ok(source_context(c, &product)))?;
     let answers: Vec<(Value, AgentAnswerLog)> = std::thread::scope(|scope| {
         let handles: Vec<_> = agents
             .iter()
             .zip(&calls)
             .map(|(agent, call)| {
-                let usage = &usage;
+                let (usage, sources) = (&usage, &sources);
                 scope.spawn(move || {
                     let id = &agent.def.id;
                     let started = Instant::now();
@@ -364,15 +445,28 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
                     let result = emit.run(env, id, call);
                     let answer = match &result {
                         Ok(r) => {
+                            let own = usage_of(id, r);
                             usage
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
-                                .push(usage_of(id, r));
+                                .push(own.clone());
                             log.model = r.usage.model.clone();
-                            to_role_answer(&r.output, &r.usage.model)
+                            let answer = to_role_answer(&r.output, &r.usage.model);
+                            let checked = checked_answer(&answer, sources, &mut log);
+                            env.sink.answered(&Answered {
+                                agent: id,
+                                result: Ok((&checked, &own)),
+                            });
+                            answer
                         }
                         Err(e) => {
                             log.error = Some(e.message.clone());
+                            if !env.cancel.is_set() {
+                                env.sink.answered(&Answered {
+                                    agent: id,
+                                    result: Err(e),
+                                });
+                            }
                             empty_answer(&agent.def.model, &e.message)
                         }
                     };
@@ -397,22 +491,22 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         logs.push(log);
     }
 
-    reading(env.store, |c| {
-        let ctx = source_context(c, &product);
-        for ((_, answer), log) in ordered.iter().zip(&mut logs) {
-            let priorities = answer["priorities"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
-            for p in priorities {
-                for s in p["sources"].as_array().map_or(&[][..], Vec::as_slice) {
-                    if !resolve_source(s, &ctx) {
-                        log.unresolved_sources.push(s.clone());
-                    }
-                }
+    let mut answered = role_names.clone();
+    if lenient {
+        for log in &logs {
+            if let Some(error) = &log.error {
+                missing.push(Missing {
+                    agent: log.id.clone(),
+                    reason: error.clone(),
+                });
             }
         }
-        Ok(())
-    })?;
+        ordered.retain(|(id, _)| !missing.iter().any(|m| m.agent == *id));
+        answered.retain(|id| !missing.iter().any(|m| m.agent == *id));
+        if ordered.is_empty() {
+            return Err(Error::Failed(nobody(&missing)));
+        }
+    }
 
     let compact = compact_snapshot(&snap);
     let synthesis_ctx = SynthesisContext {
@@ -423,21 +517,33 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         brief: brief.as_ref(),
         owner: &owner,
     };
-    let synth = |role: &str, repair: Option<&Repair>| -> Option<Value> {
+    // The agent in charge writes the card. In a conversation, an agent that answered takes its
+    // place when it did not answer, or when its call for the card fails.
+    let mut writers = vec![&pm];
+    if lenient {
+        writers.retain(|w| !missing.iter().any(|m| m.agent == w.id));
+        let others = agents.iter().map(|a| &a.def);
+        writers.extend(others.filter(|d| d.id != pm.id && answered.contains(&d.id)));
+        writers.truncate(2);
+    }
+    let synth = |role: &str,
+                 writer: &RoleDef,
+                 repair: Option<&Repair>|
+     -> std::result::Result<Value, String> {
         let started = Instant::now();
         env.sink.progress(MeetingProgressParams {
             role: Some(role.into()),
             note: repair.map(|_| "repair".to_string()),
             ..emit.event("synthesis", "start")
         });
-        let result = emit.run(env, role, &synthesis_call(&pm, &synthesis_ctx, repair));
+        let result = emit.run(env, role, &synthesis_call(writer, &synthesis_ctx, repair));
         emit.call_end("synthesis", role, started, &result.as_ref());
-        let r = result.ok()?;
+        let r = result.map_err(|fault| fault.message)?;
         usage
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(usage_of(role, &r));
-        Some(r.output)
+        Ok(r.output)
     };
 
     let now = clock::now_ms();
@@ -449,19 +555,26 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         created_at: clock::iso(now),
     };
 
-    let mut synthesis = synth("synthesis", None);
+    let mut writer = &pm;
+    let (mut synthesis, mut summary_error) = (None, None);
+    for next in writers {
+        writer = next;
+        match synth("synthesis", writer, None) {
+            Ok(output) => {
+                (synthesis, summary_error) = (Some(output), None);
+                break;
+            }
+            Err(error) => summary_error = Some(error),
+        }
+        if env.cancel.is_set() {
+            break;
+        }
+    }
     if env.cancel.is_set() {
         return Err(Error::Conflict(CANCELED.into()));
     }
-    let mut minutes = build_minutes(&meta, &ordered, synthesis.as_ref(), false, &[]);
-    verify(
-        env,
-        emit,
-        &mut minutes,
-        &role_names,
-        &product,
-        brief.as_ref(),
-    )?;
+    let mut minutes = build_minutes(&meta, &ordered, &missing, synthesis.as_ref(), false, &[]);
+    verify(env, emit, &mut minutes, &answered, &product, brief.as_ref())?;
     minutes["check"]["first_failures"] = minutes["check"]["failures"].clone();
     let passed = minutes["check"]["passed"] == json!(true);
     if let Some(previous) = synthesis.take().filter(|_| !passed) {
@@ -470,21 +583,14 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
             previous: &previous,
             failures: &failures,
         };
-        let repaired = synth("synthesis-repair", Some(&repair));
+        let repaired = synth("synthesis-repair", writer, Some(&repair)).ok();
         if env.cancel.is_set() {
             return Err(Error::Conflict(CANCELED.into()));
         }
         match repaired {
             Some(output) => {
-                minutes = build_minutes(&meta, &ordered, Some(&output), true, &failures);
-                verify(
-                    env,
-                    emit,
-                    &mut minutes,
-                    &role_names,
-                    &product,
-                    brief.as_ref(),
-                )?;
+                minutes = build_minutes(&meta, &ordered, &missing, Some(&output), true, &failures);
+                verify(env, emit, &mut minutes, &answered, &product, brief.as_ref())?;
             }
             None => minutes["check"]["repaired"] = json!(true),
         }
@@ -494,9 +600,23 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
     if env.cancel.is_set() {
         return Err(Error::Conflict(CANCELED.into()));
     }
+    for d in minutes["decisions"].as_array_mut().into_iter().flatten() {
+        for s in d["sources"].as_array_mut().into_iter().flatten() {
+            *s = marked_source(s, &sources);
+        }
+    }
     let usage = usage.into_inner().unwrap_or_else(|p| p.into_inner());
     let brief_hash = brief.as_ref().map(|b| sha256(&b.to_string()));
-    let minutes = store_meeting(env.store, minutes, &usage, logs, &ordered, snap, brief_hash)?;
+    let minutes = store_meeting(
+        env.store,
+        minutes,
+        &usage,
+        logs,
+        &ordered,
+        snap,
+        brief_hash,
+        o.thread.clone(),
+    )?;
 
     if o.frozen.is_none()
         && let Err(e) = index_product(env.store, &product, false)
@@ -508,11 +628,39 @@ fn meeting_inner(env: &Env, o: &MeetingOptions, emit: &Emit) -> Result<MeetingOu
         minutes,
         usage,
         total_cost_usd,
+        summary_error,
     })
+}
+
+/// Why a meeting has no answer at all: each reason one time.
+fn nobody(missing: &[Missing]) -> String {
+    let mut reasons: Vec<&str> = Vec::new();
+    for m in missing {
+        if !reasons.contains(&m.reason.as_str()) {
+            reasons.push(&m.reason);
+        }
+    }
+    format!("No agent answered. {}", reasons.join(" "))
+}
+
+/// The answer with `valid` in each source. The log gets the ones that do not resolve.
+fn checked_answer(answer: &Value, sources: &SourceContext, log: &mut AgentAnswerLog) -> Value {
+    let mut out = answer.clone();
+    for p in out["priorities"].as_array_mut().into_iter().flatten() {
+        for s in p["sources"].as_array_mut().into_iter().flatten() {
+            let marked = marked_source(s, sources);
+            if marked["valid"] != json!(true) {
+                log.unresolved_sources.push(s.clone());
+            }
+            *s = marked;
+        }
+    }
+    out
 }
 
 /// Claims the id, then writes the memory, the minutes, the log line and the
 /// snapshot in one transaction. Returns the minutes with their final id.
+#[allow(clippy::too_many_arguments)]
 fn store_meeting(
     store: &Store,
     mut minutes: Value,
@@ -521,6 +669,7 @@ fn store_meeting(
     answers: &[(String, Value)],
     snap: String,
     brief_hash: Option<String>,
+    thread: Option<InThread>,
 ) -> Result<Value> {
     let rows = usage.to_vec();
     let notes: Vec<(String, Vec<String>)> = answers
@@ -569,6 +718,9 @@ fn store_meeting(
             .collect();
         write::store_minutes(tx, &minutes, &writes, &usage_json(&rows))?;
         write::write_meeting_log(tx, &product, &id, &entry, &snap)?;
+        if let Some(at) = &thread {
+            write::link_thread(tx, &id, &at.thread, at.turn)?;
+        }
         Ok(minutes)
     })?)
 }
@@ -647,6 +799,7 @@ pub fn ask(
         brief: brief.as_ref(),
         owner: &owner,
         code_graph: &[],
+        learns: false,
     };
     let r = emit
         .run(env, &def.id, &role_call(def, &ctx, false))

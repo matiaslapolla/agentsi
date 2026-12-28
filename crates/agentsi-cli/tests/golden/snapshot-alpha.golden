@@ -25,19 +25,19 @@ Implemented: 1. Discarded: 1.
 
 _None indexed._
 
-## Last minutes, priorities and marks
+## Last minutes and priorities
 
 ### alpha-004 — An archived meeting
 
-- #0 [x] Old priority
+- #0 Old priority
 
 ### alpha-003 — Should Alpha split the module?
 
 
 ### alpha-002 — What blocks the beta?
 
-- #0 [ ] Fix the flaky test
-- #1 [ ] Plan the beta
+- #0 Fix the flaky test
+- #1 Plan the beta
 
 ## Pending decisions
 

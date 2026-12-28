@@ -237,8 +237,8 @@ fn a_promote_makes_a_decision_and_a_story_promote_needs_stories_mode() {
     assert!(r.get("story").is_none(), "{r}");
     assert_eq!(c.next_event("data.changed")["kind"], "decision");
     assert_eq!(c.next_event("data.changed")["kind"], "tickets");
-    let pending = c.ok("mark.pending", json!({"product": "alpha"}));
-    let item = &pending["items"][0];
+    let pending = c.ok("decision.pending", json!({"product": "alpha"}));
+    let item = &pending["decisions"][0];
     assert_eq!(
         (item["id"].as_i64(), item["text"].as_str()),
         (Some(decision), Some("Pick a name"))

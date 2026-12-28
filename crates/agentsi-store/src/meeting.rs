@@ -4,8 +4,8 @@
 //! writes its minutes, memory, log line and snapshot as one.
 
 use crate::error::Result;
-use crate::read;
-use rusqlite::{Transaction, params};
+use crate::{learning, read};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashSet};
@@ -40,8 +40,8 @@ pub struct MinutesHead<'a> {
     pub created_at: &'a str,
 }
 
-/// Claims `head.id`, or `<id>-2`, `<id>-3` and so on, for the product of `head`:
-/// the first id that is free, or that this product holds already.
+/// Claims the first free id of `head.id`, `<id>-2`, `<id>-3` and so on. Two meetings with one
+/// question in the same minute keep their own minutes and decisions.
 pub fn reserve_minutes_id(tx: &Transaction, head: &MinutesHead) -> Result<String> {
     for n in 1.. {
         let id = if n == 1 {
@@ -49,13 +49,12 @@ pub fn reserve_minutes_id(tx: &Transaction, head: &MinutesHead) -> Result<String
         } else {
             format!("{}-{n}", head.id)
         };
-        let holder: String = tx.query_row(
+        let new = tx.execute(
             "insert into minutes (id, product, scope, question, status, created_at) values (?1, ?2, ?3, ?4, ?5, ?6)
-             on conflict (id) do update set id = minutes.id returning product",
+             on conflict (id) do nothing",
             params![id, head.product, head.scope, head.question, head.status, head.created_at],
-            |r| r.get(0),
         )?;
-        if holder == head.product {
+        if new == 1 {
             return Ok(id);
         }
     }
@@ -126,8 +125,8 @@ pub fn store_minutes(
     }
     for d in list("decisions") {
         tx.execute(
-            "insert into decisions (product, minutes_id, text, why, action, status, decided_at)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "insert into decisions (product, minutes_id, text, why, action, status, decided_at, agent)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 product,
                 id,
@@ -135,7 +134,8 @@ pub fn store_minutes(
                 text(d, "why"),
                 text(d, "action"),
                 text(d, "status").unwrap_or("pending"),
-                text(d, "decided_at")
+                text(d, "decided_at"),
+                text(d, "agent")
             ],
         )?;
     }
@@ -157,6 +157,51 @@ pub fn store_minutes(
         )?;
     }
     Ok(())
+}
+
+/// Links minutes to the conversation of their meeting: its owner message is `turn`.
+pub fn link_thread(tx: &Transaction, minutes_id: &str, thread: &str, turn: i64) -> Result<()> {
+    tx.execute(
+        "update minutes set thread = ?2, turn = ?3 where id = ?1",
+        params![minutes_id, thread, turn],
+    )?;
+    Ok(())
+}
+
+/// The conversation of minutes and its owner message there.
+pub fn thread_of(c: &Connection, minutes_id: &str) -> Result<Option<(String, i64)>> {
+    Ok(c.query_row(
+        "select thread, turn from minutes where id = ?1 and thread is not null",
+        [minutes_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()?)
+}
+
+/// The minutes that a meeting of this turn of a conversation stored, with what its runs cost in
+/// USD and the tokens of the runs with no cost.
+pub fn of_turn(
+    c: &Connection,
+    thread: &str,
+    turn: i64,
+) -> Result<Option<(String, f64, Option<u64>)>> {
+    Ok(c.query_row(
+        "select m.id, coalesce(sum(u.cost_usd), 0),
+           sum(case when u.minutes_id is not null and u.cost_usd is null
+             then u.input_tokens + u.output_tokens + u.cache_read + u.cache_write end)
+         from minutes m left join usage u on u.minutes_id = m.id
+         where m.thread = ?1 and m.turn = ?2 group by m.id",
+        params![thread, turn],
+        |r| {
+            let tokens: Option<i64> = r.get(2)?;
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                tokens.and_then(|n| u64::try_from(n).ok()),
+            ))
+        },
+    )
+    .optional()?)
 }
 
 /// Stores the meeting log line and the frozen snapshot of one meeting. A second
@@ -201,7 +246,8 @@ pub fn new_item_id(taken: &BTreeSet<String>) -> Result<String> {
 }
 
 /// Adds each note as a `fact` item, and skips a text equal to an active item
-/// after the white space is normalized. Returns the count of new items.
+/// after the white space is normalized, and one that the owner took away. An agent whose
+/// learning is off gets none. Returns the count of new items.
 pub fn append_facts(
     tx: &Transaction,
     product: &str,
@@ -210,6 +256,11 @@ pub fn append_facts(
     source: &str,
     created_at: &str,
 ) -> Result<usize> {
+    if learning::is_off(tx, product, agent)? {
+        return Ok(0);
+    }
+    let removed = learning::removed(tx, product, agent)?;
+    let sources = [source.to_string()];
     let mut items = read::memory(tx, product, agent)?;
     let before = items.len();
     let mut seen: HashSet<String> = items
@@ -220,7 +271,10 @@ pub fn append_facts(
     let mut taken: BTreeSet<String> = items.iter().map(|i| i.id.clone()).collect();
     for note in notes {
         let text = normalize_text(note);
-        if text.is_empty() || !seen.insert(text.clone()) {
+        if text.is_empty()
+            || removed.iter().any(|r| r.is_again(&text, &sources))
+            || !seen.insert(text.clone())
+        {
             continue;
         }
         let id = new_item_id(&taken)?;
@@ -277,13 +331,13 @@ mod tests {
     }
 
     #[test]
-    fn an_id_of_another_product_moves_to_the_next_number() {
+    fn a_taken_id_moves_to_the_next_number() {
         let (_d, mut c) = db();
         let tx = c.transaction().unwrap();
         assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m");
         assert_eq!(reserve_minutes_id(&tx, &head("m", "b")).unwrap(), "m-2");
-        assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m");
-        assert_eq!(reserve_minutes_id(&tx, &head("m", "c")).unwrap(), "m-3");
+        assert_eq!(reserve_minutes_id(&tx, &head("m", "a")).unwrap(), "m-3");
+        assert_eq!(reserve_minutes_id(&tx, &head("m", "c")).unwrap(), "m-4");
     }
 
     #[test]

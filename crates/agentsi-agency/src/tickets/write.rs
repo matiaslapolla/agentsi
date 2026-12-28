@@ -455,7 +455,8 @@ pub fn promote_decision(
         "" => format!("From ticket {id}."),
         body => body.to_string(),
     };
-    let decision = decide::add(tx, product, &t.title, &why, None)?;
+    let agent = (t.author.by == AuthorBy::Agent).then_some(t.author.id.as_str());
+    let decision = decide::add(tx, product, &t.title, &why, None, agent)?;
     let link = Link {
         kind: LinkType::Decision,
         reference: decision.to_string(),

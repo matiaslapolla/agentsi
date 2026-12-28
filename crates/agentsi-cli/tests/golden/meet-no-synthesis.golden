@@ -5,7 +5,6 @@ Minutes: <STAMP>-nosynth-what-now
 Status: invalid
   check failure: No priorities.
   check failure: No priority cites a north star declared in the brief (docs/vision.md).
-  check failure: Call script is empty.
 Top priorities:
 Cost: $0.2925 in <SECONDS>s
 
@@ -20,7 +19,7 @@ Cost: $0.2925 in <SECONDS>s
 [role] qa finished in <SECONDS>s, $0.0300, input 376 tokens
 [synthesis] synthesis started
 [synthesis] synthesis FAILED after <SECONDS>s: claude error (error_during_execution): overloaded
-[check] 3 failures: No priorities. | No priority cites a north star declared in the brief (docs/vision.md). | Call script is empty.
+[check] 2 failures: No priorities. | No priority cites a north star declared in the brief (docs/vision.md).
 
 ## @meeting-rows
 exit: 0
@@ -57,7 +56,7 @@ exit: 0
       "title": "Memory: qa"
     },
     {
-      "body": "# Minutes <STAMP>-nosynth-what-now\n\n- Product: alpha\n- Date: <NOW>\n- Question: nosynth-what-now\n- Status: invalid\n\n## Priorities\n\n_None._\n\n## Decisions to confirm\n\n_None._\n\n## Roles\n\n### pm (claude-opus-fake)\n\nPlanificar primero: la agencia necesita un orden claro.\n\n- Concern: La fecha sigue abierta.\n\n### qa (claude-haiku-fake)\n\nSin riesgos nuevos 😀: el importador pasa.\n\n### dev (claude-sonnet-fake)\n\n[no data] sobre el build. Sin datos de CI.\n\n- Concern: sin datos de costos\n- Concern: Riesgo: el importador falla.\n\n## Check failures\n\n- No priorities.\n- No priority cites a north star declared in the brief (docs/vision.md).\n- Call script is empty.\n",
+      "body": "# Minutes <STAMP>-nosynth-what-now\n\n- Product: alpha\n- Date: <NOW>\n- Question: nosynth-what-now\n- Status: invalid\n\n## Priorities\n\n_None._\n\n## Decisions to confirm\n\n_None._\n\n## Roles\n\n### pm (claude-opus-fake)\n\nPlanificar primero: la agencia necesita un orden claro.\n\n- Concern: La fecha sigue abierta.\n\n### qa (claude-haiku-fake)\n\nSin riesgos nuevos 😀: el importador pasa.\n\n### dev (claude-sonnet-fake)\n\n[no data] sobre el build. Sin datos de CI.\n\n- Concern: sin datos de costos\n- Concern: Riesgo: el importador falla.\n\n## Check failures\n\n- No priorities.\n- No priority cites a north star declared in the brief (docs/vision.md).\n",
       "kind": "minutes",
       "ref": "<STAMP>-nosynth-what-now",
       "title": "nosynth-what-now"
@@ -135,16 +134,14 @@ exit: 0
           "final_check": {
             "failures": [
               "No priorities.",
-              "No priority cites a north star declared in the brief (docs/vision.md).",
-              "Call script is empty."
+              "No priority cites a north star declared in the brief (docs/vision.md)."
             ],
             "passed": false
           },
           "first_check": {
             "failures": [
               "No priorities.",
-              "No priority cites a north star declared in the brief (docs/vision.md).",
-              "Call script is empty."
+              "No priority cites a north star declared in the brief (docs/vision.md)."
             ],
             "passed": false
           },
@@ -194,13 +191,11 @@ exit: 0
         "check": {
           "failures": [
             "No priorities.",
-            "No priority cites a north star declared in the brief (docs/vision.md).",
-            "Call script is empty."
+            "No priority cites a north star declared in the brief (docs/vision.md)."
           ],
           "first_failures": [
             "No priorities.",
-            "No priority cites a north star declared in the brief (docs/vision.md).",
-            "Call script is empty."
+            "No priority cites a north star declared in the brief (docs/vision.md)."
           ],
           "passed": false,
           "repaired": false
@@ -209,6 +204,7 @@ exit: 0
         "decisions": [],
         "disagreements": [],
         "id": "<STAMP>-nosynth-what-now",
+        "missing": [],
         "priorities": [],
         "product": "alpha",
         "question": "nosynth-what-now",
@@ -313,8 +309,8 @@ exit: 0
           }
         },
         "scope": null,
-        "script": [],
-        "status": "invalid"
+        "status": "invalid",
+        "summary": ""
       },
       "id": "<STAMP>-nosynth-what-now",
       "product": "alpha",
@@ -358,7 +354,7 @@ exit: 0
   "priorities": [],
   "snapshots": [
     {
-      "body": "# Snapshot: Alpha\n\n- Product: alpha (active)\n- Active roles: pm, dev, qa\n- Paths: <WORK>/repos/alpha\n\n## North star and guidelines\n\n### docs/vision.md (declared in the brief)\n\n# Vision\n\nAlpha helps people sort their mail.\n\n## Stories\n\n- S001 Sort mail — not_implemented, approval approved, session work\n- S004 Tag mail — not_implemented, approval pending, session none\n\nImplemented: 1. Discarded: 1.\n\n## Open issues\n\n_None indexed._\n\n## Last minutes, priorities and marks\n\n### alpha-004 — An archived meeting\n\n- #0 [x] Old priority\n\n### alpha-003 — Should Alpha split the module?\n\n\n### alpha-002 — What blocks the beta?\n\n- #0 [ ] Fix the flaky test\n- #1 [ ] Plan the beta\n\n## Pending decisions\n\n- [2] Drop the legacy export → Remove the export flag\n- [3] Move the demo date\n- [4] Pick a license → Write LICENSE\n- [5] Rename the module\n- [6] An archived idea\n- [7] Retire the old prompt of dev → Approve the change\n\n## Commits, last 14 days\n\n## Journal tail\n\n_No journal._\n\n## Docs index\n",
+      "body": "# Snapshot: Alpha\n\n- Product: alpha (active)\n- Active roles: pm, dev, qa\n- Paths: <WORK>/repos/alpha\n\n## North star and guidelines\n\n### docs/vision.md (declared in the brief)\n\n# Vision\n\nAlpha helps people sort their mail.\n\n## Stories\n\n- S001 Sort mail — not_implemented, approval approved, session work\n- S004 Tag mail — not_implemented, approval pending, session none\n\nImplemented: 1. Discarded: 1.\n\n## Open issues\n\n_None indexed._\n\n## Last minutes and priorities\n\n### alpha-004 — An archived meeting\n\n- #0 Old priority\n\n### alpha-003 — Should Alpha split the module?\n\n\n### alpha-002 — What blocks the beta?\n\n- #0 Fix the flaky test\n- #1 Plan the beta\n\n## Pending decisions\n\n- [2] Drop the legacy export → Remove the export flag\n- [3] Move the demo date\n- [4] Pick a license → Write LICENSE\n- [5] Rename the module\n- [6] An archived idea\n- [7] Retire the old prompt of dev → Approve the change\n\n## Commits, last 14 days\n\n## Journal tail\n\n_No journal._\n\n## Docs index\n",
       "minutes_id": "<STAMP>-nosynth-what-now",
       "product": "alpha"
     }

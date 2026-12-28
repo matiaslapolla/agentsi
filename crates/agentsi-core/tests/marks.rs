@@ -1,6 +1,5 @@
-//! `mark.*`, `decision.*` and `archive.*` on a real core: the results, the
-//! errors and the `data.changed` event. The rows against the TypeScript CLI
-//! are in the golden test of `agentsi-cli`.
+//! `decision.*` and `archive.*` on a real core: the results, the errors, the delay of a verdict,
+//! the undo and the `data.changed` event.
 
 mod common;
 
@@ -12,8 +11,8 @@ const REGISTRY: &str = r#"{"owner":{"name":"Ada","language":"English"},"products
   {"id":"alpha","name":"Alpha","paths":["/work/alpha"],"status":"active","roles":["pm"]}]}"#;
 
 const MINUTES: &str = r#"{"id":"m1","product":"alpha","status":"valid","priorities":[
-  {"title":"a","why":"w","owner_role":"pm","objective":null,"sources":[],"mark":null,"is_new":false},
-  {"title":"b","why":"w","owner_role":"pm","objective":null,"sources":[],"mark":null,"is_new":false}],
+  {"title":"a","why":"w","owner_role":"pm","objective":null,"sources":[]},
+  {"title":"b","why":"w","owner_role":"pm","objective":null,"sources":[]}],
   "decisions":[{"text":"go","why":"w","priorities":[1]}]}"#;
 
 fn setup(dir: &TempDir) -> std::path::PathBuf {
@@ -25,9 +24,9 @@ fn setup(dir: &TempDir) -> std::path::PathBuf {
         "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
          insert into minutes (id, product, status, created_at, data) values ('m1', 'alpha', 'valid', '2026-10-01T10:00:00.000Z', '{}');
          insert into priorities (minutes_id, idx, title) values ('m1', 0, 'a'), ('m1', 1, 'b');
-         insert into decisions (id, product, minutes_id, text, why, status, kind, action)
-           values (1, 'alpha', 'm1', 'go', 'w', 'pending', 'minutes', 'Run it'),
-                  (2, 'alpha', null, 'reflect', 'w', 'pending', 'reflection', null);",
+         insert into decisions (id, product, minutes_id, text, why, status, kind, action, agent)
+           values (1, 'alpha', 'm1', 'go', 'w', 'pending', 'minutes', 'Run it', 'pm'),
+                  (2, 'alpha', null, 'reflect', 'w', 'pending', 'reflection', null, null);",
         MINUTES.replace('\n', "")
     ))
     .unwrap();
@@ -39,45 +38,20 @@ fn kind(reply: &Value) -> &str {
 }
 
 #[test]
-fn the_owner_marks_decides_adds_and_archives_and_each_write_sends_an_event() {
+fn the_owner_decides_adds_and_archives_and_each_write_sends_an_event() {
     let dir = TempDir::new();
     let home = setup(&dir);
     let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
     let mut c = Framed::connect(&core.socket.path);
     c.ok("core.subscribe", json!({"topics": ["data"]}));
 
-    let r = c.ok("mark.pending", json!({"product": "alpha"}));
-    let kinds: Vec<String> = r["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| format!("{}", i["kind"]))
-        .collect();
+    let r = c.ok("decision.pending", json!({"product": "alpha"}));
     assert_eq!(
-        kinds,
-        [
-            "\"priority\"",
-            "\"priority\"",
-            "\"decision\"",
-            "\"decision\""
-        ]
+        r["decisions"],
+        json!([
+            {"id": 1, "minutes_id": "m1", "text": "go", "why": "w", "action": "Run it", "agent": "pm"},
+            {"id": 2, "minutes_id": null, "text": "reflect", "why": "w", "action": null, "agent": null}])
     );
-    assert_eq!(r["items"][2]["priorities"], json!([1]));
-
-    let r = c.ok(
-        "mark.set",
-        json!({"entries": [{"minutes_id": "m1", "idx": 0, "mark": "changed", "is_new": true}]}),
-    );
-    assert_eq!(r, json!({"marked": 1}));
-    assert_eq!(
-        c.next_event("data.changed"),
-        json!({"product": "alpha", "kind": "minutes"})
-    );
-    let r = c.call(
-        "mark.set",
-        json!({"entries": [{"minutes_id": "m1", "idx": 0, "mark": "rejected"}], "unmarked_only": true}),
-    );
-    assert_eq!(kind(&r), "conflict", "{r}");
 
     let r = c.ok(
         "decision.decide",
@@ -164,8 +138,7 @@ fn a_data_root_without_a_database_gets_one_on_first_use() {
     std::fs::write(home.join("agentsi.config.json"), REGISTRY).unwrap();
     let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
     let mut c = Framed::connect(&core.socket.path);
-    assert_eq!(c.ok("mark.set", json!({"entries": []}))["marked"], 0);
-    c.ok("mark.pending", json!({"product": "alpha"}));
+    c.ok("decision.pending", json!({"product": "alpha"}));
     assert!(home.join("agentsi.db").exists());
 }
 
@@ -241,4 +214,138 @@ fn decision_archived_without_a_database_gets_one_on_first_use() {
     let mut c = Framed::connect(&core.socket.path);
     c.ok("decision.archived", json!({"product": "alpha"}));
     assert!(home.join("agentsi.db").exists());
+}
+
+fn status(c: &mut Framed, id: i64) -> Value {
+    let r = c.ok("decision.get", json!({"product": "alpha", "ids": [id]}));
+    r["decisions"][0].clone()
+}
+
+#[test]
+fn a_verdict_has_a_reason_and_an_undo_and_the_share_counts_it() {
+    let dir = TempDir::new();
+    let home = setup(&dir);
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
+    let mut c = Framed::connect(&core.socket.path);
+    let share =
+        |c: &mut Framed| c.ok("decision.shares", json!({"product": "alpha"}))["agents"].clone();
+    assert_eq!(
+        share(&mut c),
+        json!([{"agent": "pm", "approved": 0, "rejected": 0, "pending": 1, "share": null}])
+    );
+    let undo = json!({"decision": 1});
+    assert_eq!(kind(&c.call("decision.undo", undo.clone())), "conflict");
+    c.ok(
+        "decision.decide",
+        json!({"decision": 1, "status": "rejected", "reason": " Too early "}),
+    );
+    let d = status(&mut c, 1);
+    assert_eq!(
+        (&d["status"], &d["reason"]),
+        (&json!("rejected"), &json!("Too early"))
+    );
+    assert_eq!(share(&mut c)[0]["share"], 0.0);
+    let r = c.ok("decision.undo", undo);
+    assert_eq!(r["decision"]["status"], "pending");
+    let d = status(&mut c, 1);
+    assert_eq!(
+        (&d["reason"], &d["decided_at"]),
+        (&Value::Null, &Value::Null)
+    );
+    c.ok(
+        "decision.decide",
+        json!({"decision": 1, "status": "approved"}),
+    );
+    assert_eq!(share(&mut c)[0]["share"], 1.0);
+
+    let long = json!({"decision": 1, "status": "approved", "reason": "x".repeat(1001)});
+    assert_eq!(kind(&c.call("decision.decide", long)), "invalid");
+    let late = json!({"decision": 1, "status": "approved", "delay_ms": 60_001});
+    assert_eq!(kind(&c.call("decision.decide", late)), "invalid");
+    let who = json!({"product": "alpha", "text": "t", "why": "w", "agent": "nobody"});
+    assert_eq!(kind(&c.call("decision.add", who)), "invalid");
+}
+
+#[test]
+fn a_delayed_verdict_applies_with_no_client_and_after_a_restart_unless_the_owner_takes_it_back() {
+    let dir = TempDir::new();
+    let home = setup(&dir);
+    let start = || CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
+    let core = start();
+    let mut c = Framed::connect(&core.socket.path);
+    let decide = |id: i64, ms: u32| json!({"decision": id, "status": "approved", "delay_ms": ms});
+
+    let r = c.ok("decision.decide", decide(1, 60_000));
+    assert!(r["applies_at"].is_string(), "{r}");
+    let d = status(&mut c, 1);
+    assert_eq!(
+        (&d["status"], &d["waiting"]["status"]),
+        (&json!("pending"), &json!("approved"))
+    );
+    let pending = c.ok("decision.pending", json!({"product": "alpha"}));
+    assert_eq!(pending["decisions"].as_array().unwrap().len(), 1);
+    c.ok("decision.undo", json!({"decision": 1}));
+    assert_eq!(status(&mut c, 1)["waiting"], Value::Null);
+
+    // The client goes away, and the verdict applies.
+    c.ok("decision.decide", decide(1, 200));
+    drop(c);
+    let mut c = Framed::connect(&core.socket.path);
+    common::wait_until("the verdict applies", || {
+        status(&mut c, 1)["status"] == "approved"
+    });
+    c.ok("decision.undo", json!({"decision": 1}));
+
+    // The core stops in the delay. The next one applies the verdict.
+    c.ok("decision.decide", decide(1, 1_500));
+    drop(c);
+    drop(core);
+    let _core = start();
+    let mut c = Framed::connect(&dir.socket().path);
+    common::wait_until("the verdict applies", || {
+        status(&mut c, 1)["status"] == "approved"
+    });
+}
+
+#[test]
+fn a_delayed_verdict_that_cannot_apply_never_hides_its_decision() {
+    let dir = TempDir::new();
+    let home = setup(&dir);
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
+    let mut c = Framed::connect(&core.socket.path);
+    let sql = |text: &str| {
+        let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
+        conn.execute_batch(text).unwrap();
+    };
+    let later = |ms: u32| json!({"decision": 1, "status": "approved", "delay_ms": ms});
+    let waits = |c: &mut Framed| {
+        let r = c.ok("decision.pending", json!({"product": "alpha"}));
+        r["decisions"].to_string().contains("\"go\"")
+    };
+
+    // The body of the minutes goes in the delay. The decision waits for the owner again.
+    c.ok("decision.decide", later(400));
+    assert!(!waits(&mut c));
+    sql("update minutes set data = null");
+    common::wait_until("the decision is back", || waits(&mut c));
+    assert_eq!(status(&mut c, 1)["waiting"], Value::Null);
+    // Now the call says it at once.
+    assert_eq!(kind(&c.call("decision.decide", later(400))), "not_found");
+    assert!(waits(&mut c));
+
+    // An archived decision takes no verdict, also not one that waited.
+    sql(&format!(
+        "update minutes set data = '{}'",
+        MINUTES.replace('\n', "")
+    ));
+    c.ok("decision.decide", later(60_000));
+    c.ok(
+        "archive.archive",
+        json!({"product": "alpha", "kind": "decision", "id": "1"}),
+    );
+    let d = status(&mut c, 1);
+    assert_eq!(
+        (&d["status"], &d["waiting"]),
+        (&json!("pending"), &Value::Null)
+    );
 }

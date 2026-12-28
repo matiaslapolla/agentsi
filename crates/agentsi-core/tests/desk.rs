@@ -86,7 +86,10 @@ fn product_list_with_a_chosen_folder_that_does_not_exist_makes_nothing() {
     let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
     let mut c = Framed::connect(&core.socket.path);
     assert_eq!(c.ok("product.list", json!({})), json!({"products": []}));
-    let r = c.call("mark.set", json!({"entries": []}));
+    let r = c.call(
+        "decision.decide",
+        json!({"decision": 1, "status": "approved"}),
+    );
     assert_eq!(r["error"]["data"]["kind"], "unavailable", "{r}");
     assert!(!home.exists());
 }
@@ -207,7 +210,6 @@ const DESK_ROWS: &str = "
        '{\"id\":\"m1\",\"question\":\"What now?\",\"status\":\"valid\",\"priorities\":[{\"title\":\"P0\",\"why\":\"w\",\"sources\":[]}],\"decisions\":[{\"text\":\"Ship it\"}]}',
        '[{\"role\":\"pm\",\"model\":\"opus\",\"input_tokens\":4,\"output_tokens\":2,\"cache_read\":0,\"cache_write\":0,\"cost_usd\":0.5}]'),
       ('old', 'demo', 'No body', 'valid', '2026-10-01T10:00:00.000Z', null, null);
-    insert into priorities (minutes_id, idx, title, mark) values ('m1', 0, 'P0', 'accepted');
     insert into decisions (id, product, minutes_id, text, status, kind) values
       (1, 'demo', 'm1', 'Ship it', 'pending', 'minutes');";
 
@@ -232,7 +234,7 @@ fn the_desk_methods_read_a_database_and_say_what_is_missing() {
     assert_eq!(desk["pending_decisions"][0]["text"], "Ship it");
     assert_eq!(desk["minutes_total"], 2);
     assert_eq!(desk["last_minutes"][0]["id"], "m1");
-    assert_eq!(desk["last_minutes"][0]["marks"]["accepted"], 1);
+    assert_eq!(desk["last_minutes"][0]["decisions"]["pending"], 1);
     let r = c.call("product.desk", json!({"product": "nope"}));
     assert_eq!(r["error"]["data"]["kind"], "not_found", "{r}");
 
@@ -245,7 +247,6 @@ fn the_desk_methods_read_a_database_and_say_what_is_missing() {
 
     let m = c.ok("minutes.get", json!({"id": "m1"}));
     assert_eq!(m["question"], "What now?");
-    assert_eq!(m["priorities"][0]["mark"], "accepted");
     assert_eq!(m["decisions"][0]["id"], 1);
     assert_eq!(m["usage_totals"]["cost_usd"], 0.5);
     // A row with no stored body and an unknown id are both not found.

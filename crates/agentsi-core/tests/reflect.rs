@@ -46,7 +46,7 @@ fn setup(dir: &TempDir) -> World {
     let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
     let minutes = json!({"id": "m1", "product": "alpha", "status": "valid", "question": "q",
         "created_at": "2026-10-01T10:00:00.000Z", "roles": {}, "decisions": [],
-        "priorities": [{"title": "A", "owner_role": "dev", "mark": "rejected"}]});
+        "priorities": [], "decisions": [{"text": "A", "agent": "dev", "status": "rejected"}]});
     conn.execute_batch(&format!(
         "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
          insert into minutes (id, product, status, created_at, data)

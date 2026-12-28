@@ -424,3 +424,42 @@ fn a_story_that_cannot_be_saved_stops_reject_and_accept_before_git() {
     assert!(wt.exists(), "the work stays");
     assert!(!f.repo.join("done").exists(), "nothing was merged");
 }
+
+#[test]
+fn a_session_gives_an_agent_its_memory_only_while_its_learning_is_on() {
+    let Some(f) = fixture("p-learning") else {
+        return;
+    };
+    f.store
+        .write(|tx| {
+            for (agent, text) in [("qa", "Yak rule"), ("dev", "Zebra rule")] {
+                tx.execute(
+                    "insert into memory (product, agent, id, position, text, kind, helpful, harmful, source, created_at)
+                     values ('p-learning', ?1, 'm-1', 0, ?2, 'fact', 0, 0, 'old', '2026-10-01T00:00:00.000Z')",
+                    [agent, text],
+                )?;
+            }
+            agentsi_store::learning::set(tx, "p-learning", "dev", false, "t")
+        })
+        .unwrap();
+    let systems: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let seen = systems.clone();
+    let script: Arc<Script> = Arc::new(move |c: &SessionCall| {
+        seen.lock()
+            .unwrap()
+            .push((c.agent.clone(), c.system.clone()));
+        if c.agent == "qa" {
+            qa_writes_tests(c);
+        } else {
+            std::fs::write(Path::new(&c.cwd).join("done"), "").unwrap();
+        }
+        ok("done")
+    });
+    let ctx = ctx(&f, script, Arc::default());
+    run::queue(&ctx, "S001").unwrap();
+    run::execute(&ctx, "S001").unwrap();
+    let systems = systems.lock().unwrap();
+    let of = |agent: &str| &systems.iter().find(|(a, _)| a == agent).unwrap().1;
+    assert!(of("qa").contains("Yak rule"));
+    assert!(!of("dev").contains("Zebra rule"), "{}", of("dev"));
+}

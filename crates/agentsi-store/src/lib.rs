@@ -9,6 +9,7 @@ pub mod db;
 
 pub mod error;
 pub mod folders;
+pub mod learning;
 pub mod meeting;
 pub mod paths;
 pub mod rank;

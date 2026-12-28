@@ -12,8 +12,7 @@ use serde_json::Value;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-pub const USAGE: &str =
-    "agentsi meet [--product <id>] --question \"<q>\" [--roles pm,dev] [--audio]";
+pub const USAGE: &str = "agentsi meet [--product <id>] --question \"<q>\" [--roles pm,dev]";
 
 /// How long the last events may take after the reply.
 const LAST_EVENTS: Duration = Duration::from_secs(5);
@@ -96,7 +95,6 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
             ("product", Kind::Text),
             ("question", Kind::Text),
             ("roles", Kind::Text),
-            ("audio", Kind::Flag),
         ],
     )
     .map_err(Fail::Error)?;
@@ -131,17 +129,6 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
     let res = reply?;
     let m = &res.minutes;
 
-    if a.flag("audio") {
-        eprintln!("[audio] rendering");
-        match super::render::render_call(&mut core, &product.product, text(m, "id")) {
-            Ok(dir) => eprintln!("[audio] done: {dir}"),
-            Err(e) => eprintln!("WARNING: audio failed, minutes were kept: {e}"),
-        }
-        if interrupt::happened() {
-            return Ok(interrupt::EXIT_CODE);
-        }
-    }
-
     let (id, status) = (text(m, "id"), text(m, "status"));
     let check = m.get("check").cloned().unwrap_or(Value::Null);
     let repaired = check.get("repaired").and_then(Value::as_bool) == Some(true);
@@ -156,6 +143,10 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
         for f in failures.map_or(&[][..], Vec::as_slice) {
             println!("  check failure: {}", f.as_str().unwrap_or_default());
         }
+    }
+    let summary = text(m, "summary");
+    if !summary.is_empty() {
+        println!("Summary: {summary}");
     }
     println!("Top priorities:");
     let priorities = m.get("priorities").and_then(Value::as_array);

@@ -112,5 +112,14 @@ pub fn item(i: ThreadItem) -> DeskItem {
             error,
         },
         ThreadItem::Error { message } => DeskItem::Error { message },
+        // The chat screen of 0.3.0 draws a meeting with its own parts. Until then each part
+        // shows as its text.
+        ThreadItem::Meeting { .. } => DeskItem::Note {
+            text: "A meeting of the agents".into(),
+        },
+        ThreadItem::Answer { text, .. } | ThreadItem::Card { text, .. } => DeskItem::Reply { text },
+        ThreadItem::Brief { .. } => DeskItem::Note {
+            text: "The first meeting asks what the project is.".into(),
+        },
     }
 }

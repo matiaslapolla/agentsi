@@ -18,16 +18,20 @@ pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backu
 
 /// Each table with the work of the owner, children first. The settings, the agents for all
 /// projects and their old role files stay.
-pub const TABLES: [&str; 31] = [
+pub const TABLES: [&str; 35] = [
     "priorities",
     "usage",
     "documents",
     "index_state",
     "minutes",
+    "decision_delays",
     "decisions",
     "stories",
     "story_logs",
     "memory",
+    "memory_evidence",
+    "memory_changes",
+    "learning_off",
     "agents",
     "agent_versions",
     "agent_overlays",
@@ -352,10 +356,26 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 ("documents", "delete from documents where product = ?1"),
                 ("index_state", "delete from index_state where product = ?1"),
                 ("minutes", "delete from minutes where product = ?1"),
+                (
+                    "decision_delays",
+                    "delete from decision_delays where decision in (select id from decisions where product = ?1)",
+                ),
                 ("decisions", "delete from decisions where product = ?1"),
                 ("stories", "delete from stories where product = ?1"),
                 ("story_logs", "delete from story_logs where product = ?1"),
                 ("memory", "delete from memory where product = ?1"),
+                (
+                    "memory_evidence",
+                    "delete from memory_evidence where product = ?1",
+                ),
+                (
+                    "memory_changes",
+                    "delete from memory_changes where product = ?1",
+                ),
+                (
+                    "learning_off",
+                    "delete from learning_off where product = ?1",
+                ),
                 ("agents", "delete from agents where product = ?1"),
                 (
                     "agent_versions",
@@ -446,6 +466,13 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
             del(
                 tx,
                 t,
+                "decision_delays",
+                "delete from decision_delays where decision in (select value from json_each(?1))",
+                [&dec_json],
+            )?;
+            del(
+                tx,
+                t,
                 "decisions",
                 "delete from decisions where product = ?1 and minutes_id in (select value from json_each(?2))",
                 params![product, json],
@@ -493,7 +520,7 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 params![product, json],
             )?;
             tx.execute(
-                "delete from activity where product = ?1 and type = 'meeting' and json_extract(ref, '$.minutes') in (select value from json_each(?2))",
+                "delete from activity where product = ?1 and type in ('meeting', 'decision') and json_extract(ref, '$.minutes') in (select value from json_each(?2))",
                 params![product, json],
             )?;
             files.extend(audio_dirs(root, product, Some(&ids)));
@@ -536,6 +563,14 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
             let t = &mut tables;
             for (table, sql) in [
                 ("memory", "delete from memory where product = ?1"),
+                (
+                    "memory_evidence",
+                    "delete from memory_evidence where product = ?1",
+                ),
+                (
+                    "memory_changes",
+                    "delete from memory_changes where product = ?1",
+                ),
                 (
                     "agent_overlays",
                     "delete from agent_overlays where product = ?1",
@@ -785,6 +820,8 @@ mod tests {
                ('{m2}', '{p}', '2026-10-01T00:00:00.000Z', '{{}}');
              insert into priorities (minutes_id, idx) values ('{m1}', 0), ('{m2}', 0);
              insert into decisions (product, minutes_id, text) values ('{p}', '{m1}', 'd1'), ('{p}', '{m2}', 'd2');
+             insert into decision_delays (decision, status, due_at)
+               select id, 'approved', 'x' from decisions where product = '{p}';
              insert into usage (minutes_id, role) values ('{m1}', 'pm'), ('{m2}', 'pm');
              insert into stories values
                ('{p}', 'S001', '{{\"status\":\"implemented\"}}'),
@@ -792,6 +829,10 @@ mod tests {
                ('{p}', 'S003', '{{\"status\":\"not_implemented\"}}');
              insert into story_logs values ('{p}', 'S001', 'l'), ('{p}', 'S003', 'l');
              insert into memory values ('{p}', 'dev', 'i1', 0, 't', 'fact', 0, 0, 's', 'x', null, null);
+             insert into memory_evidence values ('{p}', 'dev', 'i1', '{m1}', 'k', 'd', null);
+             insert into memory_changes (product, agent, item, action, before, source, author, at)
+               values ('{p}', 'dev', 'i1', 'deleted', 't', 's', 'owner', 'x');
+             insert into learning_off values ('{p}', 'dev', 'x');
              insert into agent_overlays values ('{p}', 'dev', 'o');
              insert into agents (product, id, version, created_at) values ('{p}', 'dev', 1, 'x');
              insert into agent_versions (product, agent, version, at, author, name, purpose, provider,
@@ -885,6 +926,9 @@ mod tests {
                     "priorities" | "usage" => by_minutes,
                     "products" => "id = ?1",
                     "trigger_limits" => "agent_product = ?1",
+                    "decision_delays" => {
+                        "decision in (select id from decisions where product = ?1)"
+                    }
                     "thread_images" | "thread_queue" | "thread_items" | "thread_agents" => {
                         "thread in (select id from threads where product = ?1)"
                     }
@@ -1012,6 +1056,7 @@ mod tests {
             "minutes",
             "priorities",
             "usage",
+            "decision_delays",
             "decisions",
             "snapshots",
             "listens",
@@ -1054,11 +1099,19 @@ mod tests {
         let b_before = counts(&w.conn, "b");
         do_clear(&mut w, &[item(Kind::RoleLearning, Some("a"), None)]);
         let a = counts(&w.conn, "a");
-        for t in ["memory", "agent_overlays", "briefs", "reflections"] {
+        for t in [
+            "memory",
+            "memory_evidence",
+            "memory_changes",
+            "agent_overlays",
+            "briefs",
+            "reflections",
+        ] {
             assert_eq!(a[t], 0, "{t}");
         }
         assert_eq!((a["agents"], a["agent_versions"]), (1, 1));
         assert_eq!((a["minutes"], a["documents"]), (2, 3));
+        assert_eq!(a["learning_off"], 1, "a switch is no learning");
         assert_eq!(counts(&w.conn, "b"), b_before);
     }
 

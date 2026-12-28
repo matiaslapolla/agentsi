@@ -88,10 +88,37 @@ pub fn empty_answer(model: &str, error: &str) -> Value {
     })
 }
 
+/// An agent that did not answer, and why.
+#[derive(Debug, Clone)]
+pub struct Missing {
+    pub agent: String,
+    pub reason: String,
+}
+
+/// The decisions, each with an agent that answered or null, and with its sources.
+fn decisions(list: &Value, roles: &[(String, Value)]) -> Vec<Value> {
+    list.as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .map(|d| {
+            let mut out = d.as_object().cloned().unwrap_or_default();
+            let agent = d
+                .get("agent")
+                .and_then(Value::as_str)
+                .filter(|a| roles.iter().any(|(id, _)| id == a));
+            out.insert("agent".into(), json!(agent));
+            out.insert("sources".into(), or_empty(d, "sources", json!([])));
+            Value::Object(out)
+        })
+        .collect()
+}
+
 /// Minutes from a synthesis (`None` when it failed), before the check fills the result.
 pub fn build_minutes(
     meta: &MinutesMeta,
     roles: &[(String, Value)],
+    missing: &[Missing],
     synthesis: Option<&Value>,
     repaired: bool,
     first_failures: &[String],
@@ -110,12 +137,14 @@ pub fn build_minutes(
             let mut out = p.as_object().cloned().unwrap_or_default();
             let objective = p.get("objective").cloned().unwrap_or(Value::Null);
             out.insert("objective".into(), objective);
-            out.insert("mark".into(), Value::Null);
-            out.insert("is_new".into(), json!(false));
             Value::Object(out)
         })
         .collect();
     let answers: Map<String, Value> = roles.iter().cloned().collect();
+    let missing: Vec<Value> = missing
+        .iter()
+        .map(|m| json!({"agent": m.agent, "reason": m.reason}))
+        .collect();
     json!({
         "id": meta.id,
         "product": meta.product,
@@ -123,10 +152,11 @@ pub fn build_minutes(
         "question": meta.question,
         "created_at": meta.created_at,
         "roles": answers,
+        "missing": missing,
+        "summary": synthesis.map_or(json!(""), |s| or_empty(s, "summary", json!(""))),
         "priorities": priorities,
         "disagreements": part("disagreements"),
-        "decisions": part("decisions"),
-        "script": part("script"),
+        "decisions": decisions(&part("decisions"), roles),
         "check": {"passed": false, "failures": [], "first_failures": first_failures, "repaired": repaired},
         "status": "invalid",
     })
@@ -157,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn the_minutes_keep_the_key_order_of_typescript() {
+    fn the_minutes_keep_their_key_order() {
         let meta = MinutesMeta {
             id: "m".into(),
             product: "p".into(),
@@ -168,16 +198,17 @@ mod tests {
         let s = json!({
             "priorities": [{"title": "T", "objective": "o1", "why": "W", "sources": [], "owner_role": "dev"},
                            {"title": "U", "why": "W", "sources": [], "owner_role": "dev"}],
-            "disagreements": [], "decisions": [{"text": "D", "why": "Y"}], "script": [],
+            "disagreements": [], "decisions": [{"text": "D", "why": "Y", "agent": "dev"}, {"text": "E", "why": "Y", "agent": "nobody", "sources": [1]}],
+            "summary": "S",
         });
         let roles = vec![(
             "dev".to_string(),
             to_role_answer(&json!({"answer": "A"}), "haiku"),
         )];
-        let m = build_minutes(&meta, &roles, Some(&s), true, &["f".into()]);
+        let m = build_minutes(&meta, &roles, &[], Some(&s), true, &["f".into()]);
         assert_eq!(
             m.to_string(),
-            r#"{"id":"m","product":"p","scope":null,"question":"q","created_at":"t","roles":{"dev":{"model":"haiku","answer":"A","priorities":[],"concerns":[],"memory_notes":[]}},"priorities":[{"title":"T","objective":"o1","why":"W","sources":[],"owner_role":"dev","mark":null,"is_new":false},{"title":"U","why":"W","sources":[],"owner_role":"dev","objective":null,"mark":null,"is_new":false}],"disagreements":[],"decisions":[{"text":"D","why":"Y"}],"script":[],"check":{"passed":false,"failures":[],"first_failures":["f"],"repaired":true},"status":"invalid"}"#
+            r#"{"id":"m","product":"p","scope":null,"question":"q","created_at":"t","roles":{"dev":{"model":"haiku","answer":"A","priorities":[],"concerns":[],"memory_notes":[]}},"missing":[],"summary":"S","priorities":[{"title":"T","objective":"o1","why":"W","sources":[],"owner_role":"dev"},{"title":"U","why":"W","sources":[],"owner_role":"dev","objective":null}],"disagreements":[],"decisions":[{"text":"D","why":"Y","agent":"dev","sources":[]},{"text":"E","why":"Y","agent":null,"sources":[1]}],"check":{"passed":false,"failures":[],"first_failures":["f"],"repaired":true},"status":"invalid"}"#
         );
     }
 
@@ -190,7 +221,7 @@ mod tests {
             question: "q".into(),
             created_at: "t".into(),
         };
-        let m = build_minutes(&meta, &[], None, false, &[]);
+        let m = build_minutes(&meta, &[], &[], None, false, &[]);
         assert_eq!(m["priorities"], json!([]));
         assert_eq!(m["scope"], "web");
     }

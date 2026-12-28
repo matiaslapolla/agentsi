@@ -2,6 +2,8 @@
 //! `meeting-log.ts`, `check.ts` and `claude.ts`. A role is one run of its provider.
 //! The functions block, so the core calls them off its event loop.
 
+pub mod brief;
+pub mod card;
 pub mod check;
 pub mod claude;
 pub mod log;
@@ -11,8 +13,10 @@ mod run;
 pub mod running;
 
 pub use claude::Cancel;
+pub use run::product_cwd;
 pub use run::{
-    AskOutcome, Env, MeetingOptions, MeetingOutcome, Sink, ask, ask_role, product_cwd, run_meeting,
+    Answered, AskOutcome, Env, InThread, MeetingOptions, MeetingOutcome, Sink, ask, ask_role,
+    run_meeting,
 };
 
 use std::fmt;

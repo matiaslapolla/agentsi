@@ -1,5 +1,8 @@
 //! The names after `@` in a message.
 
+use regex::Regex;
+use std::sync::LazyLock;
+
 /// Someone that a message names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mention {
@@ -42,6 +45,18 @@ pub fn mentions(text: &str, agents: &[(String, String)], attached: &[&str]) -> V
         }
     }
     found
+}
+
+/// The text with no `@all`: what the agents of a meeting are asked.
+pub fn without_all(text: &str) -> String {
+    static ALL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(^|[^\p{Alphabetic}\p{N}._\-/@`])@all($|[^\p{Alphabetic}\p{N}\-_/])")
+            .expect("the pattern is valid")
+    });
+    let text = ALL.replace_all(text, "$1$2");
+    text.trim_start_matches(|c: char| c.is_whitespace() || ",:;.".contains(c))
+        .trim_end()
+        .to_string()
 }
 
 /// The word before `rest` is complete. A dot ends it only at the end of a sentence.
@@ -97,6 +112,21 @@ mod tests {
             "@",
         ] {
             assert_eq!(named(nobody), [], "{nobody}");
+        }
+    }
+
+    #[test]
+    fn a_meeting_is_asked_the_question_with_no_all() {
+        for (text, want) in [
+            ("@all What now?", "What now?"),
+            ("@ALL, what now?", "what now?"),
+            ("What do you think, @all?", "What do you think, ?"),
+            ("@all: write to ada@all.com", "write to ada@all.com"),
+            ("@allow it", "@allow it"),
+            ("@all", ""),
+            ("@all\n\nOne\nTwo", "One\nTwo"),
+        ] {
+            assert_eq!(without_all(text), want, "{text}");
         }
     }
 }

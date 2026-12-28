@@ -1,6 +1,6 @@
 //! The methods of calls (U26): `call.get`, `call.audio`, `call.render`,
 //! `call.cancel` and `call.heard`, and the event `meeting.render`. `agentsi render`
-//! and `meet --audio` call `call.render`. The call screen calls the others.
+//! calls `call.render`. The call screen calls the others.
 //!
 //! A call is the audio of a meeting: one voice for each role, and the times of
 //! each segment. A new call is `call.opus`. An old call is `call.webm`, from the

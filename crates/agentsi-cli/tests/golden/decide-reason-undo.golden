@@ -1,0 +1,37 @@
+## decide 2 reject --reason Too early
+exit: 0
+--- stdout
+Decision 2 rejected (alpha-002).
+
+--- stderr
+
+## decision pending
+exit: 0
+--- stdout
+[3] Move the demo date (dev)
+    Why: The build is late.
+[5] Rename the module (pm)
+    Why: The name is wrong.
+[4] Pick a license
+    Why: The repo goes public.
+    Action: Write LICENSE
+[7] Retire the old prompt of dev
+    Why: Dev was rejected 3 times.
+    Action: Approve the change
+
+--- stderr
+
+## decide 2 undo
+exit: 0
+--- stdout
+Decision 2 waits again.
+
+--- stderr
+
+## decide 2 undo
+exit: 1
+--- stdout
+
+--- stderr
+agentsi decide: Decision 2 waits already. There is nothing to undo.
+

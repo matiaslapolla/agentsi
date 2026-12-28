@@ -18,10 +18,9 @@ Reuniones (últimas 4)
     alpha-004: 0
   rondas de reparación por reunión, de las actas: primeras 2: 0.50 · después (2): 0
 
-Marcas por agente
-  pm: 2 aceptadas, 0 cambiadas, 0 rechazadas, 1 sin marcar
-  dev: 0 aceptadas, 0 cambiadas, 1 rechazadas, 1 sin marcar
-  qa: 0 aceptadas, 1 cambiadas, 0 rechazadas, 0 sin marcar
+Decisiones por agente
+  dev: 1 aprobadas de 1 (100%), 2 pendientes
+  pm: 0 aprobadas de 0 (—), 1 pendientes
 
 Memoria
   dev: 2 activos, 1 retirados, 1 lecciones, 0 nunca útiles, 81/6000 caracteres

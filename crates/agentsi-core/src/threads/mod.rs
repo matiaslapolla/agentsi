@@ -11,6 +11,7 @@ pub mod auth;
 pub mod compose;
 mod items;
 mod manage;
+mod meeting;
 mod run;
 
 pub use items::{Names, entry_of, note, note_here, show, store_checked};
@@ -18,6 +19,7 @@ pub use manage::{
     archive, configure, create, delete, end_product, get, item, list, refresh, rename, rest,
     search, set_draft, view_of,
 };
+pub use meeting::{answer_brief, card_changed, close_open};
 pub use run::{Source, clear_queue, edit_queue, order_queue, queue_run, remove_queued, send, stop};
 
 use crate::activity::Msg;
@@ -112,6 +114,8 @@ struct Slot {
     /// The run that just ended answered. The activity record says so one time.
     answered: bool,
     live: Option<LiveText>,
+    /// The run is a meeting, which the activity record has as such.
+    meeting: bool,
     /// When the process ended its last run.
     rested: Instant,
     deleted: bool,
@@ -138,6 +142,7 @@ impl Slot {
             turn: None,
             answered: false,
             live: None,
+            meeting: false,
             rested: Instant::now(),
             deleted: false,
             shown: (ThreadState::Idle, None),
@@ -315,7 +320,8 @@ fn sync(core: &Core, inner: &mut Inner, id: &str) {
             product: product.clone(),
             thread: id.to_string(),
             who: slot.provider.label(),
-            answered: std::mem::take(&mut slot.answered),
+            // The end of a meeting is no answer in the chat: the record has the meeting.
+            answered: std::mem::take(&mut slot.answered) && !slot.meeting,
             state: now.0,
             message: now.1.clone(),
         });

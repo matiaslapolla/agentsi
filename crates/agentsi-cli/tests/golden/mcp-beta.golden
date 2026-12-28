@@ -115,7 +115,7 @@
         "name": "get_doc"
       },
       {
-        "description": "List recent meeting minutes: id, status, date, question and the owner's marks on the priorities. Read one with get_doc kind=minutes.",
+        "description": "List recent meeting minutes: id, status, date, question and how many of its decisions wait, are approved or are rejected. Read one with get_doc kind=minutes.",
         "execution": {
           "taskSupport": "forbidden"
         },
@@ -329,7 +329,7 @@
   "result": {
     "content": [
       {
-        "text": "beta-001 | valid | 2026-10-10 10:00 | Is Beta ready? | marks: 1 accepted",
+        "text": "beta-001 | valid | 2026-10-10 10:00 | Is Beta ready? | decisions: 1 pending",
         "type": "text"
       }
     ]

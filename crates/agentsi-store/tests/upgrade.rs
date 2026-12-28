@@ -8,7 +8,7 @@ mod common;
 
 use agentsi_store::backup::backup;
 use agentsi_store::db::{MIGRATIONS, open_writer};
-use agentsi_store::schema::TABLES;
+use agentsi_store::schema::{TABLES, Table};
 use agentsi_store::upgrade::{self, Step};
 use agentsi_store::{Error, Result, Store};
 use common::{row, select_all};
@@ -129,6 +129,18 @@ fn assert_sound(db: &Path) {
     assert_eq!(check, "ok");
 }
 
+/// The rows of a table with the columns that schema 8 has: schema 9 adds two at the end of the
+/// minutes and of the decisions.
+fn old_columns(conn: &Connection, table: &Table) -> Vec<Vec<Value>> {
+    let mut found = select_all(conn, table);
+    if ["minutes", "decisions"].contains(&table.name) {
+        for row in &mut found {
+            row.truncate(table.columns.len() - 2);
+        }
+    }
+    found
+}
+
 /// Each row of each table that schema 4 has. The products and the desk conversation have their
 /// own columns there.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
@@ -169,7 +181,7 @@ fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
         .iter()
         .filter(|t| t.name != "products")
         .filter(|t| conn.table_exists(None, t.name).unwrap())
-        .map(|t| (t.name, select_all(&conn, t)))
+        .map(|t| (t.name, old_columns(&conn, t)))
         .collect();
     all.push(("products", products));
     all.push(("desk_sessions", desks));
@@ -260,10 +272,10 @@ fn a_schema_1_file_gets_a_backup_with_each_row_and_opens_in_the_store() {
     assert_eq!(tables.len(), 17, "the tables of schema 1");
     // The products have other columns now. `the_folders_of_schema_4_get_a_table` compares them.
     for table in tables.iter().filter(|t| t.name != "products") {
-        let old = select_all(&copy, table);
+        let old = old_columns(&copy, table);
         assert_eq!(old.len(), 1, "{}", table.name);
         assert_eq!(
-            store.read(|c| Ok(select_all(c, table))).unwrap(),
+            store.read(|c| Ok(old_columns(c, table))).unwrap(),
             old,
             "{}",
             table.name
@@ -918,5 +930,47 @@ fn the_daily_backup_holds_the_conversations_and_the_triggers() {
         let rows = select_all(&conn, table);
         assert_eq!(rows.len(), 1, "{}", table.name);
         assert_eq!(select_all(&copy, table), rows, "{}", table.name);
+    }
+}
+
+#[test]
+fn an_old_decision_gets_its_agent_only_where_the_minutes_say_it() {
+    let (_dir, db) = schema_4();
+    let conn = Connection::open(&db).unwrap();
+    let data = r#"{"decisions": [
+        {"text": "one", "priorities": [0, 1]}, {"text": "two", "priorities": [0, 2]},
+        {"text": "three", "priorities": []}, "four", {"text": "five", "priorities": [0, 9]},
+        {"text": "six", "priorities": [3]}, {"text": "another text", "priorities": [0]},
+        {"text": "eight"}]}"#;
+    conn.execute(
+        "insert into minutes (id, product, data) values ('old', 'q', ?1), ('none', 'q', null),
+           ('odd', 'q', '{\"decisions\": 3}')",
+        [data],
+    )
+    .unwrap();
+    conn.execute_batch(
+        "insert into priorities (minutes_id, idx, owner_role) values
+           ('old', 0, 'dev'), ('old', 1, 'dev'), ('old', 2, 'qa'), ('old', 3, null);
+         insert into decisions (product, minutes_id, text) values
+           ('q', 'old', 'one'), ('q', 'old', 'two'), ('q', 'old', 'three'), ('q', 'old', 'four'),
+           ('q', 'old', 'five'), ('q', 'old', 'six'), ('q', 'old', 'seven'), ('q', 'old', 'eight'),
+           ('q', 'none', 'nine'), ('q', 'odd', 'ten'), ('q', 'gone', 'eleven');
+         insert into decisions (product, text, kind) values ('q', 'twelve', 'product');",
+    )
+    .unwrap();
+    conn.close().unwrap();
+    let store = Store::open(&db).unwrap();
+    let found: Vec<(String, Option<String>)> = store
+        .read(|c| {
+            Ok(agentsi_store::read::decisions(c, "q", None)?
+                .into_iter()
+                .map(|d| (d.text.unwrap(), d.agent))
+                .collect())
+        })
+        .unwrap();
+    assert_eq!(found.len(), 12);
+    for (text, agent) in found {
+        let want = (text == "one").then_some("dev");
+        assert_eq!(agent.as_deref(), want, "{text}");
     }
 }
