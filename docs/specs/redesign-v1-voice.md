@@ -17,7 +17,6 @@ The pill speaks only the replies of a pane, always with English voices and Engli
 ## Non-goals
 
 - The Play buttons (U1) and the ElevenLabs settings screen (U4).
-- The removal of the call: see "The render of a call".
 - Speech over the voice. There is no echo cancellation.
 - The engine names `piper` and `chatterbox` stay valid in `voices.toml`, with a fallback to Kokoro and a note. An error would make the voice of an owner with an old file silent (R6-10 proposed to drop them).
 - A choice of the local voice in the protocol. `voices.toml` holds it, and unit S1 moves it.
@@ -53,7 +52,7 @@ The output stream of the pill stretches the samples with WSOLA (`stretch.rs`), 1
 
 ### Language
 
-The `language` of the owner in the registry decides: English or Spanish. It selects the `espeak-ng` voice (`en-us`, `es-419`), the section of the lexicon, and the voice of each agent. For another language, the local voice speaks English, and `voice.status` says so in `language_note`. A call render uses the same language.
+The `language` of the owner in the registry decides: English or Spanish. It selects the `espeak-ng` voice (`en-us`, `es-419`), the section of the lexicon, and the voice of each agent. For another language, the local voice speaks English, and `voice.status` says so in `language_note`.
 
 The Spanish lexicon gives about 100 English technical words the spelling that a Spanish speaker says.
 
@@ -82,7 +81,7 @@ Dictation keeps its key, in both forms, and Talk (conversation mode) keeps its k
 
 ### The render of a call
 
-It stays, because three present screens need it. **Unit U1 removes it with them:** `agency/src/call/`, `core/src/methods/call.rs`, `proto/src/call_api.rs` (move `encode_pcm` and `decode_pcm` first), `app/src/screens/call.rs` and `call/player.rs` (move the output that `chime.rs` uses first), `minutes_list.rs`, "Make the call" in `minute.rs`, the call in `meeting.rs`, `agentsi render`, `meet --audio`, and the crates `ogg`, `opusic-sys` and `matroska-demuxer`. The feature `tts` of `agentsi-core` goes too, once `voice.status` finds `espeak-ng` by itself. The script in the synthesis prompt (R6-6) belongs to unit M1.
+Unit U1 removed it: `call.*`, `meeting.render`, `agentsi render` and the crates `ogg`, `opusic-sys` and `matroska-demuxer`. The core has no feature `tts` any more: only the pill has the voice model. The audio of old calls stays in `workspace/<product>/audio/`, the listened marks stay in `listens`, and old minutes keep their `script`. Nothing plays them. The owner can delete the audio in Settings, under Data.
 
 ## For the screens
 

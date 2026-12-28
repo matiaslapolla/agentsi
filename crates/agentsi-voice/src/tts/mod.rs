@@ -22,8 +22,6 @@ use std::path::PathBuf;
 
 /// The silence between two sentences, as in `render.py`.
 pub const SENTENCE_GAP: f32 = 0.2;
-/// The catalog id of the model.
-pub const MODEL_ID: &str = "kokoro";
 const MODEL_FILE: &str = "kokoro-v1.0.onnx";
 const VOICES_FILE: &str = "voices-v1.0.bin";
 const WARM_UP: &str = "həlˈoʊ wˈɜːld.";
@@ -106,7 +104,7 @@ impl Voice {
             .models
             .or_else(agentsi_models::default_root)
             .ok_or_else(|| Error::Config("HOME is not set".into()))?;
-        let dir = models.join("catalog").join(MODEL_ID);
+        let dir = models.join("catalog").join(crate::LOCAL_VOICE);
         let mut kokoro = Kokoro::open(&dir.join(MODEL_FILE), &dir.join(VOICES_FILE))?;
         // The first run of a session is about twice as slow as later runs.
         let warm = voices

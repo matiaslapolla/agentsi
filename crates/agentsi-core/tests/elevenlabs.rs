@@ -4,7 +4,7 @@
 
 mod common;
 
-use agentsi_proto::call_api::decode_pcm;
+use agentsi_proto::speech_api::decode_pcm;
 use common::elevenlabs::{KEY, Mode, Server};
 use common::framed::Framed;
 use common::{CoreProc, TempDir, wait_until};

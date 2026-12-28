@@ -89,7 +89,7 @@ Stories mode works only for a product that has it on in the registry. The setup 
 
 ## 7. Subcommands and desktop app
 
-On `/agentsi <subcommand>` (setup, audit, roles, reset, reflect), or when the owner wants the desktop app or the call audio, read `commands.md` and follow it.
+On `/agentsi <subcommand>` (setup, audit, roles, reset, reflect), or when the owner wants the desktop app, read `commands.md` and follow it.
 
 ## Limits
 

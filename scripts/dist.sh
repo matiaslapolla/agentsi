@@ -50,7 +50,7 @@ if [ "$portable" = 1 ]; then
   inner='set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends ca-certificates curl xz-utils git build-essential pkg-config clang cmake \
+apt-get install -y -qq --no-install-recommends ca-certificates curl xz-utils git build-essential pkg-config clang \
   libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
   libasound2-dev libvulkan-dev libssl-dev >/dev/null
 [ -x "$CARGO_HOME/bin/cargo" ] || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path >/dev/null

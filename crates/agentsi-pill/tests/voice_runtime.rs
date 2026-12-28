@@ -1,7 +1,6 @@
-//! Kokoro and Parakeet in the process of the core. ONNX Runtime allows one environment for each
-//! process, and both models take it from `agentsi_voice::runtime`. The call render of the core
-//! opens Kokoro with `Voice::open(Options::standard())`. This test opens the same voice and the
-//! speech-in model in one process, makes the voice say a sentence, and has Parakeet hear it.
+//! Kokoro and Parakeet in the process of the pill. ONNX Runtime allows one environment for each
+//! process, and both models take it from `agentsi_voice::runtime`. This test opens the voice and
+//! the speech-in model in one process, makes the voice say a sentence, and has Parakeet hear it.
 //!
 //! The test skips with a message when a model or `espeak-ng` is missing. Set `AGENTSI_STT_DIR`
 //! for the speech-in model, and `XDG_DATA_HOME` for a models folder that holds Kokoro.
@@ -18,12 +17,12 @@ fn stt_dir() -> Option<PathBuf> {
 }
 
 #[test]
-fn the_voice_and_the_speech_in_model_run_in_one_core_process() {
+fn the_voice_and_the_speech_in_model_run_in_one_process() {
     let Some(dir) = stt_dir() else {
         eprintln!("skipped: the speech-in model is not downloaded");
         return;
     };
-    // The voice opens first, as it does when a call renders before the owner dictates.
+    // The voice opens first, as it does when a message plays before the owner dictates.
     let mut voice = match Voice::open(Options::standard()) {
         Ok(v) => v,
         Err(e) => {

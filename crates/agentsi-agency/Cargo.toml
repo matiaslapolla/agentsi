@@ -10,9 +10,6 @@ description = "The agency: registry, roles, meetings, stories and reflection"
 [dependencies]
 agentsi-proto = { workspace = true }
 libc = { workspace = true }
-matroska-demuxer = { workspace = true }
-ogg = { workspace = true }
-opusic-sys = { workspace = true }
 agentsi-store = { workspace = true }
 ignore = { workspace = true }
 regex = { workspace = true }

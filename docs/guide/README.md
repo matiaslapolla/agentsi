@@ -367,16 +367,12 @@ A call is the audio of an old meeting. A new meeting has no call: a later part o
 You reach the call in three places:
 
 - On the Meetings page, a play mark shows on each row that has a call. Click the mark to open the Call screen.
-- On one minutes, the button "Listen" opens the Call screen. Old minutes with a script and no call show "Make the call" in its place.
+- On one minutes, the button "Listen" opens the Call screen.
 - On the Meeting screen, "Listen" shows after the minutes of the meeting have a call.
 
 ![The Minutes screen of Lumen. Three meetings are listed, and a play mark shows on the row that has a call.](img/minutes-list.png)
 
 *The Minutes screen. A play mark shows on each row that has a call.*
-
-"Make the call" renders the call with the voices of the core. It takes minutes. The button shows the progress, segment by segment. You need the Kokoro model (see [Voice](#voice)) and `espeak-ng`.
-
-You can also run `agentsi render <minutes-id>`.
 
 On the Call screen, `Space` plays or pauses. `Left` and `Right` move between segments. `L` marks the call as listened. A call that plays to its end gets the mark. A click on a segment plays from its start. `Ctrl+Shift+P` opens the call of the open minutes.
 
@@ -749,7 +745,6 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi agents` | Show, make, edit, copy, archive and try agents, and bring back a version. `agentsi roles` is the old name |
 | `agentsi reset` | Return agents to the ones for all products |
 | `agentsi audit` | Checks the health of a product, with no model call |
-| `agentsi render` | Renders the call of a meeting |
 | `agentsi archive`, `agentsi restore` | Hide an item from the lists, bring it back |
 | `agentsi settings` | Lists, reads and changes the settings |
 | `agentsi backup`, `agentsi clear` | Back up the data, delete data |
