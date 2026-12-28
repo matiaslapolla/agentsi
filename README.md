@@ -143,12 +143,12 @@ You need these tools:
 On Ubuntu 24.04, install the system packages:
 
 ```sh
-sudo apt-get install -y build-essential pkg-config clang cmake curl xz-utils \
+sudo apt-get install -y build-essential pkg-config clang curl xz-utils \
   libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
   libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libssl-dev
 ```
 
-On Arch, install `base-devel clang cmake wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`. At run time, the programs also need `espeak-ng` and `wl-clipboard`.
+On Arch, install `base-devel clang wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`. At run time, the programs also need `espeak-ng` and `wl-clipboard`.
 
 Then run these commands from the repo:
 

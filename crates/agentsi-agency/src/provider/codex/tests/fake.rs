@@ -380,7 +380,7 @@ fn a_turn_gives_text_steps_and_its_own_tokens() {
             "t1",
             true,
             json!({"type": "mcpToolCall", "id": "c3", "server": "agentsi",
-                "tool": "show_table", "arguments": {}, "status": "completed"}),
+                "tool": "show", "arguments": {}, "status": "completed"}),
         ),
         item("t1", true, json!({"type": "reasoning", "id": "r1"})),
         tokens("t1", 110, 110),

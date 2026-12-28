@@ -107,7 +107,6 @@ pub fn catalog() -> Catalog {
     crate::speech_api::register(&mut c);
     crate::elevenlabs_api::register(&mut c);
     crate::desk_api::register(&mut c);
-    crate::desk_session_api::register(&mut c);
     crate::threads_api::register(&mut c);
     crate::show_api::register(&mut c);
     crate::permission_api::register(&mut c);
@@ -120,7 +119,6 @@ pub fn catalog() -> Catalog {
     crate::roles_api::register(&mut c);
     crate::agents_api::register(&mut c);
     crate::meeting_api::register(&mut c);
-    crate::call_api::register(&mut c);
     crate::models_api::register(&mut c);
     crate::vocabulary_api::register(&mut c);
     crate::story_api::register(&mut c);

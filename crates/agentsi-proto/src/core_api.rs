@@ -60,7 +60,6 @@ pub enum Topic {
     Voice,
     Dictation,
     Models,
-    Desk,
     Threads,
     Git,
     Files,

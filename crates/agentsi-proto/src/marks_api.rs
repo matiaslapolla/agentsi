@@ -272,7 +272,7 @@ pub struct DecisionGetParams {
     pub ids: Vec<i64>,
 }
 
-/// One stored decision, as a view of the desk conversation reads it.
+/// One stored decision, as the component `decisions` reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DecisionInfo {
     pub id: i64,
@@ -317,7 +317,7 @@ pub struct DecisionGetResult {
 impl Method for DecisionGet {
     const NAME: &'static str = "decision.get";
     const DESCRIPTION: &'static str = "Gives the decisions of a product with these ids, \
-        archived or not, with their status. A view of the desk conversation reads it. It only \
+        archived or not, with their status. The component `decisions` reads it. It only \
         reads.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
     type Params = DecisionGetParams;

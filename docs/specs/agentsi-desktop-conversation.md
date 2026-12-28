@@ -1,6 +1,6 @@
 # AgentSI desktop: the conversational desk
 
-**Status:** draft · **Source:** `docs/research/conversational-ui.md` (Design F, section "10. Owner decisions") and the owner decisions of 2026-11-09
+**Status:** draft · **Source:** `docs/research/conversational-ui.md` (Design F, section "10. Owner decisions") and the owner decisions of 2026-11-09 · **Replaced in 0.3.0:** the `desk.*` protocol, the views and the `show_*` tools, by `threads.*` and the one tool `show` (`redesign-c1-threads.md`)
 
 ## Problem
 

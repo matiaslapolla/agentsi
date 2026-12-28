@@ -1,6 +1,6 @@
-//! The show tools of `agentsi mcp` on a real core. With `AGENTSI_DESK_SESSION`, the server
-//! lists the `show_*` tools after the ticket tools, sends `desk.show`, and gives an error result
-//! for a bad call. A desk session cannot write tickets. Without the variable, nothing changes.
+//! The tool `show` of `agentsi mcp` on a real core. With `AGENTSI_DESK_SESSION`, the server lists
+//! the tools that read and `show`, and it sends `threads.show`. An agent of a conversation cannot
+//! write tickets. Without the variable, the server has the nine other tools.
 
 use agentsi_proto::agents_api::AgentsCreate;
 use agentsi_proto::client::Client;
@@ -26,19 +26,6 @@ const BASE: [&str; 9] = [
     "get_ticket",
     "add_ticket",
     "update_ticket",
-];
-
-/// The show tools, in the order of `View`.
-const SHOW: [&str; 9] = [
-    "show_decisions",
-    "show_priorities",
-    "show_story",
-    "show_diff",
-    "show_table",
-    "show_chart",
-    "show_checklist",
-    "show_page",
-    "show_tickets",
 ];
 
 struct Work {
@@ -159,77 +146,82 @@ fn names(list: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn view_items(w: &Work) -> Vec<String> {
+/// The kind and the body of what the agent showed.
+fn shown(w: &Work) -> Vec<(String, Value)> {
     let conn = rusqlite::Connection::open(agentsi_store::paths::db_path(&root(w))).unwrap();
     let mut stmt = conn
-        .prepare("select body from thread_items where thread = 't1' and kind = 'view' order by seq")
+        .prepare("select kind, body from thread_items where thread = 't1' order by seq")
         .unwrap();
-    stmt.query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap()
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))
+        .unwrap();
+    rows.map(Result::unwrap)
+        .map(|(kind, body)| (kind, serde_json::from_str(&body).unwrap()))
+        .collect()
 }
 
 #[test]
-fn a_desk_session_shows_a_view_and_a_bad_call_is_an_error_result() {
+fn an_agent_shows_a_component_and_bad_data_shows_as_text() {
     let w = work();
+    let view = json!({"kind": "decisions", "ids": [1]});
     let a = session(
         &w,
         &[("AGENTSI_DESK_SESSION", SESSION)],
         &[
-            ("show_decisions", json!({"ids": [1]})),
-            ("show_decisions", json!({"ids": [1, 77]})),
-            ("show_decisions", json!({"ids": "x"})),
-            ("show_decisions", json!({})),
+            ("show", json!({"view": view})),
+            ("show", view.clone()),
+            ("show", json!({"view": view.to_string()})),
+            (
+                "show",
+                json!({"view": {"kind": "decisions", "ids": [1, 77]}}),
+            ),
+            ("show", json!({"view": {"kind": "decisions", "ids": "x"}})),
+            ("show", json!({"view": {"kind": "map", "place": "Rome"}})),
+            (
+                "show",
+                json!({"view": {"kind": "table", "title": "T", "columns": ["a"], "rows": [["1", "2"]]}}),
+            ),
             (
                 "add_ticket",
                 json!({"product": "alpha", "kind": "todo", "title": "No"}),
             ),
-            ("show_story", json!({"id": "S999"})),
-            (
-                "show_table",
-                json!({"title": "T", "columns": ["a"], "rows": [["1", "2"]]}),
-            ),
         ],
     );
-    assert_eq!(
-        text(&a[1]),
-        ("The view is in the desk conversation.", false)
-    );
-    let (missing, err) = text(&a[2]);
-    assert!(err && missing.contains("77"), "{missing}");
-    let (bad, err) = text(&a[3]);
-    assert!(
-        err && bad.starts_with("Invalid arguments of show_decisions"),
-        "{bad}"
-    );
-    let (none, err) = text(&a[4]);
-    assert!(err && none.contains("ids"), "{none}");
-    let (refused, err) = text(&a[5]);
+    for (n, answer) in a[1..4].iter().enumerate() {
+        assert_eq!(
+            text(answer),
+            ("The owner sees it in the conversation.", false),
+            "{n}"
+        );
+    }
+    for (answer, why) in a[4..8].iter().zip([
+        "no decision with the id 77",
+        "The decisions is not valid",
+        "\"map\" does not exist",
+        "Row 1 has 2 cells",
+    ]) {
+        let (said, err) = text(answer);
+        assert!(!err, "{said}");
+        assert!(said.starts_with("The owner sees it as text"), "{said}");
+        assert!(said.contains(why), "{said}");
+    }
+    let (refused, err) = text(&a[8]);
     assert!(err && refused.contains("only reads"), "{refused}");
 
-    let (story, err) = text(&a[6]);
-    assert!(err && story.contains("S999"), "{story}");
+    let list = names(&a[9]);
+    assert_eq!(list[..7], BASE[..7]);
+    assert_eq!(list[7..], ["show"]);
 
-    let (row, err) = text(&a[7]);
-    assert!(err && row.contains("Row 1 has 2 cells"), "{row}");
-
-    let list = names(&a[8]);
-    assert_eq!(list[..9], BASE);
-    assert_eq!(list[9..], SHOW);
-    let show = &a[8]["result"]["tools"][9];
-    assert_eq!(show["inputSchema"]["required"], json!(["ids"]));
-    assert!(
-        show["description"]
-            .as_str()
-            .unwrap()
-            .contains("pending decisions")
-    );
-
+    let items = shown(&w);
+    let kinds: Vec<&str> = items.iter().map(|(kind, _)| kind.as_str()).collect();
     assert_eq!(
-        view_items(&w),
-        [r#"{"kind":"view","view":{"kind":"decisions","ids":[1]}}"#]
+        kinds,
+        ["view", "view", "view", "text", "text", "text", "text"]
     );
+    for (_, body) in &items[..3] {
+        assert_eq!(body, &json!({"kind": "view", "view": view}));
+    }
+    assert!(items[5].1["text"].as_str().unwrap().contains("Rome"));
     let conn = rusqlite::Connection::open(agentsi_store::paths::db_path(&root(&w))).unwrap();
     let tickets: i64 = conn
         .query_row("select count(*) from tickets", [], |r| r.get(0))
@@ -238,22 +230,16 @@ fn a_desk_session_shows_a_view_and_a_bad_call_is_an_error_result() {
 }
 
 #[test]
-fn an_unknown_session_is_an_error_and_no_session_lists_no_show_tool() {
+fn an_unknown_session_is_an_error_and_no_session_lists_no_show() {
     let w = work();
-    let a = session(
-        &w,
-        &[("AGENTSI_DESK_SESSION", "not-a-session")],
-        &[("show_decisions", json!({"ids": [1]}))],
-    );
+    let show = [("show", json!({"view": {"kind": "decisions", "ids": [1]}}))];
+    let a = session(&w, &[("AGENTSI_DESK_SESSION", "not-a-session")], &show);
     let (unknown, err) = text(&a[1]);
     assert!(err && unknown.contains("not-a-session"), "{unknown}");
-    assert!(view_items(&w).is_empty());
+    assert!(shown(&w).is_empty());
 
-    let b = session(&w, &[], &[("show_decisions", json!({"ids": [1]}))]);
-    assert_eq!(
-        text(&b[1]),
-        ("MCP error -32602: Tool show_decisions not found", true)
-    );
+    let b = session(&w, &[], &show);
+    assert_eq!(text(&b[1]), ("MCP error -32602: Tool show not found", true));
     assert_eq!(names(&b[2]), BASE);
     let c = session(&w, &[("AGENTSI_DESK_SESSION", " ")], &[]);
     assert_eq!(names(&c[1]), BASE);
@@ -297,7 +283,10 @@ fn the_server_starts_no_trigger_with_each_one_on() {
                 "add_ticket",
                 json!({"product": "alpha", "kind": "todo", "title": "t"}),
             ),
-            ("show_tickets", json!({"product": "alpha"})),
+            (
+                "show",
+                json!({"view": {"kind": "tickets", "ids": ["C001"]}}),
+            ),
         ],
     );
     std::thread::sleep(std::time::Duration::from_secs(1));

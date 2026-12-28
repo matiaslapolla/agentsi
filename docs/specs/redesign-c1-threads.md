@@ -16,7 +16,7 @@ A project had one conversation. "New conversation" deleted it. A message during 
 
 ## Non-goals
 
-- A screen. The present front desk works on the newest conversation of the project.
+- A screen.
 - Permission questions, modes and sessions of a terminal (unit C2). An agent still only reads.
 - `@all` (unit M1): see `redesign-m1-meetings.md`.
 - The one tool `show` with 12 components, and the colors of code (info-2). They are of unit U1.
@@ -90,7 +90,7 @@ A change of the project makes one row, in the newest conversation with a message
 
 `crates/agentsi-proto/src/threads_api.rs` and the topic `threads`. `threads.changed` has the whole row of the list, and `threads.item` an item that is new or that changed, by its `seq`. `threads.delta` has the offset of its text, so a client that reads in the middle of an answer drops what it has.
 
-`desk.*` works on the newest conversation that is not archived, and goes away with the present screen. `desk.show` stays for `agentsi mcp`, which finds its conversation by its own session id. `desk.reset` makes a new conversation and deletes nothing.
+`threads.show` is for `agentsi mcp`, which finds its conversation by its own session id. It stores the component of the tool `show` (`show_api.rs`). Data that is no component, or that names a thing that the project does not have, is stored as a `text` item, and the answer says why. Unit U1 removed `desk.*`, the topic `desk` and `threads.check`.
 
 ### For the later units
 
@@ -111,5 +111,5 @@ A change of the project makes one row, in the newest conversation with a message
 - [x] Both providers get text and images through one interface, and each answer says its provider and model (`an_image_goes_with_its_message`, `a_step_and_a_change_of_the_model_…`, `agents_api`).
 - [x] An item of an unknown kind shows as text (`an_item_of_an_unknown_kind_…`).
 - [x] A search in 10,000 messages is fast (`search_is_fast_with_ten_thousand_messages`), and a key in a repo of 100,000 files too (`a_key_in_a_repo_…`).
-- [x] The front desk and `agentsi mcp` work on the right conversation (`desk_session`, `the_front_desk_follows_…`, `mcp_desk`).
+- [x] `agentsi mcp` works on the right conversation (`thread_process`, `mcp_desk`).
 - [ ] An interrupt, a kill with a resume, and an image with the real Claude Code and Codex and a login. No test here runs them.

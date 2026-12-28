@@ -1,5 +1,5 @@
 //! `agents.*` on a real core, with a fake `claude` and a fake `codex` on its PATH: create, edit,
-//! versions, archive, draft, try, the state of each provider, and the front desk on Codex.
+//! versions, archive, draft, try, the state of each provider, and a conversation on Codex.
 
 mod common;
 
@@ -28,6 +28,7 @@ esac
 const CODEX: &str = r#"#!/bin/sh
 dir="$(dirname "$0")/codex.d"
 echo x >> "$dir/starts"
+echo "$$" >> "$dir/pids"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$dir/stdin"
   id="$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')"
@@ -143,7 +144,7 @@ fn start(dir: &TempDir, w: &World) -> (CoreProc, Framed) {
         ],
     );
     let mut c = Framed::connect(&core.socket.path);
-    c.ok("core.subscribe", json!({"topics": ["desk", "data"]}));
+    c.ok("core.subscribe", json!({"topics": ["threads", "data"]}));
     (core, c)
 }
 
@@ -343,6 +344,27 @@ fn a_draft_and_a_try_are_paid_and_save_nothing() {
     assert_eq!(kind(&r), "invalid", "{r}");
 }
 
+/// A conversation of `alpha` with `pm`. An empty one is used again.
+fn talk(c: &mut Framed) -> String {
+    let r = c.ok("threads.create", json!({"product": "alpha"}));
+    r["thread"]["id"].as_str().unwrap().to_string()
+}
+
+fn get(c: &mut Framed, id: &str) -> Value {
+    c.ok("threads.get", json!({"thread": id}))
+}
+
+fn say(c: &mut Framed, id: &str, text: &str) {
+    c.ok("threads.send", json!({"thread": id, "text": text}));
+    wait_until("the answer", || get(c, id)["thread"]["state"] == "idle");
+}
+
+/// Waits for the end of the last process that wrote its number into `file`.
+fn gone(what: &str, file: &Path) {
+    let pid: i32 = read(file).lines().last().unwrap().parse().unwrap();
+    wait_until(what, || !common::alive(pid));
+}
+
 fn codex_pm(c: &mut Framed) -> Value {
     let pm = c.ok("agents.get", json!({"id": "pm"}));
     c.ok(
@@ -374,8 +396,9 @@ fn a_provider_that_cannot_run_says_so_and_the_other_one_never_takes_its_place() 
     let pm = codex_pm(&mut c);
     assert_eq!(pm["provider"]["name"], "OpenAI Codex (Experimental)");
     assert_eq!(pm["state"]["kind"], "missing");
+    let id = talk(&mut c);
     let calls: [(&str, Value); 4] = [
-        ("desk.send", json!({"product": "alpha", "text": "Hi"})),
+        ("threads.send", json!({"thread": id, "text": "Hi"})),
         (
             "meeting.ask",
             json!({"product": "alpha", "role": "pm", "question": "Q"}),
@@ -394,9 +417,9 @@ fn a_provider_that_cannot_run_says_so_and_the_other_one_never_takes_its_place() 
         assert!(message(&r).contains("not installed"), "{method}: {r}");
     }
     assert_eq!(read(&w.bin.join("claude-calls")), "", "Claude never ran");
-    let history = c.ok("desk.history", json!({"product": "alpha"}));
-    assert_eq!(history["state"], "auth");
-    assert!(history["message"].as_str().unwrap().contains("Codex"));
+    let view = &get(&mut c, &id)["thread"];
+    assert_eq!(view["state"], "auth");
+    assert!(view["message"].as_str().unwrap().contains("Codex"));
 
     // Too old, then signed out.
     install_codex(&w);
@@ -428,11 +451,11 @@ fn a_provider_that_cannot_run_says_so_and_the_other_one_never_takes_its_place() 
 }
 
 #[test]
-fn the_front_desk_and_a_question_run_on_codex_with_a_token_limit() {
+fn a_conversation_and_a_question_run_on_codex_with_a_token_limit() {
     let dir = TempDir::new();
     let w = setup(&dir);
     install_codex(&w);
-    let session = {
+    let (id, session) = {
         let (_core, mut c) = start(&dir, &w);
         codex_pm(&mut c);
         let r = c.ok(
@@ -443,19 +466,14 @@ fn the_front_desk_and_a_question_run_on_codex_with_a_token_limit() {
         assert_eq!(r["usage"]["provider"], "codex");
         assert_eq!(r["usage"]["cost_usd"], 0.0);
         assert_eq!(r["usage"]["output_tokens"], 10);
-        c.ok("desk.send", json!({"product": "alpha", "text": "Hi"}));
-        wait_until("the reply of Codex", || {
-            c.ok("desk.history", json!({"product": "alpha"}))["state"] == "idle"
-        });
-        let h = c.ok("desk.history", json!({"product": "alpha"}));
-        assert_eq!(h["items"][1]["item"]["text"], "From Codex.");
-        assert_eq!(h["items"][2]["item"]["tokens"], 110);
-        let r = c.call(
-            "desk.configure",
-            json!({"product": "alpha", "model": "opus"}),
-        );
+        let id = talk(&mut c);
+        say(&mut c, &id, "Hi");
+        let items = get(&mut c, &id)["items"].clone();
+        assert_eq!(items[1]["item"]["text"], "From Codex.");
+        assert_eq!(items[2]["item"]["tokens"], 110);
+        let r = c.call("threads.configure", json!({"thread": id, "model": "opus"}));
         assert!(message(&r).contains("(Experimental)"), "{r}");
-        h["session"].as_str().unwrap().to_string()
+        (id, cell(&w.home, "select session from thread_agents"))
     };
     assert_ne!(session, THREAD, "agentsi mcp has its own id");
     let stdin = read(&w.bin.join("codex.d/stdin"));
@@ -480,22 +498,17 @@ fn the_front_desk_and_a_question_run_on_codex_with_a_token_limit() {
 
     // A new core continues the thread. An agent that goes back to Claude starts a new one there.
     let (_core, mut c) = start(&dir, &w);
-    c.ok("desk.send", json!({"product": "alpha", "text": "More"}));
-    wait_until("the second reply", || {
-        c.ok("desk.history", json!({"product": "alpha"}))["state"] == "idle"
-    });
+    say(&mut c, &id, "More");
     assert!(read(&w.bin.join("codex.d/stdin")).contains("\"method\":\"thread/resume\""));
     c.ok("agents.revert", json!({"id": "pm", "version": 1}));
-    wait_until("the process of Codex ends", || {
-        c.ok("desk.history", json!({"product": "alpha"}))["state"] == "stopped"
-    });
-    c.ok("desk.send", json!({"product": "alpha", "text": "And now?"}));
-    let h = c.ok("desk.history", json!({"product": "alpha"}));
-    let note = h["items"]
+    gone("the process of Codex ends", &w.bin.join("codex.d/pids"));
+    c.ok("threads.send", json!({"thread": id, "text": "And now?"}));
+    let items = get(&mut c, &id)["items"].clone();
+    let note = items
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["item"]["kind"] == "note")
+        .find(|i| i["item"]["kind"] == "info")
         .unwrap();
     let text = note["item"]["text"].as_str().unwrap();
     assert!(text.starts_with("This agent runs on Claude now."), "{text}");
@@ -504,11 +517,12 @@ fn the_front_desk_and_a_question_run_on_codex_with_a_token_limit() {
     });
 }
 
-/// A front desk that keeps its process, and refuses the id of a conversation that it had.
-const CLAUDE_DESK: &str = r#"#!/bin/sh
+/// A `claude` that keeps its process, and refuses the id of a session that it had.
+const CLAUDE_TALK: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 if [ "$1" = auth ]; then cat "$dir/auth"; exit 0; fi
 if [ "$1" = --version ]; then echo '2.1.358 (Claude Code)'; exit 0; fi
+echo "$$" >> "$dir/pids"
 last=
 for a in "$@"; do
   if [ "$last" = --session-id ]; then
@@ -525,37 +539,31 @@ done
 "#;
 
 #[test]
-fn the_front_desk_goes_to_codex_and_back_to_claude() {
+fn a_conversation_goes_to_codex_and_back_to_claude() {
     let dir = TempDir::new();
     let w = setup(&dir);
     install_codex(&w);
-    program(&w.bin.join("claude"), CLAUDE_DESK);
+    program(&w.bin.join("claude"), CLAUDE_TALK);
     let (_core, mut c) = start(&dir, &w);
+    let id = talk(&mut c);
     let ask = |c: &mut Framed, replies: usize| {
-        c.ok("desk.send", json!({"product": "alpha", "text": "Hi"}));
-        wait_until("a reply", || {
-            let h = c.ok("desk.history", json!({"product": "alpha"}));
-            let items = h["items"].as_array().unwrap();
-            let count = |kind: &str| items.iter().filter(|i| i["item"]["kind"] == kind).count();
-            assert_eq!(count("error"), 0, "{h}");
-            h["state"] == "idle" && count("end") == replies
-        });
+        say(c, &id, "Hi");
+        let items = get(c, &id)["items"].clone();
+        let items = items.as_array().unwrap();
+        let count = |kind: &str| items.iter().filter(|i| i["item"]["kind"] == kind).count();
+        assert_eq!((count("error"), count("end")), (0, replies), "{items:?}");
     };
-    let stopped = |c: &mut Framed| {
-        wait_until("the old process ends", || {
-            c.ok("desk.history", json!({"product": "alpha"}))["state"] == "stopped"
-        });
-    };
+    let (claude, codex) = (w.bin.join("pids"), w.bin.join("codex.d/pids"));
     ask(&mut c, 1);
     codex_pm(&mut c);
-    stopped(&mut c);
+    gone("the process of Claude ends", &claude);
     ask(&mut c, 2);
     c.ok("agents.revert", json!({"id": "pm", "version": 1}));
-    stopped(&mut c);
+    gone("the process of Codex ends", &codex);
     ask(&mut c, 3);
     let had = read(&w.bin.join("had"));
     let had: Vec<&str> = had.lines().collect();
-    assert_eq!(had.len(), 2, "each conversation has an id of its own");
+    assert_eq!(had.len(), 2, "each session has an id of its own");
     // A change that stays on Claude goes on with the last conversation.
     let pm = c.ok("agents.get", json!({"id": "pm"}));
     c.ok("agents.revert", json!({"id": "pm", "version": 2}));
@@ -563,7 +571,7 @@ fn the_front_desk_goes_to_codex_and_back_to_claude() {
         "agents.revert",
         json!({"id": "pm", "version": pm["version"]}),
     );
-    stopped(&mut c);
+    gone("the process of Claude ends", &claude);
     ask(&mut c, 4);
     assert_eq!(read(&w.bin.join("resumed")).trim(), had[1]);
 }

@@ -436,7 +436,7 @@ impl Actor {
             .map_err(|e| e.to_string())?;
         let (seq, permission) = stored.ok_or("the conversation is gone")?;
         slot.asks.insert(id.clone(), keys);
-        items::publish(core, &self.s.thread, &[seq], true);
+        items::publish(core, &self.s.thread, &[seq]);
         core.publish::<ThreadsPermission>(&PermissionResult { permission });
         told(core, &inner, &self.s.thread);
         Ok(id)

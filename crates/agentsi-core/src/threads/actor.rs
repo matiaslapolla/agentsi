@@ -9,13 +9,12 @@ use super::run::{EARLIER, claim_queue, go, next_waiting, turn_over};
 use super::{Limits, Running, ask, auth, compose, open_store, rpc_store, sync};
 use crate::providers;
 use crate::state::{Core, lock};
-use agentsi_agency::desk::auth::Auth;
+use agentsi_agency::desk::auth::{Auth, AuthState};
 use agentsi_agency::desk::process::Waker;
 use agentsi_agency::provider::{
     self, Event, Fault, FaultKind, Image, Outcome, ProviderId, Providers, Session, Spec, Step,
     TurnEnd,
 };
-use agentsi_proto::desk_session_api::{AuthState, DeskDelta, DeskDeltaParams};
 use agentsi_proto::permission_api::Mode;
 use agentsi_proto::threads_api::{
     LiveText, StepKind, StepStatus, ThreadItem, ThreadState, ThreadsDelta, ThreadsDeltaParams,
@@ -597,16 +596,12 @@ impl Actor {
         let offset = live.text.len() as u64;
         live.text.push_str(&text);
         self.core.publish::<ThreadsDelta>(&ThreadsDeltaParams {
-            product: product.clone(),
+            product,
             thread: self.s.thread.clone(),
             agent: self.s.agent.clone(),
             offset,
-            text: text.clone(),
+            text,
         });
-        if super::is_newest(&self.core, &product, &self.s.thread) {
-            self.core
-                .publish::<DeskDelta>(&DeskDeltaParams { product, text });
-        }
     }
 
     /// Stores a step, or its new state in the same item.
