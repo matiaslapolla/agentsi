@@ -21,10 +21,7 @@ pub type Dispatch = Rc<dyn Fn(Verdict, &mut App) -> Task<Result<(), String>>>;
 
 enum Phase {
     /// Undo is possible. Dropping the timer stops it.
-    Waiting(
-        Dispatch,
-        #[expect(dead_code, reason = "held to keep the timer")] Task<()>,
-    ),
+    Waiting(Dispatch, Task<()>),
     Applying,
     Applied,
     Failed(SharedString),

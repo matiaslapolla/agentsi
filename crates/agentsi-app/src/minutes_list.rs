@@ -5,25 +5,19 @@
 //! The list has no field for the call, so it asks `call.get` for the rows in view, once for
 //! each row and each read of the list.
 
-use agentsi_ui::components::list_scrollbar;
 use std::collections::{HashMap, HashSet};
 
 use agentsi_proto::call_api::{CallGet, CallGetParams};
 use agentsi_proto::desk_api::{self, MinutesListParams, MinutesRow};
 use agentsi_ui::bench::Bench;
-use agentsi_ui::components::{Button, ListRow};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::space;
-use gpui_kit::component::IconName;
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{Button, Gap, Icon, Row, Tone, layout};
 use gpui_kit::*;
 
 use crate::bench::BenchHandle;
 use crate::model::CoreState;
 use crate::nav::{Nav, ScreenRequest};
-use crate::screens::parts::{
-    CallInfo, Live, Load, first_screen_ready, minutes_meta, minutes_status, notice, reload_hint,
-};
+use crate::screens::detail::{self, Fetch};
+use crate::screens::parts::{CallInfo, Live, first_screen_ready, minutes_meta};
 
 /// The rows that a Page Up or a Page Down moves the cursor.
 const PAGE: usize = 10;
@@ -31,7 +25,7 @@ const PAGE: usize = 10;
 pub struct MinutesList {
     product: String,
     core: Entity<CoreState>,
-    data: Load<Vec<MinutesRow>>,
+    data: Fetch<Vec<MinutesRow>>,
     scroll: UniformListScrollHandle,
     cursor: usize,
     focus: FocusHandle,
@@ -61,7 +55,7 @@ impl MinutesList {
         let mut list = MinutesList {
             product,
             core,
-            data: Load::Loading,
+            data: Fetch::default(),
             scroll: UniformListScrollHandle::new(),
             cursor: 0,
             focus: cx.focus_handle().tab_stop(true),
@@ -103,9 +97,7 @@ impl MinutesList {
                     return;
                 }
                 this.data.settle(result);
-                if let Load::Ready(rows) = &this.data {
-                    this.cursor = this.cursor.min(rows.len().saturating_sub(1));
-                }
+                this.cursor = this.cursor.min(this.rows().len().saturating_sub(1));
                 first_screen_ready();
                 cx.notify();
             });
@@ -114,10 +106,7 @@ impl MinutesList {
     }
 
     fn rows(&self) -> &[MinutesRow] {
-        match &self.data {
-            Load::Ready(rows) => rows,
-            _ => &[],
-        }
+        self.data.value().map_or(&[], |rows| rows)
     }
 
     /// Asks `call.get` for the minutes in `range` that it was not asked for yet.
@@ -203,103 +192,115 @@ impl MinutesList {
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(b) = &self.bench {
             let max = self.scroll.0.borrow().base_handle.max_offset().y;
-            let range = f32::from(max).max(1.);
-            if let Some(off) = b.scroll_offset(Pixels::from(range)) {
+            if let Some(off) = b.scroll_offset(max) {
                 self.scroll
                     .0
                     .borrow()
                     .base_handle
-                    .set_offset(point(Pixels::ZERO, -off));
+                    .set_offset(point(Default::default(), -off));
                 window.request_animation_frame();
             }
         }
-        let focused = self.focus.is_focused(window);
-        list_scrollbar(
-            uniform_list(
-                "minutes-list",
-                self.rows().len(),
-                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                    this.ask_calls(range.clone(), cx);
-                    range
-                        .filter_map(|i| {
-                            let m = this.rows().get(i)?;
-                            let id = m.id.clone();
-                            let product = this.product.clone();
-                            let play = this.has_call(&m.id).then(|| {
-                                let (product, id) = (product.clone(), id.clone());
-                                Button::new(("minutes-play", i))
-                                    .ghost()
-                                    .small()
-                                    .icon(IconName::Play)
-                                    .on_click(move |_, _, cx| {
-                                        // The row under the mark must not open the minutes too.
-                                        cx.stop_propagation();
-                                        Nav::open(cx, ScreenRequest::call(&product, &id));
-                                    })
+        let shows = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        uniform_list(
+            "minutes-list",
+            self.rows().len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                this.ask_calls(range.clone(), cx);
+                range
+                    .filter_map(|i| {
+                        let m = this.rows().get(i)?;
+                        let id = m.id.clone();
+                        let product = this.product.clone();
+                        let play = this.has_call(&m.id).then(|| {
+                            let (product, id) = (product.clone(), id.clone());
+                            div()
+                                .debug_selector(move || format!("button:minutes-play-{i}"))
+                                .flex_none()
+                                .child(
+                                    Button::icon(("minutes-play", i), Icon::Play, "Listen")
+                                        .on_press(move |_, cx| {
+                                            Nav::open(cx, ScreenRequest::call(&product, &id));
+                                        }),
+                                )
+                        });
+                        let mut row = Row::new(("minutes-row", i), m.question.clone())
+                            .detail(minutes_meta(m))
+                            .selected(this.cursor == i)
+                            .cursor(shows && this.cursor == i);
+                        match m.status.as_deref() {
+                            Some("valid") => row = row.badge("valid", Tone::Ok),
+                            Some("invalid") => row = row.badge("invalid", Tone::Danger),
+                            Some(other) => row = row.badge(other.to_string(), Tone::Quiet),
+                            None => {}
+                        }
+                        let me = cx.weak_entity();
+                        let row = row.on_open(move |window, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.cursor = i;
+                                window.focus(&this.focus, cx);
+                                this.open(i, cx);
+                                cx.notify();
                             });
-                            let trailing = div()
-                                .flex()
-                                .items_center()
-                                .gap(space(2))
-                                .when_some(play, |el, b| el.child(b))
-                                .child(minutes_status(m.status.as_deref()));
-                            let row = ListRow::new(("minutes-row", i), m.question.clone())
-                                .meta(minutes_meta(m))
-                                .selected(this.cursor == i)
-                                .focused(this.cursor == i && focused)
-                                .trailing(trailing)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.cursor = i;
-                                    window.focus(&this.focus, cx);
-                                    Nav::open(cx, ScreenRequest::minute(&product, &id));
-                                    cx.notify();
-                                }));
-                            Some(div().pad_x(space(1)).child(row))
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .p(space(1)),
-            &self.scroll,
+                        });
+                        Some(
+                            layout::line(Gap::Tight)
+                                .flex_nowrap()
+                                .w_full()
+                                .child(
+                                    div()
+                                        .debug_selector(move || format!("list-row:minutes-row-{i}"))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(row),
+                                )
+                                .children(play),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
         )
+        .track_scroll(&self.scroll)
+        .size_full()
         .into_any_element()
     }
 }
 
 impl Render for MinutesList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match &self.data {
-            Load::Loading => notice("Reading the minutes…", None).into_any_element(),
-            Load::Failed(e) => notice(
-                format!("The minutes did not load: {e}"),
-                Some(reload_hint(cx)),
-            )
-            .into_any_element(),
-            Load::Ready(rows) if rows.is_empty() => notice(
-                "No minutes for this product yet.",
-                Some("Convene a meeting with agentsi meet.".into()),
-            )
-            .into_any_element(),
-            Load::Ready(_) => self.list(window, cx),
+        let retry = {
+            let me = cx.weak_entity();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.reload(cx));
+            }
         };
-        div()
+        let stale = detail::stale(&self.data, &self.core, cx, retry.clone());
+        let body = match self.data.value() {
+            None => detail::not_loaded(&self.data, "the minutes", retry).into_any_element(),
+            Some(rows) if rows.is_empty() => {
+                let product = self.product.clone();
+                detail::empty(
+                    "No minutes for this project yet.",
+                    agentsi_ui::kit::Button::primary("minutes-start-meeting", "Start a meeting")
+                        .on_press(move |_, cx| Nav::open(cx, ScreenRequest::meeting(&product))),
+                )
+                .into_any_element()
+            }
+            Some(_) => self.list(window, cx),
+        };
+        layout::rest()
             .id("minutes-body")
             .track_focus(&self.focus)
             .key_context("MinutesList")
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(body)
+            .children(stale.map(|s| layout::panel(Gap::Small).flex_none().child(s)))
+            .child(layout::rest().child(body))
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{CallInfo, Load, MinutesList, MinutesRow, cursor_after};
+    use super::{CallInfo, MinutesList, MinutesRow, cursor_after};
     use crate::link::Link;
     use crate::model::CoreState;
     use crate::nav::{Nav, ScreenRequest};
@@ -349,7 +350,7 @@ pub(crate) mod tests {
         cx: &mut VisualTestContext,
     ) {
         list.update(cx, |l, cx| {
-            l.data = Load::Ready(rows);
+            l.data.settle(Ok(rows));
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -358,6 +359,45 @@ pub(crate) mod tests {
     /// The ids of the rows read.
     pub(crate) fn ids(list: &MinutesList) -> Vec<String> {
         list.rows().iter().map(|m| m.id.clone()).collect()
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "writes images"]
+    fn shots_of_minutes_list() {
+        use crate::screens::minutes::MinutesScreen;
+        use crate::shots::{core, take};
+        use gpui_kit::AppContext as _;
+        let show = |state: &str, setup: fn(&mut MinutesList)| {
+            take(state, move |_, cx| {
+                let (core, other) = core(cx);
+                let screen = cx.new(|cx| MinutesScreen::new("demo".into(), core, cx));
+                let list = screen.read(cx).list();
+                list.update(cx, |l, _| setup(l));
+                (screen.into(), other)
+            });
+        };
+        show("list-loading", |_| {});
+        show("list-error", |l| {
+            l.data.settle(Err("The core did not answer.".into()));
+        });
+        show("list-empty", |l| l.data.settle(Ok(Vec::new())));
+        show("list-stale", |l| {
+            l.data.settle(Ok(rows(3)));
+            l.data.settle(Err("The core did not answer.".into()));
+        });
+        show("list-long", |l| {
+            let mut many = rows(500);
+            many[0].question = "Why do reminders get lost when the date field stays empty and \
+                                nobody looks at the last page of the list?"
+                .into();
+            many[1].status = Some("invalid".into());
+            l.data.settle(Ok(many));
+            let call = CallInfo {
+                audio: true,
+                render: None,
+            };
+            l.calls.insert("m0".into(), call);
+        });
     }
 
     #[gpui::test]

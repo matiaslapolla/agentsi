@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use agentsi_ui::kit::{self, CopyButton, Gap, Notice, Scroller, layout};
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::{CoreState, LinkState};

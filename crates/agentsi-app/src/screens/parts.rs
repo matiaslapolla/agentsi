@@ -179,16 +179,7 @@ pub fn minutes_status(status: Option<&str>) -> Tag {
     }
 }
 
-/// The tag of the mark of a priority.
-pub fn mark_tag(mark: Option<&str>) -> Tag {
-    match mark {
-        Some("accepted") => status_tag("accepted", Status::Ok),
-        Some("changed") => status_tag("changed", Status::Info),
-        Some("rejected") => status_tag("rejected", Status::Danger),
-        Some(other) => neutral_tag(other.to_string()),
-        None => neutral_tag("unmarked"),
-    }
-}
+pub use super::marks::mark_tag;
 
 /// The tag of a decision status. A decision with no row in the store is "not recorded".
 pub fn decision_tag(status: &str, recorded: bool) -> Tag {
@@ -205,13 +196,9 @@ pub fn decision_tag(status: &str, recorded: bool) -> Tag {
 
 /// The meta line of a minutes row: id, date, `3/5 marked` and `heard`.
 pub fn minutes_meta(m: &agentsi_proto::desk_api::MinutesRow) -> String {
-    let marked = m.marks.accepted + m.marks.changed + m.marks.rejected;
-    let total = marked + m.marks.unmarked;
     let mut parts = vec![m.id.clone()];
     parts.extend(m.created_at.as_deref().map(crate::format::date_of));
-    if total > 0 {
-        parts.push(format!("{marked}/{total} marked"));
-    }
+    parts.extend(super::marks::marked_count(&m.marks));
     if m.heard {
         parts.push("heard".into());
     }

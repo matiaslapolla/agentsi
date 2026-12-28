@@ -25,6 +25,7 @@ pub mod form;
 pub mod git;
 pub mod git_config;
 pub mod guide;
+pub mod marks;
 pub mod meeting;
 pub mod memory;
 pub mod minute;
