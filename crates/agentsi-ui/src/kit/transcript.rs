@@ -23,6 +23,10 @@ type RowOf = Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>;
 pub struct Place {
     list: ListState,
     away: Rc<Cell<bool>>,
+    /// The width of the list in this frame.
+    width: Rc<Cell<Pixels>>,
+    /// The keyboard is in the messages, so Tab can go to a control that is out of view.
+    keyboard: Rc<Cell<bool>>,
 }
 
 impl Place {
@@ -42,7 +46,18 @@ impl Place {
                 window.defer(cx, move |window, cx| near(window, cx));
             }
         });
-        Place { list, away }
+        Place {
+            list,
+            away,
+            width: Rc::default(),
+            keyboard: Rc::default(),
+        }
+    }
+    pub(super) fn width(&self) -> Pixels {
+        self.width.get()
+    }
+    pub(super) fn has_keyboard(&self) -> bool {
+        self.keyboard.get()
     }
     pub fn len(&self) -> usize {
         self.list.item_count()
@@ -115,7 +130,11 @@ impl RenderOnce for Transcript {
             .read(cx)
             .clone()
             .tab_stop(true);
-        let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+        let keyboard = window.last_input_was_keyboard();
+        let ring = focus.is_focused(window) && keyboard;
+        let inside = keyboard && focus.contains_focused(window, cx);
+        self.place.keyboard.set(inside);
+        let width = self.place.width.clone();
         let (keys, end) = (self.place.clone(), self.place.clone());
         let on_focus = focus.clone();
         let away = self.place.away.get() && !self.place.list.is_following_tail();
@@ -151,6 +170,15 @@ impl RenderOnce for Transcript {
                 window.refresh();
                 cx.stop_propagation();
             })
+            // Before the list, because its rows ask for the width.
+            .child(
+                canvas(
+                    move |bounds, _, _| width.set(bounds.size.width),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(
                 list(self.place.list.clone(), move |i, window, cx| {
                     let column = div()

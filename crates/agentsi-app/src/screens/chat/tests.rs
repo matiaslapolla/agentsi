@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use super::ChatScreen;
 use super::rows::Kind;
+use super::{ChatScreen, Prose};
 use crate::model::{CoreState, LinkState, take_event};
 use crate::screens::changes::ChangesScreen;
 use crate::shell::fake::{Data, FakeCore, item, note, product, said, thread};
@@ -206,12 +206,7 @@ fn a_reply_streams_into_one_row_and_its_item_closes_it(cx: &mut TestAppContext) 
     let text = r.chat.read_with(r.cx, |c, cx| {
         let live = c.live.as_ref().unwrap();
         assert_eq!(live.bytes, 10);
-        live.text
-            .read(cx)
-            .rendered_text()
-            .as_str()
-            .trim_end()
-            .to_string()
+        live.text.read(cx).rendered_text(cx).trim_end().to_string()
     });
     assert_eq!(text, "Two things");
     r.item(said(3, "Two things."));
@@ -1184,4 +1179,298 @@ fn try_again_after_a_login_sends_what_the_owner_wrote_and_no_old_message(cx: &mu
     r.write("New question");
     r.act(|c, window, cx| c.go_on(window, cx));
     assert_eq!(r.asked("threads.send")[0]["text"], "New question");
+}
+
+// ---- A long reply ---------------------------------------------------------------------
+
+/// A reply with each kind of block, `n` times.
+pub(super) fn long(n: usize) -> String {
+    (1..=n)
+        .map(|i| {
+            format!(
+                "## Step {i}\n\nThe queue drops a job after **one** failure. See \
+                 [the page](https://example.com/{i}), and wait for the answer of the provider \
+                 before the next job starts.\n\n\
+                 - Read the state of job `{i}`.\n- Write one line.\n\n  More about it.\n\n\
+                 1. First\n2. Second\n\n> A quote {i}\n\n| Try | Wait |\n|---|---|\n| {i} | 2 s |\n\n\
+                 ```rust\nfn retry_{i}() {{\n    send();\n\n    sleep();\n}}\n```\n\n\
+                 ### Part {i}\n\nA last word {i}.\n\n---\n\nAfter the line {i}.\n\n"
+            )
+        })
+        .collect()
+}
+
+impl Rig<'_> {
+    /// Streams `text` in parts of `size` bytes, with one frame for each. The text is ASCII.
+    fn stream(&mut self, text: &str, size: usize) {
+        for (i, part) in text.as_bytes().chunks(size).enumerate() {
+            let part = std::str::from_utf8(part).unwrap();
+            self.chat.update(self.cx, |c, cx| {
+                c.stream("pm", (i * size) as u64, part, cx);
+                c.sync(cx);
+            });
+            self.frame();
+        }
+    }
+
+    fn frame(&mut self) {
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| {
+            agentsi_ui::kit::restart_probes();
+            window.draw(cx).clear(cx)
+        });
+    }
+
+    fn live(&self) -> Entity<Prose> {
+        self.chat
+            .read_with(self.cx, |c, _| c.live.as_ref().unwrap().text.clone())
+    }
+
+    /// The bytes of the reply that one frame lays out.
+    fn laid_out(&mut self, prose: &Entity<Prose>) -> usize {
+        let count = |r: &Self| prose.read_with(r.cx, |p, _| p.laid_out());
+        let before = count(self);
+        self.chat.update(self.cx, |_, cx| cx.notify());
+        self.frame();
+        count(self) - before
+    }
+
+    /// Where the text of the last message is.
+    fn last_body(&mut self) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        self.frame();
+        let all = (0..40).filter_map(|i| self.cx.debug_bounds(format!("kit-body-{i}").leak()));
+        all.last().unwrap()
+    }
+
+    fn wheel(&mut self, y: f32) {
+        self.cx.simulate_event(gpui_kit::ScrollEvent {
+            position: gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(200.)),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(y),
+            )),
+            ..Default::default()
+        });
+        self.settle();
+    }
+
+    fn copied(&mut self) -> String {
+        self.keys("ctrl-c");
+        let item = self.cx.read_from_clipboard();
+        item.and_then(|i| i.text()).unwrap_or_default()
+    }
+}
+
+/// A chat with the reply `text`, which came as a stream or was there at the start.
+fn with_reply<'a>(cx: &'a mut TestAppContext, text: &str, streams: bool) -> Rig<'a> {
+    if !streams {
+        return rig(cx, data(vec![owner(1, "Hi"), said(2, text)]));
+    }
+    let mut r = rig(cx, data(vec![owner(1, "Hi")]));
+    r.row(|t| t["state"] = json!("working"));
+    r.stream(text, 64);
+    r
+}
+
+#[gpui::test]
+fn a_new_part_of_a_long_reply_does_no_work_for_its_finished_blocks(cx: &mut TestAppContext) {
+    let text = long(80);
+    assert!(text.len() > 30_000, "{}", text.len());
+    let mut r = with_reply(cx, &text[..text.len() - 64 * 20], true);
+    let prose = r.live();
+    let count = |r: &Rig| prose.read_with(r.cx, |p, _| p.laid_out());
+    let from = count(&r);
+    let at = text.len() - 64 * 20;
+    for i in 0..20 {
+        let part = &text[at + i * 64..at + (i + 1) * 64];
+        r.chat.update(r.cx, |c, cx| {
+            c.stream("pm", (at + i * 64) as u64, part, cx);
+            c.sync(cx);
+        });
+        r.frame();
+    }
+    let each = (count(&r) - from) / 20;
+    // The window shows about 2 KB of it. A part is laid out one time more when it ends.
+    assert!(each > 0 && each < 8_000, "{each} of {} bytes", text.len());
+    r.item(said(2, &text));
+    let stored = r.laid_out(&prose);
+    assert!(stored < 8_000, "{stored} bytes for the stored reply");
+}
+
+#[gpui::test]
+fn a_reply_that_ends_becomes_the_stored_item_with_no_jump(cx: &mut TestAppContext) {
+    let mut text = long(12);
+    // Each level of heading starts a part.
+    for level in 1..=6 {
+        text += &format!("{}\n\n{} Level\n\n", "word ".repeat(220), "#".repeat(level));
+    }
+    text += &format!("{}\n\nUnder\n===\n\nThe end.", "word ".repeat(220));
+    let mut whole = Vec::new();
+    // 28 px in place of 14 is text at 200%.
+    for size in [0, 14] {
+        for streams in [true, false] {
+            let mut r = with_reply(cx, &text, streams);
+            // The heights that the parts keep are of the old size.
+            let look = agentsi_ui::appearance::Appearance { text_offset: size };
+            r.cx.update(|_, cx| look.apply(cx));
+            r.settle();
+            if streams {
+                assert!(r.live().read_with(r.cx, |p, _| p.parts()) > 3);
+                let live = r.last_body();
+                r.item(said(2, &text));
+                assert_eq!(r.last_body().size, live.size, "at the end of the stream");
+            }
+            whole.push(r.last_body().size.height);
+        }
+    }
+    assert_eq!(whole[0], whole[1], "in parts and in one");
+    assert_eq!(whole[2], whole[3], "in parts and in one, with large text");
+    assert!(whole[2] > whole[0]);
+}
+
+#[gpui::test]
+fn a_stored_text_that_differs_from_the_stream_shows_whole_at_once(cx: &mut TestAppContext) {
+    let text = long(20);
+    let mut r = with_reply(cx, &format!("\n{text}"), true);
+    let live = r.last_body().size.height;
+    r.chat.update(r.cx, |c, cx| {
+        c.item(serde_json::from_value(said(2, &text)).unwrap(), cx);
+        c.sync(cx);
+    });
+    // One frame, before any work in the background.
+    r.cx.update(|window, cx| {
+        agentsi_ui::kit::restart_probes();
+        window.draw(cx).clear(cx)
+    });
+    let first = (0..40).filter_map(|i| r.cx.debug_bounds(format!("kit-body-{i}").leak()));
+    assert_eq!(first.last().unwrap().size.height, live);
+    assert_eq!(r.last_body().size.height, live);
+}
+
+#[gpui::test]
+fn a_press_between_two_blocks_puts_the_focus_in_the_reply(cx: &mut TestAppContext) {
+    let mut r = with_reply(cx, &long(12), true);
+    let body = r.last_body();
+    // The room between two blocks is at least 12 px. This goes over more than one part.
+    for up in (0..42).map(|i| 8. + i as f32 * 10.) {
+        r.act(|c, window, cx| c.ask(window, cx));
+        let at = body.bottom_left() + gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(-up));
+        r.cx.simulate_click(at, gpui_kit::Modifiers::default());
+        r.frame();
+        r.cx.simulate_keystrokes("ctrl-a");
+        r.frame();
+        assert!(r.copied().contains("Step 1\n"), "{up} px over the end");
+        r.cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    }
+}
+
+#[gpui::test]
+fn the_view_follows_a_long_reply_until_the_owner_scrolls_up(cx: &mut TestAppContext) {
+    let text = long(12);
+    let mut r = with_reply(cx, &text, true);
+    let follows = |r: &Rig| r.chat.read_with(r.cx, |c, _| c.place.follows());
+    assert!(follows(&r));
+    let end = r.last_body().bottom();
+    r.wheel(900.);
+    assert!(!follows(&r));
+    let up = r.last_body();
+    assert!(up.bottom() > end);
+    let prose = r.live();
+    let at = text.len() as u64;
+    r.delta(at, "\n\nMore of it.\n\nAnd more.");
+    assert_eq!(r.last_body().top(), up.top(), "the text in view stays");
+    // What comes into view draws in the same frame.
+    let shown = r.laid_out(&prose);
+    assert!(shown > 500 && shown < 8_000, "{shown}");
+    r.wheel(-9000.);
+    assert!(follows(&r));
+}
+
+#[gpui::test]
+fn the_parts_of_a_reply_select_and_copy_as_one_text(cx: &mut TestAppContext) {
+    let text = long(12);
+    let mut all = Vec::new();
+    for streams in [true, false] {
+        let mut r = with_reply(cx, &text, streams);
+        if streams {
+            assert!(r.live().read_with(r.cx, |p, _| p.parts()) > 2);
+        }
+        // The end is in view.
+        let body = r.last_body();
+        let end = body.bottom_left() + gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(-8.));
+        r.cx.simulate_click(end, gpui_kit::Modifiers::default());
+        r.settle();
+        r.keys("ctrl-a");
+        let copied = r.copied();
+        assert!(copied.contains("Step 1") && copied.contains("After the line 12."));
+        // From the end to a place far over the view, as a drag with a scroll goes.
+        let from = body.bottom_right() - gpui_kit::point(gpui_kit::px(4.), gpui_kit::px(8.));
+        let none = gpui_kit::Modifiers::default();
+        let left = gpui_kit::MouseButton::Left;
+        r.cx.simulate_mouse_down(from, left, none);
+        r.settle();
+        for y in [-40., -400., -8000.] {
+            let to = gpui_kit::point(body.left(), from.y + gpui_kit::px(y));
+            r.cx.simulate_mouse_move(to, left, none);
+            r.settle();
+        }
+        let to = gpui_kit::point(body.left(), from.y - gpui_kit::px(8000.));
+        r.cx.simulate_mouse_up(to, left, none);
+        r.settle();
+        let dragged = r.copied();
+        assert!(
+            dragged.contains("Step 1") && dragged.contains("Part 12"),
+            "{dragged}"
+        );
+        all.push((copied, dragged));
+    }
+    assert_eq!(all[0].0, all[1].0, "Ctrl+A");
+    assert_eq!(all[0].1, all[1].1, "a drag");
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_each_link_and_each_code_button_of_a_long_reply(cx: &mut TestAppContext) {
+    let mut stops = Vec::new();
+    for streams in [true, false] {
+        let mut r = with_reply(cx, &long(8), streams);
+        if streams {
+            r.item(said(2, &long(8)));
+        }
+        r.act(|c, window, cx| c.ask(window, cx));
+        let (mut opened, mut copied) = (Vec::new(), Vec::new());
+        for _ in 0..60 {
+            r.keys("shift-tab");
+            r.keys("enter");
+            // A press on a link ends when the key goes up.
+            let keystroke = gpui::Keystroke::parse("enter").unwrap();
+            r.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            if let Some(url) = r.cx.opened_url()
+                && opened.last() != Some(&url)
+            {
+                opened.push(url);
+            }
+            let text = r.cx.read_from_clipboard().and_then(|i| i.text());
+            copied.extend(text.filter(|t| t.starts_with("fn retry_")));
+        }
+        for all in [&mut opened, &mut copied] {
+            all.sort();
+            all.dedup();
+            assert_eq!(all.len(), 8, "{all:?}");
+        }
+        stops.push((opened, copied));
+    }
+    assert_eq!(stops[0], stops[1]);
+}
+
+#[gpui::test]
+fn the_parts_of_a_reply_read_as_the_whole_text(cx: &mut TestAppContext) {
+    let mut r = with_reply(cx, &long(6), true);
+    let prose = r.live();
+    let whole = r.chat.update(r.cx, |c, cx| {
+        let place = c.place.clone();
+        cx.new(|cx| Prose::new(&long(6), &place, cx))
+    });
+    r.settle();
+    let shown = |r: &Rig, p: &Entity<Prose>| p.read_with(r.cx, |p, cx| p.rendered_text(cx));
+    assert_eq!(shown(&r, &prose), shown(&r, &whole));
 }

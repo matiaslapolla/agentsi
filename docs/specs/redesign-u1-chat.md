@@ -24,7 +24,9 @@ The chat is the center of the app. The owner writes, sees what an agent does, sa
 - `screens/chat/mod.rs` reads the last items with `threads.get`, and older ones when the owner scrolls near the start. Events change the rows after that. A lost event, or a part of a message that did not come, reads the chat again, and the old rows stay on the screen. Events that come during a read apply after its answer, because the answer can be older.
 - `rows.rs` turns items into rows. A row has a key, so an event redraws only the rows that changed. Only the rows in view draw (`kit::Transcript`).
 - Steps that follow each other fold into one block. A message between two groups of steps stays in its place, so a turn can have more than one block. A failed step stays in view. A live block shows its last 3 steps.
-- The text that streams is one `TextViewState` until its stored item comes.
+- The text that streams is one `kit::Prose` until its stored item comes, and the stored item keeps it. A `Prose` is a row of parts, each with some finished blocks and its own `TextViewState`. New text goes only to the last part. A finished part keeps its height, and out of view it is only that height.
+- A part ends only at an empty line where the next block cannot belong to the one before it (`prose_cut.rs`). A case that is not sure is no cut: that costs time, and a wrong cut changes the text.
+- All parts are drawn while the window has a selection, while the keyboard is in the messages, and for a screen reader. Each of them needs the text that is out of view.
 
 ### The composer
 
@@ -102,23 +104,45 @@ The tests are in `crates/agentsi-app/src/screens/chat/tests.rs` when no other fi
 - [x] Without a local voice, Play offers the download and then speaks. `without_a_local_voice_play_offers_the_download_and_then_speaks`, `the_end_of_a_download_reaches_the_voice` in `shell/tests.rs`
 - [x] A failed read says why and offers "Try again". `a_failed_read_says_why_and_a_new_one_shows_the_chat`
 - [x] 2,000 items open and stream, and a chat at rest asks for no frame. `two_thousand_items_open_scroll_and_stream_in_little_time`, `a_chat_at_rest_asks_for_no_frame_and_reads_nothing`, `agentsi-app --bench stream --wheel`
+- [x] A new part of a long reply does no work for its finished blocks. The test counts the bytes that are laid out. `a_new_part_of_a_long_reply_does_no_work_for_its_finished_blocks`
+- [x] A reply that ends becomes its stored item with no jump, also with text at 200% and when the stored text differs. `a_reply_that_ends_becomes_the_stored_item_with_no_jump`, `a_stored_text_that_differs_from_the_stream_shows_whole_at_once`, and the images `chat-long-stream` and `chat-long-whole`, which are equal
+- [x] The view follows a long reply, and a scroll up stops that. `the_view_follows_a_long_reply_until_the_owner_scrolls_up`
+- [x] The parts select, copy and read as one text. `the_parts_of_a_reply_select_and_copy_as_one_text`, `a_press_between_two_blocks_puts_the_focus_in_the_reply`, `the_parts_of_a_reply_read_as_the_whole_text`
+- [x] The keyboard reaches each link and each copy button of a long reply. `the_keyboard_reaches_each_link_and_each_code_button_of_a_long_reply`
+- [x] A part never ends inside a list, a block of code or HTML. `crates/agentsi-ui/src/kit/prose_cut.rs`
 - [x] The screens read well at 420, 680 and 880 px, in light and dark, and with text at 200%. The images of the section above, by eye
 
 ## Speed
 
-Measured on 2026-12-28 with a release build, on a cloud machine with no screen: Intel Xeon 2.30 GHz, 4 threads, Xvfb at 1920x1200, and the CPU as the GPU (llvmpipe). Each bench ran once, with `--unfocused`.
+The line of the project is a frame p95 of 16 ms in `stream`. All the numbers are from release builds on 2026-12-28.
+
+**Before the parts of a reply**, main at `7e5f7e3a`, on an AMD Ryzen 5 5600G with an NVIDIA RTX 3050, in a headless sway of 1440x900:
 
 | Bench | Frame p95 | Render and layout p95 |
 |---|---|---|
-| `stream --items 0` | 20.0 ms | 13.8 ms |
-| `stream` (2,000 items) | 18.8 ms | 12.8 ms |
-| `stream --wheel` (2,000 items, the wheel turns) | 6.7 ms, one frame of 57 ms | 2.1 ms |
-| `idle --screen desk` | 0 frames in 10 s | |
+| `stream` (2,000 items), 4 runs | 26 to 39 ms | 22 to 33 ms |
+| `stream --items 0` | 26 ms | |
+| `stream --wheel` | 5.9 ms | |
 
-The length of the conversation costs nothing that shows. N1 measured 38 ms for the old desk on a similar machine. The line of the bench is 16 ms on a real GPU, and nobody measured one.
+**Before and after**, on a cloud machine: Intel Xeon 2.30 GHz, 4 threads, a headless sway of 1440x900, and the CPU as the GPU (llvmpipe, Mesa 25.2.8). Old is `7e5f7e3a`. The two builds took turns, with `--seconds 10 --unfocused`. Each number is the median of its runs.
+
+| Bench | Runs of each | Frame p95, old and new | Render and layout p50, old and new | Render and layout p95, old and new | Ratio of the p95 |
+|---|---|---|---|---|---|
+| `stream` (2,000 items) | 3 | 35.9 and 14.1 ms | 12.8 and 3.3 ms | 24.4 and 4.8 ms | 5.1 |
+| `stream --items 0` | 3 | 35.1 and 13.6 ms | 14.3 and 3.2 ms | 24.3 and 4.7 ms | 5.2 |
+| `stream --wheel` | 2 | 10.6 and 9.7 ms | 2.2 and 2.1 ms | 3.2 and 2.9 ms | 1.1 |
+
+`--bench keys --panes 20 --seconds 36`, one run of each: the p95 from a key to its echo is 18.7 ms old and 18.8 ms new. The bench calls both runs not valid, because the output is headless. Compare them only with each other.
+
+A profile of the old build showed the cause. Each frame built, laid out and painted all the blocks of the reply, also those out of view. The Markdown was not the cause: the renderer parses only the last block again and keeps the shapes of the lines, and the colors of the code took about 3% of the time.
+
+The slowest frame of each run with no wheel still has 27 to 36 ms of render and layout. It was 32 to 47 ms in the old build. Its cause is not known. Nobody measured the new build on a real GPU.
 
 ## Limits
 
+- One block that is very long, such as a list or a block of code of 40 KB, is one part, and each frame lays it out whole. So is the rest of a reply after a line that starts with `<` or after a footnote.
+- A selection that stays while a reply streams makes each frame lay out the whole reply.
+- A long reply that was read from the core, and did not stream here, is one part.
 - The images come from a software renderer and a fake core. Nobody used the screen with a real agent, a real voice or a screen reader.
 - A pie chart draws as bars, and an area chart as a line.
 - A GIF shows as a name, not as an image.

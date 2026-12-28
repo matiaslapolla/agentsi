@@ -115,6 +115,9 @@ pub(crate) mod measure {
     /// The least width of an error beside its buttons.
     pub const WORDS: Pixels = px(200.);
     pub const CONVERSATION: Pixels = px(680.);
+    /// The room over a heading of each level in the text of an agent, for one unit of the text
+    /// size. The Markdown renderer has the same numbers, and a test compares them.
+    pub const OVER_HEADING: [f32; 6] = [1.98, 32. / 15., 23.8 / 15., 1.4, 19.6 / 15., 18.2 / 15.];
     pub const PAGE: Pixels = px(880.);
     /// From this width, a panel shows a list beside its detail.
     pub const SIDE_BY_SIDE: Pixels = px(640.);

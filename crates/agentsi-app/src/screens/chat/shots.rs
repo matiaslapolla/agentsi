@@ -8,7 +8,7 @@ use gpui::HeadlessAppContext;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, Window};
 use serde_json::{Value, json};
 
-use super::tests::{AT, components, data, decision, meeting, owner, permission, step};
+use super::tests::{AT, components, data, decision, long, meeting, owner, permission, step};
 use super::{ChatScreen, voice};
 use crate::model::{CoreState, LinkState};
 use crate::screens::changes::ChangesScreen;
@@ -194,6 +194,24 @@ fn shots_of_the_chat() {
         Some(|c, _, cx| c.stream("pm", 0, "The limit is read **twice**, so", cx)),
     );
     chat("chat-steps-live", working(), None);
+    // The same reply twice: it came as a stream, and it was there. The images must be equal.
+    chat(
+        "chat-long-stream",
+        data(vec![owner(1, "Hi")]),
+        Some(|c, _, cx| {
+            let text = long(12);
+            for (i, part) in text.as_bytes().chunks(64).enumerate() {
+                c.stream("pm", i as u64 * 64, std::str::from_utf8(part).unwrap(), cx);
+            }
+            c.item(serde_json::from_value(said(2, &text)).unwrap(), cx);
+            c.sync(cx);
+        }),
+    );
+    chat(
+        "chat-long-whole",
+        data(vec![owner(1, "Hi"), said(2, &long(12))]),
+        None,
+    );
     chat("chat-permission", asks(), None);
     chat("chat-edit", edit(), None);
     for (name, from, to) in [("a", 0, 4), ("b", 4, 8), ("c", 8, 12), ("d", 12, 16)] {
