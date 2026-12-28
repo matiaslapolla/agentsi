@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use agentsi_proto::events::ProgramState;
 use agentsi_proto::threads_api::ThreadState;
+use agentsi_proto::triggers_api::RunState;
 use agentsi_ui::kit::Work;
 
 use crate::chats;
@@ -87,7 +88,7 @@ impl Need {
 
 /// Each source of the list.
 const SOURCES: &[fn(&CoreState) -> Vec<Need>] =
-    &[terminals, conversations, folders, decisions, stories];
+    &[terminals, conversations, folders, decisions, stories, runs];
 
 /// The items that the owner put aside in this run.
 #[derive(Default)]
@@ -225,6 +226,33 @@ fn stories(core: &CoreState) -> Vec<Need> {
     core.sessions.iter().flat_map(of).collect()
 }
 
+/// A result of a triggered run that waits for the owner: an answer, a failure or a limit.
+fn runs(core: &CoreState) -> Vec<Need> {
+    core.runs
+        .iter()
+        .filter_map(|r| {
+            let why = match r.state {
+                RunState::Done => Why::Review,
+                RunState::Failed | RunState::CostLimit | RunState::TimeLimit => Why::Failed,
+                RunState::Running | RunState::Nothing | RunState::Stopped => return None,
+            };
+            // The first line of what it said. It is data: it is only shown.
+            let said = r.answer.as_deref().or(r.message.as_deref()).unwrap_or("");
+            let line = said.lines().map(str::trim).find(|l| !l.is_empty());
+            Some(Need {
+                id: format!("run:{}", r.id),
+                why,
+                title: format!("{}: {}", r.name, line.unwrap_or("the run failed")),
+                product: Some(r.product.clone()),
+                go: Go::Screen(ScreenSpec::agent(
+                    &r.product,
+                    &format!("{}#triggers", r.agent),
+                )),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -337,5 +365,36 @@ mod tests {
         assert!(!blocked.can_dismiss());
         away.add(&s, &blocked);
         assert_eq!(list(&s, &away).len(), 2, "a question needs its answer");
+    }
+
+    #[test]
+    fn an_answer_and_a_failure_of_a_trigger_wait_and_nothing_to_say_does_not() {
+        let mut s = core();
+        let run = |id: i64, state: &str, answer: Option<&str>| {
+            serde_json::from_value(json!({
+                "id": id, "product": "a", "agent": "qa", "name": "QA",
+                "provider": {"id": "claude", "name": "Claude", "experimental": false},
+                "reasons": [], "started_at": "2026-12-28T09:00:00Z", "ended_at": null,
+                "state": state, "answer": answer, "message": null, "cost_usd": null,
+                "tokens": 0, "duration_ms": 0, "mark": null
+            }))
+            .unwrap()
+        };
+        s.runs = vec![
+            run(1, "done", Some("\nRISK: the build fails.\nMore.")),
+            run(2, "failed", None),
+            run(3, "nothing", Some("NOTHING")),
+        ];
+        assert_eq!(
+            titles(&s, &Dismissed::default()),
+            [
+                (Why::Failed, "QA: the run failed".to_string()),
+                (Why::Review, "QA: RISK: the build fails.".into()),
+            ]
+        );
+        assert_eq!(
+            list(&s, &Dismissed::default())[1].go,
+            Go::Screen(ScreenSpec::agent("a", "qa#triggers"))
+        );
     }
 }

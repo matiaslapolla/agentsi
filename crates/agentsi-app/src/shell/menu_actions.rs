@@ -435,8 +435,7 @@ impl Shell {
             Cmd::OpenStories => ScreenSpec::stories(&p.id),
             Cmd::OpenMeetings => ScreenSpec::minutes(&p.id),
             Cmd::OpenRunning => ScreenSpec::agents(&p.id),
-            Cmd::OpenAgents => ScreenSpec::roles(&p.id),
-            Cmd::OpenMemory => ScreenSpec::memory(&p.id),
+            Cmd::OpenAgents => ScreenSpec::agent_list(&p.id),
             Cmd::OpenProject => ScreenSpec::project(&p.id),
             Cmd::OpenActivity => ScreenSpec::activity(&p.id),
             Cmd::OpenSessions => ScreenSpec::sessions(&p.id),
@@ -546,6 +545,8 @@ impl Shell {
                 self.chat_changes("The chat was not restored", call, None, window, cx)
             }
             Cmd::DeleteChat => {
+                // With no `discard`, a chat with changes in its work copy stays, and the core says
+                // why.
                 let call = link.call::<ThreadsDelete>(&ThreadsDeleteParams {
                     thread: id.clone(),
                     discard: None,

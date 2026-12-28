@@ -29,7 +29,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::detail::{self, Fetch};
-use super::memory::decision_flash;
+use super::parts::decision_flash;
 use super::parts::{
     CallInfo, Flash, Live, Writes, first_screen_ready, render_name, role_label, write_through,
 };

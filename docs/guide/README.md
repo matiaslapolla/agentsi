@@ -191,7 +191,7 @@ Press `Ctrl+Shift+P`, or click Search. Type some words, and press `Enter` on the
 
 ### The activity
 
-"Activity" in "Details" is the record of a project: commits, branches, agents, tickets, stories, meetings, checks and pull requests, the newest first. Choose a type or an agent to see only those. An entry opens what it names. New entries come in above, and what you read stays in its place.
+"Activity" in "Details" is the record of a project: commits, branches, agents, tickets, stories, meetings, decisions, checks and pull requests, the newest first. Choose a type or an agent to see only those. An entry opens what it names. New entries come in above, and what you read stays in its place.
 
 "GitHub" shows the open pull requests and the checks. AgentSI reads them with the program `gh` and your account. When it cannot, the page says why. The switch is in the section "GitHub" of the Settings.
 
@@ -481,7 +481,7 @@ Each meeting leaves a log: which checks failed, which sources a role invented, a
 
 ### Reflect
 
-`agentsi reflect` reads the log and your verdicts. The Memory screen has the same action: the button "Reflect" asks one Confirm, the box "Memory only" skips the prompt proposal, and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
+`agentsi reflect` reads the log and your verdicts. In the app, the menu of a project has "Reflect", and "Cancel the reflection" stops a run. It adds and retires memory items of each agent. The next meeting uses them. It calls a model, so it costs money.
 
 If a role fails often, the reflection proposes a new prompt. A replay tests the prompt on old meetings. The prompt passes only if no metric gets worse, and it waits for your decision.
 
@@ -496,21 +496,33 @@ The steps of the learning:
 
 *How the roles learn.*
 
-### Memory
+### Learning
 
-The Memory screen (`Ctrl+Shift+Y`) shows the items of each agent, newest first. Each item shows how often it helped or hurt.
+Open an agent and choose "Learning". It shows what the agent learned in this project: each item with its date and the meeting or the decision that it comes from, with a button that opens it. "Edit" changes one item and "Delete" removes it. "Your changes" keeps the old texts. An item that you took away does not come back.
 
-- Retire an item with `X`. The screen shows the item first and writes after you press Confirm.
-- Revert a reflection that changed memory. The screen shows what it undoes first.
-- Approve or reject a pending prompt proposal.
+The switch "Learning in this project" turns it off for one agent. Off: the agent writes nothing new, and no meeting, chat, question or trigger gets its stored notes. Nothing is deleted, and On uses them again.
 
-![The Memory screen of Lumen. Memory items are grouped by role, PM, Dev and QA, each with a Retire button.](img/memory.png)
+"Your verdicts" says how many of its decisions you approved, with the counts. Under 5 verdicts it says that they are too few to tell.
 
-*The Memory screen. Items, reflections and proposals.*
+A prompt proposal of a reflection waits with your other decisions. Approve or reject it there.
 
 ### Agents
 
 An agent has a name, a purpose, a prompt, a model, a memory, permissions and a voice. It works for one product or for all of them. `pm`, `dev`, `qa`, `scout` and `social` are templates that you can start from.
+
+#### On the screen
+
+"Agents" in the menu of a project lists the agents of the project and the agents for all projects, with provider, model, permission, triggers and last run. "New agent" starts one. The "…" button of an agent has Duplicate, Turn off and Delete. A deleted agent can come back: "Show the deleted agents".
+
+A new agent can start from a template, or from one sentence: "Draft (costs money)" writes a name, a prompt and triggers that you edit. "Try (costs money)" asks it one question. Nothing is saved before Save. Changes that you did not save stay until you save or discard them.
+
+The permission is Read or Work. Read: the agent reads the files of the project and changes nothing. Work: it can also write the code of a story that you approved, in a separate copy of the project.
+
+"Versions" shows each save, how it differs from the present one, and "Bring back version".
+
+"Triggers" sets when the agent starts by itself: at a time, on a commit, on a check or on a new ticket. Each trigger is off until you turn it on. An automatic run only reads. The screen has the limits (6 starts a day if you set none), "Try (costs money)" and the last runs with their state, cost and answer. An answer that waits for you is in "Needs you". The switch "All triggers" turns each trigger of all agents off.
+
+#### From the terminal
 
 | To do this | Run |
 |---|---|
@@ -535,14 +547,10 @@ An agent has a name, a purpose, a prompt, a model, a memory, permissions and a v
 ### Brief, roster and audit
 
 - `/agentsi setup` in Claude Code interviews you and writes the brief and the roster of a product.
-- The Roles screen shows the agents of the product. "Update the brief" opens the page of the project. Validate checks them. "Definition" on a row shows the resolved definition of that agent. The reset plan has a box "Also delete the memory".
+- "Name, folders and brief" in the menu of a project opens its page. There you edit the brief.
 - `agentsi agents` prints the agents. `agentsi reset <agent>` archives the agent of the product, so the agent for all products works there again.
 - [Agents](#agents) says how to make and change one.
 - `agentsi audit` checks the config, the meetings, the decisions and the memory. It makes no model call.
-
-![The Roles screen of Lumen. The roster lists the roles PM, Dev and QA with their model and effort, and each role has a reset button.](img/roles.png)
-
-*The Roles screen.*
 
 ## Voice
 

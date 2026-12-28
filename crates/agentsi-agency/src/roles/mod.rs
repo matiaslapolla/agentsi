@@ -1,11 +1,10 @@
-//! The calls of the present Roles screen, of the setup and of `agentsi reset`, on top of the
+//! The calls of the setup, of `agentsi roles` and of `agentsi reset`, on top of the
 //! agents: `apply` writes a stage, `reset` takes an agent of a project away, and `general` has
 //! the agents for all projects. Their words stay the ones of before 0.3.0: a "global role" is an
 //! agent for all projects, and an "overlay" is an agent of one project.
 
 pub mod apply;
 pub mod brief;
-pub mod general;
 pub mod reset;
 
 use crate::agents;

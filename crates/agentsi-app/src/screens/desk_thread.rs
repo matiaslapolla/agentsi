@@ -100,6 +100,8 @@ pub fn item(i: ThreadItem) -> DeskItem {
         ThreadItem::Link { name, title, .. } => DeskItem::Note {
             text: format!("Another chat, with {name}: {title}"),
         },
+        // The chat screen of 0.3.0 draws a meeting with its own parts. Until then each part
+        // shows as its text.
         ThreadItem::Meeting { run } => DeskItem::Note {
             text: match run.message {
                 Some(why) => format!("Meeting: {}. {why}", run.question),

@@ -54,7 +54,7 @@ pub fn register(r: Router) -> Router {
     })
 }
 
-/// Why the item is not used any more, for the present Memory screen.
+/// Why the item is not used any more, in the stored memory.
 const DELETED: &str = "Deleted by the owner";
 
 async fn work<T: Send + 'static>(

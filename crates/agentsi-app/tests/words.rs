@@ -33,9 +33,6 @@ const LATER: &[(&str, &str)] = &[
     ("screens/desk_thread.rs", "U1"),
     ("screens/desk_tickets.rs", "U1"),
     ("screens/desk_views.rs", "U1"),
-    ("agents.rs", "U2"),
-    ("screens/roles.rs", "U2"),
-    ("screens/roles_report.rs", "U2"),
 ];
 
 /// The texts that are right as they are, with the reason.

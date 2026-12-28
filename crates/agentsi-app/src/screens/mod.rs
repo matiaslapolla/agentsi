@@ -24,6 +24,8 @@
 
 pub mod activity;
 pub mod add_project;
+pub mod agent;
+pub mod agent_list;
 pub mod agent_row;
 pub mod call;
 pub mod desk;
@@ -37,13 +39,10 @@ pub mod git;
 pub mod git_config;
 pub mod guide;
 pub mod meeting;
-pub mod memory;
 pub mod minute;
 pub mod minutes;
 pub mod parts;
 pub mod project;
-pub mod roles;
-pub mod roles_report;
 pub mod sessions;
 pub mod settings;
 pub mod stories;
@@ -81,8 +80,10 @@ pub enum ScreenKind {
     Minutes,
     /// One minutes. Its id is the argument of the panel.
     Minute,
-    /// The roster, the overlays and the specialists of a product, with validate, apply and reset.
+    /// The agents of a product and the agents for all products.
     Roles,
+    /// One agent. Its id is the argument, with the part to open after `#`.
+    Agent,
     /// The voice models, the voices and the hotkey. It belongs to no product: its product is "".
     Settings,
     /// The stories of a product.
@@ -91,8 +92,6 @@ pub enum ScreenKind {
     Story,
     /// One live pane for each role of the last meeting of a product.
     Meeting,
-    /// The memory items of each agent and the reflections of a product.
-    Memory,
     /// The call of one minutes. Its id is the argument of the panel.
     Call,
     /// The branch, the changed files and the commit of a product, and its git config.
@@ -127,7 +126,7 @@ impl ScreenKind {
             ScreenKind::Stories => "stories",
             ScreenKind::Story => "story",
             ScreenKind::Meeting => "meeting",
-            ScreenKind::Memory => "memory",
+            ScreenKind::Agent => "agent",
             ScreenKind::Call => "call",
             ScreenKind::Git => "git",
             ScreenKind::Guide => "guide",
@@ -147,12 +146,13 @@ impl ScreenKind {
             "files" => Some(ScreenKind::Files),
             "minutes" => Some(ScreenKind::Minutes),
             "minute" => Some(ScreenKind::Minute),
-            "roles" => Some(ScreenKind::Roles),
+            // A layout of an earlier version can have the screen of the memory.
+            "roles" | "memory" => Some(ScreenKind::Roles),
+            "agent" => Some(ScreenKind::Agent),
             "settings" => Some(ScreenKind::Settings),
             "stories" => Some(ScreenKind::Stories),
             "story" => Some(ScreenKind::Story),
             "meeting" => Some(ScreenKind::Meeting),
-            "memory" => Some(ScreenKind::Memory),
             "call" => Some(ScreenKind::Call),
             "git" => Some(ScreenKind::Git),
             "guide" => Some(ScreenKind::Guide),
@@ -197,7 +197,7 @@ impl ScreenKind {
             ScreenKind::Stories => "Stories".into(),
             ScreenKind::Story => arg.unwrap_or("Story").into(),
             ScreenKind::Meeting => "Meeting".into(),
-            ScreenKind::Memory => "Memory".into(),
+            ScreenKind::Agent => "Agent".into(),
             ScreenKind::Call => "Call".into(),
             ScreenKind::Git => "Git".into(),
             ScreenKind::Guide => "Guide".into(),
@@ -249,7 +249,11 @@ impl ScreenSpec {
     pub fn is_whole(&self) -> bool {
         let one = matches!(
             self.kind,
-            ScreenKind::Minute | ScreenKind::Story | ScreenKind::Call | ScreenKind::Ticket
+            ScreenKind::Minute
+                | ScreenKind::Story
+                | ScreenKind::Call
+                | ScreenKind::Ticket
+                | ScreenKind::Agent
         );
         (!one || self.arg.is_some()) && (self.kind.of_no_product() || !self.product.is_empty())
     }
@@ -261,12 +265,12 @@ enum ScreenView {
     Files(Entity<FileTree>),
     Minutes(Entity<minutes::MinutesScreen>),
     Minute(Entity<minute::MinuteScreen>),
-    Roles(Entity<roles::RolesScreen>),
+    Roles(Entity<agent_list::AgentListScreen>),
+    Agent(Entity<agent::AgentScreen>),
     Settings(Entity<settings::SettingsScreen>),
     Stories(Entity<stories::StoriesScreen>),
     Story(Entity<story::StoryScreen>),
     Meeting(Entity<meeting::MeetingScreen>),
-    Memory(Entity<memory::MemoryScreen>),
     Call(Entity<call::CallScreen>),
     Git(Entity<git::GitScreen>),
     Guide(Entity<guide::GuideScreen>),
@@ -303,7 +307,11 @@ impl ScreenView {
                 ScreenView::Minute(cx.new(|cx| minute::MinuteScreen::new(id, core, cx)))
             }
             ScreenKind::Roles => {
-                ScreenView::Roles(cx.new(|cx| roles::RolesScreen::new(product, core, cx)))
+                ScreenView::Roles(cx.new(|cx| agent_list::AgentListScreen::new(product, core, cx)))
+            }
+            ScreenKind::Agent => {
+                let arg = spec.arg.clone().unwrap_or_default();
+                ScreenView::Agent(cx.new(|cx| agent::AgentScreen::new(product, &arg, core, cx)))
             }
             ScreenKind::Settings => {
                 ScreenView::Settings(cx.new(|cx| settings::SettingsScreen::new(core, cx)))
@@ -317,9 +325,6 @@ impl ScreenView {
             }
             ScreenKind::Meeting => {
                 ScreenView::Meeting(cx.new(|cx| meeting::MeetingScreen::new(product, core, cx)))
-            }
-            ScreenKind::Memory => {
-                ScreenView::Memory(cx.new(|cx| memory::MemoryScreen::new(product, core, cx)))
             }
             ScreenKind::Call => {
                 let id = spec.arg.clone().unwrap_or_default();
@@ -363,7 +368,7 @@ impl ScreenView {
             ScreenView::Stories(v) => v.clone().into(),
             ScreenView::Story(v) => v.clone().into(),
             ScreenView::Meeting(v) => v.clone().into(),
-            ScreenView::Memory(v) => v.clone().into(),
+            ScreenView::Agent(v) => v.clone().into(),
             ScreenView::Call(v) => v.clone().into(),
             ScreenView::Git(v) => v.clone().into(),
             ScreenView::Guide(v) => v.clone().into(),
@@ -384,7 +389,6 @@ impl ScreenView {
             ScreenView::Files(v) => v.update(cx, |s, cx| s.set_shown(shown, cx)),
             ScreenView::Desk(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Minute(v) => v.update(cx, |s, cx| s.show(shown, cx)),
-            ScreenView::Memory(v) => v.update(cx, |s, _| s.show(shown)),
             ScreenView::Call(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Git(v) => v.update(cx, |s, cx| s.show(shown, cx)),
             ScreenView::Settings(v) => v.update(cx, |s, cx| s.show(shown, cx)),
@@ -404,7 +408,7 @@ impl ScreenView {
             ScreenView::Settings(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Stories(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Story(v) => v.update(cx, |s, cx| s.reload(cx)),
-            ScreenView::Memory(v) => v.update(cx, |s, cx| s.reload(cx)),
+            ScreenView::Agent(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Call(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Git(v) => v.update(cx, |s, cx| s.reload(cx)),
             ScreenView::Tickets(v) => v.update(cx, |s, cx| s.reload(cx)),
@@ -540,6 +544,14 @@ impl ScreenPanel {
         }
     }
 
+    /// Opens the part of an agent that the argument of the screen names.
+    pub fn follow_arg(&self, cx: &mut App) {
+        if let ScreenView::Agent(v) = &self.view {
+            let arg = self.arg.clone().unwrap_or_default();
+            v.update(cx, |s, cx| s.follow(&arg, cx));
+        }
+    }
+
     /// Runs the checks of the Health section of a settings screen.
     pub fn check_health(&self, cx: &mut App) {
         if let ScreenView::Settings(v) = &self.view {
@@ -579,13 +591,6 @@ impl ScreenPanel {
         }
     }
 
-    /// Opens the form of a new general role on a roles screen.
-    pub fn roles_new_general(&self, cx: &mut App) {
-        if let ScreenView::Roles(v) = &self.view {
-            v.update(cx, |s, cx| s.new_general(cx));
-        }
-    }
-
     /// Opens the form "New story" on a stories screen.
     pub fn stories_new(&self, cx: &mut App) {
         if let ScreenView::Stories(v) = &self.view {
@@ -618,14 +623,6 @@ impl ScreenPanel {
     pub fn story_act(&self, action: &str, cx: &mut App) {
         if let ScreenView::Story(v) = &self.view {
             v.update(cx, |s, cx| s.act(action, cx));
-        }
-    }
-
-    /// The memory screen of this panel, for the palette actions.
-    pub fn memory(&self) -> Option<Entity<memory::MemoryScreen>> {
-        match &self.view {
-            ScreenView::Memory(v) => Some(v.clone()),
-            _ => None,
         }
     }
 
@@ -665,7 +662,8 @@ impl Focusable for ScreenPanel {
             ScreenView::Files(v) => v.read(cx).focus_handle(),
             ScreenView::Minute(v) => v.read(cx).focus_handle(),
             ScreenView::Stories(v) => v.read(cx).focus_handle(),
-            ScreenView::Memory(v) => v.read(cx).focus_handle(),
+            ScreenView::Roles(v) => v.read(cx).focus_handle(),
+            ScreenView::Agent(v) => v.read(cx).focus_handle(),
             ScreenView::Call(v) => v.read(cx).focus_handle(),
             ScreenView::Git(v) => v.read(cx).focus_handle(),
             ScreenView::Settings(v) => v.read(cx).focus_handle(),
@@ -722,7 +720,7 @@ mod tests {
         ScreenKind::Stories,
         ScreenKind::Story,
         ScreenKind::Meeting,
-        ScreenKind::Memory,
+        ScreenKind::Agent,
         ScreenKind::Call,
         ScreenKind::Git,
         ScreenKind::Guide,

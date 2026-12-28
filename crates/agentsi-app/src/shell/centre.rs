@@ -363,6 +363,7 @@ impl Shell {
         if let (Some(at), Some(git)) = (git_at, panel.read(cx).git()) {
             git.update(cx, |g, cx| g.open_at(at, cx));
         }
+        panel.update(cx, |p, cx| p.follow_arg(cx));
         match spec.kind.place() {
             Place::Centre => self.show(Centre::Screen(panel.clone()), window, cx),
             Place::Detail => self.show_detail(panel.clone(), cx),

@@ -61,6 +61,8 @@ fn has_title(kind: ScreenKind) -> bool {
             | ScreenKind::Project
             | ScreenKind::Activity
             | ScreenKind::Sessions
+            | ScreenKind::Roles
+            | ScreenKind::Agent
     )
 }
 

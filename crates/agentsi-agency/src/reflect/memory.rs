@@ -1,15 +1,13 @@
 //! The item operations of `memory.ts`, and the reads and the retire of the Memory
 //! screen. The web page sorts the items as `newest_first` does.
 
-use super::{Error, Result, typed_entry};
-use crate::registry::Product;
+use super::{Error, Result};
 use agentsi_proto::learning_api::ITEM_MAX;
-use agentsi_proto::reflect_api::{AgentMemory, MemoryEntry, MemoryListResult};
 use agentsi_store::learning::{self, Change};
 use agentsi_store::meeting::{new_item_id, normalize_text};
 use agentsi_store::read::{self, MemoryItem};
 use agentsi_store::reflection::write_memory;
-use rusqlite::{Connection, Transaction};
+use rusqlite::Transaction;
 use std::collections::BTreeSet;
 
 pub fn active(items: &[MemoryItem]) -> Vec<&MemoryItem> {
@@ -44,59 +42,10 @@ pub fn retire(items: &mut [MemoryItem], id: &str, why: &str, at: &str) {
     }
 }
 
-fn entry(i: MemoryItem) -> MemoryEntry {
-    MemoryEntry {
-        id: i.id,
-        text: i.text,
-        kind: i.kind,
-        helpful: i.helpful,
-        harmful: i.harmful,
-        source: i.source,
-        created_at: i.created_at,
-        retired_at: i.retired_at,
-        retired_why: i.retired_why,
-    }
-}
-
-/// Newest first. Items of one time come in reverse order of position.
-fn newest_first(items: Vec<MemoryItem>) -> Vec<MemoryEntry> {
-    let mut indexed: Vec<(usize, MemoryItem)> = items.into_iter().enumerate().collect();
-    indexed.sort_by(|a, b| {
-        b.1.created_at
-            .cmp(&a.1.created_at)
-            .then_with(|| b.0.cmp(&a.0))
-    });
-    indexed.into_iter().map(|(_, i)| entry(i)).collect()
-}
-
-/// `memory.list`: the roster first, then each other agent that holds memory.
-pub fn list(c: &Connection, product: &Product) -> Result<MemoryListResult> {
-    let mut names = product.roles.clone();
-    for agent in read::memory_agents(c, &product.id)? {
-        if !names.contains(&agent) {
-            names.push(agent);
-        }
-    }
-    let mut agents = Vec::new();
-    for agent in names {
-        let items = newest_first(read::memory(c, &product.id, &agent)?);
-        agents.push(AgentMemory { agent, items });
-    }
-    let mut reflections: Vec<_> = read::reflections(c, &product.id)?
-        .iter()
-        .filter_map(typed_entry)
-        .collect();
-    reflections.reverse();
-    Ok(MemoryListResult {
-        agents,
-        reflections,
-    })
-}
-
 /// Who changes an item. Only the owner does today.
 const OWNER: &str = "owner";
 
-/// `memory.retire` and `learning.delete`: retires one active item, with a reason. The text does
+/// `learning.delete`: retires one active item, with a reason. The text does
 /// not come back from a later reflection.
 pub fn retire_item(
     tx: &Transaction,
@@ -105,7 +54,7 @@ pub fn retire_item(
     id: &str,
     why: &str,
     at: &str,
-) -> Result<MemoryEntry> {
+) -> Result<MemoryItem> {
     let why = normalize_text(why);
     if why.is_empty() {
         return Err(Error::Conflict(format!("Item {id} needs a reason.")));
@@ -131,8 +80,10 @@ pub fn retire_item(
     learning::add_change(tx, product, agent, &change)?;
     retire(&mut items, id, &why, at);
     write_memory(tx, product, agent, &items)?;
-    let item = items.into_iter().find(|i| i.id == id);
-    Ok(entry(item.expect("the item was found above")))
+    Ok(items
+        .into_iter()
+        .find(|i| i.id == id)
+        .expect("the item was found above"))
 }
 
 /// `learning.edit`: gives one active item another text. It keeps its id, its date and its
@@ -197,31 +148,6 @@ mod tests {
             retired_at: None,
             retired_why: None,
         }
-    }
-
-    fn product() -> Product {
-        Product {
-            id: "p".into(),
-            name: "P".into(),
-            paths: Vec::new(),
-            status: "active".into(),
-            roles: vec!["pm".into(), "dev".into()],
-        }
-    }
-
-    #[test]
-    fn the_list_has_the_roster_first_and_the_newest_item_first() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut c = open_writer(&dir.path().join("agentsi.db")).unwrap();
-        let tx = c.transaction().unwrap();
-        write_memory(&tx, "p", "dev", &[item("m-1", "t1"), item("m-2", "t2")]).unwrap();
-        write_memory(&tx, "p", "dev.api", &[item("m-3", "t1")]).unwrap();
-        tx.commit().unwrap();
-        let got = list(&c, &product()).unwrap();
-        let names: Vec<&str> = got.agents.iter().map(|a| a.agent.as_str()).collect();
-        assert_eq!(names, ["pm", "dev", "dev.api"]);
-        assert!(got.agents[0].items.is_empty());
-        assert_eq!(got.agents[1].items[0].id, "m-2");
     }
 
     #[test]

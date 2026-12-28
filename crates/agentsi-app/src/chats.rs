@@ -107,7 +107,7 @@ pub(crate) mod tests {
             "agent": {"id": "pm", "name": "PM", "provider": {"id": "claude", "name": "Claude", "experimental": false},
                 "model": null, "effort": null},
             "created_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T10:00:00Z",
-            "archived_at": null, "parent": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "queued": 0, "model": null, "effort": null}))
+            "archived_at": null, "mode": {"now": "read", "can": ["read"], "why": null}, "permissions": 0, "work": null, "parent": null, "queued": 0, "model": null, "effort": null}))
         .unwrap()
     }
 

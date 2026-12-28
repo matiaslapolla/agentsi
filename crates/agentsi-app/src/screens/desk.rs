@@ -22,8 +22,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::form::{Form, FormEvent};
-use super::memory::decision_flash;
 use super::minutes::cursor_after;
+use super::parts::decision_flash;
 use super::parts::{
     Flash, Live, Load, Writes, column, first_screen_ready, flash_line, minutes_meta,
     minutes_status, mono, notice, section, stat, stats, write_through, write_through_with,
