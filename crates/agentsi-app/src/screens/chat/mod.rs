@@ -33,8 +33,7 @@ use agentsi_proto::threads_api::{
     ThreadsChanged, ThreadsDelta, ThreadsDeltaParams, ThreadsGet, ThreadsGetParams,
     ThreadsGetResult, ThreadsItem, ThreadsItemEvent, ThreadsItemParams, ThreadsQueue,
 };
-use agentsi_ui::kit::{self, Gap, Place, Transcript, layout};
-use gpui_kit::component::text::TextViewState;
+use agentsi_ui::kit::{self, Gap, Place, Prose, Transcript, layout};
 use gpui_kit::*;
 
 use self::composer::{Composer, Said};
@@ -51,7 +50,7 @@ use crate::voice::{self, Say, Voice};
 /// The message that streams.
 struct Live {
     agent: String,
-    text: Entity<TextViewState>,
+    text: Entity<Prose>,
     /// The bytes that came. A part that is in it already comes again after a read.
     bytes: u64,
     _parsed: Subscription,
@@ -89,7 +88,7 @@ pub struct ChatScreen {
     /// The steps that the owner opened, with what they gave.
     outputs: HashMap<i64, Output>,
     /// The Markdown of the messages that were in view.
-    texts: HashMap<i64, Entity<TextViewState>>,
+    texts: HashMap<i64, Entity<Prose>>,
     /// The images of the messages. `None` while one loads, or when it cannot show.
     images: HashMap<String, Option<Arc<Image>>>,
     parts: parts::Parts,
@@ -440,7 +439,7 @@ impl ChatScreen {
         }
         self.gap = false;
         if !goes_on {
-            let state = cx.new(|cx| TextViewState::markdown("", cx));
+            let state = cx.new(|cx| Prose::new("", &self.place, cx));
             // The text parses in the background, so its height changes after the part came.
             let parsed = cx.observe(&state, |this, _, cx| {
                 let last = this.rows.len();
@@ -568,18 +567,18 @@ impl ChatScreen {
     // ---- The texts, the images and the outputs of the rows ----------------------------
 
     /// The Markdown of the message `seq`. The first draw makes it.
-    fn text(&mut self, seq: i64, text: &str, cx: &mut Context<Self>) -> Entity<TextViewState> {
+    fn text(&mut self, seq: i64, text: &str, cx: &mut Context<Self>) -> Entity<Prose> {
         if let Some(state) = self.texts.get(&seq) {
             return state.clone();
         }
-        let state = cx.new(|cx| TextViewState::markdown(text, cx));
+        let state = cx.new(|cx| Prose::new(text, &self.place, cx));
         self.keep_text(seq, state.clone(), cx);
         state
     }
 
-    fn keep_text(&mut self, seq: i64, state: Entity<TextViewState>, cx: &mut Context<Self>) {
+    fn keep_text(&mut self, seq: i64, state: Entity<Prose>, cx: &mut Context<Self>) {
         // A long text parses in the background: its row gets its height after that.
-        if state.read(cx).is_parsing() {
+        if state.read(cx).is_parsing(cx) {
             cx.observe(&state, move |this, _, cx| this.row_changed(seq, cx))
                 .detach();
         }
@@ -775,12 +774,12 @@ impl ChatScreen {
                 && now.as_ref().map(|(s, _)| s) != Some(seq)
                 && let Some(text) = self.texts.get(seq)
             {
-                text.update(cx, |t, cx| t.clear_range_highlights(cx));
+                text.update(cx, |t, cx| t.clear_mark(cx));
             }
             if let Some((seq, sentence)) = &now
                 && let Some(text) = self.texts.get(seq)
             {
-                text.update(cx, |t, cx| kit::mark_sentence(t, sentence, cx));
+                text.update(cx, |t, cx| t.mark_sentence(sentence, cx));
             }
             self.marked = now;
         }

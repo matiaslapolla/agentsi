@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState};
+use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::Button;
 use super::icon::Icon;
+use super::prose::{self, Prose};
 use super::scale::{Gap, Type, ink, measure, motion, radius};
 use super::status::{Status, Work};
 use super::text::Text;
@@ -25,10 +26,10 @@ pub enum Reply {
     Failed(SharedString),
 }
 
-/// The Markdown of a message: a whole text, or a state that a stream adds to.
+/// The Markdown of a message: a whole text, or one that a stream adds to.
 pub enum Body {
     Text(SharedString),
-    Live(Entity<TextViewState>),
+    Live(Entity<Prose>),
 }
 
 impl From<&'static str> for Body {
@@ -46,9 +47,9 @@ impl From<SharedString> for Body {
         Body::Text(text)
     }
 }
-impl From<Entity<TextViewState>> for Body {
-    fn from(state: Entity<TextViewState>) -> Self {
-        Body::Live(state)
+impl From<Entity<Prose>> for Body {
+    fn from(prose: Entity<Prose>) -> Self {
+        Body::Live(prose)
     }
 }
 
@@ -141,10 +142,12 @@ impl RenderOnce for Message {
         let id = self.id;
         let owner = self.from.is_none();
         let name = self.from.clone().unwrap_or_else(|| "You".into());
-        let text = agent_text(match self.body {
-            Body::Text(t) => TextView::markdown((id.clone(), "body"), t),
-            Body::Live(s) => TextView::new(&s),
-        });
+        let text = match self.body {
+            Body::Text(t) => {
+                agent_text(TextView::markdown((id.clone(), "body"), t)).into_any_element()
+            }
+            Body::Live(prose) => prose::draw(&prose, window, cx).into_any_element(),
+        };
         let body = div()
             .debug_selector(probe("body"))
             .w_full()
@@ -295,56 +298,5 @@ impl RenderOnce for CopyButton {
         div()
             .flex_none()
             .child(copy_button(&self.id, self.text, window, cx))
-    }
-}
-
-/// Marks the sentence that the voice speaks in the text of a message. The voice says some things
-/// in other words, such as a path, so a sentence with one has no mark, and the message has its
-/// state "Speaking" anyway.
-pub fn mark_sentence(text: &mut TextViewState, sentence: &str, cx: &mut Context<TextViewState>) {
-    let shown = text.rendered_text();
-    match find_sentence(shown.as_str(), sentence) {
-        Some(range) => {
-            let mark = RangeHighlight::new(range, ink().selected);
-            let _ = text.set_range_highlights([mark], cx);
-        }
-        None => text.clear_range_highlights(cx),
-    }
-}
-
-/// Where `sentence` is in `text`. A line that wraps, and more than one space, do not count.
-fn find_sentence(text: &str, sentence: &str) -> Option<std::ops::Range<usize>> {
-    let mut words = sentence.split_whitespace();
-    let first = words.next()?;
-    let rest: Vec<&str> = words.collect();
-    text.match_indices(first).find_map(|(start, _)| {
-        let mut at = start + first.len();
-        for word in &rest {
-            let left = &text[at..];
-            let gap = left.len() - left.trim_start().len();
-            if gap == 0 || !left[gap..].starts_with(word) {
-                return None;
-            }
-            at += gap + word.len();
-        }
-        Some(start..at)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::find_sentence;
-
-    #[test]
-    fn a_sentence_is_found_over_a_line_end_and_not_when_the_voice_says_other_words() {
-        let text = "Two things block it.\nThe queue drops\na job after one failure.";
-        let at = |s: &str| find_sentence(text, s).map(|r| &text[r]);
-        assert_eq!(
-            at("The queue drops a job after one failure."),
-            Some("The queue drops\na job after one failure.")
-        );
-        assert_eq!(at("Two things block it."), Some("Two things block it."));
-        assert_eq!(at("The queue drops a file."), None);
-        assert_eq!(at(""), None);
     }
 }

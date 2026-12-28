@@ -54,7 +54,8 @@ Write `kit::Text`, not `use kit::*`: GPUI has names such as `Text` and `Menu` to
 | `Palette` | Search for things and commands | The screen searches. Focus the query when it opens |
 | `Toast`, `Toasts` | News about a thing that is not in view | An error stays until the owner closes it. At most 3 show |
 | `Transcript`, `Place` | A conversation of any length | The screen keeps the `Place` and says which rows change. It follows the end until the owner scrolls up |
-| `Message` | One message | A reply that streams gives a `TextViewState` as its body. `agent_text` draws the text of an agent: no image loads, and only a web or mail link opens. `mark_sentence` marks what plays |
+| `Message` | One message | A reply that streams gives a `Prose` as its body. `agent_text` draws the text of an agent: no image loads, and only a web or mail link opens. |
+| `Prose` | The text of a message, also while it grows | It lives in the list of a `Place`. `push_str` adds what came, and only the blocks in view are drawn. `mark_sentence` marks what plays |
 | `Composer` | Where the owner writes to an agent | Clear the text after you take the message. `message_area` makes its text. `Suggestions` lists what `@` and `/` find |
 | `Chip` | A thing that goes with a message: a file, an image, a ticket | |
 | `PermissionBlock` | A step that waits for a yes | It shows the exact command or diff. "Allow in this chat" shows only with `in_chat` |
