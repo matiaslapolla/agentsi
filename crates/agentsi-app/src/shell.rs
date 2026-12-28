@@ -629,6 +629,7 @@ impl Shell {
                         true
                     }
                     Err(e) => {
+                        s.terminals_unread = true;
                         s.notices.push(format!(
                             "The terminals of the core were not read ({e}). The saved layout stays as it is, and this window does not save it."
                         ));

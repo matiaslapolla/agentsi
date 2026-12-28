@@ -26,6 +26,7 @@ const COPY_PAGES: i32 = 1024;
 const PREFIX: &str = "agentsi-schema-";
 const REGISTRY_PREFIX: &str = "agentsi.config-schema-";
 const PARTIAL: &str = ".partial";
+const NOT_UPDATED: &str = "Your data was not updated";
 const GUIDE: &str = "The guide page \"Go back to the previous version\" has the steps.";
 
 /// Where an upgrade is. The crash tests stop the process at each one.
@@ -55,6 +56,13 @@ pub fn run(
     if behind(conn, root, known)?.is_none() {
         return Ok(known);
     }
+    // SQLite gives a read-only file no write lock, and says so only at the first write.
+    if conn.is_readonly(rusqlite::MAIN_DB)? {
+        return Err(Error::Blocked {
+            why: format!("{NOT_UPDATED}, because the database file is read-only. Nothing changed."),
+            next: permission(root),
+        });
+    }
     let wait: u32 = conn.pragma_query_value(None, "busy_timeout", |r| r.get(0))?;
     conn.busy_timeout(LOCK_WAIT)?;
     let done = locked(conn, root, migrations, known, now, step);
@@ -66,12 +74,7 @@ pub fn run(
 fn behind(conn: &Connection, root: &Path, known: u32) -> Result<Option<u32>> {
     let found = conn
         .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
-        .map_err(|e| match e.sqlite_error_code() {
-            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
-                damaged(root, known, &e.to_string())
-            }
-            _ => e.into(),
-        })?;
+        .map_err(|e| refusal(root, known, "AgentSI cannot open your data", e.into()))?;
     if found > known {
         return Err(Error::TooNew {
             found,
@@ -93,7 +96,7 @@ fn locked(
     let db = conn.path().map(PathBuf::from).unwrap_or_default();
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|e| refuse_lock(root, known, e))?;
+        .map_err(|e| refusal(root, known, NOT_UPDATED, e.into()))?;
     // Another process can have upgraded the file while this one waited.
     let Some(found) = behind(&tx, root, known)? else {
         return Ok(());
@@ -102,7 +105,7 @@ fn locked(
     let kept = if empty {
         None
     } else {
-        Some(keep(&db, root, found, now, step).map_err(|e| no_backup(root, known, e))?)
+        Some(keep(&db, root, found, now, step).map_err(|e| no_backup(&db, root, known, e))?)
     };
     let migrated = (|| {
         for (number, sql) in migrations.iter().filter(|m| m.0 > found) {
@@ -118,13 +121,20 @@ fn locked(
             Ok(())
         }
         (Err(e), None) => Err(e.into()),
-        (Err(e), Some(file)) => Err(Error::Blocked {
-            why: format!(
-                "Your data was not updated, because a step of the update failed: {e}. Nothing changed, and a backup is at {}.",
-                file.display()
-            ),
-            next: format!("Restart the core to try again, or go back. {GUIDE}"),
-        }),
+        (Err(e), Some(file)) => {
+            let next = if e.sqlite_error_code() == Some(ErrorCode::DiskFull) {
+                space(root)
+            } else {
+                format!("Restart the core to try again, or go back. {GUIDE}")
+            };
+            Err(Error::Blocked {
+                why: format!(
+                    "{NOT_UPDATED}, because a step of the update failed: {e}. Nothing changed, and a backup is at {}.",
+                    file.display()
+                ),
+                next,
+            })
+        }
     }
 }
 
@@ -168,31 +178,27 @@ fn keep(
             File::open(&registry_partial)?.sync_all()?;
         }
 
-        // An upgrade that failed and runs again has the same data: one backup is enough.
-        // Other data never takes the place of a backup.
-        let stem = format!("{version}-{}", utc_date(now));
-        let mut n = 1;
-        let (file, registry_file) = loop {
-            let suffix = if n == 1 {
-                String::new()
-            } else {
-                format!("-{n}")
-            };
-            let file = dir.join(format!("{PREFIX}{stem}{suffix}.db"));
-            let registry_file = dir.join(format!("{REGISTRY_PREFIX}{stem}{suffix}.json"));
-            if !file.exists() {
-                break (file, registry_file);
-            }
+        // An upgrade that failed runs again at each start of the core, also on another day.
+        // The same data needs one backup. Other data never takes the place of a backup.
+        for file in upgrade_backups(&dir, version)? {
+            let copy = registry_of(&file);
             let same_registry = match &registry {
-                Some(_) => registry_file.exists() && same(&registry_partial, &registry_file)?,
-                None => !registry_file.exists(),
+                Some(_) => copy.exists() && same(&registry_partial, &copy)?,
+                None => !copy.exists(),
             };
             if same_registry && same(&partial, &file)? {
                 remove_partials(&dir)?;
                 return Ok(file);
             }
+        }
+        let stem = format!("{PREFIX}{version}-{}", utc_date(now));
+        let mut file = dir.join(format!("{stem}.db"));
+        let mut n = 1;
+        while file.exists() {
             n += 1;
-        };
+            file = dir.join(format!("{stem}-{n}.db"));
+        }
+        let registry_file = registry_of(&file);
         // The database goes last: a backup with its final name is complete.
         if registry.is_some() {
             std::fs::rename(&registry_partial, &registry_file)?;
@@ -206,6 +212,32 @@ fn keep(
         let _ = remove_partials(&dir);
     }
     written
+}
+
+/// The registry copy that belongs to the backup `file`.
+fn registry_of(file: &Path) -> PathBuf {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let rest = name
+        .strip_prefix(PREFIX)
+        .and_then(|n| n.strip_suffix(".db"))
+        .unwrap_or_default();
+    file.with_file_name(format!("{REGISTRY_PREFIX}{rest}.json"))
+}
+
+fn upgrade_backups(dir: &Path, version: u32) -> io::Result<Vec<PathBuf>> {
+    let prefix = format!("{PREFIX}{version}-");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|n| n.starts_with(&prefix) && upgrade_backup(n).is_some())
+        {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
 }
 
 fn read_only(path: &Path) -> rusqlite::Result<Connection> {
@@ -238,7 +270,7 @@ fn copy(db: &Path, partial: &Path, step: &mut dyn FnMut(Step)) -> std::result::R
 
 fn verify(db: &Path, partial: &Path, version: u32) -> std::result::Result<(), Failure> {
     let copy = read_only(partial)?;
-    let problem: String = copy.query_row("pragma integrity_check(1)", [], |r| r.get(0))?;
+    let problem = integrity(&copy)?;
     if problem != "ok" {
         return Err(Failure::Damaged(problem));
     }
@@ -318,6 +350,26 @@ fn version_of(file: &Path) -> Option<u32> {
         .then(|| u32::from_be_bytes([header[60], header[61], header[62], header[63]]))
 }
 
+/// Whether SQLite finds no damage in a backup. `immutable` keeps SQLite from writing `-shm`
+/// and `-wal` files next to it.
+fn sound(file: &Path) -> bool {
+    let path = file
+        .to_string_lossy()
+        .replace('%', "%25")
+        .replace('?', "%3f")
+        .replace('#', "%23");
+    Connection::open_with_flags(
+        format!("file:{path}?immutable=1"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .and_then(|c| integrity(&c))
+    .is_ok_and(|problem| problem == "ok")
+}
+
+fn integrity(c: &Connection) -> rusqlite::Result<String> {
+    c.query_row("pragma integrity_check(1)", [], |r| r.get(0))
+}
+
 /// The date and the number of `agentsi-schema-<version>-<date>[-<n>].db`.
 fn upgrade_backup(name: &str) -> Option<(String, u32)> {
     let rest = name.strip_prefix(PREFIX)?.strip_suffix(".db")?;
@@ -331,10 +383,11 @@ fn upgrade_backup(name: &str) -> Option<(String, u32)> {
     Some((date.to_string(), n))
 }
 
-/// The newest backup that a program of schema `known` can open. On one date, the backup of
+/// The newest sound backup that a program of schema `known` can open. The copy of a damaged
+/// database has the same damage, so each one is checked. On one date, the backup of
 /// an upgrade is newer than the daily one.
 pub fn newest_backup(root: &Path, known: u32) -> Option<PathBuf> {
-    std::fs::read_dir(backup_dir(root))
+    let mut found: Vec<_> = std::fs::read_dir(backup_dir(root))
         .ok()?
         .flatten()
         .filter_map(|entry| {
@@ -347,17 +400,24 @@ pub fn newest_backup(root: &Path, known: u32) -> Option<PathBuf> {
             let version = version_of(&entry.path()).filter(|v| *v <= known)?;
             Some(((date, upgrade.is_some(), version, upgrade), entry.path()))
         })
-        .max()
+        .collect();
+    found.sort();
+    found
+        .into_iter()
+        .rev()
         .map(|(_, path)| path)
+        .find(|path| sound(path))
 }
 
 fn damaged(root: &Path, known: u32, problem: &str) -> Error {
     let next = match newest_backup(root, known) {
         Some(file) => format!(
-            "Put the newest backup in its place: {}. {GUIDE}",
+            "Put the newest good backup in its place: {}. {GUIDE}",
             file.display()
         ),
-        None => "There is no backup to go back to. Keep the file, and report the problem.".into(),
+        None => {
+            "There is no good backup to go back to. Keep the file, and report the problem.".into()
+        }
     };
     Error::Blocked {
         why: format!(
@@ -367,61 +427,79 @@ fn damaged(root: &Path, known: u32, problem: &str) -> Error {
     }
 }
 
-fn refuse_lock(root: &Path, known: u32, e: rusqlite::Error) -> Error {
-    match e.sqlite_error_code() {
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Error::Blocked {
-            why: "Your data was not updated, because another program uses the database. Nothing changed.".into(),
-            next: "Close the other AgentSI programs, then restart the core.".into(),
-        },
-        Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen) => {
-            Error::Blocked {
-                why: format!("Your data was not updated, because AgentSI cannot write in {}. Nothing changed.", root.display()),
-                next: "Give your user write permission on that folder and its files, then restart the core.".into(),
-            }
-        }
-        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => {
-            damaged(root, known, &e.to_string())
-        }
-        _ => e.into(),
-    }
+fn permission(root: &Path) -> String {
+    format!(
+        "Give your user write permission on {} and on all that it holds, then restart the core.",
+        root.display()
+    )
 }
 
-fn no_backup(root: &Path, known: u32, failure: Failure) -> Error {
-    let e = match failure {
-        Failure::Damaged(problem) => return damaged(root, known, &problem),
-        Failure::Store(e) => e,
-    };
+fn space(root: &Path) -> String {
+    let size: u64 = ["", "-wal"]
+        .iter()
+        .filter_map(|end| std::fs::metadata(root.join(format!("{}{end}", crate::db::DB_FILE))).ok())
+        .map(|m| m.len())
+        .sum();
+    // The copy, and the same again for the update itself.
+    let mb = (2 * size).div_ceil(1 << 20) + 1;
+    format!(
+        "Make at least {mb} MB free on the disk of {}, then restart the core.",
+        root.display()
+    )
+}
+
+/// The error of `what`, with the next step of the owner.
+fn refusal(root: &Path, known: u32, what: &str, e: Error) -> Error {
     let code = match &e {
-        Error::Sqlite(e) => e.sqlite_error_code(),
+        Error::Sqlite(e) => e.sqlite_error().map(|e| (e.code, e.extended_code)),
         _ => None,
     };
     let kind = match &e {
         Error::Io(e) => Some(e.kind()),
         _ => None,
     };
-    let dir = backup_dir(root);
-    let dir = dir.display();
     let next = match (code, kind) {
-        (Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase), _) => {
+        (Some((ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase, _)), _) => {
             return damaged(root, known, &e.to_string());
         }
-        (Some(ErrorCode::DiskFull), _)
-        | (_, Some(io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)) => {
-            let size = std::fs::metadata(root.join(crate::db::DB_FILE)).map_or(0, |m| m.len());
-            // The copy, and the same again for the update itself.
-            let mb = (2 * size).div_ceil(1 << 20) + 1;
-            format!("Free {mb} MB on the disk of {dir}, then restart the core.")
-        }
-        (Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen), _)
+        // A full disk has no room for the `-shm` file, and SQLite calls that an I/O error.
+        (Some((ErrorCode::DiskFull, _) | (_, rusqlite::ffi::SQLITE_IOERR_SHMSIZE)), _)
+        | (_, Some(io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)) => space(root),
+        (
+            Some((ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen, _)),
+            _,
+        )
         | (_, Some(io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem)) => {
-            format!("Give your user write permission on {dir}, then restart the core.")
+            permission(root)
         }
-        _ => format!("Check that {dir} is a folder that you can write in, then restart the core."),
+        (Some((ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked, _)), _) => {
+            "Close the other AgentSI programs, then restart the core.".into()
+        }
+        _ => format!(
+            "Check that you can write in {}, then restart the core.",
+            backup_dir(root).display()
+        ),
     };
     Error::Blocked {
-        why: format!(
-            "Your data was not updated, because the backup before the update failed: {e}. Nothing changed."
-        ),
+        why: format!("{what}: {e}. Nothing changed."),
         next,
+    }
+}
+
+fn no_backup(db: &Path, root: &Path, known: u32, failure: Failure) -> Error {
+    let what = format!("{NOT_UPDATED}, because the backup before the update failed");
+    match failure {
+        Failure::Store(e) => refusal(root, known, &what, e),
+        // The copy alone can be bad. Then the owner must not give up a good database.
+        Failure::Damaged(problem) => match read_only(db).and_then(|c| integrity(&c)) {
+            Ok(source) if source == "ok" => Error::Blocked {
+                why: format!(
+                    "{what}: the copy is not good ({problem}). Your data is good, and nothing changed."
+                ),
+                next: "Check the disk, then restart the core.".into(),
+            },
+            Ok(source) => damaged(root, known, &source),
+            Err(e) => damaged(root, known, &e.to_string()),
+        },
     }
 }

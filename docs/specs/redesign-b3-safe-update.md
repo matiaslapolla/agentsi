@@ -33,13 +33,13 @@ A new program migrates the database at the first open, with no backup. An older 
 5. Sync the copy and the copy of the registry, and give them their names. The database goes last.
 6. Run all the migrations in the transaction that holds the lock, then commit.
 
-The names are `backups/agentsi-schema-<version>-<UTC date>.db` and `backups/agentsi.config-schema-<version>-<UTC date>.json`. The pruning reads only `agentsi-<date>.db`, also in the older programs. A second upgrade on one date with other data adds `-2`. With the same data, it uses the backup that exists.
+The names are `backups/agentsi-schema-<version>-<UTC date>.db` and `backups/agentsi.config-schema-<version>-<UTC date>.json`. The pruning reads only `agentsi-<date>.db`, also in the older programs. A second upgrade on one date with other data adds `-2`. With the same data as an earlier backup of that schema, on any date, it uses that one.
 
 `data.clear` keeps these backups, also for "Backups" and "Everything". The screen says so.
 
 ### Errors
 
-- `Error::TooNew` names the newest backup with a schema that the program knows. The version comes from the header of the file, so no connection opens a backup.
+- `Error::TooNew` names the newest backup with a schema that the program knows and that passes `integrity_check`. The check opens the backup as immutable, so it writes nothing next to it.
 - `Error::Blocked` has the reason and the next step: free space, permission, a damaged file, a busy database, or a failed migration.
 - The core keeps such an error until it restarts, because each new try copies the whole database. Each method that needs the store then gives the same words.
 

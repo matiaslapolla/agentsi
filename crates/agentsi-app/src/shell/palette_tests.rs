@@ -555,3 +555,35 @@ fn a_core_of_another_version_shows_a_note_and_its_button_asks_before_the_restart
     assert!(hint.contains("ends 3 open terminals"), "{hint}");
     assert!(!methods(&received(&mut f.core_end)).contains(&"core.shutdown"));
 }
+
+#[test]
+fn a_program_that_an_install_replaced_starts_again_from_its_path() {
+    use super::palette_actions::installed;
+    let gone = std::path::PathBuf::from("/no-such/agentsi-app (deleted)");
+    assert_eq!(
+        installed(gone),
+        std::path::Path::new("/no-such/agentsi-app")
+    );
+    let here = std::env::current_exe().unwrap();
+    assert_eq!(installed(here.clone()), here);
+}
+
+#[gpui::test]
+fn the_restart_question_never_says_that_no_terminal_is_open_when_the_list_failed(
+    cx: &mut TestAppContext,
+) {
+    let dir = folder("palette-unread");
+    let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    for (unread, words) in [(false, "No terminal is open"), (true, "each open terminal")] {
+        f.core.update(cx, |c, _| {
+            c.terminals.clear();
+            c.terminals_unread = unread;
+        });
+        cx.dispatch_action(actions::RestartCore);
+        redraw(cx);
+        let hint = f.shell.read_with(cx, |s, cx| {
+            s.asking.as_ref().unwrap().prompt.read(cx).hint_text()
+        });
+        assert!(hint.contains(words), "{hint}");
+    }
+}

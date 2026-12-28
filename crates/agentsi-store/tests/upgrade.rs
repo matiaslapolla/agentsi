@@ -340,6 +340,14 @@ fn a_damaged_file_is_not_migrated_and_the_error_names_the_newest_backup() {
     assert_eq!(std::fs::read(&db).unwrap(), bytes);
     assert_eq!(backups(dir.path()).len(), 2, "only the daily backup stays");
 
+    // A daily copy of the damaged file has the same damage, so it is not the one to use.
+    let conn = Connection::open(&db).unwrap();
+    backup(&conn, dir.path(), 14, at(NOW)).unwrap();
+    conn.close().unwrap();
+    let (_, next) = blocked(upgrade_at(&db, NOW, &mut |_| {}).unwrap_err());
+    assert!(next.contains(&daily.display().to_string()), "{next}");
+    assert_eq!(backups(dir.path()).len(), 4, "the check writes no file");
+
     // A file with no SQLite header has no version to read.
     std::fs::write(&db, vec![7u8; 8192]).unwrap();
     let (why, next) = blocked(upgrade_at(&db, NOW, &mut |_| {}).unwrap_err());
@@ -355,8 +363,15 @@ fn a_failed_migration_rolls_back_each_step_and_names_the_backup() {
     let mut steps = later();
     steps.push((6, "create table sixth (n); insert into missing values (1);"));
     let mut conn = Connection::open(&db).unwrap();
-    for _ in 0..2 {
-        let e = upgrade::run(&mut conn, dir.path(), &steps, at(NOW), &mut |_| {}).unwrap_err();
+    for day in 0..3 {
+        let e = upgrade::run(
+            &mut conn,
+            dir.path(),
+            &steps,
+            at(NOW + day * DAY),
+            &mut |_| {},
+        )
+        .unwrap_err();
         let (why, _) = blocked(e);
         assert!(why.contains("agentsi-schema-4-2026-12-28.db"), "{why}");
         assert!(why.contains("Nothing changed"), "{why}");
@@ -509,4 +524,37 @@ fn processes_that_make_one_new_file_at_the_same_time_all_open_it() {
         assert_eq!(version(&db), MIGRATIONS.last().unwrap().0);
         assert!(!dir.path().join("backups").exists());
     }
+}
+
+#[test]
+fn a_read_only_connection_gets_no_backup_and_the_permission_text() {
+    let (dir, db) = schema_4();
+    let mut conn =
+        Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let e = upgrade::run(&mut conn, dir.path(), &later(), at(NOW), &mut |s| {
+        panic!("{s:?}")
+    });
+    let (why, next) = blocked(e.unwrap_err());
+    assert!(why.contains("read-only"), "{why}");
+    assert!(next.contains("write permission"), "{next}");
+    assert!(backups(dir.path()).is_empty());
+}
+
+#[test]
+fn a_disk_that_fills_up_in_the_migration_asks_for_space() {
+    let (dir, db) = schema_4();
+    let mut steps = later();
+    steps.push((6, "create table big as select hex(zeroblob(5000000)) as x;"));
+    let mut conn = Connection::open(&db).unwrap();
+    let pages: i64 = conn
+        .pragma_query_value(None, "page_count", |r| r.get(0))
+        .unwrap();
+    // SQLite gives the error of a full disk at this limit too.
+    conn.pragma_update_and_check(None, "max_page_count", pages + 20, |_| Ok(()))
+        .unwrap();
+    let (why, next) =
+        blocked(upgrade::run(&mut conn, dir.path(), &steps, at(NOW), &mut |_| {}).unwrap_err());
+    assert!(why.contains("agentsi-schema-4-2026-12-28.db"), "{why}");
+    assert!(next.contains("MB free"), "{next}");
+    assert_eq!(version(&db), 4);
 }

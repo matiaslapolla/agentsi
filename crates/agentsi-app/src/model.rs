@@ -216,6 +216,8 @@ pub struct CoreState {
     /// Why the product list is missing, for the sidebar.
     pub products_error: Option<String>,
     pub terminals: BTreeMap<String, Term>,
+    /// The first `terminal.list` failed, so `terminals` can miss some.
+    pub terminals_unread: bool,
     /// The agent tree of each terminal that has agent records, by terminal id.
     pub agents: BTreeMap<String, Vec<AgentRecord>>,
     /// Notices for the owner, newest last. For example: panes that the app dropped at start.
@@ -251,6 +253,7 @@ impl CoreState {
             archived_products: Vec::new(),
             products_error: None,
             terminals: BTreeMap::new(),
+            terminals_unread: false,
             agents: BTreeMap::new(),
             notices: Vec::new(),
             active: None,

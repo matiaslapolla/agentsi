@@ -18,9 +18,9 @@ You do not need this page to repair one mistake. A daily backup of the same vers
 
 ## Steps
 
-You need the tarball of the previous version. Do the steps in one terminal that is not a terminal of AgentSI.
+You need the tarball of the previous version. Do all the steps in one terminal that is not a terminal of AgentSI.
 
-1. Close the AgentSI window.
+1. Close the AgentSI window, and each Claude Code session that uses the AgentSI plugin. A session can start the core again.
 2. Stop the pill and the core:
 
    ```sh
@@ -30,46 +30,64 @@ You need the tarball of the previous version. Do the steps in one terminal that 
    ```
 
    A message that a program or a service does not exist is not a problem.
-3. Make sure that no core runs. This command must print nothing. If it prints a number, wait 10 seconds and run it again.
+3. Install the previous version now, before you move the data. Go into the folder of its tarball, and run:
 
    ```sh
-   pgrep -x agentsi-core
+   ./install.sh
    ```
 4. Go into the folder of your data:
 
    ```sh
-   cd "$(head -n 1 ~/.config/agentsi/home)"
+   cd "$(head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home")"
+   ls agentsi.db
    ```
 
-   If you set `AGENTSI_HOME`, go into that folder.
+   The last command must print `agentsi.db`. If you set `AGENTSI_HOME`, go into that folder.
 5. List the backups from before an update:
 
    ```sh
    ls backups/agentsi-schema-*
    ```
 
-   The name gives the old form of the data and the date of the update: `agentsi-schema-4-2026-12-28.db`. Use the one with the date of the update that you undo. If one date has more than one file, the highest number at the end is the newest.
-6. Write the name without `agentsi-schema-` and `.db` into a variable. This is an example:
+   The name gives the old form of the data and the date of the update, in UTC: `agentsi-schema-4-2026-12-28.db`. Use the one with the date of the update that you undo. If one date has more than one file, the highest number at the end is the newest. If AgentSI named a backup in a message, use that one.
+6. Write the name without `agentsi-` and `.db` into a variable, and check it. This is an example:
 
    ```sh
-   old=4-2026-12-28
+   old=schema-4-2026-12-28
+   ls "backups/agentsi-$old.db" "backups/agentsi.config-$old.json"
    ```
-7. Move the new data away, and put the backup in its place:
+
+   The last command must print both names. If it prints an error, correct the name before you go on.
+7. Make sure that no core runs. This command must print nothing. If it prints a number, wait 10 seconds and run it again. If the number stays, do step 2 again.
+
+   ```sh
+   pgrep -x agentsi-core
+   ```
+8. Move the new data away, and put the backup in its place:
 
    ```sh
    mkdir newer-data
    mv agentsi.db* agentsi.config.json newer-data/
-   cp "backups/agentsi-schema-$old.db" agentsi.db
-   cp "backups/agentsi.config-schema-$old.json" agentsi.config.json
+   cp "backups/agentsi-$old.db" agentsi.db
+   cp "backups/agentsi.config-$old.json" agentsi.config.json
    ```
 
    If `mkdir` says that the folder exists, use another name in the first two lines.
-8. Install the previous version: go into the folder of its tarball, and run `./install.sh --enable`.
-9. Open AgentSI. Your products and your meetings from before the update are there.
+9. Start the core and the pill, then open AgentSI. Your products and your meetings from before the update are there.
+
+   ```sh
+   systemctl --user start agentsi-core agentsi-pill
+   ```
+
+## If the database is damaged
+
+When AgentSI says that the database file is damaged, it names the newest good backup. This can be a daily backup, such as `agentsi-2026-12-27.db`. You lose the work since the date of that backup.
+
+Do the steps above without step 3, because the version stays. In step 6, a daily backup has only a date: `old=2026-12-27`.
 
 ## If you change your mind
 
-1. Do the steps 1 to 4 again.
+1. Do the steps 1, 2, 4 and 7 again.
 2. Put the new data back:
 
    ```sh
