@@ -765,7 +765,12 @@ fn as_a(who: &str) -> String {
     if ["a", "an", "the"].contains(&first.to_lowercase().as_str()) {
         return format!("As {who},");
     }
-    // The sound decides: "a user", "an hour".
+    // The sound decides: "a user", "an hour", and in short capitals the name of the letter.
+    let capitals = first.len() < 5 && first.chars().all(|c| c.is_ascii_uppercase());
+    if capitals {
+        let an = first.starts_with(|c| "AEFHILMNORSX".contains(c));
+        return format!("As {} {who},", if an { "an" } else { "a" });
+    }
     let word = first.to_lowercase();
     let consonant = ["uni", "use", "usa", "one", "eu"];
     let vowel = ["hour", "honest", "heir"];
@@ -933,6 +938,8 @@ mod tests {
             ("developer", "As a developer,"),
             ("user of the app", "As a user of the app,"),
             ("hourly worker", "As an hourly worker,"),
+            ("UX designer", "As a UX designer,"),
+            ("HR lead", "As an HR lead,"),
             ("an admin", "As an admin,"),
             ("the PM", "As the PM,"),
         ] {

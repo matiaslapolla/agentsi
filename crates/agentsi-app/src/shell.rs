@@ -512,9 +512,21 @@ impl Shell {
             return;
         }
         if news::is_new(self.seen_version.as_deref(), updated_data, news::VERSION) {
-            // The focus stays in the centre.
-            let panel = self.screen(ScreenSpec::news(), window, cx);
-            self.show_detail(panel, cx);
+            if kit::Frame::has_room(window, self.sidebar_shown(window)) {
+                // The focus stays in the centre.
+                let panel = self.screen(ScreenSpec::news(), window, cx);
+                self.show_detail(panel, cx);
+            } else {
+                // The detail would cover the centre.
+                let me = cx.weak_entity();
+                let text = format!("AgentSI is now version {}.", news::VERSION);
+                let toast = kit::Toast::info(text).action("What's new", move |window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.show_screen(ScreenSpec::news(), window, cx)
+                    });
+                });
+                self.toasts.update(cx, |t, cx| t.show(toast, cx));
+            }
         }
         if self.seen_version.as_deref() != Some(news::VERSION) {
             self.seen_version = Some(news::VERSION.into());

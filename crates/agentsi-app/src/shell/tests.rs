@@ -394,6 +394,42 @@ fn whats_new_opens_once_after_an_update_and_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn whats_new_gives_the_last_detail_back_and_never_covers_the_centre(cx: &mut TestAppContext) {
+    let file = layout_file("news-back");
+    let doc = Doc::file(&file);
+    let mut r = rig_with(cx, two(), Persist::Save(doc.clone()));
+    r.act(|s, window, cx| s.show_screen(ScreenSpec::tickets("lumen"), window, cx));
+    r.act(|s, _, cx| {
+        s.seen_version = Some("0.1.0".into());
+        s.save_now(&doc, cx)
+    });
+    let mut r = rig_with(cx, with_data(true), Persist::Save(Doc::file(&file)));
+    assert_eq!(r.detail(), Some(ScreenSpec::news()));
+    // A quit with it open: the next start does not open it again.
+    r.act(|s, _, cx| s.save_now(&doc, cx));
+    let saved = crate::layout::read(&doc).unwrap().detail.unwrap();
+    let before = Some(ScreenSpec::tickets("lumen"));
+    assert_eq!((saved.open, saved.screen), (false, before.clone()));
+    r.cx.dispatch_action(crate::actions::ToggleDetail);
+    r.settle();
+    assert_eq!(r.detail(), None);
+    r.cx.dispatch_action(crate::actions::ToggleDetail);
+    r.settle();
+    assert_eq!(r.detail(), before);
+
+    // With no room beside the centre, a toast offers it.
+    r.act(|s, window, cx| s.close_detail(window, cx));
+    r.cx.simulate_resize(size(700., 800.));
+    r.act(|s, window, cx| {
+        s.seen_version = Some("0.1.0".into());
+        s.news_once(true, window, cx)
+    });
+    assert_eq!(r.detail(), None);
+    let toasts = r.shell.read_with(r.cx, |s, cx| s.toasts.read(cx).len());
+    assert_eq!(toasts, 1);
+}
+
+#[gpui::test]
 fn a_new_install_shows_no_whats_new(cx: &mut TestAppContext) {
     let file = layout_file("new-install");
     let doc = Doc::file(&file);

@@ -194,6 +194,8 @@ pub struct ReflectionEntry {
     pub consumed: Option<Vec<String>>,
     /// `applied` or `reverted`.
     pub status: String,
+    /// Always null: the rows have no commit.
+    pub commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
 }

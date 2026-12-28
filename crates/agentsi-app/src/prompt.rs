@@ -47,6 +47,8 @@ pub struct Prompt {
     /// The owner typed: until then the list shows each suggestion, also with a value in the input.
     edited: bool,
     focus: FocusHandle,
+    /// The list, which keeps the cursor in view.
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,6 +86,7 @@ impl Prompt {
             cursor: None,
             edited: false,
             focus,
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -101,7 +104,7 @@ impl Prompt {
             let focus = focus.clone();
             move |window, cx| window.focus(&focus, cx)
         });
-        Prompt {
+        let prompt = Prompt {
             title: title.into(),
             hint: None,
             input: None,
@@ -109,8 +112,11 @@ impl Prompt {
             choices,
             edited: false,
             focus,
+            scroll: ScrollHandle::new(),
             _subscriptions: Vec::new(),
-        }
+        };
+        prompt.follow_cursor(cx);
+        prompt
     }
 
     /// A line under the list, for example while the choices load.
@@ -131,7 +137,16 @@ impl Prompt {
         self.cursor = (!choices.is_empty()).then(|| current.min(choices.len() - 1));
         self.choices = choices;
         self.hint = hint;
+        self.follow_cursor(cx);
         cx.notify();
+    }
+
+    /// Brings the row of the cursor into view.
+    fn follow_cursor(&self, cx: &App) {
+        let shown = self.shown(cx);
+        if let Some(at) = shown.iter().position(|i| Some(*i) == self.cursor) {
+            self.scroll.scroll_to_item(at);
+        }
     }
 
     /// The labels of the choices, for the tests.
@@ -191,6 +206,7 @@ impl Prompt {
                     (Some(i), false) => i.saturating_sub(1),
                 };
                 self.cursor = Some(shown[to]);
+                self.follow_cursor(cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -253,7 +269,11 @@ impl Render for Prompt {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(title)
                     .children(field)
-                    .child(layout::choices("prompt-choices").children(rows))
+                    .child(
+                        layout::choices("prompt-choices")
+                            .track_scroll(&self.scroll)
+                            .children(rows),
+                    )
                     .children(hint),
             )
     }

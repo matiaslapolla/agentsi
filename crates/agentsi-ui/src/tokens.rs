@@ -1,5 +1,5 @@
-//! The values of what does not draw with the kit: the terminal pane, which paints cells, and the
-//! voice pill, which is a small window with no text. A screen uses `crate::kit` and none of these.
+//! The values that the kit does not have: the ones of the terminal pane, which paints cells, and of
+//! the bars and dots of the voice pill. A screen uses `crate::kit` and none of these.
 //!
 //! The colors come from `palette.json` through [`crate::palette`].
 use std::time::Duration;

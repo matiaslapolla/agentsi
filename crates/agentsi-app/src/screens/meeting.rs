@@ -6,7 +6,7 @@
 //! here too, and a screen that opens late shows what the feed already has. A screen
 //! draws only when the feed changes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use agentsi_proto::agency_api::{DataSnapshot, SnapshotParams};
 use agentsi_proto::events::{Lagged, MeetingEvent};
@@ -17,7 +17,8 @@ use agentsi_proto::meeting_api::{
 use agentsi_proto::roles_api::{RolesList, RolesListParams};
 use agentsi_proto::rpc::Notification;
 use agentsi_ui::kit::{
-    self, Button, Choice, Code, Field, Gap, Header, Select, Text, Tone, ToolLine, Work, layout,
+    self, Button, Choice, Code, Field, Gap, Header, Notice, Select, Text, Tone, ToolLine, Work,
+    layout,
 };
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::text::TextView;
@@ -532,6 +533,10 @@ pub struct MeetingScreen {
     message: Option<String>,
     /// The agents of the roster and whether each attends. `pm` always attends.
     roster: Vec<(String, bool)>,
+    /// Why the agents were not read.
+    roster_error: Option<String>,
+    /// The agents whose output is open.
+    open: HashSet<String>,
     /// The question field of "Ask one agent", and the role it asks.
     ask_input: Option<kit::Line>,
     ask_role: usize,
@@ -567,6 +572,8 @@ impl MeetingScreen {
             starting: None,
             message: None,
             roster: Vec::new(),
+            roster_error: None,
+            open: HashSet::new(),
             ask_input: None,
             ask_role: 0,
             ask_confirm: false,
@@ -600,6 +607,7 @@ impl MeetingScreen {
         result: Result<agentsi_proto::roles_api::RolesListResult, CallError>,
         cx: &mut Context<Self>,
     ) {
+        self.roster_error = result.as_ref().err().map(ToString::to_string);
         if let Ok(r) = result {
             let old = std::mem::take(&mut self.roster);
             self.roster = r
@@ -615,8 +623,8 @@ impl MeetingScreen {
                 })
                 .collect();
             self.ask_role = self.ask_role.min(self.roster.len().saturating_sub(1));
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn toggle_attendee(&mut self, i: usize, on: bool, cx: &mut Context<Self>) {
@@ -908,9 +916,6 @@ impl MeetingScreen {
 
     fn ask_row(&self, cx: &Context<Self>) -> Option<Div> {
         let input = self.ask_input.as_ref()?;
-        if self.roster.is_empty() {
-            return None;
-        }
         let me = cx.weak_entity();
         let agents = self.roster.iter().map(|(id, _)| role_label(id));
         let cost = "This is one call of the model. It costs money. Press Confirm to ask.";
@@ -928,6 +933,10 @@ impl MeetingScreen {
             layout::column(Gap::Medium)
                 .child(layout::separator())
                 .child(Text::heading("Ask one agent"))
+                .children(self.roster_error.clone().map(|why| {
+                    let again = self.press(cx, |this, cx| this.load_roster(cx));
+                    Notice::error("roster-error", "The agents were not read", why, again).inline()
+                }))
                 .child(
                     Select::new("meeting-ask-role", "Agent", agents, Some(self.ask_role))
                         .on_choose(move |i, _, cx| {
@@ -973,7 +982,7 @@ impl MeetingScreen {
 
     /// One line for each agent with a run, in the order of the roster. An agent with no run shows
     /// nothing, because no event set its state.
-    fn agents(&self, run: &LiveMeeting, cx: &App) -> Div {
+    fn agents(&self, run: &LiveMeeting, cx: &Context<Self>) -> Div {
         let center = Alerts::try_get(cx);
         let place = |role: &str| {
             let at = self.roster.iter().position(|(id, _)| id == role);
@@ -993,10 +1002,20 @@ impl MeetingScreen {
                 line = line.error(why.clone());
             }
             let last = c.lines.len().saturating_sub(LAST_LINES);
-            let live = c.state == RoleState::Running;
+            let live = c.state == RoleState::Running && !self.open.contains(&c.role);
             if !c.lines.is_empty() {
                 let lines: Vec<&str> = c.lines.iter().map(String::as_str).collect();
-                line = line.output(lines.join("\n"));
+                let role = c.role.clone();
+                let toggle = self.press(cx, move |this, cx| {
+                    if !this.open.remove(&role) {
+                        this.open.insert(role.clone());
+                    }
+                    cx.notify();
+                });
+                line = line
+                    .output(lines.join("\n"))
+                    .follows()
+                    .toggles(self.open.contains(&c.role), toggle);
             }
             Some(layout::column(Gap::Tight).child(line).when(live, |el| {
                 el.child(

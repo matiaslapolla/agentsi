@@ -7,7 +7,6 @@ use std::path::Path;
 use std::time::Duration;
 
 const BINARY: &str = "codebase-memory-mcp";
-pub const CODE_GRAPH_SERVER: &str = "codegraph";
 const REINDEX_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 fn project_name(stdout: &str) -> Option<String> {

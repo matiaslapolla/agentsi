@@ -4,7 +4,7 @@
 //! - `palette`: the colors, from `palette.json`.
 //! - `kit`: the components. A screen uses only this module.
 //! - `appearance`: the text size, the color theme and the motion that the owner picks.
-//! - `tokens`: the values of the terminal pane and of the pill, which draw without the kit.
+//! - `tokens`: the values of the cells of a terminal, and of the bars and dots of the pill.
 //! - `layer`: the fixed order of the overlays.
 //! - `bench`: the bench mode, for the gallery and `agentsi-app`.
 //!

@@ -5,7 +5,7 @@ The design system of AgentSI. Spec: `docs/specs/redesign-k1-kit.md`.
 - `kit`: the components. A screen uses only this. See [KIT.md](KIT.md).
 - `palette.json`: the one place that names a color.
 - `appearance`: the theme, the text size and the motion that the owner picks, and the settings of the terminals.
-- `tokens`: the values of the terminal pane and of the pill, which draw without the kit, and the fonts.
+- `tokens`: the values of the cells of a terminal and of the bars and dots of the pill, and the fonts.
 - `layer`: the order of what floats. `bench`: the bench mode of the gallery and of the app.
 
 ## Run

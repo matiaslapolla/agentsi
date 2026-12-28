@@ -227,11 +227,11 @@ fn a_verdict_has_a_reason_and_an_undo_and_the_share_counts_it() {
     let home = setup(&dir);
     let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
     let mut c = Framed::connect(&core.socket.path);
-    let share =
-        |c: &mut Framed| c.ok("decision.shares", json!({"product": "alpha"}))["agents"].clone();
+    let of_pm = json!({"product": "alpha", "agent": "pm"});
+    let share = |c: &mut Framed| c.ok("learning.get", of_pm.clone())["decisions"].clone();
     assert_eq!(
         share(&mut c),
-        json!([{"agent": "pm", "approved": 0, "rejected": 0, "pending": 1, "share": null}])
+        json!({"agent": "pm", "approved": 0, "rejected": 0, "pending": 1, "share": null})
     );
     let undo = json!({"decision": 1});
     assert_eq!(kind(&c.call("decision.undo", undo.clone())), "conflict");
@@ -244,7 +244,7 @@ fn a_verdict_has_a_reason_and_an_undo_and_the_share_counts_it() {
         (&d["status"], &d["reason"]),
         (&json!("rejected"), &json!("Too early"))
     );
-    assert_eq!(share(&mut c)[0]["share"], 0.0);
+    assert_eq!(share(&mut c)["share"], 0.0);
     let r = c.ok("decision.undo", undo);
     assert_eq!(r["decision"]["status"], "pending");
     let d = status(&mut c, 1);
@@ -256,7 +256,7 @@ fn a_verdict_has_a_reason_and_an_undo_and_the_share_counts_it() {
         "decision.decide",
         json!({"decision": 1, "status": "approved"}),
     );
-    assert_eq!(share(&mut c)[0]["share"], 1.0);
+    assert_eq!(share(&mut c)["share"], 1.0);
 
     let long = json!({"decision": 1, "status": "approved", "reason": "x".repeat(1001)});
     assert_eq!(kind(&c.call("decision.decide", long)), "invalid");

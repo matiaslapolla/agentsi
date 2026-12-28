@@ -1,11 +1,11 @@
 Changed
 
-- **Before the update, close AgentSI and each Claude Code session that uses it.** If an older AgentSI still runs, the new one says so and waits.
+- **Before the update, close AgentSI and each Claude Code session that uses it.** The install does not restart a core that runs, so your open terminals stay. The app then says that the core has another version and offers to restart it. That restart ends the programs in your terminals.
 - **All the data is in one folder**, `~/.local/share/agentsi/data`. If yours is in another folder, the first start copies it, checks the copy and leaves the old folder as it is. Settings, Data says where the old one is.
 - **The settings are in the database.** The first start reads each old file once. The files stay, and a later edit of them has no effect.
 - **Before an update changes the form of your data, AgentSI writes a complete backup** and never deletes it. With no backup it changes nothing. The guide page "Go back to the previous version" has the steps.
 - **The daily backup now holds all that you typed or chose**, also the settings, the list of projects, the agents and the transcripts of Talk. The audio of old calls is not in it.
-- **The window has one sidebar, one chat or up to four terminals in the middle, and one detail** beside them for files, git, tickets, stories, meetings and agents. Your projects and your terminals open as before.
+- **The window has one sidebar, one chat or up to four terminals in the middle, and one detail** beside them for files, git, tickets, stories, meetings and agents. Your projects keep their places, and a terminal that still runs opens again.
 - **New words.** A product is now a project, a role is an agent, and the front desk is a chat.
 - **New keys.** The search is `Ctrl+Shift+P` and a new terminal is `Ctrl+Shift+N`, so `Ctrl+K` and `Ctrl+T` reach the programs in the terminal. `Ctrl+Shift+D` opens the detail, and `Ctrl+Shift+B` the sidebar. A key that you changed stays, if its action still exists.
 - **A new look**, in light and in dark, with a font that keeps `I`, `l` and `1` apart. The terminals and the voice window use the same colors.
@@ -17,7 +17,7 @@ Changed
 - When Claude Code no longer has a conversation, the agent gets a copy of the last messages and goes on.
 - The Git, Files, ticket, story and minutes screens work in a narrow panel, with the keyboard alone and with large text.
 - Settings has fewer sections, and each choice applies at once.
-- **One command installs and updates AgentSI**: the programs, the services, the desktop entry and the Claude Code plugin. It lists what it will change and asks. The plugin now comes from GitHub, so Claude Code needs `git`. `agentsi-uninstall` removes AgentSI and keeps your data.
-- The Claude Code plugin needs no Node.
+- **One command installs and updates AgentSI**: the programs, the services, the desktop entry and the Claude Code plugin. It lists what it will change and asks. It now starts the services too, and `--no-enable` only installs them. The plugin comes from GitHub, so Claude Code needs `git`. The plugin does not list a role that you added yourself as a subagent. AgentSI still uses it. `agentsi-uninstall` removes AgentSI and keeps your data.
+- The Claude Code plugin needs no Node. The question before `git push` and `gh pr create` now comes from the program `agentsi`, so **`agentsi` must be on the `PATH` of Claude Code**. Without it, nothing asks.
 - All of AgentSI uses the Apache License 2.0. The code of version 0.2.0 and older keeps its license.
 - A build from source needs Rust 1.101.
