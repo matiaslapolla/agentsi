@@ -6,7 +6,7 @@
 
 use agentsi_ui::components::Button;
 use agentsi_ui::tokens::{radius, shadow, size, space, surface, text, weight};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 
 /// What the form tells its screen.
@@ -22,19 +22,11 @@ struct Field {
     input: Entity<InputState>,
 }
 
-/// A multi-line field. `Enter` in it starts a new line.
-struct Area {
-    label: &'static str,
-    required: bool,
-    input: Entity<TextareaState>,
-}
-
 pub struct Form {
     id: &'static str,
     title: &'static str,
     submit: &'static str,
     fields: Vec<Field>,
-    areas: Vec<Area>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -53,7 +45,6 @@ impl Form {
             title,
             submit,
             fields: Vec::new(),
-            areas: Vec::new(),
             focus: cx.focus_handle(),
             _subs: Vec::new(),
         }
@@ -87,38 +78,7 @@ impl Form {
         self
     }
 
-    /// A multi-line field below the one-line fields.
-    pub fn area(
-        mut self,
-        label: &'static str,
-        placeholder: &'static str,
-        required: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
-        self._subs
-            .push(cx.subscribe(&input, |_, _, e: &InputEvent, cx| {
-                if matches!(e, InputEvent::Change) {
-                    cx.notify()
-                }
-            }));
-        self.areas.push(Area {
-            label,
-            required,
-            input,
-        });
-        self
-    }
-
-    /// The trimmed text of field `i`.
-    pub fn value(&self, i: usize, cx: &App) -> String {
-        self.fields
-            .get(i)
-            .map(|f| f.input.read(cx).value().trim().to_string())
-            .unwrap_or_default()
-    }
-
+    #[cfg(test)]
     pub fn set_value(
         &mut self,
         i: usize,
@@ -131,42 +91,11 @@ impl Form {
         }
     }
 
-    /// The trimmed text of multi-line field `i`.
-    pub fn area_value(&self, i: usize, cx: &App) -> String {
-        self.areas
-            .get(i)
-            .map(|a| a.input.read(cx).value().trim().to_string())
-            .unwrap_or_default()
-    }
-
-    pub fn set_area_value(
-        &mut self,
-        i: usize,
-        value: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(a) = self.areas.get(i) {
-            a.input.update(cx, |s, cx| s.set_value(value, window, cx));
-        }
-    }
-
     /// True when each required field has text.
     pub fn ready(&self, cx: &App) -> bool {
         self.fields
             .iter()
             .all(|f| !f.required || !f.input.read(cx).value().trim().is_empty())
-            && self
-                .areas
-                .iter()
-                .all(|a| !a.required || !a.input.read(cx).value().trim().is_empty())
-    }
-
-    pub fn focus_first(&self, window: &mut Window, cx: &mut App) {
-        if let Some(f) = self.fields.first() {
-            let focus = f.input.focus_handle(cx);
-            window.defer(cx, move |window, cx| window.focus(&focus, cx));
-        }
     }
 
     pub fn submit(&mut self, cx: &mut Context<Self>) {
@@ -203,24 +132,6 @@ impl Render for Form {
                     .child(Input::new(&f.input))
             })
             .collect();
-        let areas: Vec<Div> = self
-            .areas
-            .iter()
-            .map(|a| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(space(1))
-                    .child(
-                        div()
-                            .text_size(size::xs())
-                            .font_weight(weight::MEDIUM)
-                            .text_color(text::tertiary())
-                            .child(a.label),
-                    )
-                    .child(Textarea::new(&a.input).h(space(40)))
-            })
-            .collect();
         div()
             .debug_selector(move || format!("form:{id}"))
             .track_focus(&self.focus)
@@ -245,7 +156,6 @@ impl Render for Form {
                     .child(self.title),
             )
             .children(fields)
-            .children(areas)
             .child(
                 div()
                     .flex()

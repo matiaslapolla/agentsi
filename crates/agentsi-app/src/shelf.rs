@@ -321,7 +321,7 @@ impl Shelf {
 }
 
 /// `$XDG_STATE_HOME/agentsi`.
-fn state_dir() -> Option<PathBuf> {
+pub fn state_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

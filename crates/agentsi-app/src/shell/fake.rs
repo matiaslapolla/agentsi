@@ -241,6 +241,7 @@ impl FakeCore {
             "git.summary" => json!({"summary": {"repo": "/r", "branch": "main", "changed": 3,
                 "head": "a1b2c3d", "ahead": 1, "behind": 0}}),
             "mark.pending" => json!({"items": []}),
+            "triggers.needs_you" => json!({"runs": []}),
             "product.desk" => json!({
                 "product": self.data.products.iter().find(|p| p["id"] == product)?,
                 "status": "active", "roles": ["pm", "dev"], "objectives": [],
@@ -297,7 +298,11 @@ impl FakeCore {
                 } else {
                     Value::Null
                 };
-                json!({"thread": t, "work": {"result": "none"}})
+                if away {
+                    json!({"thread": t, "work": {"result": "none"}})
+                } else {
+                    json!({"thread": t})
+                }
             }
             "threads.delete" => {
                 let id = params["thread"].clone();

@@ -115,7 +115,15 @@ pub const STATES: [(&str, &[&str]); 25] = [
     (
         "decision",
         &[
-            "normal", "hover", "pressed", "focus", "loading", "approved", "rejected", "error",
+            "normal",
+            "hover",
+            "pressed",
+            "focus",
+            "loading",
+            "approved",
+            "rejected",
+            "out of date",
+            "error",
         ],
     ),
     (

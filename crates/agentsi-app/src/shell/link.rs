@@ -23,7 +23,7 @@ use gpui_kit::*;
 
 use super::{Persist, Shell, palette_actions};
 use crate::connect::{Dial, Dialed, First, LONG_PAUSE, Line, PAUSES};
-use crate::link::{Link, LinkEvent};
+use crate::link::{CallError, Link, LinkEvent};
 use crate::model::{ChatNotice, CoreState, LinkState, read_chats, read_facts, take_event};
 use crate::pane::QUITTING;
 use crate::screens::parts::first_screen_ready;
@@ -31,7 +31,8 @@ use crate::screens::settings::SettingsFeed;
 use crate::shelf::Shelf;
 
 /// The topics that the window follows.
-const TOPICS: [Topic; 10] = [
+const TOPICS: [Topic; 11] = [
+    Topic::Triggers,
     Topic::Terminal,
     Topic::Data,
     Topic::Models,
@@ -278,7 +279,7 @@ impl Shell {
             cx.spawn(async move |_, cx| read_chats(&core, cx).await)
         };
         cx.spawn_in(window, async move |this, cx| {
-            let up = subscribed.await.is_ok();
+            let subscribed = subscribed.await;
             let mut loaded = true;
             if let Some((shelf, ready)) = shelf.zip(ready) {
                 ready.await;
@@ -293,8 +294,20 @@ impl Shell {
             }
             let listed = core.update(cx, |s, cx| {
                 // The link broke in the meantime, so what came can be a part.
-                if !up || matches!(s.link_state, LinkState::Off(_)) {
+                if matches!(s.link_state, LinkState::Off(_)) {
                     return false;
+                }
+                match &subscribed {
+                    Ok(_) => {}
+                    // A core of another version does not know each topic. The layout stays
+                    // until a core accepts the window.
+                    Err(CallError::Rpc(e)) => {
+                        s.products_error =
+                            Some(format!("The core did not accept this window: {e}"));
+                        cx.notify();
+                        return false;
+                    }
+                    Err(CallError::Link(_)) => return false,
                 }
                 s.link_state = LinkState::Up;
                 match products {
@@ -374,6 +387,9 @@ impl Shell {
             );
         }
         self.after_terminals_left(window, cx);
+        if let Some(git) = self.core.read(cx).git.clone() {
+            git.update(cx, |g, cx| g.read_all(cx));
+        }
         Self::read_sessions(self.core.clone(), cx);
         // What played and what waited can be over: their events went to no one.
         crate::voice::shared(&self.core, cx).update(cx, |v, cx| v.read(cx));
@@ -407,7 +423,10 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        if let Some(note) = core.version_note().filter(|_| core.is_up()) {
+        if let Some(note) = core
+            .version_note()
+            .filter(|_| !matches!(core.link_state, LinkState::Off(_)))
+        {
             let me = cx.weak_entity();
             bands.push(
                 kit::layout::band()
@@ -483,6 +502,14 @@ impl Shell {
             _ if self.connection.trying || !core.products_read && core.products_error.is_none() => {
                 kit::Notice::loading("starting", "Starting AgentSI")
             }
+            _ if !core.products_read => kit::Notice::error(
+                "refused",
+                "AgentSI did not start",
+                ended(core.products_error.as_deref().unwrap_or_default()),
+                move |window, cx| {
+                    let _ = me.update(cx, |this, cx| this.connected(window, cx));
+                },
+            ),
             _ if core.products.is_empty() => kit::Notice::empty(
                 "first",
                 "A project is a folder on this computer. Add one to start.",

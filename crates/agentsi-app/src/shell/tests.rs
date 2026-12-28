@@ -480,6 +480,86 @@ fn a_project_shows_one_to_four_terminals_side_by_side(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_split_moves_the_terminal_that_the_zone_keeps_and_starts_none(cx: &mut TestAppContext) {
+    let mut r = rig(cx, one());
+    r.act(|s, window, cx| {
+        s.focus_terminal("t1", window, cx);
+        s.focus_terminal("t2", window, cx);
+    });
+    assert_eq!(r.zones(), 1);
+    let pane = Target::Pane(super::PaneRef { id: "t1".into() });
+    r.act(|s, window, cx| s.run_menu(pane, Cmd::SplitRight, window, cx));
+    assert_eq!(r.zones(), 2);
+    assert!(r.params_of("terminal.create").is_empty());
+    assert!(r.params_of("terminal.kill").is_empty());
+}
+
+#[gpui::test]
+fn a_terminal_does_not_close_with_no_connection(cx: &mut TestAppContext) {
+    let mut r = rig(cx, one());
+    r.act(|s, window, cx| s.focus_terminal("t1", window, cx));
+    r.fake.stop("the core closed the connection");
+    r.settle();
+    let pane = Target::Pane(super::PaneRef { id: "t1".into() });
+    r.act(|s, window, cx| s.run_menu(pane, Cmd::ClosePane, window, cx));
+    r.act(|s, window, cx| s.answered(true, window, cx));
+    r.core.read_with(r.cx, |s, _| {
+        assert!(s.terminals.contains_key("t1"));
+        assert!(!s.gone.contains("t1"));
+    });
+    assert_eq!(r.centre(), "terminals lumen t1");
+}
+
+#[gpui::test]
+fn a_terminal_that_opens_before_the_restore_is_not_killed(cx: &mut TestAppContext) {
+    let file = layout_file("early");
+    let doc = Doc::file(&file);
+    let mut r = rig_with(cx, two(), Persist::Save(doc.clone()));
+    r.act(|s, window, cx| {
+        s.focus_terminal("t2", window, cx);
+        s.save_now(&doc, cx);
+    });
+    // The second window: the owner opens a terminal before the core answered anything.
+    let (fake, events) = FakeCore::new(two());
+    let persist = Persist::Save(Doc::file(&file));
+    let (shell, core, cx) = window(cx, Line::of(events), fake.link.clone(), persist);
+    let mut r = Rig {
+        shell,
+        core,
+        fake,
+        cx,
+    };
+    let info = serde_json::from_value(terminal("t1", Some("lumen"), "zsh", None)).unwrap();
+    r.core.update(r.cx, |s, _| s.put(info));
+    r.shell
+        .update_in(r.cx, |s, window, cx| s.focus_terminal("t1", window, cx));
+    r.settle();
+    assert!(r.params_of("terminal.kill").is_empty());
+    assert_eq!(r.shell.read_with(r.cx, |s, _| s.terminal_panels().len()), 1);
+}
+
+#[gpui::test]
+fn a_core_that_refuses_the_window_says_so_and_offers_a_restart(cx: &mut TestAppContext) {
+    let mut d = one();
+    d.fails.insert("core.subscribe", "unknown topic `threads`");
+    let mut r = rig(cx, d);
+    assert!(r.shows("centre-empty"));
+    r.core.read_with(r.cx, |s, _| {
+        let why = s.products_error.clone().unwrap();
+        assert!(why.contains("unknown topic"), "{why}");
+    });
+    let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut link = crate::link::Link::for_tests(end);
+    link.core_version = Some("0.0.0-old".into());
+    r.core.update(r.cx, |s, cx| {
+        s.link = Arc::new(link);
+        cx.notify();
+    });
+    r.settle();
+    assert!(r.shows("band-version"));
+}
+
+#[gpui::test]
 fn a_running_terminal_asks_before_it_closes(cx: &mut TestAppContext) {
     let mut r = rig(cx, one());
     r.act(|s, window, cx| s.focus_terminal("t1", window, cx));
@@ -665,6 +745,8 @@ fn the_window_connects_again_by_itself_and_its_terminals_come_back(cx: &mut Test
         cx,
     };
     r.settle();
+    let core = r.core.clone();
+    r.cx.update(|_, cx| crate::git_marks::GitMarks::install(&core, cx));
     r.act(|s, window, cx| {
         s.focus_terminal("t1", window, cx);
         s.focus_terminal("t2", window, cx);
@@ -711,6 +793,10 @@ fn the_window_connects_again_by_itself_and_its_terminals_come_back(cx: &mut Test
         fake.asked
             .iter()
             .any(|q| q["method"] == "terminal.attach" && q["params"]["id"] == "t1")
+    });
+    until(r.cx, Duration::ZERO, |_| {
+        fake.answer();
+        fake.asked.iter().any(|q| q["method"] == "git.summary")
     });
     r.cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(!r.shows("band-off"));

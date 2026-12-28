@@ -36,11 +36,13 @@ fn core(fake: &FakeCore, cx: &mut gpui_kit::App) -> Entity<CoreState> {
             .into_iter()
             .map(|p| serde_json::from_value(p).unwrap())
             .collect();
-        s.chats.replace(
+        s.chats.read_starts();
+        s.chats.read_ended(Some(
             read(&fake.data.threads)
                 .into_iter()
-                .map(|t| serde_json::from_value(t).unwrap()),
-        );
+                .map(|t| serde_json::from_value(t).unwrap())
+                .collect(),
+        ));
         for (product, all) in &fake.data.decisions {
             let all = all
                 .iter()

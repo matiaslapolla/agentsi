@@ -4,9 +4,9 @@ Read from the front desk when the owner types `/agentsi <subcommand>` or wants t
 
 ## Desktop app
 
-`agentsi web` starts the desktop app, `agentsi-app`, and prints one line that says so. If it cannot find `agentsi-app`, it says where to put it. Use it when the owner wants to see the minutes or audit the memory.
+`agentsi web` starts the desktop app, `agentsi-app`, and prints one line that says so. If it cannot find `agentsi-app`, it says where to put it. Use it when the owner wants to see the minutes or what an agent learned.
 
-The app has a screen for the chats, the decisions, the minutes, the stories, the roles, the memory and the meeting. The owner opens a screen from "Details" or from the command palette (`Ctrl+Shift+P`). A screen of the app can also write. Approve and Reject of a decision and Approve of a story write at once. Retire and Revert of the memory, and Changes, Discard, Run, Accept and Reject of a story first show what they will do, and write after a click on Confirm (ADR 0002). A click that writes is the owner's word, as `approve <id>` in the front desk is.
+The app has a screen for the chats, the decisions, the minutes, the stories, the agents and the meeting. The owner opens a screen from "Details" or from the command palette (`Ctrl+Shift+P`). The screen of an agent shows what it learned. A screen of the app can also write. Approve and Reject of a decision and Approve of a story write at once. Delete of a learned item, and Changes, Discard, Run, Accept and Reject of a story first show what they will do, and write after a click on Confirm (ADR 0002). A click that writes is the owner's word, as `approve <id>` in the front desk is.
 
 ## Subcommands
 

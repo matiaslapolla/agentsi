@@ -60,12 +60,14 @@ fn rig(cx: &mut TestAppContext, data: Data) -> Rig<'_> {
             .iter()
             .map(|p| serde_json::from_value(p.clone()).unwrap())
             .collect();
-        s.chats.replace(
+        s.chats.read_starts();
+        s.chats.read_ended(Some(
             fake.data
                 .threads
                 .iter()
-                .map(|t| serde_json::from_value(t.clone()).unwrap()),
-        );
+                .map(|t| serde_json::from_value(t.clone()).unwrap())
+                .collect(),
+        ));
         s
     });
     let mut made = None;

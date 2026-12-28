@@ -13,7 +13,6 @@ mod desk;
 mod elevenlabs;
 mod files;
 pub mod files_watch;
-mod general_roles;
 mod git;
 pub mod git_watch;
 mod knowledge;
@@ -65,7 +64,6 @@ pub fn router() -> Router {
         .group(knowledge::register)
         .group(models::register)
         .group(roles::register)
-        .group(general_roles::register)
         .group(agents::register)
         .group(story::register)
         .group(meeting::register)

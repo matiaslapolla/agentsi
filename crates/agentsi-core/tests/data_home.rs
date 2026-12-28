@@ -136,8 +136,16 @@ fn an_update_from_0_2_0_brings_each_kind_of_data_and_changes_no_old_file() {
     );
     let t = c.ok("ticket.list", json!({"product": "alpha"}));
     assert_eq!(t["tickets"][0]["title"], "Keep me");
-    let roles = c.ok("role.general.list", json!({}));
-    assert_eq!(roles["roles"][0]["body"], "Mine.");
+    // The general role is an agent for all projects now.
+    assert_eq!(
+        cell(
+            &w.data(),
+            "select v.prompt from agents a join agent_versions v on v.agent = a.id \
+             and v.product = a.product and v.version = a.version \
+             where a.product = '' and v.prompt = 'Mine.'"
+        ),
+        "Mine."
+    );
     assert_eq!(
         c.ok(
             "settings.get",

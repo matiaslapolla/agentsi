@@ -17,7 +17,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agentsi_proto::knowledge_api::{KbIndexParams, KnowledgeIndex};
-use agentsi_proto::marks_api::Verdict;
 use agentsi_ui::bench::{Bench, BenchKind};
 use agentsi_ui::kit;
 use agentsi_ui::layer::{Layer, layer};
@@ -33,7 +32,7 @@ use crate::bench::{BenchHandle, BenchPlan};
 use crate::columns::ScreenColumns;
 use crate::connect::Line;
 use crate::files::HideIgnored;
-use crate::grid::GridId;
+use crate::grid::{self, GridId};
 use crate::layout::{self, CentreSave, Layout, SpaceSave, TERMINAL_PANEL};
 use crate::menus::{self, Cmd, MenuRequest, RunRequest, Target};
 use crate::model::{CoreEvent, CoreState, ProductRef, take_sessions};
@@ -45,7 +44,6 @@ use crate::prompt::{Prompt, PromptEvent};
 use crate::screens::decisions::DecisionsScreen;
 use crate::screens::git::{GitScreen, Tab as GitTab};
 use crate::screens::meeting;
-use crate::screens::memory::MemoryScreen;
 use crate::screens::parts::{FIRST_SCREEN_READY, Live, first_screen_ready};
 use crate::screens::settings::{OpenedSection, Section, SettingsFeed, SettingsFeedGlobal};
 use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec};
@@ -227,6 +225,8 @@ impl Shell {
                     Self::read_sessions(core.clone(), cx);
                 }
                 CoreEvent::DataChanged => this.reload_data(cx),
+                // The screens of the agents hear it themselves.
+                CoreEvent::Runs => {}
             },
         ));
         if let Some(center) = Alerts::try_get(cx) {
@@ -527,6 +527,14 @@ impl Shell {
                 continue;
             }
             let dock = self.grid(&GridId::from_key(&key), window, cx);
+            // The owner opened a terminal here before the restore. A load would remove its
+            // panel, and a removal ends the program.
+            if grid::zones(dock.read(cx))
+                .iter()
+                .any(|z| !z.panels.is_empty())
+            {
+                continue;
+            }
             dock.update(cx, |d, cx| {
                 if let Err(e) = d.load(space.dock, window, cx) {
                     eprintln!("agentsi-app: the terminals of {key} do not load: {e}");
@@ -834,26 +842,6 @@ impl Shell {
             .find(|p| p.read(cx).is(&spec));
         if let Some(p) = panel {
             p.update(cx, |p, cx| p.start_meeting(cx));
-        }
-    }
-
-    /// Runs a palette action on the memory screen of the active product.
-    fn on_memory(
-        &self,
-        cx: &mut Context<Self>,
-        action: impl FnOnce(&mut MemoryScreen, &mut Context<MemoryScreen>),
-    ) {
-        let Some(product) = self.core.read(cx).active.clone() else {
-            return;
-        };
-        let spec = ScreenSpec::memory(&product.id);
-        let screen = self
-            .open_screens()
-            .into_iter()
-            .find(|p| p.read(cx).is(&spec))
-            .and_then(|p| p.read(cx).memory());
-        if let Some(s) = screen {
-            s.update(cx, action);
         }
     }
 
@@ -1168,17 +1156,15 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &actions::OpenMinutes, window, cx| {
                 this.show_active(ScreenSpec::minutes, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &actions::OpenRoles, window, cx| {
-                this.show_active(ScreenSpec::roles, window, cx)
+            .on_action(cx.listener(|this, _: &actions::OpenAgentList, window, cx| {
+                this.show_active(ScreenSpec::agent_list, window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &actions::NewGeneralRole, window, cx| {
-                    this.show_active(ScreenSpec::roles, window, cx);
-                    this.on_active(ScreenSpec::roles, window, cx, |p, _, cx| {
-                        p.roles_new_general(cx)
-                    });
-                }),
-            )
+            .on_action(cx.listener(|this, _: &actions::NewAgent, window, cx| {
+                if let Some(p) = this.core.read(cx).active.clone() {
+                    let spec = ScreenSpec::agent(&p.id, crate::screens::agent::NEW);
+                    this.show_screen(spec, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &actions::OpenStories, window, cx| {
                 this.show_active(ScreenSpec::stories, window, cx)
             }))
@@ -1253,21 +1239,6 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &actions::OpenMeeting, window, cx| {
                 this.show_active(ScreenSpec::meeting, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &actions::OpenMemory, window, cx| {
-                this.show_active(ScreenSpec::memory, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &actions::RetireMemoryItem, _, cx| {
-                this.on_memory(cx, |s, cx| s.retire_selected(cx));
-            }))
-            .on_action(cx.listener(|this, _: &actions::RevertReflection, _, cx| {
-                this.on_memory(cx, |s, cx| s.revert_latest(cx));
-            }))
-            .on_action(cx.listener(|this, _: &actions::ApproveProposal, _, cx| {
-                this.on_memory(cx, |s, cx| s.decide_pending(Verdict::Approved, cx));
-            }))
-            .on_action(cx.listener(|this, _: &actions::RejectProposal, _, cx| {
-                this.on_memory(cx, |s, cx| s.decide_pending(Verdict::Rejected, cx));
             }))
             .on_action(
                 cx.listener(|this, _: &actions::OpenMeetingMinutes, window, cx| {

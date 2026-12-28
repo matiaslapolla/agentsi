@@ -26,8 +26,8 @@ gpui_kit::actions!(
         OpenDesk,
         /// Opens the minutes of the active product.
         OpenMinutes,
-        /// Opens the roles of the active product.
-        OpenRoles,
+        /// Opens the agents of the active project.
+        OpenAgentList,
         /// Opens the stories of the active product.
         OpenStories,
         /// Opens the tickets of the active product.
@@ -51,8 +51,8 @@ gpui_kit::actions!(
         NewProduct,
         /// Opens the setup screen to update the brief of the active product.
         UpdateBrief,
-        /// Opens the roles of the active product at the form of a new general role.
-        NewGeneralRole,
+        /// Opens the screen of a new agent of the active project.
+        NewAgent,
         /// Opens the meeting of the active product.
         OpenMeeting,
         /// Starts the meeting in the question field of the active product.
@@ -61,16 +61,6 @@ gpui_kit::actions!(
         CancelMeeting,
         /// Opens the minutes of the last meeting of the active product.
         OpenMeetingMinutes,
-        /// Opens the memory of the active product.
-        OpenMemory,
-        /// Asks to retire the item under the cursor of the memory of the active product.
-        RetireMemoryItem,
-        /// Asks to revert the newest reflection that can be reverted.
-        RevertReflection,
-        /// Approves the newest pending proposal of the memory of the active product.
-        ApproveProposal,
-        /// Rejects the newest pending proposal of the memory of the active product.
-        RejectProposal,
         /// Reads the open screens from the core again.
         ReloadScreens,
         /// Starts Talk with the focused pane, or stops it. The pill listens, sends
@@ -469,23 +459,15 @@ pub const ENTRIES: &[Entry] = &[
         label: "Open the agents of the project",
         icon: IconName::User,
         keywords: &[
-            "roles",
-            "roster",
-            "overlay",
-            "specialist",
-            "reset",
-            "validate",
-            "apply",
+            "agents", "prompt", "trigger", "schedule", "version", "memory", "learning",
         ],
-        action: || Box::new(OpenRoles),
+        action: || Box::new(OpenAgentList),
     },
     Entry {
-        label: "New agent for all projects",
+        label: "New agent for the project",
         icon: IconName::Plus,
-        keywords: &[
-            "roles", "general", "global", "new", "role", "products", "shared",
-        ],
-        action: || Box::new(NewGeneralRole),
+        keywords: &["agents", "new", "create", "draft", "template"],
+        action: || Box::new(NewAgent),
     },
     Entry {
         label: "Open the stories of the project",
@@ -587,44 +569,6 @@ pub const ENTRIES: &[Entry] = &[
         icon: IconName::User,
         keywords: &["meeting", "meet", "roles", "question", "live", "panes"],
         action: || Box::new(OpenMeeting),
-    },
-    Entry {
-        label: "Open the memory of the project",
-        icon: IconName::BookOpen,
-        keywords: &[
-            "memory",
-            "items",
-            "lessons",
-            "reflection",
-            "reflect",
-            "revert",
-            "proposal",
-        ],
-        action: || Box::new(OpenMemory),
-    },
-    Entry {
-        label: "Retire the item under the cursor (memory)",
-        icon: IconName::CircleX,
-        keywords: &["memory", "retire", "item", "lesson"],
-        action: || Box::new(RetireMemoryItem),
-    },
-    Entry {
-        label: "Revert the newest reflection (memory)",
-        icon: IconName::RotateCw,
-        keywords: &["memory", "reflection", "reflect", "revert", "undo"],
-        action: || Box::new(RevertReflection),
-    },
-    Entry {
-        label: "Approve the pending proposal (memory)",
-        icon: IconName::Check,
-        keywords: &["memory", "reflection", "proposal", "prompt", "approve"],
-        action: || Box::new(ApproveProposal),
-    },
-    Entry {
-        label: "Reject the pending proposal (memory)",
-        icon: IconName::CircleX,
-        keywords: &["memory", "reflection", "proposal", "prompt", "reject"],
-        action: || Box::new(RejectProposal),
     },
     Entry {
         label: "Start the meeting in the question field (meeting)",

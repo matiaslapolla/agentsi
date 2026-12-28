@@ -378,15 +378,22 @@ fn a_general_role_answers_in_a_meeting_and_the_minutes_cite_it() {
     let w = world(DESIGNER);
     w.store
         .try_write(|tx| {
-            crate::roles::general::create(
-                tx,
-                &agentsi_proto::roles_api::GeneralRole {
-                    id: "designer".into(),
-                    name: "Designer".into(),
-                    description: "Reads the screens.".into(),
-                    body: "You read the screens.".into(),
-                },
-            )
+            let content = agentsi_proto::agents_api::AgentContent {
+                name: "Designer".into(),
+                purpose: "Reads the screens.".into(),
+                prompt: "You read the screens.".into(),
+                effort: Some("medium".into()),
+                access: agentsi_proto::agents_api::Access::Work,
+                ..Default::default()
+            };
+            let new = crate::agents::New {
+                product: crate::agents::ALL,
+                id: "designer",
+                template: None,
+                author: agentsi_proto::agents_api::Author::Owner,
+                note: None,
+            };
+            crate::agents::add(tx, &new, &content)
         })
         .unwrap()
         .unwrap();

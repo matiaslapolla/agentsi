@@ -26,13 +26,7 @@ const OLD: &[(&str, &str)] = &[
 ];
 
 /// The screens that another unit replaces, with their words. The unit deletes its line.
-const LATER: &[(&str, &str)] = &[
-    ("agents.rs", "U2"),
-    ("screens/roles.rs", "U2"),
-    ("screens/roles_report.rs", "U2"),
-    ("screens/setup.rs", "U3"),
-    ("screens/setup_stage.rs", "U3"),
-];
+const LATER: &[(&str, &str)] = &[("screens/setup.rs", "U3"), ("screens/setup_stage.rs", "U3")];
 
 /// The texts that are right as they are, with the reason.
 const RIGHT: &[(&str, &str)] = &[

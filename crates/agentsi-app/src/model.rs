@@ -23,6 +23,7 @@ use agentsi_proto::terminal_api::{AgentRecord, AgentTree, Agents, List, Terminal
 use agentsi_proto::threads_api::{
     LIST_MAX, ThreadView, ThreadsChanged, ThreadsList, ThreadsListParams, ThreadsRemoved,
 };
+use agentsi_proto::triggers_api::{TriggerRun, TriggersListParams, TriggersNeedsYou};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter};
@@ -158,6 +159,8 @@ pub enum CoreEvent {
     DataChanged,
     /// The product list changed: a product was archived or restored.
     Products,
+    /// A triggered run started, ended or got a mark: the screens of the agents read again.
+    Runs,
 }
 
 impl EventEmitter<CoreEvent> for CoreState {}
@@ -205,6 +208,8 @@ pub struct CoreState {
     pub lines: BTreeMap<String, ActivityLine>,
     /// The decisions that wait for the owner, by product.
     pub decisions: BTreeMap<String, Vec<PendingDecision>>,
+    /// The results of triggered runs that wait for the owner, newest first.
+    pub runs: Vec<TriggerRun>,
     /// What the core said about the data at its start, for example an old file that it could not
     /// read. The window shows each one until the owner closes it.
     pub data_notices: Vec<String>,
@@ -243,6 +248,7 @@ impl CoreState {
             permissions: BTreeMap::new(),
             lines: BTreeMap::new(),
             decisions: BTreeMap::new(),
+            runs: Vec::new(),
             data_notices: Vec::new(),
             active: None,
             focused: None,
@@ -451,6 +457,17 @@ impl CoreState {
 /// meetings of that core only, so no other view draws.
 pub fn take_event(core: &Entity<CoreState>, n: &Notification, cx: &mut AsyncApp) {
     raise_alerts(core, n, cx);
+    let triggers = n.method.starts_with("triggers.")
+        || n.method == Lagged::NAME
+        || (n.method == DataChanged::NAME
+            && n.params.get("kind").and_then(|k| k.as_str()) == Some("triggers"));
+    if triggers {
+        read_runs(core, cx);
+    }
+    if n.method.starts_with("triggers.") {
+        core.update(cx, |_, cx| cx.emit(CoreEvent::Runs));
+        return;
+    }
     if n.method.starts_with("threads.") {
         take_thread(core, n, cx);
         return;
@@ -649,17 +666,19 @@ async fn all_threads(link: &Link) -> Result<Vec<ThreadView>, CallError> {
 /// Reads the conversations of all projects.
 pub async fn read_chats(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     let link = core.read_with(cx, |s, _| s.link.clone());
-    if let Ok(rows) = all_threads(&link).await {
-        core.update(cx, |s, cx| {
-            s.chats.replace(rows);
-            cx.notify();
-        });
-    }
+    core.update(cx, |s, _| s.chats.read_starts());
+    let rows = all_threads(&link).await.ok();
+    core.update(cx, |s, cx| {
+        s.chats.read_ended(rows);
+        cx.notify();
+    });
 }
 
 /// Reads the line of activity of each project, and then the decisions that wait. Each part shows
 /// when it comes.
 pub async fn read_facts(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    // On its own task, so it holds up no other read.
+    read_runs(core, cx);
     let link = core.read_with(cx, |s, _| s.link.clone());
     if let Ok(r) = link.call::<ActivityLines>(&Empty {}).await {
         core.update(cx, |s, cx| {
@@ -688,6 +707,26 @@ pub async fn read_facts(core: &Entity<CoreState>, cx: &mut AsyncApp) {
     for product in products {
         read_desk(core, &product, cx).await;
     }
+}
+
+/// Reads the results of triggered runs that wait for the owner.
+fn read_runs(core: &Entity<CoreState>, cx: &mut AsyncApp) {
+    let call = core.read_with(cx, |s, _| {
+        s.link
+            .call::<TriggersNeedsYou>(&TriggersListParams { product: None })
+    });
+    let core = core.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(r) = call.await {
+            core.update(cx, |s, cx| {
+                if s.runs != r.runs {
+                    s.runs = r.runs;
+                    cx.notify();
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 /// Reads the pending decisions of `product` and tells the alert center.
