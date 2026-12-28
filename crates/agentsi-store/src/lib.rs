@@ -1,6 +1,7 @@
 //! SQLite schema, migrations, stores.
 //! Spec: `docs/specs/agentsi-desktop-data.md`. ADR 0006.
 
+pub mod activity;
 pub mod backup;
 pub mod calls;
 pub mod clear;

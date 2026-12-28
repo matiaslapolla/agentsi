@@ -18,7 +18,7 @@ use agentsi_proto::events::ProgramState;
 use agentsi_proto::frame::{Frame, Kind};
 use agentsi_proto::terminal_api::{CloseReason, Kill, TerminalId};
 use agentsi_proto::voice_api::{
-    Converse, ConverseAction, ConverseParams, FocusReport, FocusReportParams, Mode, ModeParams,
+    Converse, ConverseAction, ConverseParams, FocusReport, FocusReportParams,
 };
 use agentsi_term_view::{Link as PaneLink, PaneEvent, PaneOptions, PaneOutput, TerminalPane};
 use agentsi_ui::bench::Bench;
@@ -299,7 +299,6 @@ impl TerminalPanel {
             _stream: None,
         };
         panel.attach(window, cx);
-        panel.read_voice(cx);
         panel
     }
 
@@ -574,64 +573,19 @@ impl TerminalPanel {
         .detach();
     }
 
-    fn read_voice(&self, cx: &mut Context<Self>) {
-        self.voice(None, cx);
-    }
-
-    pub fn toggle_voice(&self, cx: &mut Context<Self>) {
-        let on = self
-            .core
-            .read(cx)
-            .terminals
-            .get(&self.id)
-            .is_some_and(|t| t.voice);
-        self.voice(Some(!on), cx);
-    }
-
-    /// Starts conversation mode with this pane, or stops it (`voice.converse` toggle). The
-    /// core turns voice mode of the pane on with the mode and puts it back at the stop, so the
-    /// Voice mode entry of the menu reads the state again when the call ends.
+    /// Starts Talk with this pane, or stops it (`voice.converse` toggle).
     pub fn talk(&self, cx: &mut Context<Self>) {
         let call = self.core.read(cx).link.call::<Converse>(&ConverseParams {
             action: ConverseAction::Toggle,
             terminal: Some(self.id.clone()),
         });
-        let (core, id) = (self.core.clone(), self.id.clone());
-        cx.spawn(async move |_, cx| {
+        cx.background_spawn(async move {
             if let Err(e) = call.await {
-                eprintln!("agentsi-app: conversation mode: {e}");
+                eprintln!("agentsi-app: Talk: {e}");
             }
-            cx.update(|cx| voice_mode(&core, &id, None, cx));
         })
         .detach();
     }
-
-    /// Calls `voice.mode`, and shows the state from its reply.
-    pub fn voice(&self, on: Option<bool>, cx: &mut Context<Self>) {
-        voice_mode(&self.core, &self.id, on, cx);
-    }
-}
-
-/// `voice.mode {terminal, on}`. The state of the reply goes into `CoreState`.
-pub fn voice_mode(core: &Entity<CoreState>, id: &str, on: Option<bool>, cx: &mut App) {
-    let call = core.read(cx).link.call::<Mode>(&ModeParams {
-        terminal: id.to_string(),
-        on,
-    });
-    let core = core.clone();
-    cx.spawn(async move |cx| {
-        if let Ok(r) = call.await {
-            core.update(cx, |s, cx| {
-                if let Some(t) = s.terminals.get_mut(&r.terminal)
-                    && t.voice != r.on
-                {
-                    t.voice = r.on;
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
 }
 
 /// The notice row of a terminal panel: a stream that ended and the attention marker.

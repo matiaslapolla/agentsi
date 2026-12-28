@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 pub type Values = Map<String, Value>;
 
 /// The sections of the old files in the config folder. `layout` was JSON, the others TOML.
-pub const CONFIG_SECTIONS: [&str; 12] = [
+pub const CONFIG_SECTIONS: [&str; 13] = [
     "layout",
     "look",
     "favorites",
@@ -25,6 +25,7 @@ pub const CONFIG_SECTIONS: [&str; 12] = [
     "vocabulary",
     "dictation",
     "git",
+    "voice",
 ];
 /// The sections of the old files in the data folder.
 pub const DATA_SECTIONS: [&str; 2] = ["voices", "lexicon"];
@@ -246,6 +247,18 @@ pub const SETTINGS: &[Setting] = &[
         "The git config of one product, by its id",
     ),
     s(
+        "voice.speed",
+        Hundredths(75, 200, 1),
+        "1.0",
+        "How fast the voice speaks",
+    ),
+    s(
+        "voice.elevenlabs",
+        Window,
+        "{}",
+        "The second voice, which sends text to ElevenLabs. Change it in the window",
+    ),
+    s(
         "voices.lang",
         Text,
         "\"en-us\"",
@@ -262,6 +275,18 @@ pub const SETTINGS: &[Setting] = &[
         Parts(voices),
         "{}",
         "The voice of each role",
+    ),
+    s(
+        "voices.en",
+        Parts(voice_table),
+        "null",
+        "The English voices, when voices.lang is another language",
+    ),
+    s(
+        "voices.es",
+        Parts(voice_table),
+        "null",
+        "The Spanish voices, when voices.lang is another language",
     ),
     s(
         "lexicon.*",
@@ -307,10 +332,13 @@ pub fn find(stored: &str) -> Option<&'static Setting> {
     })
 }
 
-/// The parts of `git.product` are a product and then a git key.
+/// The parts of `git.product` are a product and then a git key. The ones of a language of the
+/// voices are `default`, or `roles` and then a role.
 fn steps<'a>(stored: &str, part: &'a str) -> Vec<&'a str> {
     match part.split_once('.') {
-        Some((product, key)) if stored == "git.product" => vec![product, key],
+        Some((first, rest)) if ["git.product", "voices.en", "voices.es"].contains(&stored) => {
+            vec![first, rest]
+        }
         _ => vec![part],
     }
 }
@@ -480,6 +508,20 @@ fn voice(v: &Value) -> Result<(), String> {
 
 fn voices(v: &Value) -> Result<(), String> {
     object(v)?.values().try_for_each(voice)
+}
+
+fn voice_table(v: &Value) -> Result<(), String> {
+    let all = object(v)?;
+    match all
+        .keys()
+        .find(|k| !["lang", "default", "roles"].contains(&k.as_str()))
+    {
+        Some(other) => return Err(format!("{other} is not a part of the voices.")),
+        None => all
+            .get("default")
+            .map_or_else(|| Err("give the default voice too.".to_string()), voice)?,
+    }
+    all.get("roles").map_or(Ok(()), voices)
 }
 
 fn vocabulary(v: &Value) -> Result<(), String> {

@@ -3,6 +3,7 @@
 //! `snapshot` and `audit`. Each function takes the connection that it reads
 //! from and the registry, so a test can run it on a fixed database.
 
+pub mod activity;
 pub mod archive;
 pub mod audit;
 pub mod call;

@@ -152,6 +152,8 @@ fn run(args: Args) -> ExitCode {
         let speaker = Arc::new(speak::Speaker::start(
             speak::open_voice(),
             speak::open_cpal(follow.devices.clone()),
+            link::remote(),
+            link::reporter(),
             tx.clone(),
             Policy::new(keep),
             agentsi_pill::stats_enabled(),

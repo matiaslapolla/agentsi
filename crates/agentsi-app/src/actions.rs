@@ -106,9 +106,7 @@ gpui_kit::actions!(
         CycleCallSpeed,
         /// Reads the open screens from the core again.
         ReloadScreens,
-        /// Turns voice mode of the focused pane on or off.
-        ToggleVoice,
-        /// Starts conversation mode with the focused pane, or stops it. The pill listens, sends
+        /// Starts Talk with the focused pane, or stops it. The pill listens, sends
         /// each spoken turn to the pane and speaks the reply.
         TalkToPane,
         /// Opens the settings: voice models, voices, the vocabulary and the keys.
@@ -392,7 +390,6 @@ key_table! {
     ("new-terminal", "New terminal", "secondary-t", || Box::new(NewTerminal)),
     ("new-claude", "New Claude session", "secondary-shift-t", || Box::new(NewClaude)),
     ("desk", "Front desk", "secondary-shift-d", || Box::new(OpenDesk)),
-    ("voice", "Voice mode of the focused pane", "secondary-shift-m", || Box::new(ToggleVoice)),
     ("minutes", "Minutes", "secondary-shift-l", || Box::new(OpenMinutes)),
     ("roles", "Roles", "secondary-shift-r", || Box::new(OpenRoles)),
     ("stories", "Stories", "secondary-shift-s", || Box::new(OpenStories)),
@@ -1257,12 +1254,6 @@ pub const ENTRIES: &[Entry] = &[
             "toggle",
         ],
         action: || Box::new(ShowAlerts),
-    },
-    Entry {
-        label: "Turn voice mode of the focused pane on or off",
-        icon: IconName::Mic,
-        keywords: &["voice", "speak"],
-        action: || Box::new(ToggleVoice),
     },
     Entry {
         label: "Talk to this pane",

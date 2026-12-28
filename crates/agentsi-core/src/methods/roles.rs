@@ -309,6 +309,7 @@ async fn roles_apply(ctx: Ctx, p: RolesApplyParams) -> Result<RolesApplyResult, 
             product,
             kind: "product".into(),
         });
+        ctx.core.git_watch.reload();
     }
     Ok(done)
 }

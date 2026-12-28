@@ -35,6 +35,7 @@ pub fn row(table_name: &str, with: &[(&str, Value)]) -> Vec<Value> {
                 ("desk_items", "kind") => t("note"),
                 ("settings", "key") => t("appearance.theme"),
                 ("imports", "state") => t("done"),
+                ("activity", "actor_kind") => t("agent"),
                 _ => match c.kind {
                     Kind::Text => t(&format!("{}-{}", table.name, c.name)),
                     Kind::Json => t(r#"{"k":[1,"x"]}"#),

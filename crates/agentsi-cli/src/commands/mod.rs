@@ -1,6 +1,7 @@
 //! The commands of the CLI. Each command parses its options, calls the method
 //! of the same name on the core and prints what the TypeScript command prints.
 
+mod activity;
 mod archive;
 mod ask;
 mod audit;
@@ -25,7 +26,7 @@ mod settings;
 mod snapshot;
 mod status;
 mod story;
-mod voice;
+mod transcript;
 mod web;
 mod whoami;
 mod wizard;
@@ -139,6 +140,12 @@ pub const COMMANDS: &[Command] = &[
         status::run,
     ),
     command(
+        "activity",
+        "What happened in a product: commits, agents, tickets, stories, meetings and checks",
+        activity::USAGE,
+        activity::run,
+    ),
+    command(
         "snapshot",
         "Markdown context for a meeting",
         snapshot::USAGE,
@@ -225,10 +232,10 @@ pub const COMMANDS: &[Command] = &[
         settings::run,
     ),
     command(
-        "voice",
-        "Turn voice mode on or off for the current Claude Code session",
-        voice::USAGE,
-        voice::run,
+        "transcript",
+        "List the sessions of Talk, or print the text of one",
+        transcript::USAGE,
+        transcript::run,
     ),
     command("web", "Open the desktop app", web::USAGE, web::run),
     command(

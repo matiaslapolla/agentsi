@@ -4,12 +4,14 @@
 //! module and add one `.group(...)` line to `router()`. A test fails when the
 //! router and the catalog do not have the same methods.
 
+mod activity;
 mod agency;
 mod call;
 mod core_api;
 mod data;
 mod desk;
 mod desk_session;
+mod elevenlabs;
 mod files;
 pub mod files_watch;
 mod general_roles;
@@ -25,6 +27,7 @@ mod registry;
 mod roles;
 mod settings;
 mod setup;
+mod speech;
 mod story;
 mod terminal;
 mod tickets;
@@ -43,8 +46,11 @@ use std::sync::Arc;
 pub fn router() -> Router {
     Router::default()
         .group(core_api::register)
+        .group(activity::register)
         .group(terminal::register)
         .group(voice::register)
+        .group(speech::register)
+        .group(elevenlabs::register)
         .group(vocabulary::register)
         .group(desk::register)
         .group(desk_session::register)

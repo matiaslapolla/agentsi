@@ -11,8 +11,8 @@ So an owner had data in two or three places. The daily backup held the database 
 ## Decision
 
 - The data is in `$XDG_DATA_HOME/agentsi/data`, by default `~/.local/share/agentsi/data`. The program computes the path and no file names it. `AGENTSI_HOME` replaces it for a test.
-- `agentsi.db` holds all the configuration: the settings, the voices, the lexicon, the registry, the role files and the transcripts of voice mode.
-- Files that stay: the backups, the logs, the voice models, the audio of the calls, and what another program reads, such as the bind file of Hyprland.
+- `agentsi.db` holds all the configuration: the settings, the voices, the lexicon, the registry, the role files and the transcripts of Talk.
+- Files that stay: the backups, the logs, the voice models, the audio of the calls, what another program reads, such as the bind file of Hyprland, and the ElevenLabs key of a system with no keyring.
 - Only the core reads and writes the settings. The app, the pill and `agentsi settings` use `settings.get`, `settings.set` and `settings.list`, and hear of a change by the event `settings.changed`.
 - A setting is one row: the key `<section>.<name>` and a JSON value. One list in `agentsi-proto` has each key, its rule and its default, and each program uses it.
 - A folder of a product is a path from the home folder, with the git remote and the first commit of its repo. A folder outside the home folder stays absolute.

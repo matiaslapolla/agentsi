@@ -36,7 +36,6 @@ async fn status(ctx: Ctx, _: Empty) -> Result<CoreStatusResult, RpcError> {
 
 fn status_of(core: &Core) -> Result<CoreStatusResult, RpcError> {
     let root = paths::data_root(None).map_err(|e| unavailable(e.to_string()))?;
-    let place = agentsi_store::relocate::old_folder(&root);
     let database = match core.store().map_err(|e| unavailable(e.to_string()))? {
         None => None,
         Some(store) => {
@@ -50,6 +49,8 @@ fn status_of(core: &Core) -> Result<CoreStatusResult, RpcError> {
             })
         }
     };
+    // After the store is open: its first use moves the data.
+    let place = agentsi_store::relocate::old_folder(&root);
     Ok(CoreStatusResult {
         version: env!("CARGO_PKG_VERSION").into(),
         data_root: root.display().to_string(),

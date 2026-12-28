@@ -1,4 +1,4 @@
-//! The hook bridge and voice mode on a real core: every path of the bridge
+//! The hook bridge and the replies of Talk on a real core: every path of the bridge
 //! stops with exit code 0, fast and silent, and a Stop hook in a terminal
 //! reaches the subscribers as `voice.speak`.
 
@@ -81,6 +81,29 @@ fn transcript_of(home: &Path, session: &str) -> String {
         home,
         &format!("select body from voice_transcripts where session = '{session}'"),
     )
+}
+
+/// A terminal with Talk on it. The connection `c` plays the pill.
+fn talk(c: &mut Framed) -> String {
+    let id = c.ok(
+        "terminal.create",
+        json!({"cwd": std::env::temp_dir(), "argv": ["sleep", "30"]}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    start_talk(c, &id);
+    id
+}
+
+fn start_talk(c: &mut Framed, id: &str) {
+    c.ok("core.subscribe", json!({"topics": ["voice", "dictation"]}));
+    c.ok("voice.converse", json!({"action": "start", "terminal": id}));
+}
+
+/// The sentences of the next `voice.speak`.
+fn spoken(c: &mut Framed) -> Value {
+    c.next_event("voice.speak")["parts"][0]["sentences"].clone()
 }
 
 #[test]
@@ -339,7 +362,7 @@ fn post_tool_use_never_moves_a_blocked_state_of_osc_7501() {
 }
 
 #[test]
-fn voice_mode_gives_the_rules_on_a_prompt_and_stops_the_speech() {
+fn talk_gives_the_rules_on_a_prompt_and_stops_the_speech() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
     let core = start_core(&dir, &home);
@@ -352,7 +375,6 @@ fn voice_mode_gives_the_rules_on_a_prompt_and_stops_the_speech() {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(c.ok("voice.mode", json!({"terminal": id}))["on"], false);
     let (off, _) = bridge(
         "UserPromptSubmit",
         r#"{"prompt":"hi"}"#,
@@ -362,10 +384,7 @@ fn voice_mode_gives_the_rules_on_a_prompt_and_stops_the_speech() {
     );
     assert_silent_success(&off);
 
-    assert_eq!(
-        c.ok("voice.mode", json!({"terminal": id, "on": true}))["on"],
-        true
-    );
+    start_talk(&mut c, &id);
     let (on, _) = bridge(
         "UserPromptSubmit",
         r#"{"prompt":"hi"}"#,
@@ -386,7 +405,10 @@ fn voice_mode_gives_the_rules_on_a_prompt_and_stops_the_speech() {
             .contains("On screen only")
     );
     assert_eq!(c.next_event("voice.stop"), json!({"terminal": id}));
-    let missing = c.call("voice.mode", json!({"terminal": "t99"}));
+    let missing = c.call(
+        "voice.converse",
+        json!({"action": "start", "terminal": "t99"}),
+    );
     assert_eq!(missing["error"]["data"]["kind"], "not_found");
 }
 
@@ -423,7 +445,7 @@ sleep 30"#,
         .as_str()
         .unwrap()
         .to_string();
-    c.ok("voice.mode", json!({"terminal": id, "on": true}));
+    start_talk(&mut c, &id);
     c.ok(
         "terminal.input",
         json!({"id": id, "text": "go", "submit": true}),
@@ -434,9 +456,10 @@ sleep 30"#,
         || in_time.exists(),
     );
     let speak = c.next_event("voice.speak");
+    assert_eq!(speak["terminal"], id);
     assert_eq!(
-        speak,
-        json!({"terminal": id, "role": "pm", "text": "The build passes now.\nI fixed two tests."})
+        speak["parts"],
+        json!([{"agent": "pm", "sentences": ["The build passes now.", "I fixed two tests."]}])
     );
     let md = transcript_of(&home, "s1");
     assert!(md.starts_with("# Voice session s1\n\n## "), "{md}");
@@ -458,87 +481,18 @@ sleep 30"#,
 }
 
 #[test]
-fn a_plain_claude_code_session_with_voice_mode_on_speaks_and_saves_its_turns() {
-    let dir = TempDir::new();
-    let home = dir.0.join("home");
-    let core = start_core(&dir, &home);
-    let mut c = Framed::connect(&core.socket.path);
-    c.ok("core.subscribe", json!({"topics": ["voice"]}));
-    let sock = &core.socket.path;
-    assert_eq!(c.ok("voice.session", json!({"session": "s1"}))["on"], false);
-    let prompt = r#"{"session_id":"s1","prompt":"Is the build green?"}"#;
-    let stop = |session: &str, text: &str| {
-        json!({"session_id": session, "last_assistant_message": text}).to_string()
-    };
-    // Voice mode is off: the bridge says nothing and the core does nothing.
-    let (off, _) = bridge("UserPromptSubmit", prompt, None, Some(sock), &home);
-    assert_silent_success(&off);
-
-    let on = c.ok("voice.session", json!({"session": "s1", "on": true}));
-    assert_eq!(on, json!({"session": "s1", "on": true}));
-    assert_eq!(cell(&home, "select id from voice_sessions"), "s1");
-    let (out, _) = bridge("UserPromptSubmit", prompt, None, Some(sock), &home);
-    assert_eq!(out.status.code(), Some(0));
-    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(
-        printed["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .unwrap()
-            .contains("On screen only")
-    );
-    assert_eq!(
-        c.next_event("voice.stop"),
-        json!({"terminal": "session:s1"})
-    );
-
-    // Another session has no voice mode: its reply is not spoken. Only the reply of s1 reaches the pill.
-    let (other, _) = bridge("Stop", &stop("s2", "Not for you."), None, Some(sock), &home);
-    assert_silent_success(&other);
-    let (out, _) = bridge(
-        "Stop",
-        &stop("s1", "Yes, it is green.\n\nOn screen only\n\n42 tests."),
-        None,
-        Some(sock),
-        &home,
-    );
-    assert_silent_success(&out);
-    assert_eq!(
-        c.next_event("voice.speak"),
-        json!({"terminal": "session:s1", "role": "pm", "text": "Yes, it is green."})
-    );
-    let md = transcript_of(&home, "s1");
-    assert!(
-        md.contains("Is the build green?") && md.contains("42 tests."),
-        "{md}"
-    );
-    assert_eq!(transcript_of(&home, "s2"), "");
-    assert!(log_lines(&home).is_empty(), "{:?}", log_lines(&home));
-
-    // The state is a row: a core that restarts keeps it, and off removes it.
-    assert_eq!(c.ok("voice.session", json!({"session": "s1"}))["on"], true);
-    assert_eq!(
-        c.ok("voice.session", json!({"session": "s1", "on": false}))["on"],
-        false
-    );
-    assert_eq!(cell(&home, "select id from voice_sessions"), "");
-    let bad = c.call("voice.session", json!({"session": "///"}));
-    assert_eq!(bad["error"]["data"]["kind"], "invalid");
-}
-
-#[test]
 fn two_turns_of_a_session_make_one_transcript_with_both_prompts_and_replies() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
     let core = start_core(&dir, &home);
     let mut c = Framed::connect(&core.socket.path);
-    c.ok("core.subscribe", json!({"topics": ["voice"]}));
     let sock = &core.socket.path;
-    c.ok("voice.session", json!({"session": "two", "on": true}));
+    let id = talk(&mut c);
     let mut turn = |prompt: &str, reply: &str| {
         let p = json!({"session_id": "two", "prompt": prompt}).to_string();
         let s = json!({"session_id": "two", "last_assistant_message": reply}).to_string();
         assert_eq!(
-            bridge("UserPromptSubmit", &p, None, Some(sock), &home)
+            bridge("UserPromptSubmit", &p, Some(&id), Some(sock), &home)
                 .0
                 .status
                 .code(),
@@ -546,7 +500,10 @@ fn two_turns_of_a_session_make_one_transcript_with_both_prompts_and_replies() {
         );
         c.next_event("voice.stop");
         assert_eq!(
-            bridge("Stop", &s, None, Some(sock), &home).0.status.code(),
+            bridge("Stop", &s, Some(&id), Some(sock), &home)
+                .0
+                .status
+                .code(),
             Some(0)
         );
         c.next_event("voice.speak");
@@ -590,9 +547,8 @@ fn a_transcript_that_cannot_be_written_never_blocks_the_speech() {
     let home = dir.0.join("home");
     let core = start_core(&dir, &home);
     let mut c = Framed::connect(&core.socket.path);
-    c.ok("core.subscribe", json!({"topics": ["voice"]}));
     let sock = &core.socket.path;
-    c.ok("voice.session", json!({"session": "bad", "on": true}));
+    let id = talk(&mut c);
     // Every write of a transcript fails.
     rusqlite::Connection::open(home.join("agentsi.db"))
         .unwrap()
@@ -603,106 +559,27 @@ fn a_transcript_that_cannot_be_written_never_blocks_the_speech() {
         .unwrap();
     let p = json!({"session_id": "bad", "prompt": "go"}).to_string();
     let s = json!({"session_id": "bad", "last_assistant_message": "Still spoken."}).to_string();
-    bridge("UserPromptSubmit", &p, None, Some(sock), &home);
+    bridge("UserPromptSubmit", &p, Some(&id), Some(sock), &home);
     c.next_event("voice.stop");
-    let (out, _) = bridge("Stop", &s, None, Some(sock), &home);
+    let (out, _) = bridge("Stop", &s, Some(&id), Some(sock), &home);
     assert_silent_success(&out);
-    assert_eq!(c.next_event("voice.speak")["text"], "Still spoken.");
+    assert_eq!(spoken(&mut c), json!(["Still spoken."]));
     let err = std::fs::read_to_string(dir.0.join("core.err")).unwrap_or_default();
     assert!(
-        err.contains("transcript of session:bad"),
+        err.contains(&format!("transcript of {id}")),
         "the error is logged: {err}"
     );
 }
 
 #[test]
-fn a_session_id_that_is_not_a_plain_id_is_invalid() {
+fn outside_the_app_the_bridge_does_nothing_also_for_a_session_that_had_voice_mode_on() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
-    let core = start_core(&dir, &home);
-    let mut c = Framed::connect(&core.socket.path);
-    let cjk = "漢".repeat(100);
-    for bad in ["---", "a/b", "../x", cjk.as_str(), &"a".repeat(101)] {
-        let r = c.call("voice.session", json!({"session": bad, "on": true}));
-        assert_eq!(r["error"]["data"]["kind"], "invalid", "{bad}");
-    }
-    assert_eq!(cell(&home, "select id from voice_sessions"), "");
-}
-
-#[test]
-fn a_session_speaks_only_a_turn_that_began_after_voice_mode_went_on() {
-    let dir = TempDir::new();
-    let home = dir.0.join("home");
-    let core = start_core(&dir, &home);
-    let mut c = Framed::connect(&core.socket.path);
-    c.ok("core.subscribe", json!({"topics": ["voice"]}));
-    let sock = &core.socket.path;
-    let prompt = |text: &str| json!({"session_id": "s1", "prompt": text}).to_string();
-    let stop = |text: &str| json!({"session_id": "s1", "last_assistant_message": text}).to_string();
-    let hook = |event: &str, payload: String| {
-        let (out, _) = bridge(event, &payload, None, Some(sock), &home);
-        assert_eq!(out.status.code(), Some(0), "{out:?}");
-    };
-    let transcript = || transcript_of(&home, "s1");
-
-    // Voice mode goes on in the middle of a turn: that turn is neither spoken nor saved.
-    hook("UserPromptSubmit", prompt("PROMPT-MID"));
-    c.ok("voice.session", json!({"session": "s1", "on": true}));
-    hook("Stop", stop("Reply of the middle turn."));
-    assert_eq!(transcript(), "");
-
-    // Prompt A with voice on, off in that turn, Stop. Turn B runs with voice off.
-    hook("UserPromptSubmit", prompt("PROMPT-A"));
-    c.next_event("voice.stop");
-    c.ok("voice.session", json!({"session": "s1", "on": false}));
-    hook("Stop", stop("Reply A."));
-    hook("UserPromptSubmit", prompt("PROMPT-B"));
-    hook("Stop", stop("Reply B."));
-    // Voice mode goes on in turn C. The text of A must not pair with the reply of C.
-    hook("UserPromptSubmit", prompt("PROMPT-C"));
-    c.ok("voice.session", json!({"session": "s1", "on": true}));
-    hook("Stop", stop("Reply C."));
-    assert_eq!(transcript(), "", "no turn is saved yet");
-
-    // The next turn is spoken and saved with its own prompt.
-    hook("UserPromptSubmit", prompt("PROMPT-D"));
-    c.next_event("voice.stop");
-    hook("Stop", stop("Reply D."));
-    assert_eq!(c.next_event("voice.speak")["text"], "Reply D.");
-    let md = transcript();
-    assert!(md.contains("PROMPT-D") && md.contains("Reply D."), "{md}");
-    assert!(
-        !md.contains("PROMPT-A") && !md.contains("Reply C.") && !md.contains("MID"),
-        "{md}"
-    );
-
-    // A forced second Stop of the same turn is still saved and not spoken.
-    hook(
-        "Stop",
-        json!({"session_id": "s1", "stop_hook_active": true, "last_assistant_message": "Forced."})
-            .to_string(),
-    );
-    assert!(transcript().contains("Forced."));
-
-    // A voice-off with a stored prompt, then on again, forgets the prompt.
-    hook("UserPromptSubmit", prompt("PROMPT-E"));
-    c.next_event("voice.stop");
-    c.ok("voice.session", json!({"session": "s1", "on": false}));
-    c.ok("voice.session", json!({"session": "s1", "on": true}));
-    hook("Stop", stop("Reply E."));
-    assert!(!transcript().contains("Reply E."));
-}
-
-#[test]
-fn outside_the_app_the_bridge_serves_only_a_prompt_and_a_stop_of_a_session_with_voice_mode_on() {
-    let dir = TempDir::new();
-    let home = dir.0.join("home");
-    // The marker of a core that stopped.
-    let sessions = dir.0.join("none.voice");
+    let sessions = home.join("voice/sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(sessions.join("s1"), "").unwrap();
     let gone = dir.0.join("none.sock");
-    // No core runs. A call to it would log one line.
+    // The mark is from version 0.2.0. No core runs, and a call to it would log one line.
     for (event, stdin) in [
         ("SessionStart", r#"{"session_id":"s1"}"#),
         ("Notification", r#"{"session_id":"s1"}"#),
@@ -710,7 +587,8 @@ fn outside_the_app_the_bridge_serves_only_a_prompt_and_a_stop_of_a_session_with_
         ("SubagentStart", r#"{"session_id":"s1"}"#),
         ("SubagentStop", r#"{"session_id":"s1"}"#),
         ("PreToolUse", r#"{"session_id":"s1"}"#),
-        ("Stop", r#"{"session_id":"s2"}"#),
+        ("UserPromptSubmit", r#"{"session_id":"s1"}"#),
+        ("Stop", r#"{"session_id":"s1"}"#),
         ("Stop", "{}"),
         ("Stop", "{not json"),
     ] {
@@ -719,12 +597,6 @@ fn outside_the_app_the_bridge_serves_only_a_prompt_and_a_stop_of_a_session_with_
         assert!(took < Duration::from_millis(400), "{event} {took:?}");
     }
     assert!(log_lines(&home).is_empty(), "{:?}", log_lines(&home));
-    // The session with voice mode on needs the core: with none, the bridge logs one line.
-    let (out, _) = bridge("Stop", r#"{"session_id":"s1"}"#, None, Some(&gone), &home);
-    assert_silent_success(&out);
-    let lines = log_lines(&home);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("Stop - "), "{lines:?}");
 }
 
 #[test]
@@ -733,15 +605,7 @@ fn a_forced_stop_saves_the_reply_but_does_not_speak() {
     let home = dir.0.join("home");
     let core = start_core(&dir, &home);
     let mut c = Framed::connect(&core.socket.path);
-    c.ok("core.subscribe", json!({"topics": ["voice"]}));
-    let id = c.ok(
-        "terminal.create",
-        json!({"cwd": std::env::temp_dir(), "argv": ["sleep", "30"]}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    c.ok("voice.mode", json!({"terminal": id, "on": true}));
+    let id = talk(&mut c);
     let payload = r#"{"session_id":"s2","stop_hook_active":true,"last_assistant_message":"Journal updated."}"#;
     let (out, _) = bridge("Stop", payload, Some(&id), Some(&core.socket.path), &home);
     assert_silent_success(&out);
@@ -755,7 +619,7 @@ fn a_forced_stop_saves_the_reply_but_does_not_speak() {
         &home,
     );
     assert_silent_success(&out);
-    assert_eq!(c.next_event("voice.speak")["text"], "Next reply.");
+    assert_eq!(spoken(&mut c), json!(["Next reply."]));
 }
 
 #[test]
@@ -854,9 +718,9 @@ fn a_notification_of_an_unknown_type_leaves_the_state_and_a_stale_prompt_is_not_
     run("Stop", r#"{"session_id":"s3"}"#);
     // The next event on the stream is the Stop state: the notifications changed nothing.
     assert_eq!(c.next_event("terminal.state")["state"], "done");
-    // Voice mode turns on in the middle of the next turn: the transcript has that turn's prompt.
+    // Talk starts in the middle of the next turn: the transcript has that turn's prompt.
     run("UserPromptSubmit", r#"{"prompt":"second prompt"}"#);
-    c.ok("voice.mode", json!({"terminal": id, "on": true}));
+    start_talk(&mut c, &id);
     run(
         "Stop",
         r#"{"session_id":"s3","last_assistant_message":"Reply two."}"#,

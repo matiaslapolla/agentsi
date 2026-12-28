@@ -64,6 +64,7 @@ pub enum Topic {
     Git,
     Files,
     Settings,
+    Activity,
 }
 
 impl Topic {

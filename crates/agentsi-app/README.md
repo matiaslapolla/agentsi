@@ -25,7 +25,6 @@ cargo test -p agentsi-app
 | `Ctrl+Shift+T` | `claude` in the folder of the active product |
 | `Ctrl+1` to `Ctrl+9` | Select a product and show its front desk |
 | `Ctrl+Shift+D` | The front desk of the active product |
-| `Ctrl+Shift+M` | Voice mode of the focused pane on or off |
 | `Ctrl+Shift+L` | The minutes of the active product |
 
 macOS uses `Cmd` in place of `Ctrl`. The palette also has "Close the window": the core and its terminals keep running. Closing a tab of a terminal ends its terminal (`terminal.kill`).

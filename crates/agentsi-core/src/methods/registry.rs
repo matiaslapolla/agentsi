@@ -188,6 +188,7 @@ fn changed(ctx: &Ctx, product: String) {
         product,
         kind: "product".into(),
     });
+    ctx.core.git_watch.reload();
     ctx.core.read_fingerprints();
 }
 

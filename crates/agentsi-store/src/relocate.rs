@@ -23,7 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The registry of the versions before 0.3.0.
 pub const REGISTRY_FILE: &str = "agentsi.config.json";
 /// The first schema with the settings and the registry in the database.
-const ONE_PLACE: u32 = 5;
+pub(crate) const ONE_PLACE: u32 = 6;
 const RECORD: &str = "moved.json";
 const LOCK: &str = "move.lock";
 const WORK: &str = ".move";

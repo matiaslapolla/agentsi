@@ -49,12 +49,7 @@ create table role_files (
   updated_at text not null
 );
 
--- A Claude Code session outside the app with voice mode on. `touched_at` is in Unix seconds.
-create table voice_sessions (
-  id text primary key,
-  touched_at integer not null
-);
-
+-- The text of each session of Talk, and of voice mode before 0.3.0.
 create table voice_transcripts (
   session text primary key,
   body text not null,

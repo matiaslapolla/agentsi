@@ -1,5 +1,6 @@
-# role -> engine:voice. The app speaks with Kokoro only. See VOICES.md in the repo root.
+# role -> engine:voice. The local voice is Kokoro. See VOICES.md in the repo root.
 # The settings of the section `voices` replace these: agentsi settings list.
+# The top of the file holds the voices of the language `lang`. A table holds those of another one.
 lang = "en-us"
 default = "kokoro:af_heart"
 
@@ -9,3 +10,15 @@ dev = "kokoro:am_adam"
 social = "kokoro:af_sarah"
 qa = "kokoro:am_puck"
 scout = "kokoro:af_aoede"
+
+# Kokoro has three Spanish voices, so some agents share one.
+[es]
+lang = "es-419"
+default = "kokoro:ef_dora"
+
+[es.roles]
+pm = "kokoro:ef_dora"
+dev = "kokoro:em_alex"
+social = "kokoro:ef_dora"
+qa = "kokoro:em_santa"
+scout = "kokoro:em_alex"

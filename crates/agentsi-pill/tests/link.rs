@@ -3,6 +3,7 @@
 
 use agentsi_pill::link::{self, LinkEvent};
 use agentsi_pill::state::Input;
+use agentsi_proto::speech_api::{SpeakPart, VoiceSpeakParams};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -47,7 +48,7 @@ fn the_pill_subscribes_reads_voice_events_and_sends_stop() {
     let (seen_tx, seen) = mpsc::channel();
     let events = vec![
         json!({"jsonrpc": "2.0", "method": "terminal.exit", "params": {"id": "t1", "code": 0}}),
-        json!({"jsonrpc": "2.0", "method": "voice.speak", "params": {"terminal": "t1", "role": "pm", "text": "Hello."}}),
+        json!({"jsonrpc": "2.0", "method": "voice.speak", "params": {"play": "p1", "terminal": "t1", "language": "en", "speed": 1.0, "engine": "local", "parts": [{"agent": "pm", "sentences": ["Hello."]}]}}),
         json!({"jsonrpc": "2.0", "method": "voice.stop", "params": {"terminal": "t1"}}),
     ];
     std::thread::spawn(move || {
@@ -67,16 +68,23 @@ fn the_pill_subscribes_reads_voice_events_and_sends_stop() {
     );
     assert_eq!(
         next(),
-        Some(LinkEvent::Input(Input::Speak {
-            terminal: "t1".into(),
-            role: "pm".into(),
-            text: "Hello.".into()
-        }))
+        Some(LinkEvent::Input(Input::Speak(VoiceSpeakParams {
+            play: "p1".into(),
+            terminal: Some("t1".into()),
+            language: "en".into(),
+            speed: 1.0,
+            engine: Default::default(),
+            parts: vec![SpeakPart {
+                agent: "pm".into(),
+                sentences: vec!["Hello.".into()],
+            }],
+        })))
     );
     assert_eq!(
         next(),
         Some(LinkEvent::Input(Input::CoreStop {
-            terminal: "t1".into()
+            play: None,
+            terminal: Some("t1".into())
         }))
     );
 

@@ -260,12 +260,14 @@ dependencies = [
  "ignore",
  "libc",
  "notify 8.2.1",
+ "oo7",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "ureq",
 ]
 
 [[package]]

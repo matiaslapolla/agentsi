@@ -9,7 +9,7 @@ use agentsi_proto::settings_api::{
     SettingInfo, SettingsGet, SettingsGetParams, SettingsKeys, SettingsList, SettingsListResult,
     SettingsSet, SettingsSetParams, SettingsValues,
 };
-use agentsi_voice::tts::builtin_values;
+use agentsi_voice::voices::builtin_values;
 use serde_json::Value;
 
 pub fn register(r: Router) -> Router {

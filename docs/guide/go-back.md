@@ -35,6 +35,14 @@ You need the tarball of the previous version. Do all the steps in one terminal t
    ```sh
    ./install.sh
    ```
+
+   Then put back the plugin of that version, in the same folder:
+
+   ```sh
+   claude plugin marketplace remove agentsi
+   claude plugin marketplace add ./
+   claude plugin install agentsi@agentsi
+   ```
 4. Make sure that no core runs. This command must print nothing. If it prints a number, wait 10 seconds and run it again. If the number stays, do step 2 again.
 
    ```sh
@@ -43,8 +51,8 @@ You need the tarball of the previous version. Do all the steps in one terminal t
 5. Find where the data of each version is:
 
    ```sh
-   head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home"
-   cd "${XDG_DATA_HOME:-$HOME/.local/share}/agentsi/data" && pwd
+   (cd && cd "$(head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/agentsi/home")" && pwd -P)
+   cd "${XDG_DATA_HOME:-$HOME/.local/share}/agentsi/data" && pwd -P
    ```
 
    The first line is the folder of version 0.2.0 and older. The second line is the folder of version 0.3.0 and newer.

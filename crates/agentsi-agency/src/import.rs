@@ -21,7 +21,6 @@ const FOLDERS: &str = "folders";
 const REGISTRY: &str = "registry";
 const ROLES: &str = "roles";
 const TRANSCRIPTS: &str = "transcripts";
-const SESSIONS: &str = "voice sessions";
 
 /// Where the old files are.
 #[derive(Debug, Clone, Default)]
@@ -96,7 +95,6 @@ pub fn run(store: &Store, from: &Sources) -> Result<Vec<String>> {
         &from.data.join("voice/transcripts"),
         transcripts,
     )?;
-    one(SESSIONS, &from.data.join("voice/sessions"), sessions)?;
     Ok(notes)
 }
 
@@ -441,15 +439,5 @@ fn transcripts(c: &Connection, _: &str, path: &Path) -> Result<Read> {
                 [name, text],
                 |r| r.get(0),
             )?)
-    })
-}
-
-fn sessions(c: &Connection, _: &str, path: &Path) -> Result<Read> {
-    each_file(path, "", |name, _, secs| {
-        c.execute(
-            "insert into voice_sessions (id, touched_at) values (?1, ?2) on conflict (id) do nothing",
-            params![name, secs],
-        )?;
-        Ok(true)
     })
 }

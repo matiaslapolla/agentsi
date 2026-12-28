@@ -1,6 +1,377 @@
 {
   "components": {
     "schemas": {
+      "ActivityEntry": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Actor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent or the person, when the core knows it."
+          },
+          "at": {
+            "description": "ISO 8601 UTC with 3 fraction digits.",
+            "type": "string"
+          },
+          "id": {
+            "description": "An entry that changes keeps its id, so a client replaces it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ActivityRef"
+          },
+          "product": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`agent`: `blocked`, `done` or `error`. `ci`: `pending`, `passed` or `failed`. `pr`:\n`open`, `draft`, `merged` or `closed`. `branch`: `created`, `deleted` or `switched`.\n`ticket`: the state of the ticket. `story`: `proposed`, `changes_requested`,\n`approved`, `running`, `ready`, `failed`, `implemented` or `discarded`. `meeting`:\n`valid` or `invalid`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "One short line.",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ActivityType"
+          }
+        },
+        "required": [
+          "id",
+          "product",
+          "at",
+          "type",
+          "text",
+          "open"
+        ],
+        "type": "object"
+      },
+      "ActivityFact": {
+        "description": "The one fact that the line of a project shows, by rank.",
+        "oneOf": [
+          {
+            "enum": [
+              "needs_you",
+              "failed",
+              "working",
+              "commit"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "Nothing to say. `text` is empty.",
+            "type": "string"
+          }
+        ]
+      },
+      "ActivityLine": {
+        "description": "The line of a project in the sidebar.",
+        "properties": {
+          "ci": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CiState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The checks of the head commit, when GitHub has any."
+          },
+          "fact": {
+            "$ref": "#/components/schemas/ActivityFact"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "product": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "fact",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ActivityLinesResult": {
+        "properties": {
+          "lines": {
+            "description": "One line for each project of the registry, in its order.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityLine"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
+      "ActivityListResult": {
+        "properties": {
+          "agents": {
+            "description": "The agents of the record of this project, for the filter.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "entries": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntry"
+            },
+            "type": "array"
+          },
+          "next": {
+            "default": null,
+            "description": "For `before` of the next page. Null when this page is the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "agents"
+        ],
+        "type": "object"
+      },
+      "ActivityOpenResult": {
+        "properties": {
+          "github": {
+            "$ref": "#/components/schemas/GithubState",
+            "description": "The state from before this call. A change comes as `activity.github`."
+          }
+        },
+        "required": [
+          "github"
+        ],
+        "type": "object"
+      },
+      "ActivityRef": {
+        "description": "What an entry opens.",
+        "oneOf": [
+          {
+            "description": "A commit, for `git.show`.",
+            "properties": {
+              "kind": {
+                "const": "commit",
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "sha": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "repo",
+              "sha"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "branch",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "repo",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "terminal",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The conversation of the project.",
+            "properties": {
+              "kind": {
+                "const": "chat",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "ticket",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "story",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "meeting",
+                "type": "string"
+              },
+              "minutes": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "minutes"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A page on GitHub.",
+            "properties": {
+              "kind": {
+                "const": "url",
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ActivitySettingsResult": {
+        "properties": {
+          "github": {
+            "description": "False: the core starts no `gh` program.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "github"
+        ],
+        "type": "object"
+      },
+      "ActivityType": {
+        "oneOf": [
+          {
+            "enum": [
+              "commit",
+              "branch",
+              "agent",
+              "ticket",
+              "story",
+              "meeting"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ci",
+            "description": "The checks of one commit on GitHub.",
+            "type": "string"
+          },
+          {
+            "const": "pr",
+            "description": "A pull request on GitHub.",
+            "type": "string"
+          }
+        ]
+      },
+      "Actor": {
+        "description": "Who did it.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ActorKind": {
+        "enum": [
+          "agent",
+          "person"
+        ],
+        "type": "string"
+      },
       "AgentMeetingStats": {
         "properties": {
           "agent": {
@@ -248,6 +619,10 @@
           "trees"
         ],
         "type": "object"
+      },
+      "ApiKey": {
+        "description": "An API key. `Debug` hides it.",
+        "type": "string"
       },
       "ApplyPlan": {
         "properties": {
@@ -857,6 +1232,15 @@
           "line",
           "area",
           "pie"
+        ],
+        "type": "string"
+      },
+      "CiState": {
+        "description": "The state of the checks of a commit.",
+        "enum": [
+          "pending",
+          "passed",
+          "failed"
         ],
         "type": "string"
       },
@@ -2046,6 +2430,66 @@
         "description": "The params or the result of a method that has none.",
         "type": "object"
       },
+      "Engine": {
+        "description": "What makes the sound.",
+        "oneOf": [
+          {
+            "const": "local",
+            "description": "Kokoro, on this machine.",
+            "type": "string"
+          },
+          {
+            "const": "elevenlabs",
+            "description": "ElevenLabs. The text leaves the machine.",
+            "type": "string"
+          }
+        ]
+      },
+      "FallbackReason": {
+        "description": "Why ElevenLabs did not speak a sentence.",
+        "oneOf": [
+          {
+            "const": "network",
+            "description": "The request did not reach ElevenLabs, or no answer came in time.",
+            "type": "string"
+          },
+          {
+            "const": "bad_key",
+            "description": "The key is wrong, expired or missing.",
+            "type": "string"
+          },
+          {
+            "const": "not_allowed",
+            "description": "The key or the plan does not allow the request.",
+            "type": "string"
+          },
+          {
+            "const": "quota",
+            "description": "No credits are left.",
+            "type": "string"
+          },
+          {
+            "const": "busy",
+            "description": "Too many requests at once.",
+            "type": "string"
+          },
+          {
+            "const": "keyring_locked",
+            "description": "The keyring is locked, so the core cannot read the key.",
+            "type": "string"
+          },
+          {
+            "const": "bad_voice",
+            "description": "The voice or the model does not exist any more.",
+            "type": "string"
+          },
+          {
+            "const": "service",
+            "description": "ElevenLabs answered with another error.",
+            "type": "string"
+          }
+        ]
+      },
       "FieldOutcome": {
         "description": "What the owner did with a drafted field before the apply.",
         "enum": [
@@ -2936,6 +3380,52 @@
         ],
         "type": "object"
       },
+      "GithubState": {
+        "description": "Whether the core can read the checks and the pull requests of a project.",
+        "oneOf": [
+          {
+            "enum": [
+              "ok"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "off",
+            "description": "The owner turned the GitHub switch off.",
+            "type": "string"
+          },
+          {
+            "const": "unchecked",
+            "description": "The core did not ask yet.",
+            "type": "string"
+          },
+          {
+            "const": "no_gh",
+            "description": "The `gh` program is not installed.",
+            "type": "string"
+          },
+          {
+            "const": "no_login",
+            "description": "`gh` is not signed in.",
+            "type": "string"
+          },
+          {
+            "const": "no_remote",
+            "description": "No repo of the project has a GitHub remote.",
+            "type": "string"
+          },
+          {
+            "const": "offline",
+            "description": "GitHub did not answer.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "`gh` failed for another reason.",
+            "type": "string"
+          }
+        ]
+      },
       "HelloResult": {
         "properties": {
           "features": {
@@ -2966,7 +3456,7 @@
       "HookEventResult": {
         "properties": {
           "context": {
-            "description": "Text that the bridge prints for Claude Code as hook output: the voice\nstyle rules on UserPromptSubmit with voice mode on.",
+            "description": "Text that the bridge prints for Claude Code as hook output: the voice\nstyle rules on UserPromptSubmit while Talk runs with this terminal.",
             "type": [
               "string",
               "null"
@@ -3436,6 +3926,49 @@
             "type": "string"
           }
         ]
+      },
+      "KeyPlace": {
+        "description": "Where the core keeps the key.",
+        "oneOf": [
+          {
+            "const": "keyring",
+            "description": "The keyring of the system.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "A file that only the owner can read (mode 0600), because the system has no keyring.",
+            "type": "string"
+          }
+        ]
+      },
+      "KeyTestResult": {
+        "properties": {
+          "message": {
+            "description": "The result, in a sentence for the owner.",
+            "type": "string"
+          },
+          "ok": {
+            "description": "ElevenLabs accepts the key.",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FallbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the key does not work, or what it cannot do."
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
       },
       "LastCommit": {
         "properties": {
@@ -4189,19 +4722,27 @@
         ],
         "type": "object"
       },
-      "ModeResult": {
+      "Model": {
         "properties": {
-          "on": {
-            "description": "The state of voice mode after the call.",
-            "type": "boolean"
-          },
-          "terminal": {
+          "description": {
             "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "speaks_language": {
+            "description": "The model speaks the language of the owner.",
+            "type": "boolean"
           }
         },
         "required": [
-          "terminal",
-          "on"
+          "id",
+          "name",
+          "description",
+          "speaks_language"
         ],
         "type": "object"
       },
@@ -4389,6 +4930,20 @@
         },
         "required": [
           "root",
+          "models"
+        ],
+        "type": "object"
+      },
+      "ModelsResult": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
           "models"
         ],
         "type": "object"
@@ -4693,6 +5248,76 @@
           "sources"
         ],
         "type": "object"
+      },
+      "PlayPart": {
+        "properties": {
+          "agent": {
+            "description": "The agent whose voice speaks the part, for example `dev`. An agent with no voice of its\nown gets the default voice.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The text of the message or the card, in Markdown, as it is on the screen.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "text"
+        ],
+        "type": "object"
+      },
+      "PlayResult": {
+        "properties": {
+          "play": {
+            "description": "The id of the play. The events of this play carry it.",
+            "type": "string"
+          },
+          "sentences": {
+            "description": "The number of sentences of each part, in the order of the params. A part with nothing to\nspeak has 0.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "play",
+          "sentences"
+        ],
+        "type": "object"
+      },
+      "PlayState": {
+        "description": "The state of one play.",
+        "oneOf": [
+          {
+            "enum": [
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "starting",
+            "description": "The first sentence renders. There is no sound yet.",
+            "type": "string"
+          },
+          {
+            "const": "playing",
+            "description": "A sentence started to sound. The event comes for each sentence.",
+            "type": "string"
+          },
+          {
+            "const": "done",
+            "description": "The last sentence played.",
+            "type": "string"
+          },
+          {
+            "const": "stopped",
+            "description": "The owner, another play, a dictation or Talk stopped it.",
+            "type": "string"
+          }
+        ]
       },
       "Position": {
         "properties": {
@@ -6105,22 +6730,6 @@
         ],
         "type": "object"
       },
-      "SessionModeResult": {
-        "properties": {
-          "on": {
-            "description": "The state of voice mode after the call.",
-            "type": "boolean"
-          },
-          "session": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "session",
-          "on"
-        ],
-        "type": "object"
-      },
       "SettingChange": {
         "properties": {
           "key": {
@@ -6164,6 +6773,59 @@
           "stored",
           "about",
           "window"
+        ],
+        "type": "object"
+      },
+      "Settings": {
+        "properties": {
+          "agents": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The voice id of each agent that has its own.",
+            "type": "object"
+          },
+          "default_voice": {
+            "description": "The voice of an agent with no voice of its own. Null until the first voice is chosen.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "The switch. Off by default.",
+            "type": "boolean"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeyPlace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the key is, or null when there is none. The key itself is never in an answer."
+          },
+          "model": {
+            "description": "The id of the model, for example `eleven_flash_v2_5`.",
+            "type": "string"
+          },
+          "privacy": {
+            "description": "The sentence that tells the owner so. A screen shows it next to the switch.",
+            "type": "string"
+          },
+          "text_leaves_machine": {
+            "description": "Always true: with the switch on, the text of a play leaves the machine.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "text_leaves_machine",
+          "privacy",
+          "model",
+          "agents"
         ],
         "type": "object"
       },
@@ -6334,6 +6996,21 @@
         },
         "type": "object"
       },
+      "SkipBy": {
+        "description": "How far a skip goes.",
+        "oneOf": [
+          {
+            "const": "sentence",
+            "description": "To the next sentence.",
+            "type": "string"
+          },
+          {
+            "const": "part",
+            "description": "To the next part: the next agent of an `@all` thread.",
+            "type": "string"
+          }
+        ]
+      },
       "SnapshotResult": {
         "properties": {
           "markdown": {
@@ -6397,6 +7074,37 @@
         ],
         "type": "object"
       },
+      "SpeakPart": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "sentences": {
+            "description": "Plain sentences: no Markdown, code, tables or paths.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent",
+          "sentences"
+        ],
+        "type": "object"
+      },
+      "SpeedResult": {
+        "properties": {
+          "speed": {
+            "format": "float",
+            "type": "number"
+          }
+        },
+        "required": [
+          "speed"
+        ],
+        "type": "object"
+      },
       "Status": {
         "enum": [
           "ok",
@@ -6406,6 +7114,61 @@
         "type": "string"
       },
       "StatusResult": {
+        "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/Engine",
+            "description": "The engine of the next play."
+          },
+          "espeak": {
+            "description": "The `espeak-ng` program is installed. The local voice needs it.",
+            "type": "boolean"
+          },
+          "language": {
+            "description": "The language that the voice speaks, `en` or `es`.",
+            "type": "string"
+          },
+          "language_note": {
+            "description": "Why the voice speaks another language than the one of the owner, when it does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_voice": {
+            "description": "The local voice model is downloaded. `models.download` with the id `kokoro` gets it.",
+            "type": "boolean"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceStateParams"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The state of the play that runs, or null."
+          },
+          "pill": {
+            "description": "The pill runs. Without it, nothing plays.",
+            "type": "boolean"
+          },
+          "speed": {
+            "format": "float",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pill",
+          "local_voice",
+          "espeak",
+          "language",
+          "engine",
+          "speed"
+        ],
+        "type": "object"
+      },
+      "StatusResult2": {
         "properties": {
           "index": {
             "$ref": "#/components/schemas/IndexCounts"
@@ -6900,6 +7663,18 @@
         ],
         "type": "object"
       },
+      "SynthesizeResult": {
+        "properties": {
+          "pcm": {
+            "description": "Little-endian 16-bit samples at 24 kHz, mono, in base64.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pcm"
+        ],
+        "type": "object"
+      },
       "TerminalInfo": {
         "description": "One terminal of the core.",
         "properties": {
@@ -7186,7 +7961,8 @@
           "desk",
           "git",
           "files",
-          "settings"
+          "settings",
+          "activity"
         ],
         "type": "string"
       },
@@ -7273,6 +8049,39 @@
           "cache_read",
           "cache_write",
           "cost_usd"
+        ],
+        "type": "object"
+      },
+      "UsageResult": {
+        "properties": {
+          "limit": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "plan": {
+            "description": "The plan, for example `free` or `creator`.",
+            "type": "string"
+          },
+          "resets_at": {
+            "description": "When the count starts again, in seconds since the Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used": {
+            "description": "The characters of the billing month so far, for the whole account and not only AgentSI.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "limit",
+          "plan"
         ],
         "type": "object"
       },
@@ -7586,7 +8395,102 @@
         ],
         "type": "object"
       },
+      "Voice": {
+        "properties": {
+          "category": {
+            "description": "`premade`, `cloned`, `generated`, `professional` or another kind.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "description": "What ElevenLabs says of the voice, for example `female, young, american`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "labels"
+        ],
+        "type": "object"
+      },
+      "VoiceStateParams": {
+        "properties": {
+          "agent": {
+            "description": "The agent of the part.",
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
+          "error": {
+            "description": "Why the play failed, or stopped with no word of the owner, for example because the pill\nstill wrote down a dictation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "The part that sounds, and its sentence, both from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "play": {
+            "type": "string"
+          },
+          "sentence": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PlayState"
+          },
+          "terminal": {
+            "description": "The terminal whose reply this is, for Talk. Null for `voice.play`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "The sentence, as it is spoken.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "play",
+          "state",
+          "part",
+          "sentence",
+          "agent",
+          "text",
+          "engine"
+        ],
+        "type": "object"
+      },
       "VoicesResult": {
+        "properties": {
+          "voices": {
+            "items": {
+              "$ref": "#/components/schemas/Voice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "voices"
+        ],
+        "type": "object"
+      },
+      "VoicesResult2": {
         "properties": {
           "default": {
             "description": "The voice of a role that has no entry.",
@@ -8259,111 +9163,6 @@
       }
     },
     {
-      "description": "Turns voice mode on or off for a terminal, or reads it. With voice mode on, the core sends voice.speak after each reply of the Claude session of that terminal and saves a transcript.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        }
-      ],
-      "name": "voice.mode",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "true turns voice mode on, false turns it off. Omit it to read the state.",
-          "name": "on",
-          "required": false,
-          "schema": {
-            "description": "true turns voice mode on, false turns it off. Omit it to read the state.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "terminal",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/ModeResult"
-        }
-      }
-    },
-    {
-      "description": "Turns voice mode on or off for a Claude Code session that runs outside the app, or reads it. The state is a file in the data root, so it survives a restart of the core. The hook bridge forwards the hooks of such a session when its file exists. The core then sends voice.speak after each reply and saves a transcript.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "voice.session",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "true turns voice mode on, false turns it off. Omit it to read the state.",
-          "name": "on",
-          "required": false,
-          "schema": {
-            "description": "true turns voice mode on, false turns it off. Omit it to read the state.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        {
-          "description": "The id of a Claude Code session that runs outside the app.",
-          "name": "session",
-          "required": true,
-          "schema": {
-            "description": "The id of a Claude Code session that runs outside the app.",
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/SessionModeResult"
-        }
-      }
-    },
-    {
       "description": "Starts or stops a dictation. The core sends dictation.start or dictation.stop to the pill, which records and transcribes. A compositor bind runs it with agentsi-core dictate start and stop, or with dictate toggle, which starts the dictation when none runs and stops it otherwise. The core answers unavailable when no pill is subscribed to the dictation topic.",
       "errors": [
         {
@@ -8421,7 +9220,7 @@
       }
     },
     {
-      "description": "Starts or stops conversation mode, in which the pill listens, sends each spoken turn to one pane and speaks the reply. A start turns on voice mode of the target pane, and a stop puts it back as it was. While the mode runs, voice.transcript submits the text to the target pane. A compositor bind runs it with agentsi-core converse toggle. The core sends converse.state. It answers unavailable when no pill is subscribed to the dictation topic or a dictation runs, and invalid when a start has no target pane.",
+      "description": "Starts or stops Talk (conversation mode), in which the pill listens, sends each spoken turn to one pane and speaks the reply. A start stops a play that runs. While Talk runs, voice.transcript submits the text to the target pane. A compositor bind runs it with agentsi-core converse toggle. The core sends converse.state. It answers unavailable when no pill is subscribed to the dictation topic or a dictation runs, and invalid when a start has no target pane.",
       "errors": [
         {
           "code": -32602,
@@ -8621,7 +9420,7 @@
       }
     },
     {
-      "description": "A Claude Code hook ran in a terminal. The core takes the state of the terminal from it when the program sends no OSC 7501 state, and runs voice mode.",
+      "description": "A Claude Code hook ran in a terminal. The core takes the state of the terminal from it when the program sends no OSC 7501 state. While Talk runs with the terminal, the core speaks the reply.",
       "errors": [
         {
           "code": -32602,
@@ -8673,11 +9472,11 @@
           }
         },
         {
-          "description": "The terminal of the hook, or an empty string for a Claude Code session outside the app.",
+          "description": "The terminal of the hook.",
           "name": "terminal",
           "required": true,
           "schema": {
-            "description": "The terminal of the hook, or an empty string for a Claude Code session outside the app.",
+            "description": "The terminal of the hook.",
             "type": "string"
           }
         }
@@ -8734,6 +9533,754 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Speaks the parts one after the other, one sentence at a time, each part with the voice of its agent. It returns at once, and voice.state follows. A play that runs stops first. Code and tables are named and not read, and a path or a link is \"a file\" or \"a link\". It answers busy while a dictation or Talk runs, unavailable when no pill is subscribed, and invalid when the parts hold nothing to speak. With ElevenLabs on, the text leaves the machine.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "busy"
+          },
+          "message": "busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "voice.play",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "One part for a message or a card. For an `@all` thread, the answers in order, then the card.",
+          "name": "parts",
+          "required": true,
+          "schema": {
+            "description": "One part for a message or a card. For an `@all` thread, the answers in order, then the card.",
+            "items": {
+              "$ref": "#/components/schemas/PlayPart"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PlayResult"
+        }
+      }
+    },
+    {
+      "description": "Stops the speech at once. It does nothing when the play has ended.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "voice.stop",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The play to stop. Omit it to stop whatever plays.",
+          "name": "play",
+          "required": false,
+          "schema": {
+            "description": "The play to stop. Omit it to stop whatever plays.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Goes to the next sentence or the next part of the play that runs. A skip past the end ends the play. It does nothing when nothing plays.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "voice.skip",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "by",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SkipBy"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "Sets or reads the speed of the speech. The core stores it. The pitch stays, and a play that runs changes at once.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "voice.speed",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "From 0.75 to 2. Omit it to read the speed.",
+          "name": "speed",
+          "required": false,
+          "schema": {
+            "description": "From 0.75 to 2. Omit it to read the speed.",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SpeedResult"
+        }
+      }
+    },
+    {
+      "description": "What plays now, and whether a play can start: the pill, the local voice, the language, the engine and the speed. A client reads it when it connects.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "voice.status",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/StatusResult"
+        }
+      }
+    },
+    {
+      "description": "For the pill: the state of a play. The core sends it on as voice.state. A report of a play that ended does nothing.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "voice.report",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "engine",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/Engine",
+            "default": "local"
+          }
+        },
+        {
+          "description": "Why a play failed, or stopped with no word of the owner.",
+          "name": "error",
+          "required": false,
+          "schema": {
+            "description": "Why a play failed, or stopped with no word of the owner.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The index of the part and of the sentence in it, for `playing`.",
+          "name": "part",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "description": "The index of the part and of the sentence in it, for `playing`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "play",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sentence",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "state",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PlayState"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "description": "For the pill: one sentence of a play that runs, spoken by ElevenLabs. The text of the sentence leaves the machine. On an error, the pill speaks the sentence with the local voice, and the core sends voice.fallback. It answers conflict when the play has ended, already fell back to the local voice, or ElevenLabs is off now.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "conflict"
+          },
+          "message": "conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "voice.synthesize",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "part",
+          "required": true,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "play",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sentence",
+          "required": true,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SynthesizeResult"
+        }
+      }
+    },
+    {
+      "description": "The settings of ElevenLabs. It opens no keyring and makes no request. It never gives the key.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.get",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Settings"
+        }
+      }
+    },
+    {
+      "description": "Changes the settings that the params name, and gives all of them. The switch needs a key. With no default voice, the switch takes the first voice of the account, which needs the network. With the switch on, the text of each play leaves the machine.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The voice id for each agent to change. Null gives an agent the default voice again.",
+          "name": "agents",
+          "required": false,
+          "schema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The voice id for each agent to change. Null gives an agent the default voice again.",
+            "type": "object"
+          }
+        },
+        {
+          "name": "default_voice",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "enabled",
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "model",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Settings"
+        }
+      }
+    },
+    {
+      "description": "Stores the API key, in place of the one before. It goes into the keyring of the system, which can ask the owner to unlock it, or into a file with mode 0600 when the system has no keyring. It makes no request: elevenlabs.key.test does.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.key.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "key",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ApiKey"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Settings"
+        }
+      }
+    },
+    {
+      "description": "Asks ElevenLabs whether it accepts a key. It speaks nothing and spends no credits.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.key.test",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "A key to test before it is stored. Omit it to test the stored key.",
+          "name": "key",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiKey"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A key to test before it is stored. Omit it to test the stored key."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeyTestResult"
+        }
+      }
+    },
+    {
+      "description": "Deletes the stored key and turns ElevenLabs off. The chosen voices and the model stay.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.key.remove",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Settings"
+        }
+      }
+    },
+    {
+      "description": "The voices of the ElevenLabs account, by name.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.voices",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/VoicesResult"
+        }
+      }
+    },
+    {
+      "description": "The models of ElevenLabs that turn text into speech.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.models",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ModelsResult"
+        }
+      }
+    },
+    {
+      "description": "The characters that the account used this billing month, and its limit. A key with no user read permission gives unavailable.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "elevenlabs.usage",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/UsageResult"
         }
       }
     },
@@ -9628,7 +11175,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/StatusResult"
+          "$ref": "#/components/schemas/StatusResult2"
         }
       }
     },
@@ -12145,7 +13692,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/VoicesResult"
+          "$ref": "#/components/schemas/VoicesResult2"
         }
       }
     },
@@ -16287,10 +17834,504 @@
           "$ref": "#/components/schemas/Empty"
         }
       }
+    },
+    {
+      "description": "One page of the activity record of a project, newest first, with filters by type and by agent. The record keeps the newest 2000 entries of each project.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Only the entries of this agent, by a name from `agents`.",
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "description": "Only the entries of this agent, by a name from `agents`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The `next` of the page before. Without it, the newest entries.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "description": "The `next` of the page before. Without it, the newest entries.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The entries of the page: 50 without it, at most 200.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "The entries of the page: 50 without it, at most 200.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Only these types. Empty: each type.",
+          "name": "types",
+          "required": false,
+          "schema": {
+            "description": "Only these types. Empty: each type.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityType"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivityListResult"
+        }
+      }
+    },
+    {
+      "description": "The line of each project, as the last `activity.line` event gave it.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.lines",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivityLinesResult"
+        }
+      }
+    },
+    {
+      "description": "The owner opened a project. The core reads its checks and pull requests from GitHub in the background and replies at once. Call it once for each time that a project opens, on a connection with the `activity` topic.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.open",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivityOpenResult"
+        }
+      }
+    },
+    {
+      "description": "Reads or sets the stored switch for the GitHub checks. It is on until the owner turns it off.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.settings",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Turns the GitHub checks on or off. Without it, the call only reads.",
+          "name": "github",
+          "required": false,
+          "schema": {
+            "description": "Turns the GitHub checks on or off. Without it, the call only reads.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivitySettingsResult"
+        }
+      }
     }
   ],
   "openrpc": "1.3.2",
   "x-notifications": [
+    {
+      "description": "The pill speaks these parts, each with the voice of its agent. A reply of the terminal that speaks now plays after it. Any other play replaces the one that runs.",
+      "name": "voice.speak",
+      "params": [
+        {
+          "name": "engine",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Engine"
+          }
+        },
+        {
+          "description": "`en` or `es`.",
+          "name": "language",
+          "required": true,
+          "schema": {
+            "description": "`en` or `es`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "parts",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/SpeakPart"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "play",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "speed",
+          "required": true,
+          "schema": {
+            "format": "float",
+            "type": "number"
+          }
+        },
+        {
+          "description": "The terminal whose reply this is, for Talk. Null for `voice.play`.",
+          "name": "terminal",
+          "required": false,
+          "schema": {
+            "description": "The terminal whose reply this is, for Talk. Null for `voice.play`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "description": "The pill stops the speech of this play, or of this terminal, at once.",
+      "name": "voice.stop",
+      "params": [
+        {
+          "description": "The play to stop.",
+          "name": "play",
+          "required": false,
+          "schema": {
+            "description": "The play to stop.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The terminal whose replies stop.",
+          "name": "terminal",
+          "required": false,
+          "schema": {
+            "description": "The terminal whose replies stop.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "description": "The pill goes to the next sentence or the next part.",
+      "name": "voice.skip",
+      "params": [
+        {
+          "name": "by",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SkipBy"
+          }
+        }
+      ]
+    },
+    {
+      "description": "A play started, moved to another sentence, or ended. A play gets one starting, one playing for each sentence, and one of done, stopped and failed.",
+      "name": "voice.state",
+      "params": [
+        {
+          "description": "The agent of the part.",
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "description": "The agent of the part.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "engine",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Engine"
+          }
+        },
+        {
+          "description": "Why the play failed, or stopped with no word of the owner, for example because the pill\nstill wrote down a dictation.",
+          "name": "error",
+          "required": false,
+          "schema": {
+            "description": "Why the play failed, or stopped with no word of the owner, for example because the pill\nstill wrote down a dictation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The part that sounds, and its sentence, both from 0.",
+          "name": "part",
+          "required": true,
+          "schema": {
+            "description": "The part that sounds, and its sentence, both from 0.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "play",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sentence",
+          "required": true,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "state",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PlayState"
+          }
+        },
+        {
+          "description": "The terminal whose reply this is, for Talk. Null for `voice.play`.",
+          "name": "terminal",
+          "required": false,
+          "schema": {
+            "description": "The terminal whose reply this is, for Talk. Null for `voice.play`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The sentence, as it is spoken.",
+          "name": "text",
+          "required": true,
+          "schema": {
+            "description": "The sentence, as it is spoken.",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "ElevenLabs did not speak a sentence. The local voice speaks it, and the rest of this play. The event comes once for a play. The next play tries ElevenLabs again.",
+      "name": "voice.fallback",
+      "params": [
+        {
+          "description": "The reason, in a sentence for the owner.",
+          "name": "message",
+          "required": true,
+          "schema": {
+            "description": "The reason, in a sentence for the owner.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "part",
+          "required": true,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "play",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/FallbackReason"
+          }
+        },
+        {
+          "name": "sentence",
+          "required": true,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The speed or a setting of ElevenLabs changed. The pill applies the speed to the play that runs. A settings screen reads elevenlabs.get again.",
+      "name": "voice.settings",
+      "params": [
+        {
+          "description": "The engine of the next play.",
+          "name": "engine",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Engine",
+            "description": "The engine of the next play."
+          }
+        },
+        {
+          "name": "speed",
+          "required": true,
+          "schema": {
+            "format": "float",
+            "type": "number"
+          }
+        }
+      ]
+    },
     {
       "description": "The state of the desk session of a product changed.",
       "name": "desk.state",
@@ -16571,6 +18612,96 @@
       ]
     },
     {
+      "description": "The record of a project has a new entry, or an entry of the same id changed.",
+      "name": "activity.entry",
+      "params": [
+        {
+          "name": "entry",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ActivityEntry"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The line of a project changed. The core sends at most one for a project in 15 s.",
+      "name": "activity.line",
+      "params": [
+        {
+          "description": "The checks of the head commit, when GitHub has any.",
+          "name": "ci",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CiState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The checks of the head commit, when GitHub has any."
+          }
+        },
+        {
+          "name": "fact",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ActivityFact"
+          }
+        },
+        {
+          "name": "open",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "text",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The GitHub state of a project changed. A failure comes once, not at each try.",
+      "name": "activity.github",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "state",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/GithubState"
+          }
+        }
+      ]
+    },
+    {
       "description": "The connection read too slowly, and the core dropped events. Read the state again.",
       "name": "core.lagged",
       "params": [
@@ -16814,46 +18945,6 @@
         },
         {
           "name": "role",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
-    },
-    {
-      "description": "The pill speaks this text with the voice of the role.",
-      "name": "voice.speak",
-      "params": [
-        {
-          "name": "role",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "terminal",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "text",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
-    },
-    {
-      "description": "The pill stops the speech of this terminal.",
-      "name": "voice.stop",
-      "params": [
-        {
-          "name": "terminal",
           "required": true,
           "schema": {
             "type": "string"

@@ -35,7 +35,7 @@ The stored items of one desk session, and the right column of the front desk scr
 _Avoid_: Chat, thread, front desk (when you mean the column)
 
 **Owner message**:
-One text that the owner sends to a desk session. It is not a turn of conversation mode.
+One text that the owner sends to a desk session. It is not a turn of Talk.
 _Avoid_: Prompt, turn
 
 **Reply**:
@@ -343,12 +343,24 @@ _Avoid_: Lazy load, warm up
 The speech of toggle dictation between two pauses of 0.6 s. The pill transcribes each piece at once and sends its text with `voice.transcript`. A piece is never longer than 30 s.
 _Avoid_: Chunk, segment
 
-**Conversation mode**:
-A state of the pill in which it listens, sends each turn to one pane, and speaks the reply. `voice.converse` starts and stops it. The target is the pane that has the focus at the start. A start turns on voice mode of that pane, and the stop puts it back as it was. The mode ends on the word "stop" or "para" alone, on a click on the pill, on the conversation key, when the pane closes, when the core stops, and after 10 min with no turn.
-_Avoid_: Hands-free mode, voice chat
+**Talk**:
+One of the two controls of the pill. The other one is dictation. In Talk, the pill listens, sends each turn to one pane, and speaks the reply. The code calls it conversation mode. `voice.converse` starts and stops it. The target is the pane that has the focus at the start. The mode ends on the word "stop" or "para" alone, on a click on the pill, on the conversation key, when the pane closes, when the core stops, and after 10 min with no turn.
+_Avoid_: Hands-free mode, voice chat, voice mode
+
+**Play**:
+One run of the voice over a message, a card or an `@all` thread: its parts, each with the voice of its agent, one sentence at a time. Only one play runs at a time, and none runs during a dictation or Talk. `voice.play` starts it, and `voice.state` follows it.
+_Avoid_: Call, playback, reading
+
+**Local voice**:
+Kokoro on this machine. It is the default, and it speaks each sentence that ElevenLabs does not.
+_Avoid_: Offline voice, fallback voice
+
+**ElevenLabs**:
+The second voice engine, off by default. With it on, the text of a play leaves the machine. Its key lives in the keyring of the system, or in a file with mode 0600 when there is none.
+_Avoid_: Cloud voice, premium voice
 
 **Turn**:
-The speech between the start of the speech and a silence of 1.2 s in conversation mode. The pill transcribes it, and the core submits the text to the target pane with a Return. A turn with no text sends nothing.
+The speech between the start of the speech and a silence of 1.2 s in Talk. The pill transcribes it, and the core submits the text to the target pane with a Return. A turn with no text sends nothing.
 _Avoid_: Utterance, message
 
 **Waiting**:
@@ -356,11 +368,11 @@ The state of the pill after a turn went to the pane. The microphone is closed, a
 _Avoid_: Thinking, busy
 
 **Conversation key**:
-The second key of the section "Dictation key" in the settings. One press starts conversation mode and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
+The second key of the section "Dictation key" in the settings. One press starts Talk and the next press stops it. The setting `keys.conversation` holds it, and the bind file runs `agentsi-core converse toggle`.
 _Avoid_: Talk key, push to talk
 
 **Mode mark**:
-The small mark of the pill that tells the owner the microphone is open with no key held. Toggle dictation draws a ring around the red dot. Conversation mode draws a small speech bubble before the state.
+The small mark of the pill that tells the owner the microphone is open with no key held. Toggle dictation draws a ring around the red dot. Talk draws a small speech bubble before the state.
 _Avoid_: Badge, indicator
 
 **Include line**:
@@ -511,7 +523,7 @@ The program of the desktop that lists the installed apps and starts them, for ex
 _Avoid_: App launcher, start menu
 
 **Desktop entry**:
-The file `agentsi.desktop` that `install.sh` writes to `${XDG_DATA_HOME:-~/.local/share}/applications/`. It makes the launcher list the app.
+The file `agentsi.desktop` that `install.sh` puts in `${XDG_DATA_HOME:-~/.local/share}/applications/`. It makes the launcher list the app.
 _Avoid_: Launcher entry, shortcut, .desktop file
 
 **App icon**:

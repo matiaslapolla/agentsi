@@ -12,22 +12,35 @@ This tarball holds the built programs. You need no Rust, no Zig and no build. `V
 
 ## 2. Install
 
-1. Unpack the tarball, and go into its folder.
-2. Run `./install.sh --enable`.
-   - It copies the 4 programs to `~/.local/bin`.
-   - It writes no data. The core makes its data folder `~/.local/share/agentsi/data` at its first start. If you have data from version 0.2.0 in another folder, the core copies it there and leaves the old folder as it is.
-   - It installs and starts the core and pill as systemd user services.
-   - It adds a desktop entry and an app icon, so the launcher lists AgentSI.
-   - On a second run, it restarts the core and the pill when they are active. Run it again to update.
-   - It changes nothing outside your home folder.
-3. If the script says that `~/.local/bin` is not on your PATH, add it to your shell profile and open a new terminal.
-4. Run `systemctl --user status agentsi-core agentsi-pill`. Both must be active.
+Run this command. It downloads the package of the newest release and checks its SHA-256.
 
-## 3. The Claude Code plugin
+```sh
+wget -nv -O- https://github.com/matiaslapolla/agentsi/releases/latest/download/get-agentsi.sh | sh
+```
 
-1. Go into the tarball folder, and run `claude plugin marketplace add ./`. Claude Code needs a path that starts with `./` or `/`, so `.` alone fails.
-2. Run `claude plugin install agentsi@agentsi`.
-3. Open Claude Code in the repo of a product, and run `/agentsi`. The setup registers the product in the registry.
+If you unpacked the package yourself, go into its folder and run `./install.sh`. The result is the same.
+
+The script lists what it will change and asks before it changes anything. `--yes` skips the question, and `--dry-run` only lists.
+
+- It copies the 4 programs and `agentsi-uninstall` to `~/.local/bin`.
+- It writes no data. The core makes its data folder `~/.local/share/agentsi/data` at its first start. If you have data from version 0.2.0 in another folder, the core copies it there and leaves the old folder as it is.
+- It installs, enables and starts the core and the pill as systemd user services. `--no-enable` only installs them.
+- It adds a desktop entry and an app icon, so the launcher lists AgentSI.
+- It adds the Claude Code plugin from GitHub, at the version of the programs. `--no-plugin` skips it.
+- It changes nothing outside your home folder, and it never replaces a file that AgentSI did not write.
+
+After the install:
+
+1. If the script says that `~/.local/bin` is not on your PATH, log out and in again, or add the folder to your shell profile.
+2. Run `systemctl --user status agentsi-core agentsi-pill`. Both must be active.
+
+## 3. Update
+
+Run the same command again. An install of version 0.2.0 updates in place: the script replaces its service files and its plugin from a local folder.
+
+The script never restarts the core, because that ends your open terminals. When the core or the app runs the old version, the script says what to do.
+
+In Claude Code, open the repo of a product and run `/agentsi`. The setup registers the product in the registry.
 
 ## 4. The app
 
@@ -50,8 +63,9 @@ Read "Go back to the previous version" in the guide of the app, or `docs/guide/g
 
 ## Uninstall
 
-1. Run `systemctl --user disable --now agentsi-core agentsi-pill`.
-2. Delete `~/.local/bin/agentsi*` and `~/.config/systemd/user/agentsi-*.service`.
-3. Delete `~/.local/share/applications/agentsi.desktop` and `~/.local/share/icons/hicolor/scalable/apps/agentsi.svg`.
-4. Delete the data root and `~/.config/agentsi/` only if you want to lose your data.
-5. Run `claude plugin uninstall agentsi@agentsi`.
+Run `agentsi-uninstall`. It lists what it removes and asks.
+
+- It removes the programs, the services, the desktop entry, the icon and the Claude Code plugin.
+- It keeps your data, your settings in `~/.config/agentsi/` and the voice models, and it says where they are.
+- It keeps each file that you changed.
+- A core that runs keeps your terminals open until you log out.

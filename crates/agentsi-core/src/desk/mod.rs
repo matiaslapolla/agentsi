@@ -9,6 +9,7 @@ mod actor;
 use crate::state::{Core, lock};
 use agentsi_agency::desk::args::{DeskCall, DeskContext, owner_text, system_prompt};
 use agentsi_agency::desk::auth::{self, AUTH_TIMEOUT, Auth};
+use agentsi_agency::desk::process::Waker;
 use agentsi_agency::prompt_inputs::brief_xml;
 use agentsi_agency::registry::Registry;
 use agentsi_agency::roles::files::RoleFiles;
@@ -24,7 +25,7 @@ use agentsi_store::{Store, desk};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 /// The program of the desk session, or the auth state that names the missing program.
@@ -42,6 +43,24 @@ pub(crate) fn claude() -> Result<String, Auth> {
 pub(crate) enum Cmd {
     Send(Delivery),
     Stop,
+}
+
+/// The way to the actor of a process: the command, then a wake of its wait, so the actor
+/// needs no poll.
+pub(crate) struct Commands {
+    tx: mpsc::Sender<Cmd>,
+    /// Set by the actor once its process runs. Before that, the actor reads the inbox anyway.
+    waker: Arc<OnceLock<Waker>>,
+}
+
+impl Commands {
+    fn send(&self, cmd: Cmd) -> Result<(), mpsc::SendError<Cmd>> {
+        self.tx.send(cmd)?;
+        if let Some(waker) = self.waker.get() {
+            waker.wake();
+        }
+        Ok(())
+    }
 }
 
 /// One owner message, with its desk notes, and the seqs of those notes. The actor marks the
@@ -99,7 +118,7 @@ struct Slot {
     message: Option<String>,
     /// The process that the slot holds now. An actor with another number is stale.
     generation: u64,
-    commands: Option<mpsc::Sender<Cmd>>,
+    commands: Option<Commands>,
     /// A `desk.send` holds the slot, between its check and its delivery.
     sending: bool,
     /// The model and the effort that the process of the slot runs with.
@@ -502,7 +521,11 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
     let generation = core.desks.next_generation();
     let (commands, inbox) = mpsc::channel();
     slot.generation = generation;
-    slot.commands = Some(commands);
+    let waker = Arc::new(OnceLock::new());
+    slot.commands = Some(Commands {
+        tx: commands,
+        waker: waker.clone(),
+    });
     slot.launched = Some(wanted.clone());
     drop(slots);
     set_state(core, product, None, DeskState::Starting, None);
@@ -519,6 +542,7 @@ pub fn send(core: &Arc<Core>, product: &str, text: &str) -> Result<i64, RpcError
             cwd: plan.cwd,
             first: message,
             inbox,
+            waker,
             limits: Limits::from_env(),
         },
     );
@@ -617,7 +641,7 @@ fn check_value(what: &str, value: Option<&str>, allowed: &[&str]) -> Result<(), 
 /// Ends the process of a slot and sets `Stopped`, in the critical section of the caller, so a
 /// `desk.send` that comes after it starts a new process and its state is never overwritten.
 /// Gives the commands to stop and whether the state changed.
-fn end_slot(core: &Core, slot: &mut Slot) -> Option<(mpsc::Sender<Cmd>, bool)> {
+fn end_slot(core: &Core, slot: &mut Slot) -> Option<(Commands, bool)> {
     let commands = slot.commands.take()?;
     slot.generation = core.desks.next_generation();
     let changed = slot.state != DeskState::Stopped || slot.message.is_some();
@@ -627,7 +651,7 @@ fn end_slot(core: &Core, slot: &mut Slot) -> Option<(mpsc::Sender<Cmd>, bool)> {
 }
 
 /// Sends Stop to an ended process, after the slot lock, and publishes `Stopped`.
-fn finish_end(core: &Core, product: &str, (commands, changed): (mpsc::Sender<Cmd>, bool)) {
+fn finish_end(core: &Core, product: &str, (commands, changed): (Commands, bool)) {
     let _ = commands.send(Cmd::Stop);
     if changed {
         core.publish::<DeskStateEvent>(&DeskStateParams {

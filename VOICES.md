@@ -1,22 +1,26 @@
 # Voices
 
-AgentSI speaks a reply and renders a call with a text-to-speech model. The repo ships no model weights. The user downloads them.
+AgentSI speaks messages and replies, and renders a call, with a text-to-speech model. The repo ships no model weights. The user downloads them.
 
 License readings here are not legal advice. Each source link was checked on 2026-10-21.
 
-## Default: Kokoro, English
+## Default: Kokoro, English and Spanish
 
 The file `crates/agentsi-voice/voices.toml` maps the five roles to Kokoro voices. The programs hold a copy of it.
 
-| Role | Voice |
-|---|---|
-| pm | `af_heart` |
-| dev | `am_adam` |
-| social | `af_sarah` |
-| qa | `am_puck` |
-| scout | `af_aoede` |
+The language of the owner in the registry selects the column.
 
-These five voices scored best in a blind listening test of 12 Kokoro English voices, on 2026-10-21. The model card gives its own grades, which are estimates.
+| Role | English | Spanish |
+|---|---|---|
+| pm | `af_heart` | `ef_dora` |
+| dev | `am_adam` | `em_alex` |
+| social | `af_sarah` | `ef_dora` |
+| qa | `am_puck` | `em_santa` |
+| scout | `af_aoede` | `em_alex` |
+
+Kokoro has only these three Spanish voices. The accent is Latin American (`es-419` of `espeak-ng`). The model card gives them no grade. The lexicon says English technical words as a Spanish speaker does, for example "deploy" as "deplói".
+
+The five English voices scored best in a blind listening test of 12 Kokoro English voices, on 2026-10-21. The model card gives its own grades, which are estimates.
 
 Kokoro runs on a CPU. To download the model, open Settings, section "Voice models", and press Download. `agentsi doctor` checks the model and the `espeak-ng` program.
 
@@ -50,13 +54,23 @@ The model mishears product names, for example "Agent C" for "AgentSI". The vocab
 ## Change a voice
 
 1. Run `agentsi settings set voices.roles.dev kokoro:am_puck`. The name after `voices.roles.` is a role. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
-2. To change how a word sounds, run `agentsi settings set lexicon.en.softmax "soft max"`. The setting `voices.lang` selects the language.
-3. `agentsi settings get voices.roles` prints the voices in use. `agentsi settings set voices.roles --default` brings the built-in ones back.
+2. `voices.roles` holds the English voices. For the Spanish ones, use `voices.es.roles.dev`. Each language that you do not change keeps the built-in voices.
+3. To change how a word sounds, run `agentsi settings set lexicon.en.softmax "soft max"`, or `lexicon.es.` for Spanish. The language of the owner selects the list.
+4. `agentsi settings get voices.roles` prints the voices in use. `agentsi settings set voices.roles --default` brings the built-in ones back.
 
 The first start of version 0.3.0 takes the values of a `voices.toml` and a `lexicon.toml` in the old data folder.
 
-The app speaks with Kokoro only. An old `voices.toml` can name a `piper:` or a `chatterbox:` voice. The pill then speaks with the default Kokoro voice, and Settings says so.
+The local voice is Kokoro only. An old `voices.toml` can name a `piper:` or a `chatterbox:` voice. The pill then speaks with the default Kokoro voice, and Settings says so.
+
+## ElevenLabs
+
+ElevenLabs is a second engine for speech out, with your own account and key. It is off until you turn it on. AgentSI uses its public API (<https://elevenlabs.io/docs/api-reference>) and ships nothing of it. The terms and the prices are those of ElevenLabs.
+
+- The key goes into the keyring of your system. A system with no keyring gets the file `elevenlabs.key` in the config folder, which only you can read. The key is never in the database or in a backup.
+- If ElevenLabs does not answer, Kokoro speaks the same sentence, and AgentSI says why.
 
 ## Privacy
 
 The speech models run on your machine. They send no text and no audio.
+
+**With ElevenLabs on, the text of each message that you play, and of each reply in Talk, leaves your machine and goes to elevenlabs.io.** Your voice and your dictations never do.

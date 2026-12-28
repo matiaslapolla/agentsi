@@ -13,9 +13,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// What `voice on` says on stderr while no pill runs.
-const NO_PILL: &str = "Warning: agentsi-pill is not running, so nothing is spoken and the dictation key does nothing. Start agentsi-pill.\n";
-
 struct Work {
     dir: tempfile::TempDir,
     socket: PathBuf,
@@ -180,7 +177,7 @@ missing  bwrap (stories)                 Not found. It blocks story sessions (ag
 ok       gh (optional)                   gh version 2.80.0, <WORK>/bin/gh
 missing  codebase-memory-mcp (optional)  Not found. It blocks the code graph of meetings and story sessions.
 ok       espeak-ng (optional)            eSpeak NG text-to-speech: 1.52, <WORK>/bin/espeak-ng
-fail     voice models (optional)         0 of <N> downloaded. Download them in the app. It blocks voice mode and calls.
+fail     voice models (optional)         0 of <N> downloaded. Download them in the app. It blocks the voice and calls.
 ok       audio devices (optional)        1 output(s) (pactl)
 fail     claude version (optional)       2.1.0 (Claude Code) is older than 2.1.257. Update it with `claude update`. It blocks the option that gives a resumed desk conversation its present instructions.
 
@@ -214,7 +211,7 @@ fn the_three_commands_reject_an_option() {
     }
 }
 
-// ---- backup, voice and web (U26b). TypeScript ran `pg_dump` and a web server, so no
+// ---- backup and web (U26b). TypeScript ran `pg_dump` and a web server, so no
 // golden case exists for them. The expected text is in this file.
 
 use rusqlite::Connection;
@@ -396,157 +393,30 @@ fn backup_refuses_a_bad_keep_and_a_stray_word() {
 }
 
 #[test]
-fn voice_in_a_pane_turns_the_mode_of_that_pane_on_and_off() {
-    use agentsi_proto::terminal_api::{Create, CreateParams, Kill, TerminalId};
+fn transcript_lists_the_sessions_and_prints_one() {
     let w = work(true);
     let path = w.dir.path().join("bin");
-    let (code, _, _) = agentsi(&w, &["up"], &path);
-    assert_eq!(code, 0);
-    let mut client = Client::connect(&w.socket).unwrap();
-    let pane = client
-        .call::<Create>(&CreateParams {
-            cwd: w.dir.path().display().to_string(),
-            argv: vec!["/bin/sleep".into(), "30".into()],
-            env: Default::default(),
-            product: None,
-            cols: None,
-            rows: None,
-            scrollback_bytes: None,
-        })
+    Connection::open(db_file(&w))
+        .unwrap()
+        .execute_batch(
+            "insert into voice_transcripts values ('s-1', '# s-1\n\nHello.\n', 1), ('s-2', 'x', 2);",
+        )
         .unwrap();
-    let env = [("AGENTSI_TERMINAL", pane.id.as_str())];
-    let say = |action: &str| agentsi_env(&w, &["voice", action], &path, &env);
+    let (code, out, _) = agentsi(&w, &["transcript"], &path);
+    assert_eq!(code, 0);
+    let mut sessions: Vec<&str> = out.lines().collect();
+    sessions.sort_unstable();
+    assert_eq!(sessions, ["s-1", "s-2"]);
     assert_eq!(
-        say("status"),
-        (
-            0,
-            "Voice mode is off for this pane.\n".into(),
-            String::new()
-        )
+        agentsi(&w, &["transcript", "s-1"], &path).1,
+        "# s-1\n\nHello.\n"
     );
-    assert_eq!(
-        say("on"),
-        (
-            0,
-            "Voice mode is on for this pane.\nTranscripts: agentsi voice transcript\n".into(),
-            NO_PILL.into()
-        )
-    );
-    assert_eq!(say("status").1, "Voice mode is on for this pane.\n");
-    assert_eq!(say("off").1, "Voice mode is off for this pane.\n");
-    // A pane that the core does not know is an error of the core.
-    let (code, _, err) = agentsi_env(&w, &["voice", "on"], &path, &[("AGENTSI_TERMINAL", "t999")]);
+    let (code, _, err) = agentsi(&w, &["transcript", "none"], &path);
     assert_eq!(code, 1);
-    assert!(err.starts_with("agentsi voice: "), "{err}");
-    let _ = client.call::<Kill>(&TerminalId { id: pane.id });
-}
-
-#[test]
-fn voice_in_a_plain_claude_code_session_turns_the_mode_of_that_session_on_and_off() {
-    let w = work(false);
-    let path = w.dir.path().join("bin");
-    let marker = |id: &str| w.dir.path().join("run/core.voice").join(id);
-    let say = |action: &str, id: &str| {
-        agentsi_env(
-            &w,
-            &["voice", action],
-            &path,
-            &[("CLAUDE_CODE_SESSION_ID", id)],
-        )
-    };
-    assert_eq!(
-        say("status", "s-1"),
-        (
-            0,
-            "Voice mode is off for this session.\n".into(),
-            String::new()
-        )
-    );
-    assert_eq!(
-        say("on", "s-1"),
-        (
-            0,
-            "Voice mode is on for this session.\nTranscripts: agentsi voice transcript\n".into(),
-            NO_PILL.into()
-        )
-    );
-    assert_eq!(
-        say("status", "s-1").1,
-        "Voice mode is on for this session.\n"
-    );
-    assert_eq!(
-        say("status", "s-2").1,
-        "Voice mode is off for this session.\n"
-    );
-    assert!(marker("s-1").exists());
-    assert_eq!(say("off", "s-1").1, "Voice mode is off for this session.\n");
-    assert!(!marker("s-1").exists());
-    // An id with no letters or digits is an error of the core. A pane wins over a session.
-    let (code, _, err) = say("on", "///");
+    assert!(err.contains("there is no transcript of none"), "{err}");
+    let (code, _, err) = agentsi(&w, &["transcript", "--all"], &path);
     assert_eq!(code, 1);
-    assert!(err.starts_with("agentsi voice: "), "{err}");
-    let (code, _, err) = agentsi_env(
-        &w,
-        &["voice", "on"],
-        &path,
-        &[
-            ("AGENTSI_TERMINAL", "t999"),
-            ("CLAUDE_CODE_SESSION_ID", "s-1"),
-        ],
-    );
-    assert_eq!(code, 1);
-    assert!(err.starts_with("agentsi voice: "), "{err}");
-    assert!(!marker("s-1").exists());
-}
-
-#[test]
-fn voice_on_warns_once_while_no_pill_runs_and_is_quiet_while_one_does() {
-    use agentsi_proto::core_api::{Subscribe, SubscribeParams, Topic};
-    let w = work(false);
-    let path = w.dir.path().join("bin");
-    let env = [("CLAUDE_CODE_SESSION_ID", "s-9")];
-    let (code, out, err) = agentsi_env(&w, &["voice", "on"], &path, &env);
-    assert_eq!((code, err.as_str()), (0, NO_PILL), "{out}");
-    // Only the pill subscribes to the dictation topic.
-    let mut pill = Client::connect(&w.socket).unwrap();
-    pill.call::<Subscribe>(&SubscribeParams {
-        topics: vec![Topic::Voice, Topic::Dictation],
-    })
-    .unwrap();
-    let (code, _, err) = agentsi_env(&w, &["voice", "on"], &path, &env);
-    assert_eq!((code, err.as_str()), (0, ""));
-    // Off and status say nothing about the pill.
-    drop(pill);
-    for action in ["status", "off"] {
-        let (code, _, err) = agentsi_env(&w, &["voice", action], &path, &env);
-        assert_eq!((code, err.as_str()), (0, ""), "{action}");
-    }
-}
-
-#[test]
-fn voice_outside_a_pane_says_so_and_a_wrong_word_prints_the_usage() {
-    let w = work(false);
-    let path = w.dir.path().join("bin");
-    for env in [&[][..], &[("AGENTSI_TERMINAL", "  ")][..]] {
-        let (code, out, err) = agentsi_env(&w, &["voice", "on"], &path, env);
-        assert_eq!((code, out.as_str()), (1, ""));
-        assert!(
-            err.starts_with(
-                "Run this command in a pane of AgentSI or in a Claude Code session: AGENTSI_TERMINAL and CLAUDE_CODE_SESSION_ID are not set."
-            ),
-            "{err}"
-        );
-    }
-    for argv in [&["voice"][..], &["voice", "maybe"], &["voice", "on", "off"]] {
-        let (code, _, err) = agentsi(&w, argv, &path);
-        assert_eq!(code, 1);
-        assert!(
-            err.ends_with(
-                "Usage: agentsi voice on|off|status | agentsi voice transcript [<session>]\n"
-            ),
-            "{err}"
-        );
-    }
+    assert!(err.contains("Usage: agentsi transcript"), "{err}");
 }
 
 #[test]

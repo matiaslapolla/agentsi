@@ -24,7 +24,6 @@ const GAP_NAMES: Duration = Duration::from_millis(150);
 const GAP_WRITES: Duration = Duration::from_secs(1);
 /// A burst of changes ends in one event.
 const SETTLE: Duration = Duration::from_millis(40);
-const TICK: Duration = Duration::from_secs(1);
 
 /// One folder to watch: the product, its relative path and its resolved path.
 pub struct Folder {
@@ -136,22 +135,17 @@ fn run(core: Weak<Core>, fs: Sender<Msg>, rx: mpsc::Receiver<Msg>) {
     };
     let mut folders = Folders::default();
     loop {
-        // With no folder there is nothing to time: the thread sleeps until the next list.
-        let msg = if folders.by_dir.is_empty() {
-            match rx.recv() {
+        // Only a change that waits for its gap gives a deadline: at rest the thread sleeps.
+        let msg = match folders.next_due() {
+            None => match rx.recv() {
                 Ok(m) => Some(m),
                 Err(_) => return,
-            }
-        } else {
-            let wait = folders
-                .next_due()
-                .map_or(TICK, |d| d.saturating_duration_since(Instant::now()))
-                .min(TICK);
-            match rx.recv_timeout(wait) {
+            },
+            Some(due) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
-            }
+            },
         };
         let Some(core) = core.upgrade() else {
             return;

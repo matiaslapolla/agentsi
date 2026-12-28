@@ -151,9 +151,9 @@ bindd = SUPER, F10, AgentSI: press to dictate, exec, /path/to/agentsi-core dicta
 
 To try the commands with no key, run `agentsi-core dictate start`, speak, then run `agentsi-core dictate stop`.
 
-#### Conversation mode
+#### Talk (conversation mode)
 
-Conversation mode lets you talk to one Claude pane with no hands. The pill listens, sends each turn to the pane, and speaks the reply.
+Talk lets you speak to one Claude pane with no hands. The pill listens, sends each turn to the pane, and speaks the reply.
 
 - To start it, run the palette entry "Talk to this pane", or press the conversation key. To set the key, open Settings (`Ctrl+,`), find the row "Conversation key" in the section "Dictation key", press Change, then press the key. The key goes into the same bind file as the dictation key. One press starts the mode, and the next press stops it. Without the Hyprland bind, run `agentsi-core converse toggle`.
 - The target is the pane that has the focus at the start. A later focus change does not move it. With no focused pane, the pill shows "Focus a pane first".
@@ -161,7 +161,7 @@ Conversation mode lets you talk to one Claude pane with no hands. The pill liste
 - While the pane works and while the voice speaks, the pill ignores the microphone. After the last sentence of the reply, the pill listens again. The voice does not stop when you speak. A click on the pill ends the mode and the voice.
 - Say "stop" or "para" alone to end the mode. A turn with no text sends nothing.
 - The mode also ends when the pane closes, when the core stops, and after 10 min with no turn. If the pane gives no reply for 30 min, the pill ends the mode too.
-- A start turns on voice mode of the pane, so the Stop hook speaks the reply. The stop puts voice mode back as it was.
+- The Stop hook of the pane gives the reply to the core, and the pill speaks it.
 - A dictation ends conversation mode, and conversation mode cannot start while a dictation runs.
 - The mode needs the same two models as toggle dictation: "Parakeet TDT 0.6B v3, int8" and "Silero VAD v5".
 

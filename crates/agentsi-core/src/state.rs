@@ -9,7 +9,7 @@ use agentsi_proto::core_api::Topic;
 use agentsi_proto::events::{DictationTarget, DictationTargetParams, Lagged, LaggedParams};
 use agentsi_proto::rpc::Notification;
 use agentsi_store::Store;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -55,7 +55,12 @@ impl Subscriber {
         all.iter().copied().collect()
     }
 
-    fn wants(&self, topic: Option<Topic>) -> bool {
+    /// Ends the events: its connection is gone.
+    pub fn clear_topics(&self) {
+        lock(&self.topics).clear();
+    }
+
+    pub fn wants(&self, topic: Option<Topic>) -> bool {
         topic.is_none_or(|t| lock(&self.topics).contains(&t))
     }
 
@@ -111,14 +116,19 @@ pub struct Core {
     focus: Mutex<Option<String>>,
     /// A dictation runs: the last `voice.dictate` start has no stop yet. `toggle` reads it.
     dictating: AtomicBool,
+    /// The activity record: what runs now, the lines and the GitHub checks.
+    pub activity: crate::activity::Activity,
+    /// The git watcher, for a registry or a database that changed.
+    pub git_watch: crate::methods::git_watch::Handle,
     /// The desk session of each product.
     pub desks: crate::desk::Desks,
     /// The folders of the file trees that the clients read.
     pub files: crate::methods::files_watch::FileWatch,
-    /// The conversation mode that runs, if any.
-    pub(crate) converse: Mutex<Option<crate::converse::Active>>,
-    /// The prompt of the running turn of each session outside the app that has voice mode on.
-    session_prompts: Mutex<HashMap<String, String>>,
+    /// The terminal that Talk is on, if any.
+    pub(crate) converse: Mutex<Option<String>>,
+    /// What plays now.
+    pub speech: crate::speech::Speech,
+    pub elevenlabs: crate::elevenlabs::ElevenLabs,
     subscribers: Mutex<Vec<Weak<Subscriber>>>,
     stop: Notify,
     closing: AtomicBool,
@@ -142,10 +152,13 @@ impl Core {
             notes: Mutex::default(),
             focus: Mutex::default(),
             dictating: AtomicBool::new(false),
+            activity: Default::default(),
+            git_watch: Default::default(),
             desks: crate::desk::Desks::default(),
             files: Default::default(),
             converse: Mutex::default(),
-            session_prompts: Mutex::default(),
+            speech: Default::default(),
+            elevenlabs: crate::elevenlabs::ElevenLabs::standard(),
             subscribers: Mutex::default(),
             stop: Notify::new(),
             closing: AtomicBool::new(false),
@@ -164,6 +177,9 @@ impl Core {
     /// Sends an event to each subscriber of its topic. A `core` event goes
     /// to each subscriber.
     pub fn publish<E: Event>(&self, params: &E::Params) {
+        // Each write of product data and each state of a chat passes here, so the record
+        // sees each one.
+        self.activity.observe(E::NAME, params);
         let topic = Topic::of_event(E::NAME);
         let message = line::<E>(params);
         let mut subscribers = lock(&self.subscribers);
@@ -225,10 +241,9 @@ impl Core {
             eprintln!("core: {note}");
         }
         *lock(&self.notes) = notes;
-        if let Err(e) = crate::voice_session::mark_all(&opened) {
-            eprintln!("core: the voice mode of the sessions was not read: {e}");
-        }
         let opened = Arc::new(opened);
+        // The git watcher makes its first read of each repo now.
+        self.git_watch.reload();
         *store = Some(opened.clone());
         Ok(Some(opened))
     }
@@ -282,27 +297,6 @@ impl Core {
     /// Why the database cannot open until the owner acts, and what the owner does next.
     pub fn blocked(&self) -> Option<(String, String)> {
         lock(&self.blocked).clone()
-    }
-
-    /// Keeps the prompt of the turn that a session with voice mode on began.
-    pub fn set_session_prompt(&self, session: &str, prompt: String) {
-        let mut prompts = lock(&self.session_prompts);
-        // A session that never reaches Stop leaves its prompt. The map stays small.
-        if prompts.len() >= 256 {
-            prompts.clear();
-        }
-        prompts.insert(session.to_string(), prompt);
-    }
-
-    /// The prompt of the turn that ends, or `None` when voice mode went on after the turn
-    /// began. An empty string stays behind, so a forced second Stop of the turn is saved.
-    pub fn take_session_prompt(&self, session: &str) -> Option<String> {
-        lock(&self.session_prompts).insert(session.to_string(), String::new())
-    }
-
-    /// Forgets the prompt. Voice mode went on or off, so the turn in progress is not a turn of it.
-    pub fn forget_session_prompt(&self, session: &str) {
-        lock(&self.session_prompts).remove(session);
     }
 
     /// The terminal of the focused pane, from the last `focus.report`.

@@ -98,11 +98,6 @@ pub const TABLES: &[Table] = &[
         key: &["name"],
     },
     Table {
-        name: "voice_sessions",
-        columns: &[c("id", Text), c("touched_at", Int)],
-        key: &["id"],
-    },
-    Table {
         name: "voice_transcripts",
         columns: &[c("session", Text), c("body", Text), c("updated_at", Int)],
         key: &["session"],
@@ -294,6 +289,27 @@ pub const TABLES: &[Table] = &[
             c("at", Time),
         ],
         key: &["product", "seq"],
+    },
+    Table {
+        name: "activity",
+        columns: &[
+            c("id", Int),
+            c("product", Text),
+            c("at", Time),
+            c("type", Text),
+            c("key", Text),
+            c("actor", Text),
+            c("actor_kind", Text),
+            c("text", Text),
+            c("state", Text),
+            c("ref", Json),
+        ],
+        key: &["id"],
+    },
+    Table {
+        name: "activity_state",
+        columns: &[c("product", Text), c("key", Text), c("value", Text)],
+        key: &["product", "key"],
     },
 ];
 

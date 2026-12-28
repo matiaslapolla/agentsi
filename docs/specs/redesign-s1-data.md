@@ -58,21 +58,23 @@ Each source has a row in `imports`: `done`, `absent` or `failed`. The core reads
 
 | Source | Goes to |
 |---|---|
-| `layout.json`, and `look`, `favorites`, `features`, `appearance`, `terminal`, `alerts`, `keys`, `pill`, `vocabulary`, `dictation` and `git` `.toml` | `settings` |
+| `layout.json`, and `look`, `favorites`, `features`, `appearance`, `terminal`, `alerts`, `keys`, `pill`, `vocabulary`, `dictation`, `git` and `voice` `.toml` | `settings` |
 | `voices.toml`, `lexicon.toml` | `settings` |
 | `agentsi.config.json` | `settings` (`owner.*`), `products`, `product_folders` |
 | `plugin/agents/*.md` | `role_files` |
-| `voice/transcripts/*.md`, `voice/sessions/*` | `voice_transcripts`, `voice_sessions` |
+| `voice/transcripts/*.md` | `voice_transcripts` |
 
 A key that this version does not know goes in too. A password or a token in `git.toml` does not, and the app names the key.
 
-Files that stay: `backups/`, `logs/`, `workspace/` with the audio, the voice models, the bind file of the dictation key, and `<socket>.voice/`. The last one has an empty file for each session with voice mode, so that the hook of Claude Code needs no core to know that it has nothing to do.
+Files that stay: `backups/`, `logs/`, `workspace/` with the audio, the voice models, the bind file of the dictation key, and `elevenlabs.key` on a system with no keyring. The key of ElevenLabs is a secret, so the setting `voice.elevenlabs` says only where it is. The marks in `voice/sessions/` belong to voice mode, which is gone, so nothing reads them.
+
+Talk adds each turn to `voice_transcripts`. `voice.transcripts` and `agentsi transcript` give the text, because there is no file to open any more.
 
 ### The settings
 
 - `agentsi-proto/src/settings.rs` lists each setting with its rule, its default and one line about it.
 - `settings.get` gives the stored values of some sections. `settings.list` gives each setting with its value. `settings.set` checks all its changes and stores all of them or none. `null` brings the default back. A name can go into a value: `pill.models.keep`.
-- The event `settings.changed` (topic `settings`) has the names. `voice.models` and `git.config.changed` stay for the clients that follow only those.
+- The event `settings.changed` (topic `settings`) has the names. `voice.models`, `voice.settings` and `data.changed` with the kind `git` stay for the clients that follow only those.
 - The window keeps a copy in memory (`crates/agentsi-app/src/shelf.rs`). A change applies at once, and a thread sends it to the core. If the core refuses it, the section shows why.
 - At its start the window waits 200 ms for the settings. If the core has not answered, it opens with the copy of the last run, `$XDG_STATE_HOME/agentsi/window.json`, and with the old files at the first start of this version. The layout comes when the core answers.
 - The pill reads its settings at each connection and at each change.
@@ -83,7 +85,7 @@ Files that stay: `backups/`, `logs/`, `workspace/` with the audio, the voice mod
 
 ### The migration
 
-`0005_one_place.sql` adds the tables and drops `products.paths`. It uses nothing of the activity unit, and the number is the next free one.
+`0006_one_place.sql` adds the tables and drops `products.paths`. It uses nothing of `0005_activity.sql`, so the two could change places. The git watcher and the activity record read the registry from the database, and a change of the registry tells the watcher.
 
 ## Acceptance criteria
 

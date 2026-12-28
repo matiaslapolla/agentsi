@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Each settings file of version 0.2.0, with a value for each key that it knew.
-const CONFIG: [(&str, &str); 12] = [
+const CONFIG: [(&str, &str); 13] = [
     (
         "layout.json",
         r#"{"version":4,"active_product":"demo","tree":{"demo":false},"spaces":{"@home":{"dock":{"center":{"panel_name":"tabs"}}}},"columns":{"minutes":320.5},"hide_ignored":true,"recent":[{"label":"Desk","product":"demo","kind":"screen","target":"desk"}],"pinned":["t1-a"]}"#,
@@ -57,6 +57,10 @@ const CONFIG: [(&str, &str); 12] = [
     (
         "git.toml",
         "[shared]\n\"user.name\" = \"Ada\"\n\"commit.gpgsign\" = \"false\"\n\n[product.demo]\n\"user.email\" = \"a@work.example\"\n",
+    ),
+    (
+        "voice.toml",
+        "speed = 1.25\n\n[elevenlabs]\nenabled = true\nkey = \"keyring\"\nmodel = \"eleven_flash_v2_5\"\ndefault_voice = \"v0\"\n\n[elevenlabs.agents]\ndev = \"v1\"\n",
     ),
 ];
 
@@ -210,7 +214,10 @@ fn each_value_of_each_old_file_is_in_the_database_and_no_file_changes() {
 
     let section = |name: &str| store.read(|c| settings::section(c, name)).unwrap();
     for name in CONFIG_SECTIONS {
-        let (_, text) = CONFIG.iter().find(|(f, _)| f.starts_with(name)).unwrap();
+        let (_, text) = CONFIG
+            .iter()
+            .find(|(f, _)| f.split('.').next() == Some(name))
+            .unwrap();
         let want = if name == "layout" {
             serde_json::from_str(text).unwrap()
         } else {
@@ -302,11 +309,6 @@ fn each_value_of_each_old_file_is_in_the_database_and_no_file_changes() {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             assert_eq!(turn, ("# s-1\n\nHello.\n".into(), 1_700_000_000));
-            let sessions: String =
-                c.query_row("select group_concat(id) from voice_sessions", [], |r| {
-                    r.get(0)
-                })?;
-            assert_eq!(sessions, "s-1");
             Ok(())
         })
         .unwrap();

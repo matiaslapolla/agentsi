@@ -401,6 +401,7 @@ async fn clear_data(ctx: Ctx, p: DataClearParams) -> Result<DataClearResult, Rpc
             kind: "clear".into(),
         });
     }
+    ctx.core.git_watch.reload();
     if done.result.rows > 0 {
         // The checkpoint and the VACUUM hold the writer for as long as they run.
         let store = done.store;

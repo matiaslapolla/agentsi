@@ -7,9 +7,10 @@ use agentsi_proto::events::{DataChanged, DataChangedParams, VoiceModels, VoiceMo
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::settings::{self, Values};
 use agentsi_proto::settings_api::{SettingsChanged, SettingsKeys};
+use agentsi_proto::speech_api::{VoiceSettings, VoiceSettingsParams};
 use agentsi_store::settings as rows;
 use agentsi_voice::keep::keep_of;
-use agentsi_voice::tts::builtin_values;
+use agentsi_voice::voices::builtin_values;
 use serde_json::Value;
 
 pub fn unavailable(message: String) -> RpcError {
@@ -69,8 +70,8 @@ pub fn set(core: &Core, changes: Vec<(String, Option<Value>)>) -> Result<Vec<Str
     Ok(keys)
 }
 
-/// Sends the events of changed keys. The keep time and the git config have an event of their
-/// own too, for the clients that follow only those.
+/// Sends the events of changed keys. The keep time, the voice and the git config have an
+/// event of their own too, for the clients that follow only those.
 pub fn announce(core: &Core, keys: &[String]) {
     if keys.is_empty() {
         return;
@@ -83,6 +84,13 @@ pub fn announce(core: &Core, keys: &[String]) {
     {
         core.publish::<VoiceModels>(&VoiceModelsParams {
             keep: keep_of(&values),
+        });
+    }
+    if keys.iter().any(|k| k.starts_with("voice.")) {
+        let config = crate::voice_config::load_or_default(core);
+        core.publish::<VoiceSettings>(&VoiceSettingsParams {
+            speed: config.speed,
+            engine: config.engine(),
         });
     }
     if keys.iter().any(|k| k.starts_with("git.")) {

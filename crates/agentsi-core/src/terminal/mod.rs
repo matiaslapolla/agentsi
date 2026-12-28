@@ -15,6 +15,7 @@ mod agents;
 mod filter;
 pub mod stream;
 
+use crate::activity;
 use crate::state::{Core, lock};
 use agentsi_agency::git_env;
 use agentsi_proto::RpcError;
@@ -34,7 +35,7 @@ use filter::Filter;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
@@ -279,7 +280,7 @@ impl Terminals {
                 osc: false,
                 wait_tool: None,
             }),
-            voice: Mutex::new(Voice::default()),
+            prompt: Mutex::default(),
             agents: Mutex::new(Agents::default()),
             writer: Mutex::new(tx),
             input_budget: Arc::new(Semaphore::new(INPUT_BUDGET)),
@@ -412,14 +413,6 @@ impl Screen {
     }
 }
 
-/// Voice mode of one terminal.
-#[derive(Default)]
-struct Voice {
-    on: bool,
-    /// The last prompt of the owner, for the transcript.
-    prompt: String,
-}
-
 /// The agent tree of a terminal, and the pace of its event.
 #[derive(Default)]
 struct Agents {
@@ -441,7 +434,7 @@ pub struct Term {
     pty: Arc<Pty>,
     core: Weak<Core>,
     screen: Mutex<Screen>,
-    voice: Mutex<Voice>,
+    prompt: Mutex<String>,
     /// Lock order: the screen, then the agents.
     agents: Mutex<Agents>,
     writer: Mutex<mpsc::Sender<Chunk>>,
@@ -724,7 +717,8 @@ impl Term {
                     agentsi_vt::Event::Status(r) if r.id.is_empty() => {
                         *osc = true;
                         let next = program_state(&r);
-                        self.set_state(state, next);
+                        let app = vt.status().app_of(&r.id).to_string();
+                        self.set_state(state, next, &app);
                     }
                     agentsi_vt::Event::Status(r) => {
                         let app = vt.status().app_of(&r.id).to_string();
@@ -737,7 +731,7 @@ impl Term {
                         if id.is_empty() {
                             *osc = true;
                             if state.is_some() {
-                                self.set_state(state, idle());
+                                self.set_state(state, idle(), "");
                             }
                         }
                         self.change_agents(|t| t.osc_clear(&id));
@@ -782,7 +776,7 @@ impl Term {
             return;
         }
         s.wait_tool = tool;
-        self.set_state(&mut s.state, State { state, kind, msg });
+        self.set_state(&mut s.state, State { state, kind, msg }, "claude");
     }
 
     /// A terminal that leaves the list is no longer the target of dictation.
@@ -814,6 +808,7 @@ impl Term {
                 kind: None,
                 msg: None,
             },
+            "claude",
         );
     }
 
@@ -877,33 +872,21 @@ impl Term {
         }
     }
 
-    /// Turns voice mode on or off. `None` only reads it. Gives the state after the call.
-    pub fn voice_mode(&self, on: Option<bool>) -> bool {
-        let mut v = lock(&self.voice);
-        if let Some(on) = on {
-            v.on = on;
-        }
-        v.on
-    }
-
-    pub fn voice_on(&self) -> bool {
-        lock(&self.voice).on
-    }
-
     pub fn set_prompt(&self, prompt: String) {
-        lock(&self.voice).prompt = prompt;
+        *lock(&self.prompt) = prompt;
     }
 
     /// The prompt of the turn that ends. The next turn starts empty.
     pub fn take_prompt(&self) -> String {
-        std::mem::take(&mut lock(&self.voice).prompt)
+        std::mem::take(&mut lock(&self.prompt))
     }
 
     pub fn publish_event<E: agentsi_proto::Event>(&self, params: &E::Params) {
         self.publish::<E>(params);
     }
 
-    fn set_state(&self, current: &mut Option<State>, next: State) {
+    /// `who` names the program that reports, for the activity record.
+    fn set_state(&self, current: &mut Option<State>, next: State, who: &str) {
         if current.as_ref() == Some(&next) {
             return;
         }
@@ -913,7 +896,35 @@ impl Term {
             kind: next.kind.clone(),
             msg: next.msg.clone(),
         });
+        if let Some(core) = self.core.upgrade() {
+            core.activity
+                .send(activity::Msg::Agent(activity::AgentReport {
+                    terminal: self.id.clone(),
+                    product: self.product.clone(),
+                    cwd: self.cwd.clone(),
+                    name: self.agent_name(who),
+                    state: next.state,
+                    message: next.msg.clone(),
+                }));
+        }
         *current = Some(next);
+    }
+
+    /// The name of the agent: what it reports, else its program.
+    fn agent_name(&self, reported: &str) -> String {
+        let program = self.argv.first().map(Path::new);
+        let program = program.and_then(Path::file_name).and_then(|n| n.to_str());
+        let known = if reported.is_empty() {
+            program.unwrap_or_default()
+        } else {
+            reported
+        };
+        match known.to_ascii_lowercase().as_str() {
+            "claude" | "claude-code" => "Claude".into(),
+            "codex" => "Codex".into(),
+            _ if !reported.is_empty() => reported.into(),
+            _ => "Agent".into(),
+        }
     }
 
     fn wait_loop(self: Arc<Self>) {
@@ -935,7 +946,7 @@ impl Term {
             .as_ref()
             .is_some_and(|st| matches!(st.state, ProgramState::Working | ProgramState::Blocked));
         if stale {
-            self.set_state(&mut s.state, idle());
+            self.set_state(&mut s.state, idle(), "");
         }
         self.publish::<TerminalExit>(&TerminalExitParams {
             id: self.id.clone(),
@@ -950,6 +961,7 @@ impl Term {
         self.change_agents(agents::Tree::clear);
         // A pane whose program ended is no one to talk to.
         if let Some(core) = self.core.upgrade() {
+            core.activity.send(activity::Msg::Gone(self.id.clone()));
             crate::converse::end(&core, Some(&self.id));
         }
         if killed && let Some(core) = self.core.upgrade() {

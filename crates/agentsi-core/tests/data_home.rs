@@ -121,6 +121,11 @@ fn an_update_from_0_2_0_brings_each_kind_of_data_and_changes_no_old_file() {
     let before = (tree(&w.at("checkout")), tree(&w.at("config")));
     let core = w.start();
     let mut c = Framed::connect(&core.socket.path);
+    // The first call moves the data, and names the old folder at once.
+    assert_eq!(
+        c.ok("core.status", json!({}))["old_data_root"],
+        w.at("checkout/data").display().to_string()
+    );
     let r = c.ok("registry.get", json!({}));
     assert_eq!(r["owner"], json!({"name": "Ada", "language": "Spanish"}));
     assert_eq!(r["products"][0]["id"], "alpha");
@@ -132,7 +137,6 @@ fn an_update_from_0_2_0_brings_each_kind_of_data_and_changes_no_old_file() {
     assert_eq!(t["tickets"][0]["title"], "Keep me");
     let roles = c.ok("role.general.list", json!({}));
     assert_eq!(roles["roles"][0]["body"], "Mine.");
-    assert_eq!(c.ok("voice.session", json!({"session": "s1"}))["on"], true);
     assert_eq!(
         c.ok(
             "settings.get",

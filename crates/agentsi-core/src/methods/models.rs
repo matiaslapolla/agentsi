@@ -17,8 +17,8 @@ use agentsi_proto::models_api::{
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::settings::Values;
-use agentsi_voice::tts::Voices;
-use agentsi_voice::tts::voices::KOKORO;
+use agentsi_voice::Lang;
+use agentsi_voice::voices::{KOKORO, Voices};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -223,6 +223,12 @@ impl Models {
         }
     }
 
+    /// The model `id` is on the disk, with each file. It reads the folder of the model.
+    pub fn is_downloaded(&self, id: &str) -> bool {
+        self.model(id)
+            .is_ok_and(|m| self.info(m).state == ModelState::Downloaded)
+    }
+
     /// The number of downloaded models and the number of models of the catalog.
     pub fn downloaded(&self) -> (usize, usize) {
         let models = self.catalog.models();
@@ -391,61 +397,60 @@ async fn delete(ctx: Ctx, p: ModelParams) -> Result<ModelInfo, RpcError> {
 async fn voices(ctx: Ctx, _: Empty) -> Result<VoicesResult, RpcError> {
     let core = ctx.core.clone();
     blocking(&ctx, move |_| {
-        describe_voices(&crate::settings::all(&core)?)
+        let lang = crate::speech::Voicing::read(&core).spoken();
+        describe_voices(&crate::settings::all(&core)?, lang)
     })
     .await
 }
 
-/// The voices of the settings. The pill reads the same ones with `agentsi_voice::tts::Voices`.
-fn describe_voices(values: &Values) -> Result<VoicesResult, RpcError> {
-    let v = Voices::of(values).map_err(|e| {
+/// The voices of the settings for `lang`, the language of the owner. The pill also falls back for
+/// a Kokoro voice name that its model does not have. Only the model file knows those names, so
+/// the screen does not show that case.
+fn describe_voices(values: &Values, lang: Lang) -> Result<VoicesResult, RpcError> {
+    let file = Voices::of(values).map_err(|e| {
         RpcError::new(
             ErrorKind::Invalid,
             e,
             "Set the voice again. The pill does not speak until then.",
         )
     })?;
-    // The pill also falls back for a Kokoro voice name that its model does not have. Only the
-    // model file knows those names, so the screen does not show that case.
-    let builtin = Voices::builtin().default.id();
-    let default_note = (v.default.engine != KOKORO).then(|| {
+    let voices = file.for_lang(lang);
+    let builtin = Voices::builtin().for_lang(lang).default.id();
+    let default_note = (voices.default.engine != KOKORO).then(|| {
         format!("Not a Kokoro voice. The pill speaks with the built-in default {builtin}.")
     });
-    let fallback = match default_note {
-        Some(_) => builtin,
-        None => v.default.id(),
+    let fallback = if default_note.is_some() {
+        builtin
+    } else {
+        voices.default.id()
     };
+    let roles = voices.roles.iter().map(|(role, voice)| RoleVoice {
+        role: role.clone(),
+        voice: voice.id(),
+        note: (voice.engine != KOKORO).then(|| {
+            format!("Not a Kokoro voice. The pill speaks with the default voice {fallback}.")
+        }),
+    });
     let own = values.keys().any(|k| k.starts_with("voices."));
     Ok(VoicesResult {
         source: if own { "your voices" } else { "built-in" }.into(),
-        lang: v.lang.clone(),
-        default: v.default.id(),
+        roles: roles.collect(),
+        lang: voices.lang,
+        default: voices.default.id(),
         default_note,
-        roles: v
-            .roles
-            .iter()
-            .map(|(role, voice)| RoleVoice {
-                role: role.clone(),
-                voice: voice.id(),
-                note: (voice.engine != KOKORO).then(|| {
-                    format!(
-                        "Not a Kokoro voice. The pill speaks with the default voice {fallback}."
-                    )
-                }),
-            })
-            .collect(),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Gate, PROGRESS_EVERY, describe_voices};
+    use super::{Gate, PROGRESS_EVERY, Values, describe_voices};
     use agentsi_proto::models_api::VoicesResult;
     use agentsi_proto::{RpcError, settings_toml};
+    use agentsi_voice::Lang;
     use std::time::{Duration, Instant};
 
     fn voices(text: &str) -> Result<VoicesResult, RpcError> {
-        describe_voices(&settings_toml::values("voices", text).unwrap())
+        describe_voices(&settings_toml::values("voices", text).unwrap(), Lang::En)
     }
 
     #[test]
@@ -470,6 +475,11 @@ mod tests {
         let pm = v.roles.iter().find(|r| r.role == "pm").unwrap();
         assert_eq!(pm.voice, "kokoro:af_heart");
         assert!(v.roles.iter().all(|r| r.note.is_none()));
+        let v = describe_voices(&Values::new(), Lang::Es).unwrap();
+        assert_eq!(
+            (v.lang.as_str(), v.default.as_str()),
+            ("es-419", "kokoro:ef_dora")
+        );
     }
 
     #[test]
@@ -477,7 +487,7 @@ mod tests {
         let v = voices("default = \"kokoro:af_heart\"\n[roles]\ndev = \"piper:amy\"\n").unwrap();
         assert_eq!(v.lang, "en-us");
         assert!(v.roles[0].note.as_deref().unwrap().contains("af_heart"));
-        let e = voices("default = 3").unwrap_err();
+        let e = voices("roles = 3").unwrap_err();
         assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid);
     }
 

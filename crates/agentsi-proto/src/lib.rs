@@ -3,6 +3,7 @@
 //! The protocol of the AgentSI core, version 1. It is unstable until M2.
 //! Spec: `docs/specs/agentsi-desktop-protocol.md`. Schema: `schema/core.openrpc.json`.
 
+pub mod activity_api;
 pub mod agency_api;
 pub mod call_api;
 pub mod clear_api;
@@ -12,6 +13,7 @@ pub mod core_api;
 pub mod desk_api;
 pub mod desk_session_api;
 pub mod doctor;
+pub mod elevenlabs_api;
 pub mod events;
 pub mod files_api;
 pub mod frame;
@@ -33,6 +35,7 @@ pub mod settings_api;
 pub mod settings_toml;
 pub mod setup_api;
 pub mod socket;
+pub mod speech_api;
 pub mod story_api;
 pub mod terminal_api;
 pub mod ticket_api;

@@ -217,7 +217,6 @@ fn each_entry_of_the_pane_menu_runs_its_action_and_a_running_pane_asks_one_confi
             Cmd::NewTabGroup,
             Cmd::AddToTabGroup,
             Cmd::TalkToPane,
-            Cmd::VoiceMode,
             Cmd::SplitRight,
             Cmd::SplitDown,
             Cmd::CopyFolder,
@@ -239,10 +238,8 @@ fn each_entry_of_the_pane_menu_runs_its_action_and_a_running_pane_asks_one_confi
         leave_prompt(cx);
     }
     run(&f, cx, t2(), Cmd::TalkToPane);
-    run(&f, cx, t2(), Cmd::VoiceMode);
     let s = sent(&mut f);
     assert!(call(&s, "voice.converse").is_some());
-    assert!(call(&s, "voice.mode").is_some());
     run(&f, cx, t2(), Cmd::CopyFolder);
     let copied = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("/"));
@@ -318,7 +315,7 @@ fn a_pane_that_exited_closes_with_no_confirm_and_a_pane_with_no_tab_is_killed(
     run(&f, cx, pane("t1-a"), Cmd::ClosePane);
     assert!(!prompt_open(cx));
     assert_eq!(order(&f, cx), ["t2-a"]);
-    // Talk and voice mode are off for a pane that exited.
+    // Talk is off for a pane that exited.
     assert!(!entries(&f, cx, &pane("t2-a")).contains(&Cmd::TalkToPane));
     // t3-b has no tab: a running one asks, an answer kills it.
     let _ = sent(&mut f);

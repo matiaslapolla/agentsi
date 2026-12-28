@@ -1977,11 +1977,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &actions::ShowAlerts, window, cx| {
                 this.toggle_pane(PaneKind::Alerts, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &actions::ToggleVoice, window, cx| {
-                if let Some(p) = this.focused_terminal(window, cx) {
-                    p.update(cx, |p, cx| p.toggle_voice(cx));
-                }
-            }))
             .on_action(cx.listener(|this, _: &actions::TalkToPane, window, cx| {
                 if let Some(p) = this.focused_terminal(window, cx) {
                     p.update(cx, |p, cx| p.talk(cx));

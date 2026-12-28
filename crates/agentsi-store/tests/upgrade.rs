@@ -124,8 +124,14 @@ fn assert_sound(db: &Path) {
 /// Each row of each table that schema 4 has. The products have their own columns there.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let conn = Connection::open(db).unwrap();
+    // From schema 6 on, the paths have their own table.
+    let paths = if conn.table_exists(None, "product_folders").unwrap() {
+        "(select json_group_array(path) from product_folders where product = id)"
+    } else {
+        "paths"
+    };
     let products = conn
-        .prepare("select id, name, paths, status from products")
+        .prepare(&format!("select id, name, {paths}, status from products"))
         .unwrap()
         .query_map([], |r| (0..4).map(|k| r.get(k)).collect())
         .unwrap()
@@ -622,4 +628,51 @@ fn a_disk_that_fills_up_in_the_migration_asks_for_space() {
     assert!(why.contains("agentsi-schema-4-2026-12-28.db"), "{why}");
     assert!(next.contains("MB free"), "{next}");
     assert_eq!(version(&db), 4);
+}
+
+#[test]
+fn a_schema_4_file_gets_the_tables_of_the_activity_record_and_keeps_its_rows() {
+    let (dir, db) = schema_4();
+    let before = rows(&db);
+    let store = Store::open(&db).unwrap();
+    store
+        .write(|tx| {
+            agentsi_store::activity::set_state(tx, "p", "since", "1")?;
+            agentsi_store::activity::add(
+                tx,
+                "p",
+                &agentsi_store::activity::New {
+                    at: "2026-12-28T04:40:00.000Z".into(),
+                    kind: "commit",
+                    key: "k".into(),
+                    actor: Some(("Claude".into(), "agent")),
+                    text: "t".into(),
+                    state: None,
+                    reference: r#"{"kind":"chat"}"#.into(),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .read(|c| agentsi_store::activity::agents(c, "p"))
+            .unwrap(),
+        ["Claude"]
+    );
+    drop(store);
+    assert_eq!(version(&db), MIGRATIONS.last().unwrap().0);
+    assert_sound(&db);
+    let after: Vec<_> = rows(&db)
+        .into_iter()
+        .filter(|(name, _)| before.iter().any(|(b, _)| b == name))
+        .collect();
+    assert_eq!(after, before);
+    assert!(
+        dir.path()
+            .join("backups")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_some()
+    );
 }

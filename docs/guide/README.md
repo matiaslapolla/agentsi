@@ -60,43 +60,31 @@ Linux is the only tested platform. Story sessions need Linux, because they use b
 | Claude Code, logged in | meetings, `ask`, `reflect` and stories |
 | git, with `user.name` and `user.email` | stories and the knowledge base |
 | `bwrap` | story sessions |
-| `espeak-ng` | voice mode and calls (optional) |
+| `espeak-ng` | the voice and calls (optional) |
 | `gh` | open issues in the knowledge base (optional) |
 
 ### Steps
 
-1. Build the programs. Follow [CONTRIBUTING.md](../../CONTRIBUTING.md) for the system packages, Rust and Zig. Then run `cargo build --release`.
-2. Install them: `packaging/install.sh --enable`.
-3. Run `agentsi doctor`. It checks each tool and names the feature that a missing tool blocks.
-4. Run `agentsi-app`. The window opens.
-5. Add your first product. See [Products](#products).
+1. Run this command on Linux x86_64. It lists what it will change and asks.
 
-```sh
-cargo build --release
-packaging/install.sh --enable
-agentsi doctor
-agentsi-app
-```
+   ```sh
+   wget -nv -O- https://github.com/matiaslapolla/agentsi/releases/latest/download/get-agentsi.sh | sh
+   ```
 
-The install script changes nothing outside your home folder. Run it with `--dry-run` to see each step first.
+2. Open AgentSI from the launcher, or run `agentsi-app`.
+3. Add your first product on the Setup screen. See [Products](#products).
+4. Run `agentsi doctor`. It checks each tool and names the feature that a missing tool blocks.
 
-- It copies `agentsi`, `agentsi-core`, `agentsi-app` and `agentsi-pill` to `~/.local/bin`.
-- On Linux, it writes the systemd user units `agentsi-core.service` and `agentsi-pill.service`.
-- With `--enable`, it starts the core service, and the pill service when the pill is installed.
-- On macOS, it writes a launchd agent for the core.
+The command installs the programs in `~/.local/bin`, the systemd user services, the desktop entry and the Claude Code plugin. It changes nothing outside your home folder, and it never replaces a file that AgentSI did not write.
 
-If you build into another folder, pass it with `--from <dir>`. The app starts the core by itself when no core runs.
+- To update, run the same command again.
+- To remove AgentSI and keep your data, run `agentsi-uninstall`.
+
+To install your own build, follow [CONTRIBUTING.md](../../CONTRIBUTING.md), then run `make release` and `make install`. The app starts the core by itself when no core runs.
 
 ### The Claude Code plugin
 
-The plugin gives Claude Code the `/agentsi` front desk. Install it from your checkout:
-
-```sh
-claude plugin marketplace add /path/to/agentsi
-claude plugin install agentsi@agentsi
-```
-
-The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Claude Code.
+The plugin gives Claude Code the `/agentsi` front desk. The install command adds it from GitHub, at the version of the programs. It needs Claude Code and `git`. The plugin runs the `agentsi` command, so `agentsi` must be on the `PATH` of Claude Code.
 
 ## The window
 
@@ -195,7 +183,7 @@ A right-click on an object opens a menu with its actions. Each action also has a
 | Object | Some of its actions |
 |---|---|
 | Product | New terminal, Open desk, Start meeting, New story, Reflect, Label and color, Move to group, Archive |
-| Pane or tab | Rename, Color, Add to tab group, Talk to this pane, Voice mode, Split right, Split down, Close others |
+| Pane or tab | Rename, Color, Add to tab group, Talk to this pane, Split right, Split down, Close others |
 | Page | Add to favorites, Add to tab group, Split right, Split down, Close |
 | Story session | Open, Review, Accept, Reject, Open a terminal in the worktree |
 | Meeting | Open, Cancel |
@@ -590,9 +578,9 @@ Hold the dictation key and speak. When you release the key, the text goes to the
 
 Choose the form in Settings, section "Dictation key", row "Mode". The default is "Hold to dictate". The other is "Press to start, press to stop".
 
-### Conversation mode
+### Talk
 
-Conversation mode lets you talk to one Claude pane with no hands. Each spoken turn goes to the pane. The pill speaks the reply, and then listens again.
+Talk lets you speak with one Claude pane with no hands. Each spoken turn goes to the pane. The pill speaks the reply, and then listens again.
 
 - Start it with the palette entry "Talk to this pane", with the menu of a pane, or with the conversation key.
 - The target is the pane that has the focus at the start.
@@ -601,11 +589,15 @@ Conversation mode lets you talk to one Claude pane with no hands. Each spoken tu
 
 The pill shows a small mark when the microphone is open with no key held.
 
-### Voice mode
+The pill speaks only the short text above the line "On screen only". Each turn is also saved as text. `agentsi transcript` lists the sessions, and `agentsi transcript <session>` prints one.
 
-Voice mode is a switch on one pane. When it is on, the pill speaks the replies of the Claude session in that pane. It speaks only the short text above the line "On screen only".
+### The language and the voices
 
-Turn it on with the switch in the pane header, with `Ctrl+Shift+M`, or with `/agentsi:voice` in Claude Code. Each turn is also saved as text. `agentsi voice transcript` lists the sessions, and `agentsi voice transcript <session>` prints one.
+The voice speaks the language in Settings, section "Owner": English or Spanish. For another language, it speaks English. Each agent has its own voice. Spanish has three voices, so some agents share one.
+
+The voice reads no code, tables or paths. It says that they are on the screen, or it says "a file" or "a path".
+
+To change a voice, see [VOICES.md](../../VOICES.md#change-a-voice).
 
 ### The vocabulary
 
@@ -644,7 +636,7 @@ AgentSI never edits your Hyprland config. It writes a bind file in its own confi
 
 After that, a new key needs no hand edit. AgentSI writes the bind file and applies it at once. The section can also show "Add the include line", "The bind file is out of date" or "The key is taken by &lt;bind&gt;". The Remove button writes an empty bind file, so the include line stays valid.
 
-The second row, "Conversation key", starts and stops conversation mode. It uses the same bind file. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand for each form of the Hyprland config.
+The second row, "Conversation key", starts and stops Talk. It uses the same bind file. [CONTRIBUTING.md](../../CONTRIBUTING.md#dictation-key-hyprland) has the lines to write by hand for each form of the Hyprland config.
 
 ![The Settings screen scrolled to the section Dictation key. It shows the two commands to bind and the Mode choice, Hold to dictate or Press to start, press to stop.](img/settings-dictation.png)
 
@@ -656,7 +648,7 @@ The data root is the folder that holds your data: `~/.local/share/agentsi/data`,
 
 | In the data root | What it holds |
 |---|---|
-| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, marks, decisions, stories, memory, transcripts of voice mode and the index |
+| `agentsi.db` | The SQLite file: settings, registry, roles, minutes, marks, decisions, stories, memory, transcripts of Talk and the index |
 | `workspace/` | The audio of the calls |
 | `logs/` | The log files |
 | `backups/` | The backups |
@@ -741,7 +733,6 @@ The CLI does the same: `agentsi clear <item> [--product <id>] [--before <date>] 
 | `agentsi archive`, `agentsi restore` | Hide an item from the lists, bring it back |
 | `agentsi settings` | Lists, reads and changes the settings |
 | `agentsi backup`, `agentsi clear` | Back up the data, delete data |
-| `agentsi voice` | Turns voice mode on or off |
 | `agentsi web` | Opens the desktop app |
 | `agentsi mcp` | Runs the MCP server on stdio |
 
@@ -751,13 +742,12 @@ Run `/agentsi` in a product repo. The PM greets you with the state of the produc
 
 - `/agentsi setup` writes the brief and the roster.
 - `/agentsi audit`, `/agentsi roles`, `/agentsi reset` and `/agentsi reflect` run the matching commands.
-- `/agentsi:voice` turns voice mode on or off for the session.
 
 The plugin also gives Claude Code the roles as subagents and the `agentsi` MCP server. The server has the tools `search`, `get_doc`, `list_minutes`, `pending_decisions` and `role_memory`.
 
 A hook asks before each `git push` and `gh pr create` while the plugin is on. It is a prompt, not a security boundary. To turn it off, run `claude plugin disable agentsi@agentsi`.
 
-After you change a global role, update the plugin copy with `claude plugin marketplace update agentsi` and `claude plugin update agentsi@agentsi`.
+A global role that you change or add stays in your data folder, and the app and `agentsi` use it. The subagents of the plugin are the roles of the release.
 
 ---
 

@@ -17,7 +17,8 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
     (2, include_str!("../sql/0002_tickets.sql")),
     (3, include_str!("../sql/0003_desk.sql")),
     (4, include_str!("../sql/0004_desk_model.sql")),
-    (5, include_str!("../sql/0005_one_place.sql")),
+    (5, include_str!("../sql/0005_activity.sql")),
+    (6, include_str!("../sql/0006_one_place.sql")),
 ];
 
 pub const DB_FILE: &str = "agentsi.db";

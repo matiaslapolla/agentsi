@@ -2,24 +2,31 @@
 //! that stops a recording opens a short second connection.
 
 use crate::config::{Config, Devices, SECTIONS, dictation_toggle};
+use crate::speak::{Remote, Reporter};
 use crate::state::{self, Input};
 use agentsi_proto::RpcError;
+use agentsi_proto::call_api::decode_pcm;
 use agentsi_proto::client::{Client, ClientError, connect_or_start, find_core_bin};
 use agentsi_proto::core_api::{Hello, HelloParams, Subscribe, SubscribeParams, Topic};
 use agentsi_proto::events::{
     ConverseState, ConverseStateKind, DictationStart, DictationStop, DictationTarget, Lagged,
-    VoiceModels, VoiceSpeak, VoiceStop,
+    VoiceModels,
 };
 use agentsi_proto::rpc::Notification;
 use agentsi_proto::settings::Values;
 use agentsi_proto::settings_api::{SettingsChanged, SettingsGet, SettingsGetParams};
 use agentsi_proto::socket::socket_path;
+use agentsi_proto::speech_api::{
+    Report, ReportParams, Synthesize, VoiceSettings, VoiceSkip, VoiceSpeak, VoiceStop,
+};
 use agentsi_proto::voice_api::{
     Converse, ConverseAction, ConverseParams, Dictate, DictateAction, DictateParams, Transcript,
     TranscriptParams, TranscriptResult,
 };
 use agentsi_voice::keep::keep_of;
 use futures::channel::mpsc::UnboundedSender;
+use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 const CLIENT_NAME: &str = "agentsi-pill";
@@ -32,7 +39,7 @@ pub const STOP_FAILED: &str = "The core did not stop the recording";
 pub const STOP_FAILED_CONVERSATION: &str = "The core did not stop conversation mode";
 
 /// What the link sends to the window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LinkEvent {
     Input(Input),
     /// `dictation.target`: the terminal that gets dictated text.
@@ -54,16 +61,19 @@ pub type LinkSender = UnboundedSender<LinkEvent>;
 /// Maps one notification of the core to what the window needs, or `None`.
 pub fn translate(n: &Notification) -> Option<LinkEvent> {
     if let Some(p) = n.parse::<VoiceSpeak>() {
-        return Some(LinkEvent::Input(Input::Speak {
-            terminal: p.terminal,
-            role: p.role,
-            text: p.text,
-        }));
+        return Some(LinkEvent::Input(Input::Speak(p)));
     }
     if let Some(p) = n.parse::<VoiceStop>() {
         return Some(LinkEvent::Input(Input::CoreStop {
+            play: p.play,
             terminal: p.terminal,
         }));
+    }
+    if let Some(p) = n.parse::<VoiceSkip>() {
+        return Some(LinkEvent::Input(Input::Skip(p.by)));
+    }
+    if let Some(p) = n.parse::<VoiceSettings>() {
+        return Some(LinkEvent::Input(Input::Speed(p.speed)));
     }
     if let Some(p) = n.parse::<DictationStart>() {
         // The mode is not in the event. The session takes it from the settings.
@@ -93,7 +103,7 @@ pub fn translate(n: &Notification) -> Option<LinkEvent> {
     }
     // Events are missing. A speech in progress may be stale, so the pill hides it.
     if n.parse::<Lagged>().is_some() {
-        return Some(LinkEvent::Input(Input::Disconnected));
+        return Some(LinkEvent::Input(Input::Lagged));
     }
     None
 }
@@ -274,6 +284,75 @@ pub fn stop_conversation(tx: LinkSender) {
     });
 }
 
+/// How long the pill waits for one sentence of ElevenLabs. The core gives up earlier, and says
+/// why.
+const SYNTHESIZE_LIMIT: Duration = Duration::from_secs(9);
+/// How often the speech thread looks whether a stop came while it waits for the core.
+const STOP_POLL: Duration = Duration::from_millis(20);
+
+/// Asks the core for a sentence of ElevenLabs. The call runs in its own thread, so a stop does
+/// not wait for the network.
+pub fn remote() -> Remote {
+    Box::new(|ask, stopped| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ask = ask.clone();
+        std::thread::spawn(move || {
+            let result = connect(false).and_then(|mut c| {
+                c.set_timeout(Some(SYNTHESIZE_LIMIT))
+                    .map_err(|e| e.to_string())?;
+                let pcm = c.call::<Synthesize>(&ask).map_err(|e| describe(&e))?.pcm;
+                let samples = decode_pcm(&pcm).ok_or("the core sent samples that do not decode")?;
+                Ok(samples.iter().map(|s| f32::from(*s) / 32768.0).collect())
+            });
+            let _ = tx.send(result);
+        });
+        loop {
+            match rx.recv_timeout(STOP_POLL) {
+                Ok(result) => return Some(result),
+                Err(RecvTimeoutError::Timeout) if stopped() => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Some(Err("the request to the core stopped".into()));
+                }
+            }
+        }
+    })
+}
+
+/// Takes the states of the plays to the core, in order, on one connection. The connection opens
+/// with the first report, and again after a break.
+pub fn reporter() -> Reporter {
+    let (tx, rx) = std::sync::mpsc::channel::<ReportParams>();
+    std::thread::Builder::new()
+        .name("speech-report".into())
+        .spawn(move || {
+            let mut client: Option<Client> = None;
+            for report in rx {
+                // A connection from before a restart of the core fails once.
+                for _ in 0..2 {
+                    if client.is_none() {
+                        client = connect(false).ok();
+                    }
+                    let Some(open) = client.as_mut() else { break };
+                    match open.call::<Report>(&report) {
+                        Ok(_) => break,
+                        Err(e) => {
+                            eprintln!(
+                                "agentsi-pill: the state of a play is not sent: {}",
+                                describe(&e)
+                            );
+                            client = None;
+                        }
+                    }
+                }
+            }
+        })
+        .expect("the OS starts a thread");
+    Arc::new(move |report| {
+        let _ = tx.send(report);
+    })
+}
+
 /// Gives the text of a dictation to the core, which types it into the focused pane.
 /// It runs on the calling thread, on its own connection.
 pub fn send_transcript(text: &str) -> Result<TranscriptResult, String> {
@@ -288,8 +367,9 @@ pub fn send_transcript(text: &str) -> Result<TranscriptResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentsi_proto::events::{
-        DictationEdgeParams, DictationTargetParams, LaggedParams, VoiceSpeakParams, VoiceStopParams,
+    use agentsi_proto::events::{DictationEdgeParams, DictationTargetParams, LaggedParams};
+    use agentsi_proto::speech_api::{
+        SkipBy, SpeakPart, VoiceSettingsParams, VoiceSkipParams, VoiceSpeakParams, VoiceStopParams,
     };
 
     #[test]
@@ -342,32 +422,45 @@ mod tests {
     }
 
     #[test]
-    fn a_speak_event_becomes_a_speak_input() {
-        let n = Notification::of::<VoiceSpeak>(&VoiceSpeakParams {
-            terminal: "t1".into(),
-            role: "pm".into(),
-            text: "Hi.".into(),
-        });
+    fn the_events_of_a_play_become_inputs() {
+        let speech = VoiceSpeakParams {
+            play: "p1".into(),
+            terminal: None,
+            language: "es".into(),
+            speed: 1.25,
+            engine: Default::default(),
+            parts: vec![SpeakPart {
+                agent: "pm".into(),
+                sentences: vec!["Hola.".into()],
+            }],
+        };
         assert_eq!(
-            translate(&n),
-            Some(LinkEvent::Input(Input::Speak {
-                terminal: "t1".into(),
-                role: "pm".into(),
-                text: "Hi.".into()
+            translate(&Notification::of::<VoiceSpeak>(&speech)),
+            Some(LinkEvent::Input(Input::Speak(speech)))
+        );
+        let stop = VoiceStopParams {
+            play: Some("p1".into()),
+            terminal: None,
+        };
+        assert_eq!(
+            translate(&Notification::of::<VoiceStop>(&stop)),
+            Some(LinkEvent::Input(Input::CoreStop {
+                play: Some("p1".into()),
+                terminal: None
             }))
         );
-    }
-
-    #[test]
-    fn a_stop_event_becomes_a_stop_input() {
-        let n = Notification::of::<VoiceStop>(&VoiceStopParams {
-            terminal: "t1".into(),
-        });
+        let skip = VoiceSkipParams { by: SkipBy::Part };
         assert_eq!(
-            translate(&n),
-            Some(LinkEvent::Input(Input::CoreStop {
-                terminal: "t1".into()
-            }))
+            translate(&Notification::of::<VoiceSkip>(&skip)),
+            Some(LinkEvent::Input(Input::Skip(SkipBy::Part)))
+        );
+        let settings = VoiceSettingsParams {
+            speed: 1.5,
+            engine: Default::default(),
+        };
+        assert_eq!(
+            translate(&Notification::of::<VoiceSettings>(&settings)),
+            Some(LinkEvent::Input(Input::Speed(1.5)))
         );
     }
 
@@ -390,7 +483,7 @@ mod tests {
     #[test]
     fn a_lagged_notice_hides_the_speech() {
         let n = Notification::of::<Lagged>(&LaggedParams { missed: 3 });
-        assert_eq!(translate(&n), Some(LinkEvent::Input(Input::Disconnected)));
+        assert_eq!(translate(&n), Some(LinkEvent::Input(Input::Lagged)));
     }
 
     #[test]

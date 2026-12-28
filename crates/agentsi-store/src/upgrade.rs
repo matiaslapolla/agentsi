@@ -171,9 +171,10 @@ fn keep(
         step(Step::Copied);
         verify(db, &partial, version)?;
         File::open(&partial)?.sync_all()?;
-        // From schema 5 on, the registry is in the database.
+        // From there on, the registry is in the database.
         let registry = root.join(crate::relocate::REGISTRY_FILE);
-        let registry = (version < 5 && registry.exists()).then_some(registry);
+        let registry =
+            (version < crate::relocate::ONE_PLACE && registry.exists()).then_some(registry);
         if let Some(from) = &registry {
             std::fs::copy(from, &registry_partial)?;
             File::open(&registry_partial)?.sync_all()?;

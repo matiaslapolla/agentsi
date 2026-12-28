@@ -8,12 +8,13 @@ mod chunk;
 pub mod kokoro;
 pub mod phonemes;
 pub mod vocab;
-pub mod voices;
 
 pub use audio::RATE;
 pub use kokoro::Kokoro;
 pub use phonemes::{Espeak, G2p};
-pub use voices::{Lexicon, VoiceRef, Voices, builtin_values};
+
+use crate::lang::Lang;
+use crate::voices::{self, Lexicon, Voices};
 
 use agentsi_proto::settings::Values;
 use std::fmt;
@@ -78,16 +79,25 @@ impl Options {
 pub struct Voice {
     kokoro: Kokoro,
     g2p: Box<dyn G2p + Send>,
+    /// The caller gave the phonemizer, so a new language keeps it.
+    fixed_g2p: bool,
+    lang: Lang,
+    settings: Values,
+    /// The voices of each language.
+    file: Voices,
+    /// The voices and the lexicon of `lang`.
     voices: Voices,
     lexicon: Lexicon,
 }
 
 impl Voice {
     /// Loads the model and the settings, and runs the model once. It takes about two
-    /// seconds, so the pill does it at start.
+    /// seconds. The voice speaks English until [`Voice::set_language`].
     pub fn open(options: Options) -> Result<Voice, Error> {
-        let voices = Voices::of(&options.settings).map_err(Error::Config)?;
+        let file = Voices::of(&options.settings).map_err(Error::Config)?;
+        let voices = file.for_lang(Lang::En);
         let lexicon = Lexicon::of(&options.settings, &voices.lang);
+        let fixed_g2p = options.g2p.is_some();
         let g2p: Box<dyn G2p + Send> = match options.g2p {
             Some(g) => g,
             None => Box::new(Espeak::find(&voices.lang).ok_or(Error::NoEspeak)?),
@@ -106,17 +116,43 @@ impl Voice {
         Ok(Voice {
             kokoro,
             g2p,
+            fixed_g2p,
+            lang: Lang::En,
+            settings: options.settings,
+            file,
             voices,
             lexicon,
         })
     }
 
-    /// The sentences of a `voice.speak` text: one per line, split again at sentence
-    /// ends, with the lexicon applied.
+    /// Changes the phonemes, the lexicon and the voices of the agents to `lang`. The model
+    /// stays loaded: it speaks each language.
+    pub fn set_language(&mut self, lang: Lang) -> Result<(), Error> {
+        if lang == self.lang {
+            return Ok(());
+        }
+        let voices = self.file.for_lang(lang);
+        let lexicon = Lexicon::of(&self.settings, &voices.lang);
+        if !self.fixed_g2p {
+            self.g2p = Box::new(Espeak::find(&voices.lang).ok_or(Error::NoEspeak)?);
+        }
+        self.voices = voices;
+        self.lexicon = lexicon;
+        self.lang = lang;
+        Ok(())
+    }
+
+    /// The sentences of a text: one per line, split again at sentence ends, with the lexicon
+    /// applied.
     pub fn sentences(&self, text: &str) -> Vec<String> {
         text.lines()
             .flat_map(|line| voices::sentences(line, &self.lexicon))
             .collect()
+    }
+
+    /// One sentence with the lexicon applied.
+    pub fn respell(&self, sentence: &str) -> String {
+        self.lexicon.apply(sentence)
     }
 
     /// The Kokoro voice of `role`, and a warning for each fallback.

@@ -61,7 +61,6 @@ table_tests!(
     settings,
     imports,
     role_files,
-    voice_sessions,
     voice_transcripts,
     documents,
     index_state,
@@ -82,6 +81,8 @@ table_tests!(
     tickets,
     desk_sessions,
     desk_items,
+    activity,
+    activity_state,
 );
 
 #[test]
@@ -142,6 +143,7 @@ fn the_schema_lists_the_tables_the_fts_table_and_each_btree_index() {
         "meeting_log_product_idx",
         "reflections_product_idx",
         "tickets_product_state_idx",
+        "activity_product_at_idx",
     ]
     .into_iter()
     .map(String::from)
