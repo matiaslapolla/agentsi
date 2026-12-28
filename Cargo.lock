@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-agency"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-proto",
  "agentsi-store",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-core",
  "agentsi-proto",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-agency",
  "agentsi-proto",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-agency",
  "agentsi-models",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-models"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-pill"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-core",
  "agentsi-proto",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "schemars",
  "serde",
@@ -312,14 +312,14 @@ dependencies = [
 
 [[package]]
 name = "agentsi-pty"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "agentsi-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "rusqlite",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-term-view"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-pty",
  "agentsi-ui",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gpui",
  "gpui-kit",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-voice"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-models",
  "agentsi-proto",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "agentsi-vt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agentsi-pty",
  "sha2 0.10.9",

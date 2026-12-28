@@ -18,7 +18,9 @@ You do not need this page to repair one mistake. A daily backup of the same vers
 
 ## Steps
 
-You need the tarball of the previous version. Do all the steps in one terminal that is not a terminal of AgentSI.
+You need the tarball of the previous version. If you do not have the one of version 0.2.0, build it from its tag: in a clone of the repo, run `git switch --detach v0.2.0`, then `make dist-portable`. This needs Docker, and the tarball is then in `dist/`. Unpack it.
+
+Do all the steps in one terminal that is not a terminal of AgentSI.
 
 1. Close the AgentSI window, and each Claude Code session that uses the AgentSI plugin. A session can start the core again.
 2. Stop the pill and the core:
