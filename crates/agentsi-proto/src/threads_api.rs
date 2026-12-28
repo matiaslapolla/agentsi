@@ -61,8 +61,6 @@ pub const ATTACHMENTS_MAX: usize = 50;
 pub const IMAGES_MAX: usize = 10;
 /// The most bytes of one image. Claude refuses a larger one.
 pub const IMAGE_BYTES_MAX: usize = 5 * 1024 * 1024;
-/// The kinds of image that both providers read.
-pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// What a conversation does now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

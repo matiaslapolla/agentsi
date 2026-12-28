@@ -224,3 +224,27 @@ pub(super) fn copy_button(
             .detach();
         })
 }
+
+/// A button that copies `text`, for code, a diff or an id.
+#[derive(IntoElement)]
+pub struct CopyButton {
+    id: ElementId,
+    text: SharedString,
+}
+
+impl CopyButton {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> CopyButton {
+        CopyButton {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl RenderOnce for CopyButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .flex_none()
+            .child(copy_button(&self.id, self.text, window, cx))
+    }
+}

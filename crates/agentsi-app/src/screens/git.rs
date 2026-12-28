@@ -14,25 +14,24 @@ mod branches;
 mod history;
 mod sync;
 
+use std::rc::Rc;
+
 use agentsi_proto::events::{GitChanged, GitProgress};
 use agentsi_proto::git_api::{
     GitBranchesResult, GitCommit, GitCommitInfo, GitCommitParams, GitCommitResult, GitDiff,
     GitDiffParams, GitDiffResult, GitDone, GitLog, GitLogParams, GitLogResult, GitPathsParams,
     GitRepoParams, GitStage, GitStatus, GitStatusResult, GitUnstage,
 };
-use agentsi_ui::components::ScrollYExt as _;
-use agentsi_ui::components::list_scrollbar;
-use agentsi_ui::components::{Button, ListRow, neutral_tag, status_tag};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, control, size, space, surface, text, weight};
+use agentsi_ui::kit::{self, CopyButton, Gap, Icon, Notice, Scroller, Text, Tone, layout};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::detail::{self, Fetch, Room};
 use super::git_config::GitConfigEditor;
 use super::minutes::cursor_after;
-use super::parts::{Load, first_screen_ready, mono, notice};
+use super::parts::first_screen_ready;
 use crate::columns::{self, ScreenColumn};
 use crate::model::{CoreState, GitNotice};
 use agentsi_proto::Event as _;
@@ -96,11 +95,14 @@ fn items_of(rows: &[Row]) -> Vec<Item> {
     out
 }
 
-/// What the right side shows.
+/// What the diff area shows.
 enum DiffView {
     Loading,
-    /// A patch that the viewer did not take, or a line to say why there is none.
-    Text(Vec<String>),
+    /// Why there is no diff.
+    Message(SharedString),
+    Failed(SharedString),
+    /// A patch that the viewer did not take.
+    Raw,
     Patch,
 }
 
@@ -109,16 +111,16 @@ struct Shown {
     staged: bool,
     truncated: bool,
     view: DiffView,
+    patch: SharedString,
 }
-
-/// The lines of a fallback patch that the screen draws.
-const TEXT_LINES: usize = 400;
 
 pub struct GitScreen {
     product: String,
     core: Entity<CoreState>,
-    status: Load<GitStatusResult>,
-    log: Load<Vec<GitCommitInfo>>,
+    status: Fetch<GitStatusResult>,
+    /// The rows and the items of the file list, built once for each status.
+    files_of: Rc<(Vec<Row>, Vec<Item>)>,
+    log: Fetch<Vec<GitCommitInfo>>,
     tab: Tab,
     cursor: usize,
     shown: Option<Shown>,
@@ -132,11 +134,13 @@ pub struct GitScreen {
     visible: bool,
     config: Entity<GitConfigEditor>,
     history: history::History,
-    branches: Load<GitBranchesResult>,
+    branches: Fetch<GitBranchesResult>,
     branch: branches::Branches,
     sync: sync::Sync,
     focus: FocusHandle,
-    scroll: UniformListScrollHandle,
+    /// The rows of the file list, which draws only the ones in view.
+    files: ListState,
+    room: Room,
     _inputs: Vec<Subscription>,
     _columns: Subscription,
 }
@@ -151,8 +155,9 @@ impl GitScreen {
         let mut screen = GitScreen {
             product,
             core,
-            status: Load::Loading,
-            log: Load::Loading,
+            status: Fetch::default(),
+            files_of: Rc::new((Vec::new(), items_of(&[]))),
+            log: Fetch::default(),
             tab: Tab::Changes,
             cursor: 0,
             shown: None,
@@ -164,11 +169,12 @@ impl GitScreen {
             visible: false,
             config,
             history: history::History::default(),
-            branches: Load::Loading,
+            branches: Fetch::default(),
             branch: branches::Branches::default(),
             sync: sync::Sync::default(),
             focus: cx.focus_handle().tab_stop(true),
-            scroll: UniformListScrollHandle::new(),
+            files: ListState::new(0, ListAlignment::Top, Default::default()),
+            room: Room::default(),
             _inputs: vec![notices],
             _columns: columns::observe(cx),
         };
@@ -238,6 +244,9 @@ impl GitScreen {
     ) {
         let was = self.row().map(|r| (r.path, r.staged));
         self.status.settle(result);
+        let rows = self.status.value().map(rows_of).unwrap_or_default();
+        let items = items_of(&rows);
+        self.files_of = Rc::new((rows, items));
         let rows = self.rows();
         self.cursor = was
             .and_then(|(path, staged)| {
@@ -251,14 +260,11 @@ impl GitScreen {
     }
 
     pub fn rows(&self) -> Vec<Row> {
-        match &self.status {
-            Load::Ready(s) => rows_of(s),
-            _ => Vec::new(),
-        }
+        self.files_of.0.clone()
     }
 
     fn row(&self) -> Option<Row> {
-        self.rows().into_iter().nth(self.cursor)
+        self.files_of.0.get(self.cursor).cloned()
     }
 
     /// Shows the diff of the file under the cursor. It reads the diff again when the
@@ -278,6 +284,7 @@ impl GitScreen {
                 staged: row.staged,
                 truncated: false,
                 view: DiffView::Loading,
+                patch: SharedString::default(),
             });
         }
         let call = self.core.read(cx).link.call::<GitDiff>(&GitDiffParams {
@@ -312,10 +319,11 @@ impl GitScreen {
         match result {
             Err(e) => {
                 shown.truncated = false;
-                shown.view = DiffView::Text(vec![format!("The diff did not load: {e}")]);
+                shown.view = DiffView::Failed(e.into());
             }
             Ok(d) => {
                 shown.truncated = d.truncated;
+                shown.patch = d.patch.clone().into();
                 shown.view = patch_view(&d.patch, d.truncated, &mut self.diff, cx);
             }
         }
@@ -437,7 +445,7 @@ impl GitScreen {
 
     /// The button is off with no staged file, an empty message, or an action in flight.
     pub fn can_commit(&self, cx: &App) -> bool {
-        !self.busy && self.rows().iter().any(|r| r.staged) && !self.text(cx).is_empty()
+        !self.busy && self.files_of.0.iter().any(|r| r.staged) && !self.text(cx).is_empty()
     }
 
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -497,13 +505,10 @@ impl GitScreen {
         if k.key == "space" {
             self.toggle_selected(cx);
             cx.stop_propagation();
-        } else if let Some(to) = cursor_after(&k.key, self.cursor, self.rows().len()) {
+        } else if let Some(to) = cursor_after(&k.key, self.cursor, self.files_of.0.len()) {
             self.cursor = to;
-            if let Some(i) = items_of(&self.rows())
-                .iter()
-                .position(|it| *it == Item::File(to))
-            {
-                self.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+            if let Some(i) = self.files_of.1.iter().position(|it| *it == Item::File(to)) {
+                self.files.scroll_to_reveal_item(i);
             }
             self.select(cx);
             cx.stop_propagation();
@@ -512,7 +517,7 @@ impl GitScreen {
     }
 }
 
-/// The view of a patch: the diff viewer when it takes the patch, else its first lines.
+/// The view of a patch: the diff viewer when it takes the patch, else its text.
 fn patch_view(
     patch: &str,
     truncated: bool,
@@ -520,7 +525,7 @@ fn patch_view(
     cx: &mut App,
 ) -> DiffView {
     if patch.trim().is_empty() {
-        return DiffView::Text(vec!["This side has no text change to show.".into()]);
+        return DiffView::Message("This side has no text change to show.".into());
     }
     let options = DiffParseOptions::new().truncated_hunks(truncated);
     match DiffFile::parse_with(patch, options) {
@@ -531,40 +536,24 @@ fn patch_view(
             }
             DiffView::Patch
         }
-        _ => DiffView::Text(patch.lines().take(TEXT_LINES).map(String::from).collect()),
+        _ => DiffView::Raw,
     }
 }
 
-fn diff_body(id: &'static str, view: &DiffView, state: Option<&Entity<DiffState>>) -> AnyElement {
-    match (view, state) {
-        (DiffView::Loading, _) => notice("Reading the diff…", None).into_any_element(),
-        (DiffView::Text(lines), _) => div()
-            .id(id)
-            .size_full()
-            .scroll_y()
-            .scroll_id(id)
-            .p(space(3))
-            .flex()
-            .flex_col()
-            .gap(space(1))
-            .children(lines.iter().map(|l| mono(l.clone())))
-            .into_any_element(),
-        (DiffView::Patch, Some(state)) => div()
-            .size_full()
-            .child(Diff::new(state).header_visible(false).size_full())
-            .into_any_element(),
-        (DiffView::Patch, None) => div().into_any_element(),
+/// The handler of a button of the screen `T`.
+pub(super) fn press<T: 'static>(
+    cx: &Context<T>,
+    f: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let this = cx.weak_entity();
+    move |window, cx| {
+        let _ = this.update(cx, |this, cx| f(this, window, cx));
     }
 }
 
-fn cut_line(selector: &'static str) -> Div {
-    div()
-        .debug_selector(move || selector.into())
-        .pad_x(space(3))
-        .py(space(1))
-        .text_size(size::sm())
-        .text_color(Status::Warn.color())
-        .child("The diff is cut at 512 KiB. Read the rest with git in a pane.")
+/// A short id of a commit.
+fn short(id: &str) -> String {
+    id.chars().take(8).collect()
 }
 
 /// `date` of a commit time.
@@ -572,147 +561,195 @@ fn day(secs: i64) -> String {
     crate::format::date_from_secs(secs)
 }
 
-fn state_tag(letter: &str) -> gpui_kit::component::tag::Tag {
+fn letter_tone(letter: &str) -> Tone {
     match letter {
-        "A" | "?" => status_tag(letter.to_string(), Status::Ok),
-        "D" | "U" => status_tag(letter.to_string(), Status::Danger),
-        "M" | "T" => status_tag(letter.to_string(), Status::Warn),
-        _ => status_tag(letter.to_string(), Status::Info),
+        "A" | "?" => Tone::Ok,
+        "D" | "U" => Tone::Danger,
+        "M" | "T" => Tone::Warn,
+        _ => Tone::Quiet,
+    }
+}
+
+/// The diff of one file: the path, what it is, its buttons, and the patch below.
+struct DiffPane<'a> {
+    id: &'static str,
+    title: String,
+    view: &'a DiffView,
+    patch: &'a SharedString,
+    state: Option<&'a Entity<DiffState>>,
+    truncated: bool,
+    /// The selector of the line of a cut diff.
+    cut: &'static str,
+    /// Long lines wrap: the panel is narrow.
+    wrap: bool,
+}
+
+impl DiffPane<'_> {
+    fn render(
+        self,
+        action: Option<kit::Button>,
+        retry: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Div {
+        let id = self.id;
+        let body = match self.view {
+            DiffView::Loading => {
+                Notice::loading((id, 0usize), "Reading the diff").into_any_element()
+            }
+            DiffView::Message(m) => layout::panel(Gap::Small)
+                .child(Text::ui(m.clone()).quiet())
+                .into_any_element(),
+            DiffView::Failed(e) => {
+                Notice::error((id, 1usize), "The diff did not load", e.clone(), retry)
+                    .into_any_element()
+            }
+            DiffView::Raw => kit::Code::new(id, "Patch", self.patch.clone())
+                .diff()
+                .fill()
+                .into_any_element(),
+            DiffView::Patch => match self.state {
+                Some(state) => Diff::new(state)
+                    .header_visible(false)
+                    .soft_wrap(self.wrap)
+                    .size_full()
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+        };
+        let cut = self.cut;
+        layout::rest()
+            .child(
+                layout::edge().flex_none().child(
+                    layout::line(Gap::Small)
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Text::mono(self.title).path()),
+                        )
+                        .when(matches!(self.view, DiffView::Patch), |el| {
+                            el.child(CopyButton::new((id, 2usize), self.patch.clone()))
+                        })
+                        .children(action),
+                ),
+            )
+            .when(self.truncated, |el| {
+                el.child(
+                    layout::edge().debug_selector(move || cut.into()).child(
+                        Text::meta(
+                            "The diff is cut at 512 KiB. Read the rest with git in a terminal.",
+                        )
+                        .tone(Tone::Warn),
+                    ),
+                )
+            })
+            .child(layout::rest().child(body))
     }
 }
 
 impl GitScreen {
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let head = match &self.status {
-            Load::Ready(s) => {
-                let name = s.branch.clone().unwrap_or_else(|| {
-                    format!("detached at {}", s.head.clone().unwrap_or_default())
-                });
-                let mut tags = Vec::new();
-                if s.worktrees.len() > 1 {
-                    tags.push(neutral_tag(format!("{} worktrees", s.worktrees.len())));
-                }
-                (name, s.upstream.clone(), tags)
+    fn header(&self, cx: &mut Context<Self>) -> kit::Header {
+        let status = self.status.value();
+        let name = status.map_or("Git".to_string(), |s| {
+            s.branch
+                .clone()
+                .unwrap_or_else(|| format!("detached at {}", s.head.clone().unwrap_or_default()))
+        });
+        let mut facts = Vec::new();
+        if let Some(s) = status {
+            facts.extend(s.upstream.clone());
+            if s.worktrees.len() > 1 {
+                facts.push(format!("{} worktrees", s.worktrees.len()));
             }
-            _ => ("Git".into(), None, Vec::new()),
-        };
-        let tab = |id: &'static str, label: &'static str, t: Tab, cx: &mut Context<Self>| {
-            let b = Button::new(id).small().label(label);
-            let b = if self.tab == t {
-                b.primary()
-            } else {
-                b.ghost()
-            };
-            b.on_click(cx.listener(move |this, _, _, cx| this.set_tab(t, cx)))
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(space(3))
-            .h(control::TOOLBAR_HEIGHT)
-            .flex_none()
-            .pad_x(space(4))
-            .child(
-                div()
-                    .debug_selector(|| "git-branch".into())
-                    .text_size(size::md())
-                    .font_weight(weight::SEMIBOLD)
-                    .text_color(text::primary())
-                    .child(head.0),
-            )
-            .children(head.2)
-            .when_some(head.1, |el, up| el.child(mono(up)))
-            .child(div().flex_1())
-            .children(self.sync_buttons(cx))
-            .child(tab("git-tab-changes", "Changes", Tab::Changes, cx))
-            .child(tab("git-tab-history", "History", Tab::History, cx))
-            .child(tab("git-tab-branches", "Branches", Tab::Branches, cx))
-            .child(tab("git-tab-config", "Config", Tab::Config, cx))
-            .child(
-                Button::new("git-refresh")
-                    .secondary()
-                    .small()
-                    .label("Refresh")
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-            )
-    }
-
-    fn file_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = items_of(&self.rows());
-        let focused = self.focus.is_focused(window);
-        let count = items.len();
-        list_scrollbar(
-            uniform_list(
-                "git-files",
-                count,
-                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                    let rows = this.rows();
-                    let items = items_of(&rows);
-                    range
-                        .filter_map(|i| {
-                            let item = items.get(i)?.clone();
-                            Some(match item {
-                                Item::Head { staged, count } => {
-                                    this.head(i, staged, count, cx).into_any_element()
-                                }
-                                Item::File(n) => {
-                                    let r = rows.get(n)?;
-                                    let meta = r.orig_path.as_ref().map(|o| format!("from {o}"));
-                                    let row = ListRow::new(("git-file", i), r.path.clone())
-                                        .selected(this.cursor == n)
-                                        .focused(this.cursor == n && focused)
-                                        .trailing(state_tag(&r.letter))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.cursor = n;
-                                            window.focus(&this.focus, cx);
-                                            this.select(cx);
-                                            cx.notify();
-                                        }));
-                                    let row = match meta {
-                                        Some(m) => row.meta(m),
-                                        None => row,
-                                    };
-                                    div().pad_x(space(1)).child(row).into_any_element()
-                                }
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .min_h_0()
-            .p(space(1)),
-            &self.scroll,
+        }
+        let mut header = kit::Header::new(name);
+        if !facts.is_empty() {
+            header = header.meta(facts.join(" · "));
+        }
+        for button in self.sync_buttons(cx) {
+            header = header.action(button);
+        }
+        header.action(
+            kit::Button::quiet("git-refresh", "Refresh")
+                .small()
+                .on_press(press(cx, |this, _, cx| this.reload(cx))),
         )
     }
 
-    fn head(&self, i: usize, staged: bool, count: usize, cx: &mut Context<Self>) -> Div {
-        let (title, label) = if staged {
-            ("Staged", "Unstage all")
+    fn tabs(&self, cx: &mut Context<Self>) -> kit::Tabs {
+        const TABS: [(Tab, &str, &str); 4] = [
+            (Tab::Changes, "git-tab-changes", "Changes"),
+            (Tab::History, "git-tab-history", "History"),
+            (Tab::Branches, "git-tab-branches", "Branches"),
+            (Tab::Config, "git-tab-config", "Config"),
+        ];
+        let chosen = TABS.iter().position(|t| t.0 == self.tab).unwrap_or(0);
+        let this = cx.weak_entity();
+        let mut tabs = kit::Tabs::new("git-tabs", "Git views", chosen, move |i, _, cx| {
+            if let Some((tab, _, _)) = TABS.get(i) {
+                let _ = this.update(cx, |this, cx| this.set_tab(*tab, cx));
+            }
+        })
+        .wrap();
+        for (_, id, label) in TABS {
+            tabs = tabs.tab(kit::Tab::new(id, label));
+        }
+        tabs
+    }
+
+    /// The item `i` of the file list: a title with its count, or a file.
+    fn file_item(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        layout::edge().child(self.file_row(i, window, cx))
+    }
+
+    fn file_row(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let list = self.files_of.clone();
+        let (rows, items) = (&list.0, &list.1);
+        match items.get(i) {
+            Some(Item::Head { staged, count }) => self.head(*staged, *count, cx).into_any_element(),
+            Some(Item::File(n)) => {
+                let n = *n;
+                let Some(r) = rows.get(n) else {
+                    return div().into_any_element();
+                };
+                let shows = self.cursor == n
+                    && self.focus.is_focused(window)
+                    && window.last_input_was_keyboard();
+                let row = kit::Row::new(("git-file", i), r.path.clone())
+                    .selected(self.cursor == n)
+                    .cursor(shows)
+                    .badge(r.letter.clone(), letter_tone(&r.letter))
+                    .on_open(press(cx, move |this, window, cx| {
+                        this.cursor = n;
+                        window.focus(&this.focus, cx);
+                        this.select(cx);
+                        cx.notify();
+                    }));
+                match &r.orig_path {
+                    Some(o) => row.detail(format!("from {o}")),
+                    None => row,
+                }
+                .into_any_element()
+            }
+            None => div().into_any_element(),
+        }
+    }
+
+    fn head(&self, staged: bool, count: usize, cx: &mut Context<Self>) -> Div {
+        let (title, id, label) = if staged {
+            ("Staged", "git-unstage-all", "Unstage all")
         } else {
-            ("Changes", "Stage all")
+            ("Changes", "git-stage-all", "Stage all")
         };
-        div()
-            .flex()
+        layout::line(Gap::Small)
             .items_center()
             .justify_between()
-            .pad_x(space(3))
-            .pt(space(2))
+            .child(Text::ui(format!("{title} {count}")).strong())
             .child(
-                div()
-                    .text_size(size::sm())
-                    .font_weight(weight::SEMIBOLD)
-                    .text_color(text::secondary())
-                    .child(format!("{title}  {count}")),
-            )
-            .child(
-                Button::new(("git-all", i))
-                    .ghost()
+                kit::Button::quiet(id, label)
                     .small()
-                    .label(label)
                     .disabled(count == 0 || self.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(press(cx, move |this, _, cx| {
                         if staged {
                             this.unstage_all(cx)
                         } else {
@@ -722,158 +759,201 @@ impl GitScreen {
             )
     }
 
+    fn file_list(&mut self, cx: &mut Context<Self>) -> Div {
+        let count = self.files_of.1.len();
+        if self.files.item_count() != count {
+            self.files.reset(count);
+        }
+        layout::rest()
+            .debug_selector(|| "git-list".into())
+            .size_full()
+            .child(
+                list(
+                    self.files.clone(),
+                    cx.processor(|this, i, window, cx| {
+                        this.file_item(i, window, cx).into_any_element()
+                    }),
+                )
+                .size_full(),
+            )
+    }
+
     fn diff_pane(&self, cx: &mut Context<Self>) -> Div {
-        let pane = div().flex_1().min_w_0().flex().flex_col();
         let Some(shown) = &self.shown else {
-            return pane.child(notice(
-                "No changed file.",
-                Some("Edit a file, or press Refresh.".into()),
-            ));
+            return layout::rest().child(self.no_change(cx));
         };
         let toggle = if shown.staged {
             "Unstage this file"
         } else {
             "Stage this file"
         };
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(space(2))
-            .h(control::row())
-            .flex_none()
-            .pad_x(space(3))
-            .child(mono(format!(
+        let pane = DiffPane {
+            id: "git-text",
+            title: format!(
                 "{} · {}",
                 shown.path,
                 if shown.staged { "staged" } else { "not staged" }
-            )))
-            .child(
-                Button::new("git-toggle")
-                    .secondary()
-                    .small()
-                    .label(toggle)
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_selected(cx))),
-            );
-        let body = diff_body("git-text", &shown.view, self.diff.as_ref());
-        pane.child(header)
-            .when(shown.truncated, |el| el.child(cut_line("git-cut")))
-            .child(
-                div()
-                    .debug_selector(|| "git-diff".into())
-                    .flex_1()
-                    .min_h_0()
-                    .child(body),
-            )
+            ),
+            view: &shown.view,
+            patch: &shown.patch,
+            state: self.diff.as_ref(),
+            truncated: shown.truncated,
+            cut: "git-cut",
+            wrap: !self.room.side_by_side(),
+        };
+        let button = kit::Button::secondary("git-toggle", toggle)
+            .small()
+            .disabled(self.busy)
+            .on_press(press(cx, |this, _, cx| this.toggle_selected(cx)));
+        pane.render(Some(button), press(cx, |this, _, cx| this.select(cx)))
+            .debug_selector(|| "git-diff".into())
+    }
+
+    fn no_change(&self, cx: &mut Context<Self>) -> Notice {
+        let refresh = kit::Button::secondary("git-empty-refresh", "Refresh")
+            .with_icon(Icon::TryAgain)
+            .on_press(press(cx, |this, _, cx| this.reload(cx)));
+        detail::empty("No changed file.", refresh)
+    }
+
+    /// The line of the last commit or stage: a commit id or an error.
+    fn note_line(&self) -> Option<Div> {
+        self.note.as_ref().map(|n| {
+            layout::line(Gap::Small).child(match n {
+                Ok(t) => Text::mono(t.clone()),
+                Err(e) => Text::ui(format!("Error: {e}")).tone(Tone::Danger),
+            })
+        })
     }
 
     fn commit_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let input = self.message(window, cx);
         let can = self.can_commit(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .debug_selector(|| "git-bar".into())
+        let bar = layout::panel(Gap::Small)
             .flex_none()
-            .p(space(3))
-            .bg(surface::base())
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .child(div().flex_1().min_w_0().child(Input::new(&input)))
+                layout::line(Gap::Small)
+                    .items_end()
+                    .child(div().flex_1().min_w_0().child(kit::Field::line(
+                        "git-message",
+                        "Commit message",
+                        &input,
+                    )))
                     .child(
-                        Button::new("git-commit")
-                            .primary()
-                            .small()
-                            .label("Commit")
+                        kit::Button::primary("git-commit", "Commit")
                             .disabled(!can)
-                            .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
+                            .on_press(press(cx, |this, window, cx| this.commit(window, cx))),
                     ),
             )
-            .when_some(self.hook.clone(), |el, out| {
+            .when(self.hook.is_some(), |el| {
                 el.child(
-                    div()
-                        .debug_selector(|| "git-hook".into())
-                        .flex()
-                        .flex_col()
-                        .gap(space(1))
-                        .child(
-                            div()
-                                .text_size(size::sm())
-                                .text_color(Status::Danger.color())
-                                .child("A hook refused the commit. The message stays."),
-                        )
-                        .children(out.lines().take(40).map(|l| mono(l.to_string()))),
+                    Text::ui("A hook refused the commit. The message stays.").tone(Tone::Danger),
                 )
             })
-            .when_some(self.note.clone(), |el, n| {
-                el.child(match n {
-                    Ok(t) => mono(t),
-                    Err(e) => div()
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(format!("Error: {e}")),
-                })
-            })
+            .children(self.note_line());
+        let Some(out) = self.hook.clone() else {
+            return layout::column(Gap::Tight)
+                .debug_selector(|| "git-bar".into())
+                .flex_none()
+                .child(bar);
+        };
+        // A long output of a hook gets half of the height, not all of it.
+        layout::rest()
+            .debug_selector(|| "git-bar".into())
+            .child(bar)
+            .child(
+                layout::rest().debug_selector(|| "git-hook".into()).child(
+                    layout::edge()
+                        .h_full()
+                        .child(kit::Code::new("git-hook-output", "Hook output", out).fill()),
+                ),
+            )
+    }
+
+    fn changes_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.status.value().is_none() {
+            return layout::rest().child(match self.status.error() {
+                Some(e) => Notice::error(
+                    "git-status-error",
+                    "The repo did not load",
+                    format!("{e}. The folder of the project must be a git repo."),
+                    press(cx, |this, _, cx| this.reload(cx)),
+                ),
+                None => Notice::loading("git-status-loading", "Reading the repo"),
+            });
+        }
+        let wide = self.room.side_by_side();
+        // With no changed file, a narrow panel has no room for two empty lists.
+        if !wide && self.files_of.0.is_empty() {
+            return layout::rest()
+                .track_focus(&self.focus)
+                .child(self.no_change(cx))
+                .child(layout::separator())
+                .child(self.commit_bar(window, cx));
+        }
+        let list = self.file_list(cx);
+        let body = columns::on_column_drag(div().id("git-body"), ScreenColumn::GitList, cx)
+            .track_focus(&self.focus)
+            .key_context("GitList")
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .map(|el| {
+                if wide {
+                    el.child(columns::screen_column(ScreenColumn::GitList, list, cx))
+                        .child(self.diff_pane(cx))
+                } else {
+                    el.flex_col()
+                        .child(layout::rest().child(list))
+                        .child(layout::separator())
+                        .child(self.diff_pane(cx))
+                }
+            });
+        let view = layout::rest().child(body);
+        view.child(layout::separator())
+            .child(self.commit_bar(window, cx))
     }
 }
 
 impl Render for GitScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().size_full().flex().flex_col().bg(surface::panel());
-        let body = match (&self.status, self.tab) {
-            (Load::Loading, Tab::Changes) => notice("Reading the repo…", None).into_any_element(),
-            (Load::Failed(e), Tab::Changes) => notice(
-                format!("The repo did not load: {e}"),
-                Some("The folder of the product must be a git repo.".into()),
-            )
-            .into_any_element(),
-            (_, Tab::Changes) => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    columns::on_column_drag(div().id("git-body"), ScreenColumn::GitList, cx)
-                        .track_focus(&self.focus)
-                        .key_context("GitList")
-                        .on_key_down(
-                            cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)),
-                        )
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(columns::screen_column(
-                            ScreenColumn::GitList,
-                            div()
-                                .debug_selector(|| "git-list".into())
-                                .size_full()
-                                .flex()
-                                .flex_col()
-                                .bg(surface::base())
-                                .child(self.file_list(window, cx)),
-                            cx,
-                        ))
-                        .child(self.diff_pane(cx)),
-                )
-                .child(self.commit_bar(window, cx))
-                .into_any_element(),
-            (_, Tab::History) => self.history_view(cx),
-            (_, Tab::Branches) => self.branches_view(window, cx),
-            (_, Tab::Config) => div()
-                .id("git-config")
-                .size_full()
-                .scroll_y()
-                .p(space(4))
-                .child(self.config.clone())
-                .into_any_element(),
+        let again = press(cx, |this: &mut Self, _, cx| this.reload(cx));
+        let stale = match self.tab {
+            Tab::Changes => detail::stale(&self.status, &self.core, cx, again),
+            Tab::History => detail::stale(&self.log, &self.core, cx, again),
+            Tab::Branches => detail::stale(&self.branches, &self.core, cx, again),
+            Tab::Config => None,
         };
-        root.child(self.toolbar(cx))
+        let body = match self.tab {
+            Tab::Changes => self.changes_view(window, cx),
+            Tab::History => self.history_view(cx),
+            Tab::Branches => self.branches_view(cx),
+            Tab::Config => {
+                detail::body("git-config", "Git config", div().child(self.config.clone()))
+            }
+        };
+        let frame = detail::frame().child(self.room.measure(cx.entity_id()));
+        let top = layout::column(Gap::Tight)
+            .gap_0()
+            .flex_none()
+            .child(self.header(cx))
+            .child(self.tabs(cx))
             .children(self.sync_strip(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .children(stale.map(|s| layout::panel(Gap::Tight).flex_none().child(s)));
+        // A short and narrow panel, or a large text, leaves no room below the header for two
+        // lists. Then the header scrolls away with them.
+        let stacked = matches!(self.tab, Tab::Changes | Tab::History)
+            && !self.room.side_by_side()
+            && !self.room.tall();
+        if stacked {
+            let all = layout::column(Gap::Tight)
+                .gap_0()
+                .child(top)
+                .child(layout::lists().child(body));
+            return frame.child(layout::rest().child(Scroller::new("git-all", "Git", all)));
+        }
+        frame.child(top).child(body)
     }
 }
 
@@ -1467,5 +1547,234 @@ mod tests {
         assert!(ui.no_request());
         ui.emit(changed("alpha"));
         assert_eq!(ui.methods(1), ["git.status"]);
+    }
+}
+
+/// The images of the git screen (`shots.rs`).
+#[cfg(test)]
+mod shot_tests {
+    use std::os::unix::net::UnixStream;
+
+    use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window};
+    use serde_json::{Value, json};
+
+    use super::{GitScreen, Tab};
+    use crate::model::LinkState;
+
+    fn parse<T: serde::de::DeserializeOwned>(v: Value) -> T {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn status(files: Value) -> Value {
+        json!({
+            "repo": "/home/ada/lumen", "branch": "feat/reminder-queue-with-a-long-name",
+            "head": "abc12345", "upstream": "origin/main", "ahead": 2, "behind": 1,
+            "worktrees": [{"path": "/r", "branch": "main", "head": "abc"},
+                          {"path": "/r2", "branch": "x", "head": "def"}],
+            "files": files,
+        })
+    }
+
+    fn files() -> Value {
+        json!([
+            {"path": "src/queue.rs", "staged": "M", "unstaged": null},
+            {"path": "crates/lumen-core/src/reminders/schedule_of_the_week.rs", "staged": "A", "unstaged": "M"},
+            {"path": "new name.md", "orig_path": "old name.md", "staged": "R", "unstaged": null},
+            {"path": "notes.txt", "staged": null, "unstaged": "?"},
+            {"path": "gone.rs", "staged": null, "unstaged": "D"},
+        ])
+    }
+
+    fn patch() -> String {
+        String::from(
+            "diff --git a/src/queue.rs b/src/queue.rs\n--- a/src/queue.rs\n+++ b/src/queue.rs\n\
+             @@ -1,4 +1,5 @@\n fn send(reminder: &Reminder) -> Result<()> {\n-    queue.push(reminder)\n\
+             +    queue.push(reminder)?;\n+    log::info!(\"a very long line that says which reminder went to the queue {reminder:?}\");\n }\n \n",
+        )
+    }
+
+    fn take(
+        state: &str,
+        setup: impl Fn(&mut GitScreen, &mut Window, &mut Context<GitScreen>) + Clone + 'static,
+    ) {
+        let offline = state.ends_with("stale");
+        crate::shots::take(state, move |window: &mut Window, cx: &mut App| {
+            let (core, other): (_, UnixStream) = crate::shots::core(cx);
+            let screen: Entity<GitScreen> =
+                cx.new(|cx| GitScreen::new("lumen".into(), core.clone(), cx));
+            let setup = setup.clone();
+            screen.update(cx, |s, cx| setup(s, window, cx));
+            if offline {
+                core.update(cx, |c, cx| {
+                    c.link_state = LinkState::Off("The core stopped.".into());
+                    cx.notify();
+                });
+            }
+            (AnyView::from(screen), (other, core))
+        });
+    }
+
+    fn changes(s: &mut GitScreen, cx: &mut Context<GitScreen>) {
+        s.status_loaded(Ok(parse(status(files()))), cx);
+        let row = s.row().unwrap();
+        s.diff_loaded(
+            &row.path,
+            row.staged,
+            Ok(parse(json!({"patch": patch(), "truncated": false}))),
+            cx,
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "writes images"]
+    fn shots_of_git_changes() {
+        take("changes", |s, _, cx| changes(s, cx));
+        take("changes-stale", |s, _, cx| changes(s, cx));
+        take("changes-loading", |_, _, _| {});
+        take("changes-error", |s, _, cx| {
+            s.status_loaded(Err("fatal: not a git repository".into()), cx)
+        });
+        take("changes-empty", |s, _, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx)
+        });
+        take("changes-hook", |s, window, cx| {
+            changes(s, cx);
+            let out = (0..40)
+                .map(|i| format!("lint: error {i} in src/queue.rs: a value is not used"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            s.committed(
+                Ok(parse(
+                    json!({"committed": false, "commit": null, "output": out}),
+                )),
+                window,
+                cx,
+            );
+        });
+        take("changes-long", |s, _, cx| {
+            let many: Vec<Value> = (0..3000)
+                .map(|i| json!({"path": format!("dir/file-{i:04}.rs"), "staged": null, "unstaged": "M"}))
+                .collect();
+            s.status_loaded(Ok(parse(status(Value::Array(many)))), cx);
+            let row = s.row().unwrap();
+            let mut long = String::from("@@ this patch has no header, so it shows as text @@\n");
+            for i in 0..5000 {
+                long += &format!("+line {i} of a long file\n");
+            }
+            s.diff_loaded(
+                &row.path,
+                row.staged,
+                Ok(parse(json!({"patch": long, "truncated": true}))),
+                cx,
+            );
+        });
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "writes images"]
+    fn shots_of_git_history() {
+        let log = || {
+            json!({"commits": [
+                {"id": "1111111111111111", "subject": "feat: queue reminders with no date and keep their order", "author": "Ada", "time": 1_700_000_000},
+                {"id": "2222222222222222", "subject": "first", "author": "Ada", "time": 1_690_000_000}]})
+        };
+        take("history", move |s, _, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::History, cx);
+            s.log_loaded(Ok(parse(log())), cx);
+            s.select_commit("1111111111111111".into(), cx);
+            s.show_loaded(
+                "1111111111111111",
+                Ok(parse(json!({
+                    "commit": {"id": "1111111111111111", "subject": "feat", "author": "Ada", "time": 1},
+                    "files": [{"path": "src/queue.rs", "letter": "M"}, {"path": "b.txt", "letter": "A"}],
+                    "patch": patch(), "truncated": false}))),
+                cx,
+            );
+        });
+        take("history-empty", |s, _, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::History, cx);
+            s.log_loaded(Ok(parse(json!({"commits": []}))), cx);
+        });
+        take("history-error", |s, _, cx| {
+            s.set_tab(Tab::History, cx);
+            s.log_loaded(Err("The core did not answer.".into()), cx);
+        });
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "writes images"]
+    fn shots_of_git_branches() {
+        let list = || {
+            json!({
+                "local": [
+                    {"name": "main", "head": "abc12345", "subject": "first", "current": true,
+                     "upstream": "origin/main", "ahead": 1, "behind": 0},
+                    {"name": "feat/reminder-queue-with-a-long-name", "head": "def67890",
+                     "subject": "wip", "current": false, "upstream": null, "ahead": null, "behind": null}],
+                "remote": [{"name": "origin/main", "head": "abc12345", "subject": "first",
+                            "current": false, "upstream": null, "ahead": null, "behind": null}],
+                "worktrees": [{"path": "/home/ada/.local/state/agentsi/worktrees/lumen/s001", "branch": "feat", "head": "def67890"}],
+            })
+        };
+        take("branches", move |s, window, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::Branches, cx);
+            s.branches_loaded(Ok(parse(list())), cx);
+            s.open_new_branch(None, window, cx);
+        });
+        take("branches-push", move |s, _, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::Branches, cx);
+            s.branches_loaded(Ok(parse(list())), cx);
+            s.ask_push(cx);
+            s.outgoing_loaded(
+                Ok(parse(json!({
+                    "branch": "main", "head": "cccccccc33", "remote": "origin", "remote_branch": "main",
+                    "set_upstream": true, "count": 2, "commits": [
+                        {"id": "aaaaaaaa11", "subject": "two", "author": "Ada", "time": 1},
+                        {"id": "bbbbbbbb22", "subject": "one", "author": "Ada", "time": 1}]}))),
+                cx,
+            );
+        });
+        take("branches-error", |s, _, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::Branches, cx);
+            s.branches_loaded(Err("The core did not answer.".into()), cx);
+        });
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "writes images"]
+    fn shots_of_git_config() {
+        let data = json!({
+            "path": "/home/ada/.local/share/agentsi/data/agentsi.db",
+            "shared": [{"key": "user.name", "value": "Ada"}, {"key": "core.sshCommand", "value": "ssh -i ~/.ssh/a_long_key_name"}],
+            "product": [{"key": "user.email", "value": "ada@example.invalid"}],
+            "result": [{"key": "user.name", "value": "Ada", "source": "shared"}],
+        });
+        take("config", move |s, window, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::Config, cx);
+            let data = data.clone();
+            s.config.update(cx, |c, cx| {
+                c.loaded(Ok(parse(data)), cx);
+                c.fill("alias.st", "!sh -c x", window, cx);
+                c.add_from_form(window, cx);
+            });
+        });
+        take("config-empty", |s, _, cx| {
+            s.status_loaded(Ok(parse(status(json!([])))), cx);
+            s.set_tab(Tab::Config, cx);
+            s.config.update(cx, |c, cx| {
+                c.loaded(
+                    Ok(parse(
+                        json!({"path": "/c", "shared": [], "product": [], "result": []}),
+                    )),
+                    cx,
+                )
+            });
+        });
     }
 }

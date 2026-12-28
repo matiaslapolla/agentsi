@@ -3,11 +3,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use agentsi_ui::kit::layout::{column, line};
+use agentsi_ui::kit::layout::{column, form, line};
 use agentsi_ui::kit::preview::{Preview, previewed};
 use agentsi_ui::kit::*;
 use gpui_kit::component::input::{InputState, TextareaState};
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, SharedString, Window};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+};
 
 pub type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -24,7 +27,8 @@ pub struct Specimen {
 }
 
 /// The components of the kit, with the states that each one has.
-pub const STATES: [(&str, &[&str]); 19] = [
+pub const STATES: [(&str, &[&str]); 22] = [
+    ("code", &["normal"]),
     ("text", &["normal"]),
     (
         "button",
@@ -70,6 +74,8 @@ pub const STATES: [(&str, &[&str]); 19] = [
         ],
     ),
     ("section", &["normal", "focus"]),
+    ("progress", &["normal", "empty", "full"]),
+    ("page", &["normal", "focus", "narrow"]),
     (
         "tab",
         &[
@@ -212,6 +218,21 @@ pub fn all() -> Vec<Specimen> {
 }
 
 fn basics(l: &mut List) {
+    let code = || {
+        let diff = "@@ -1,2 +1,2 @@\n-    queue.push(r);\n+    queue.push(r)?;";
+        let diff = if LONG.with(Cell::get) {
+            format!("+{}", t("a"))
+        } else {
+            diff.into()
+        };
+        Code::new("code", t("src/queue.rs"), diff).diff()
+    };
+    l.add("code", "normal", move |_, _| {
+        column(Gap::Medium)
+            .child(code())
+            .child(line(Gap::Small).child(Badge::new(t("M")).tone(Tone::Warn)))
+    });
+
     l.add("text", "normal", |_, _| {
         column(Gap::Small)
             .child(Text::title(t("Title: the reminder queue")))
@@ -504,7 +525,48 @@ fn forms(l: &mut List) {
     });
 }
 
+/// A page in an area that is lower than its content, beside or below the list of the places.
+fn place(width: Option<f32>, focus: bool) -> AnyElement {
+    let names = ["You", "Appearance", "Voice"];
+    let list = Rows::new("places", "Places")
+        .rows(names.map(|n| Row::new(n, t(n)).selected(n == "Voice").on_open(nothing)));
+    let one = Select::new("place", "Place", names.map(t), Some(2)).on_choose(|_, _, _| {});
+    let button = |id: &'static str| Button::secondary(id, t("Play")).on_press(nothing);
+    let first = button("p1");
+    let page = Page::new("voice")
+        .child(Text::title(t("Voice")))
+        .child(form().child(if focus {
+            previewed(Preview::Focus, first).into_any_element()
+        } else {
+            first.into_any_element()
+        }))
+        .child(form().children(["p2", "p3", "p4", "p5", "p6"].map(button)));
+    div()
+        .h(px(280.))
+        .when_some(width, |el, w| el.max_w(px(w)))
+        .child(Sides::new(
+            "sides",
+            div().w(px(180.)).flex_none().child(list),
+            one,
+            page,
+        ))
+        .into_any_element()
+}
+
 fn overlays(l: &mut List) {
+    l.add("progress", "normal", |_, _| {
+        Progress::new(t("Parakeet"), 120, 310, t("120 MB of 310 MB"))
+    });
+    l.add("progress", "empty", |_, _| {
+        Progress::new(t("Parakeet"), 0, 0, t("Waits for the first part"))
+    });
+    l.add("progress", "full", |_, _| {
+        Progress::new(t("Characters"), 30_000, 30_000, t("30,000 of 30,000")).limit()
+    });
+    l.add("page", "normal", |_, _| place(None, false));
+    l.add("page", "focus", |_, _| place(None, true));
+    l.add("page", "narrow", |_, _| place(Some(400.), false));
+
     let menu = || {
         Menu::new("menu", t("Actions"))
             .item(

@@ -5,7 +5,7 @@ use super::{Agent, Error, LEAD, Result, ensure, resolve, set_archived, set_live}
 use crate::registry::{self, Registry};
 use rusqlite::Connection;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Checks the roster of a project and writes it, with the brief: an agent that leaves loses its
 /// entry in the brief, and one that joins gets an empty one.
@@ -104,12 +104,15 @@ pub fn archive(c: &Connection, agent: &Agent) -> Result<Agent> {
             ));
         }
     }
-    let on = on_in(c, &registry, agent)?;
-    for product in &on {
+    let mut on = BTreeMap::new();
+    for product in on_in(c, &registry, agent)? {
+        let brief = agentsi_store::read::brief(c, &product)?;
+        let job = brief.and_then(|b| b["roles"][&agent.id].as_str().map(String::from));
         // The front desk goes on with the pm for all, so its roster keeps the id.
         if agent.id != LEAD {
-            enable(c, product, &agent.id, false)?;
+            enable(c, &product, &agent.id, false)?;
         }
+        on.insert(product, job.unwrap_or_default());
     }
     set_archived(c, agent, &on)?;
     super::get(c, &agent.product, &agent.id)
@@ -123,8 +126,21 @@ pub fn restore(c: &Connection, agent: &Agent) -> Result<Agent> {
     super::check::id(&agent.id)?;
     let was_on = set_live(c, agent)?;
     let known = Registry::load(c)?;
-    for product in was_on.iter().filter(|p| known.product(p).is_ok()) {
+    for (product, job) in &was_on {
+        // The project can have an agent of its own with this id since then.
+        if known.product(product).is_err()
+            || resolve(c, product, &agent.id)?.product != agent.product
+        {
+            continue;
+        }
         enable(c, product, &agent.id, true)?;
+        if !job.is_empty() {
+            c.execute(
+                "update briefs set data = json_set(data, '$.roles.' || json_quote(?2), ?3)
+                 where product = ?1 and json_extract(data, '$.roles.' || json_quote(?2)) = ''",
+                [product, &agent.id, job],
+            )?;
+        }
     }
     super::get(c, &agent.product, &agent.id)
 }

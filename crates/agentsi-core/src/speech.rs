@@ -23,8 +23,8 @@ struct Live {
     now: VoiceStateParams,
     /// The owner's language, when the voice speaks it.
     lang: Option<Lang>,
-    /// ElevenLabs failed in this play, so the local voice speaks the rest.
-    fell_back: bool,
+    /// The local voice speaks the rest: from the start, or because ElevenLabs failed.
+    local: bool,
 }
 
 #[derive(Default)]
@@ -166,7 +166,7 @@ impl Speech {
             parts,
             now,
             lang: voicing.lang,
-            fell_back: false,
+            local: engine == Engine::Local,
         });
         core.publish::<VoiceSpeak>(&speak);
         play
@@ -255,7 +255,7 @@ impl Speech {
         sentence: u32,
     ) -> Option<(String, String, Option<Lang>)> {
         let live = lock(&self.live);
-        let l = live.iter().find(|l| l.now.play == play && !l.fell_back)?;
+        let l = live.iter().find(|l| l.now.play == play && !l.local)?;
         let p = l.parts.get(part as usize)?;
         let text = p.sentences.get(sentence as usize)?;
         Some((p.agent.clone(), text.clone(), l.lang))
@@ -270,10 +270,10 @@ impl Speech {
         message: &str,
     ) {
         let mut live = lock(&self.live);
-        let Some(l) = live.iter_mut().find(|l| l.now.play == play && !l.fell_back) else {
+        let Some(l) = live.iter_mut().find(|l| l.now.play == play && !l.local) else {
             return;
         };
-        l.fell_back = true;
+        l.local = true;
         l.now.engine = Engine::Local;
         core.publish::<VoiceFallback>(&VoiceFallbackParams {
             play: play.into(),

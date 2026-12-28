@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod elevenlabs;
 pub mod framed;
 
 use agentsi_proto::socket::SocketPath;

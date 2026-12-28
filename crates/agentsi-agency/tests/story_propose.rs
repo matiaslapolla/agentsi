@@ -90,6 +90,7 @@ fn ctx(f: &Fixture, outputs: Vec<Value>, prompts: Arc<Mutex<Vec<String>>>) -> Pr
         f.product.clone(),
         config,
         owner,
+        Default::default(),
     );
     ctx.snapshot = Some("# Snapshot of p\n\nNothing yet.".into());
     let queue = Mutex::new(outputs);

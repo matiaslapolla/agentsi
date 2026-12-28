@@ -1,8 +1,10 @@
-//! The rows of tickets and stories that the Tickets page, the Stories screen and the front desk
-//! share, with the rules of their width.
+//! The filters and the words of the ticket and story lists, and the old rows that the front desk
+//! still draws. The Tickets and Stories screens draw their own rows with the kit, so the old rows
+//! go when the desk moves.
 //!
-//! At each width a row keeps its title on one line with an ellipsis. When the row has no room,
-//! the meta goes first, then the tags, so that the title keeps at least `TITLE_MIN` characters.
+//! At each width an old row keeps its title on one line with an ellipsis. When the row has no
+//! room, the meta goes first, then the tags, so that the title keeps at least `TITLE_MIN`
+//! characters.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -112,12 +114,12 @@ pub fn meta(t: &Ticket, now: i64) -> String {
     parts.join(" · ")
 }
 
-pub fn kind_tag(kind: TicketKind) -> Tag {
+fn kind_tag(kind: TicketKind) -> Tag {
     neutral_tag(kind.as_str())
 }
 
 /// The tag of the state of a ticket, with the wait target while it waits.
-pub fn state_tag(t: &Ticket) -> Tag {
+fn state_tag(t: &Ticket) -> Tag {
     match t.state {
         TicketState::Open => status_tag("open", Status::Info),
         TicketState::Waiting => status_tag(
@@ -132,22 +134,36 @@ pub fn state_tag(t: &Ticket) -> Tag {
     }
 }
 
-/// The tag of a story: its session state while it has a session, else its status or approval.
-pub fn story_tag(s: &Story) -> Tag {
+/// Where a story is, in words: its session state while it has a session, else its status or
+/// approval. A story that the owner rejected has the status `discarded`.
+pub fn story_state(s: &Story) -> String {
     if let Some(session) = &s.session {
-        let status = match session.state.as_str() {
-            "ready" => Status::Ok,
-            "failed" => Status::Danger,
-            _ => Status::Info,
-        };
-        return status_tag(format!("session {}", session.state), status);
+        return format!("session {}", session.state);
     }
     match (s.status.as_str(), s.approval.as_str()) {
-        ("implemented", _) => status_tag("implemented", Status::Ok),
-        ("discarded", _) => neutral_tag("discarded"),
-        (_, "approved") => status_tag("approved", Status::Info),
-        (_, "changes_requested") => status_tag("changes requested", Status::Warn),
-        (_, approval) => neutral_tag(approval.to_string()),
+        ("implemented", _) => "implemented".into(),
+        ("discarded", _) => "rejected".into(),
+        (_, "approved") => "approved".into(),
+        (_, "changes_requested") => "changes requested".into(),
+        (_, approval) => approval.into(),
+    }
+}
+
+/// The tag of a story on the front desk.
+pub fn story_tag(s: &Story) -> Tag {
+    let status = match (&s.session, s.status.as_str(), s.approval.as_str()) {
+        (Some(x), ..) if x.state == "ready" => Some(Status::Ok),
+        (Some(x), ..) if x.state == "failed" => Some(Status::Danger),
+        (Some(_), ..) => Some(Status::Info),
+        (None, "implemented", _) => Some(Status::Ok),
+        (None, "discarded", _) => None,
+        (None, _, "approved") => Some(Status::Info),
+        (None, _, "changes_requested") => Some(Status::Warn),
+        (None, ..) => None,
+    };
+    match status {
+        Some(status) => status_tag(story_state(s), status),
+        None => neutral_tag(story_state(s)),
     }
 }
 
@@ -246,21 +262,6 @@ pub fn ticket_row(id: impl Into<ElementId>, t: &Ticket, now: i64, fit: Fit) -> L
             .child(kind_tag(t.kind))
             .child(state_tag(t)),
     )
-}
-
-/// The row of a story: its title, and its meta and tag as `fit` leaves room for them.
-pub fn story_row(id: impl Into<ElementId>, s: &Story, fit: Fit) -> ListRow {
-    let row = ListRow::new(id, s.title.clone());
-    let row = if fit.meta {
-        row.meta(story_meta(s))
-    } else {
-        row
-    };
-    if fit.tags {
-        row.trailing(story_tag(s))
-    } else {
-        row
-    }
 }
 
 #[cfg(test)]

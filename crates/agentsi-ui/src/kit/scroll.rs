@@ -11,6 +11,7 @@ pub(super) struct ScrollArea {
     id: ElementId,
     name: SharedString,
     content: Div,
+    fill: bool,
 }
 
 impl ScrollArea {
@@ -19,7 +20,31 @@ impl ScrollArea {
             id: id.into(),
             name,
             content,
+            fill: false,
         }
+    }
+}
+
+/// The body of a panel: it fills the room that it gets and scrolls in it. When its content is
+/// higher, it is a stop of the Tab key, and the arrows, Page Up, Page Down, Home and End scroll.
+#[derive(IntoElement)]
+pub struct Scroller(ScrollArea);
+
+impl Scroller {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        content: impl IntoElement,
+    ) -> Scroller {
+        let mut area = ScrollArea::new(id, name.into(), div().child(content));
+        area.fill = true;
+        Scroller(area)
+    }
+}
+
+impl RenderOnce for Scroller {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0
     }
 }
 
@@ -42,11 +67,17 @@ impl RenderOnce for ScrollArea {
             .id(self.id)
             .role(Role::ScrollView)
             .aria_label(self.name)
-            .max_h(measure::LIST_MAX_HEIGHT)
+            .map(|el| {
+                if self.fill {
+                    el.size_full().min_h_0()
+                } else {
+                    el.max_h(measure::LIST_MAX_HEIGHT)
+                        .rounded(radius::CONTROL)
+                        .bg(ink().canvas)
+                }
+            })
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .rounded(radius::CONTROL)
-            .bg(ink().canvas)
             .when(on, |el| {
                 el.track_focus(&focus.tab_stop(true))
                     .on_key_down(move |event, window, cx| {
@@ -73,6 +104,7 @@ impl RenderOnce for ScrollArea {
         div()
             .relative()
             .min_w_0()
+            .when(self.fill, |el| el.size_full().min_h_0())
             .child(area)
             // After the area has its layout, notes whether it scrolls. It asks one draw, and only
             // when that changes.

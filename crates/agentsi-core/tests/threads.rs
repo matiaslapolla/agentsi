@@ -1036,3 +1036,102 @@ fn the_front_desk_follows_the_newest_conversation() {
         "3"
     );
 }
+
+#[test]
+fn a_program_that_does_not_read_still_stops() {
+    let w = World::new();
+    std::fs::write(w.bin.join("claude"), FAKE.replace("turn=0", "sleep 60")).unwrap();
+    let (_core, mut c) = w.start(&[]);
+    let a = new_thread(&mut c, "alpha", "pm");
+    // Larger than a pipe holds.
+    send(&mut c, &a, &"long ".repeat(39_000));
+    until(&mut c, &a, "working");
+    let at = Instant::now();
+    c.ok("threads.delete", json!({"thread": a}));
+    assert!(at.elapsed() < Duration::from_secs(3), "{:?}", at.elapsed());
+    assert!(!common::alive(w.pid(1)));
+}
+
+#[test]
+fn a_message_right_after_a_run_is_not_lost_when_others_wait() {
+    let w = World::new();
+    let (_core, mut c) = w.start(&[("AGENTSI_THREADS_MAX", "1")]);
+    let a = new_thread(&mut c, "alpha", "pm");
+    send(&mut c, &a, "stream");
+    until(&mut c, &a, "working");
+    let b = new_thread(&mut c, "alpha", "pm");
+    let d = new_thread(&mut c, "beta", "pm");
+    for round in 1..6 {
+        send(&mut c, &b, "hello");
+        send(&mut c, &d, "hello");
+        c.ok("threads.stop", json!({"thread": a}));
+        while state(&mut c, &a) != "idle" {}
+        send(&mut c, &a, "stream");
+        wait_within("all of them had a turn", Duration::from_secs(15), || {
+            [(&a, round + 1), (&b, round), (&d, round)]
+                .iter()
+                .all(|(id, n)| texts(&get(&mut c, id), "owner").len() == *n)
+        });
+        until(&mut c, &a, "working");
+        for id in [&a, &b, &d] {
+            assert!(!kinds(&get(&mut c, id)).contains(&"error".into()));
+        }
+    }
+}
+
+#[test]
+fn a_conversation_that_cannot_run_gives_its_turn_to_the_next_one() {
+    let w = World::new();
+    std::fs::write(w.repo.join("a.md"), "x").unwrap();
+    let (_core, mut c) = w.start(&[("AGENTSI_THREADS_MAX", "1")]);
+    let a = new_thread(&mut c, "alpha", "pm");
+    send(&mut c, &a, "stream");
+    until(&mut c, &a, "working");
+    let b = new_thread(&mut c, "alpha", "pm");
+    let d = new_thread(&mut c, "beta", "pm");
+    let file = json!([{"kind": "file", "path": "a.md"}]);
+    c.ok(
+        "threads.send",
+        json!({"thread": b, "text": "read", "attachments": file}),
+    );
+    send(&mut c, &d, "hello");
+    std::fs::remove_file(w.repo.join("a.md")).unwrap();
+    c.ok("threads.stop", json!({"thread": a}));
+    until(&mut c, &b, "failed");
+    assert_eq!(queue(&get(&mut c, &b)), ["read"], "the message stays");
+    wait_until("the next one runs", || {
+        texts(&get(&mut c, &d), "reply").len() == 1
+    });
+}
+
+#[test]
+fn a_crash_of_the_core_leaves_no_step_open_and_a_stop_is_no_answer() {
+    let w = World::new();
+    let a = {
+        let (_core, mut c) = w.start(&[]);
+        let a = new_thread(&mut c, "alpha", "pm");
+        send(&mut c, &a, "stream");
+        until(&mut c, &a, "working");
+        c.ok("threads.stop", json!({"thread": a}));
+        until(&mut c, &a, "idle");
+        say(&mut c, &a, "one");
+        let entries = |c: &mut Framed| {
+            let r = c.ok("activity.list", json!({"product": "alpha"}));
+            r["entries"].as_array().unwrap().clone()
+        };
+        wait_until("the record has the answer", || !entries(&mut c).is_empty());
+        let all = entries(&mut c);
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0]["text"], "Claude answered in the chat");
+        assert_eq!(all[0]["open"], json!({"kind": "chat", "thread": a}));
+        a
+    };
+    w.sql(&format!(
+        r#"insert into thread_items (thread, seq, kind, body, at) values ('{a}', 90, 'step',
+             '{{"kind":"step","step":"read","title":"Read: a","status":"running"}}', 't');"#
+    ));
+    let (_core, mut c) = w.start(&[]);
+    let t = get(&mut c, &a);
+    let last = t["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["item"]["status"], "stopped");
+}

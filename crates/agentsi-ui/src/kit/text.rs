@@ -6,6 +6,47 @@ use super::touch::probe;
 use crate::palette::Color;
 use crate::tokens::font;
 
+/// What a short text says about a thing, when a word is not enough to show it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    /// Less important than the text beside it.
+    Quiet,
+    /// The least important: an ignored file, an old fact.
+    Faint,
+    /// New, added, passed.
+    Ok,
+    /// Changed, or it waits for the owner.
+    Warn,
+    /// Removed or failed.
+    Danger,
+}
+
+impl Tone {
+    pub(super) fn color(self) -> Color {
+        let c = ink();
+        match self {
+            Tone::Plain => c.text,
+            Tone::Quiet => c.text_2,
+            Tone::Faint => c.text_3,
+            Tone::Ok => c.ok,
+            Tone::Warn => c.warn,
+            Tone::Danger => c.danger,
+        }
+    }
+
+    pub(super) fn tint(self) -> Color {
+        let c = ink();
+        match self {
+            Tone::Plain | Tone::Quiet | Tone::Faint => c.hover,
+            Tone::Ok => c.ok_tint,
+            Tone::Warn => c.warn_tint,
+            Tone::Danger => c.danger_tint,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cut {
     /// The text takes the lines that it needs.
@@ -72,6 +113,9 @@ impl Text {
     /// The least important text of its area.
     pub fn faint(self) -> Text {
         self.color(ink().text_3)
+    }
+    pub fn tone(self, tone: Tone) -> Text {
+        self.color(tone.color())
     }
     pub fn strong(mut self) -> Text {
         self.strong = true;

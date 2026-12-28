@@ -56,6 +56,7 @@ pub struct Tabs {
     name: SharedString,
     tabs: Vec<Tab>,
     chosen: usize,
+    wrap: bool,
     on_choose: Choose,
 }
 
@@ -71,8 +72,15 @@ impl Tabs {
             name: name.into(),
             tabs: Vec::new(),
             chosen,
+            wrap: false,
             on_choose: Rc::new(on_choose),
         }
+    }
+    /// The tabs keep their words, and go to a second line when there is no room. Use it for a
+    /// few views of one thing in a narrow panel.
+    pub fn wrap(mut self) -> Tabs {
+        self.wrap = true;
+        self
     }
     pub fn tab(mut self, tab: Tab) -> Tabs {
         self.tabs.push(tab);
@@ -87,11 +95,13 @@ impl RenderOnce for Tabs {
         let enabled: Vec<bool> = self.tabs.iter().map(|t| !t.disabled).collect();
         let (count, chosen, on_choose) = (self.tabs.len(), self.chosen, self.on_choose);
         let next = on_choose.clone();
+        let wrap = self.wrap;
         base::Tabs::new(self.id)
             .aria_label(self.name)
             .flex()
             .w_full()
             .min_w_0()
+            .when(wrap, |el| el.flex_wrap())
             .min_h(measure::HEADER)
             .items_end()
             .border_b(measure::LINE)
@@ -130,8 +140,13 @@ impl RenderOnce for Tabs {
                     .flex()
                     .items_center()
                     .gap(Gap::Tight.px())
-                    .flex_shrink(1.)
-                    .min_w_0()
+                    .map(|el| {
+                        if wrap {
+                            el.flex_none()
+                        } else {
+                            el.flex_shrink(1.).min_w_0()
+                        }
+                    })
                     .max_w(measure::TAB_MAX)
                     .min_h(measure::CONTROL)
                     .pl(Gap::Medium.px())

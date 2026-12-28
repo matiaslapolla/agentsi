@@ -310,6 +310,8 @@ impl Shell {
     /// Stops the core of this device and starts the app again, which starts a new core. The
     /// layout saves first, and the panes of the old terminals drop at the next start.
     fn restart_core(&mut self, cx: &mut Context<Self>) {
+        // A verdict that waits goes to this core, not to none after it.
+        crate::delayed::flush(cx);
         // The core takes the last settings before it stops.
         self.before_quit(cx);
         let call = self.core.read(cx).link.call::<Shutdown>(&Empty {});

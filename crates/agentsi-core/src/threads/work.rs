@@ -2,6 +2,7 @@
 //! `docs/specs/redesign-c2-permissions.md`.
 
 use super::items::{self, Put};
+use super::run::{claim_queue, go};
 use super::{ask, changed, manage, open_store, registry, resolve, row, rpc_store, sync};
 use crate::state::{Core, lock};
 use agentsi_agency::agents::Agent;
@@ -289,19 +290,20 @@ impl<'a> Hold<'a> {
 
 impl Drop for Hold<'_> {
     fn drop(&mut self) {
-        {
+        let more = open_store(self.core)
+            .and_then(|s| row(&s, &self.id))
+            .is_ok_and(|r| r.queued > self.queued && r.archived_at.is_none());
+        let goes_on = {
             let mut inner = lock(&self.core.threads.inner);
             if let Some(slot) = inner.slots.get_mut(&self.id) {
                 slot.sending = false;
             }
+            let goes_on = more && claim_queue(self.core, &mut inner, &self.id);
             sync(self.core, &mut inner, &self.id);
-        }
-        let more = open_store(self.core)
-            .and_then(|s| row(&s, &self.id))
-            .is_ok_and(|r| r.queued > self.queued && r.archived_at.is_none());
-        if more {
-            let (core, id) = (self.core.clone(), self.id.clone());
-            std::thread::spawn(move || super::queue_run(&core, &id, None));
+            goes_on
+        };
+        if goes_on {
+            go(self.core, &self.id);
         }
     }
 }

@@ -33,13 +33,17 @@ const PAGE_ROWS: [&str; 6] = [
     "tree-row:product-a-screen-setup",
     "tree-row:home-screen-guide",
 ];
-const PAGE_SECTIONS: [&str; 5] = [
-    "tree-row:settings-section-voice-models",
-    "tree-row:settings-section-vocabulary",
-    "tree-row:settings-section-voices",
-    "tree-row:settings-section-git",
-    "tree-row:settings-section-guide",
+const PAGE_SECTIONS: [Section; 4] = [
+    Section::Voice,
+    Section::ElevenLabs,
+    Section::Talk,
+    Section::Git,
 ];
+
+/// The sections that the settings screen lists.
+fn sections(cx: &mut VisualTestContext) -> Vec<Section> {
+    cx.update(|_, cx| Section::shown(cx))
+}
 
 #[gpui::test]
 fn feature_pages_all_off_hide_their_rows_and_settings_sections_and_git_comes_back_with_no_restart(
@@ -68,19 +72,23 @@ fn feature_pages_all_off_hide_their_rows_and_settings_sections_and_git_comes_bac
         at(cx, "tree-row:home-screen-settings").is_some(),
         "a screen of no feature page keeps its row"
     );
-    assert!(at(cx, "tree-row:settings-section-terminal").is_some());
-    for row in PAGE_ROWS.into_iter().chain(PAGE_SECTIONS) {
+    for row in PAGE_ROWS {
         assert!(at(cx, row).is_none(), "{row} is hidden");
+    }
+    let listed = sections(cx);
+    assert!(listed.contains(&Section::Terminal));
+    for section in PAGE_SECTIONS {
+        assert!(!listed.contains(&section), "{section:?} is hidden");
     }
 
     // Git on: its row and its section come back, the open tabs stayed open.
     apply(cx, with(Feature::Git));
     assert!(at(cx, "tree-row:product-a-screen-git").is_some());
-    assert!(at(cx, "tree-row:settings-section-git").is_some());
+    assert!(sections(cx).contains(&Section::Git));
     assert!(at(cx, "tree-row:product-a-screen-desk").is_none());
     apply(cx, Features::default());
     assert!(at(cx, "tree-row:product-a-screen-git").is_none());
-    assert!(at(cx, "tree-row:settings-section-git").is_none());
+    assert!(!sections(cx).contains(&Section::Git));
 }
 
 /// Opens the palette, types `query` and presses Enter.
@@ -129,9 +137,9 @@ fn feature_pages_open_from_the_palette_with_all_toggles_off(cx: &mut TestAppCont
     }
     run_palette(&f, cx, "Page: Voice");
     assert_eq!(active_tab(&f, cx), "screen:settings");
-    assert_eq!(opened_section(cx), Some(Section::VoiceModels));
+    assert_eq!(opened_section(cx), Some(Section::Voice));
     assert!(
-        at(cx, "settings-page:voice-models").is_some(),
+        at(cx, "settings-page:voice").is_some(),
         "the section shows though its toggle is off"
     );
 }
@@ -146,23 +154,29 @@ fn the_features_section_turns_git_on_and_off_with_no_restart_and_keeps_the_open_
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     f.shell.update_in(cx, |s, window, cx| {
         s.show_screen(ScreenSpec::git("a"), window, cx);
-        s.show_screen(ScreenSpec::settings_at(Section::Features), window, cx);
+        s.show_screen(ScreenSpec::settings_at(Section::OldLayout), window, cx);
     });
     redraw(cx);
-    assert!(at(cx, "settings-page:features").is_some());
+    assert!(at(cx, "settings-page:old-layout").is_some());
     assert!(at(cx, "tree-row:product-a-screen-git").is_none());
 
     let toggle = at(cx, "feature-toggle:git").expect("the Git toggle is drawn");
-    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    cx.simulate_click(
+        toggle.origin + gpui::point(gpui::Pixels::from(12.), gpui::Pixels::from(12.)),
+        gpui::Modifiers::none(),
+    );
     redraw(cx);
     assert!(cx.update(|_, cx| Features::get(cx).on(Feature::Git)));
     assert!(at(cx, "tree-row:product-a-screen-git").is_some());
-    assert!(at(cx, "tree-row:settings-section-git").is_some());
+    assert!(sections(cx).contains(&Section::Git));
     let saved = crate::features::read(&Doc::file(&file)).0;
     assert!(saved.on(Feature::Git) && !saved.on(Feature::Desk));
 
     let toggle = at(cx, "feature-toggle:git").expect("the Git toggle is drawn");
-    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    cx.simulate_click(
+        toggle.origin + gpui::point(gpui::Pixels::from(12.), gpui::Pixels::from(12.)),
+        gpui::Modifiers::none(),
+    );
     redraw(cx);
     assert!(at(cx, "tree-row:product-a-screen-git").is_none());
     let git_tab = f.shell.read_with(cx, |s, cx| {

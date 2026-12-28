@@ -143,15 +143,29 @@ impl RenderOnce for DecisionBlock {
                         .on_press_rc(Some(f)),
                 )
             }),
-            Decision::Failed(verdict, _) => Some(
-                bar(Gap::Small).child(
-                    Button::secondary(part("retry"), "Try again")
-                        .small()
-                        .with_icon(Icon::TryAgain)
-                        .focus(&focus)
-                        .on_press(decide(*verdict)),
-                ),
-            ),
+            Decision::Failed(verdict, _) => {
+                // The owner can also change their mind.
+                let (other, word, key) = match verdict {
+                    Verdict::Approve => (Verdict::Reject, "Reject", "reject"),
+                    Verdict::Reject => (Verdict::Approve, "Approve", "approve"),
+                };
+                Some(
+                    bar(Gap::Small)
+                        .flex_wrap()
+                        .child(
+                            Button::secondary(part("retry"), "Try again")
+                                .small()
+                                .with_icon(Icon::TryAgain)
+                                .focus(&focus)
+                                .on_press(decide(*verdict)),
+                        )
+                        .child(
+                            Button::secondary(part(key), word)
+                                .small()
+                                .on_press(decide(other)),
+                        ),
+                )
+            }
             Decision::Approved | Decision::Rejected => None,
         };
         let why = match &self.now {
@@ -179,6 +193,7 @@ impl RenderOnce for DecisionBlock {
             })
             .child(
                 bar(Gap::Medium)
+                    .flex_wrap()
                     .child(Text::meta(about).one_line())
                     .child(div().flex_none().child(status)),
             )

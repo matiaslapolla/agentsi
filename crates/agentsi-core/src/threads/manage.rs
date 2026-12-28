@@ -158,10 +158,22 @@ pub fn delete(core: &Core, id: &str, discard: Option<&str>) -> Result<WorkLeft, 
     let mut inner = lock(&core.threads.inner);
     inner.waiting.retain(|w| w != id);
     inner.end(id);
-    let mut inner = wait_ended(core, inner, &ids)?;
-    // A message that is prepared now finds this, and stores nothing.
+    // Before the wait: a message that is prepared now finds this, and starts nothing.
     inner.slot(&row).deleted = true;
-    drop(inner);
+    core.threads.freed.notify_all();
+    match wait_ended(core, inner, &ids) {
+        Ok(_) => {}
+        Err(e) => {
+            let mut inner = lock(&core.threads.inner);
+            if let Some(slot) = inner.slots.get_mut(id) {
+                slot.deleted = false;
+                if slot.state == ThreadState::Waiting {
+                    slot.set(ThreadState::Idle, None);
+                }
+            }
+            return Err(e);
+        }
+    }
     let thread = id.to_string();
     let deleted = work::drop_copy(core, &row, discard).and_then(|left| {
         store
@@ -210,6 +222,10 @@ pub fn end_product(core: &Core, product: Option<&str>) -> Result<(), RpcError> {
         inner.end(id);
         if let Some(slot) = inner.slots.get_mut(id) {
             slot.stop_asked = slot.sending;
+            // Nobody wakes it any more, also when the delete is refused.
+            if slot.state == ThreadState::Waiting {
+                slot.set(ThreadState::Idle, None);
+            }
         }
         sync(core, &mut inner, id);
     }
@@ -217,8 +233,8 @@ pub fn end_product(core: &Core, product: Option<&str>) -> Result<(), RpcError> {
 }
 
 /// Something in the prompt of a project changed: its brief, its roster or the agent `agent`.
-/// An idle process ends, and a run keeps its process. The next message starts one with the new
-/// prompt.
+/// An idle process ends, and a run keeps its process. The next message finds the other prompt and
+/// starts a new one.
 pub fn refresh(core: &Core, product: Option<&str>, agent: Option<&str>) {
     let mut inner = lock(&core.threads.inner);
     let ids: Vec<String> = inner
@@ -230,34 +246,25 @@ pub fn refresh(core: &Core, product: Option<&str>, agent: Option<&str>) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in ids {
-        rest_or_mark(core, &mut inner, &id);
+        rest_now(core, &mut inner, &id);
     }
 }
 
 /// Ends the process of a conversation that does nothing. False when there is none.
 pub fn rest(core: &Core, id: &str) -> bool {
-    let mut inner = lock(&core.threads.inner);
+    rest_now(core, &mut lock(&core.threads.inner), id)
+}
+
+fn rest_now(core: &Core, inner: &mut Inner, id: &str) -> bool {
     let rests = inner
         .slots
         .get(id)
         .is_some_and(|s| s.commands.is_some() && !s.is_busy());
     if rests {
         inner.end(id);
-        sync(core, &mut inner, id);
-    }
-    rests
-}
-
-fn rest_or_mark(core: &Core, inner: &mut Inner, id: &str) {
-    let Some(slot) = inner.slots.get_mut(id) else {
-        return;
-    };
-    if slot.is_busy() {
-        slot.stale = true;
-    } else {
-        inner.end(id);
         sync(core, inner, id);
     }
+    rests
 }
 
 /// Chooses the model and the effort of one conversation.
@@ -288,7 +295,7 @@ pub fn configure(
             })
             .map_err(rpc_store)?;
         let mut inner = lock(&core.threads.inner);
-        rest_or_mark(core, &mut inner, id);
+        rest_now(core, &mut inner, id);
         changed(core, &inner, id);
     }
     view_of(core, id)

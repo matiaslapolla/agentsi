@@ -359,6 +359,7 @@ async fn create(ctx: Ctx, p: AgentsCreateParams) -> Result<AgentFull, RpcError> 
             };
             check::id(&id)?;
             if let Some(t) = &p.template
+                && !templates::is_template(t)
                 && agents::shared(tx, t)?.is_none()
             {
                 return Err(Error::Invalid(format!("There is no template \"{t}\".")));
@@ -648,7 +649,7 @@ async fn try_out(ctx: Ctx, p: AgentsTryParams) -> Result<AgentsTryResult, RpcErr
                 registry: &w.registry,
                 sink: &events,
                 cancel: &entry.cancel,
-                providers: &Providers::default(),
+                providers: &providers::watched(&events.core),
             },
             &product,
             None,

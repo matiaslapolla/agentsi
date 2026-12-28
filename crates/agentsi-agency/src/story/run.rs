@@ -17,6 +17,7 @@ use crate::provider::{ProviderId, Providers};
 use crate::registry::Product;
 use crate::sandbox::{self, Mask, kill_group, node_modules_dirs, run_command, sandboxed};
 use crate::worktrees;
+use agentsi_proto::roles_api::RoleDef;
 use agentsi_proto::story_api::{Story, StoryConfig, StorySession, StoryStop};
 use agentsi_store::Store;
 use regex::Regex;
@@ -113,6 +114,8 @@ pub type Caller = dyn Fn(&SessionCall, &dyn Fn(Option<u32>)) -> std::result::Res
     + Send
     + Sync;
 
+pub type Ready = dyn Fn(&[&RoleDef]) -> std::result::Result<(), String> + Send + Sync;
+
 /// What a session run works with.
 #[derive(Clone)]
 pub struct RunCtx {
@@ -124,6 +127,8 @@ pub struct RunCtx {
     /// Called after each write of the story.
     pub notify: Arc<dyn Fn() + Send + Sync>,
     pub caller: Arc<Caller>,
+    /// Checks that the programs of the agents are there, before the first paid session.
+    pub ready: Arc<Ready>,
     /// Tests turn the code graph off.
     pub code_graph: bool,
     /// The folder of the worktrees. `None`: the one of the program. A test has its own.
@@ -131,19 +136,27 @@ pub struct RunCtx {
 }
 
 impl RunCtx {
-    pub fn new(store: Arc<Store>, root: PathBuf, product: Product, config: StoryConfig) -> RunCtx {
+    pub fn new(
+        store: Arc<Store>,
+        root: PathBuf,
+        product: Product,
+        config: StoryConfig,
+        providers: Providers,
+    ) -> RunCtx {
+        let providers = Arc::new(providers);
+        let ready = providers.clone();
         RunCtx {
             store,
             root,
             product,
             config,
             notify: Arc::new(|| {}),
-            caller: Arc::new(|c: &SessionCall, on: &dyn Fn(Option<u32>)| {
-                Providers::default()
-                    .get(c.provider)
+            caller: Arc::new(move |c: &SessionCall, on: &dyn Fn(Option<u32>)| {
+                providers
                     .work(c, SESSION_TIMEOUT, on)
                     .map_err(|f| f.message)
             }),
+            ready: Arc::new(move |defs| ready.check(defs.iter().copied())),
             code_graph: true,
             worktrees: None,
         }
@@ -500,6 +513,16 @@ fn qa_agent(ctx: &RunCtx) -> Result<String> {
     })
 }
 
+fn can_work(def: &RoleDef) -> Result<()> {
+    if def.access.is_work() {
+        return Ok(());
+    }
+    Err(Error::invalid(format!(
+        "The agent {} only reads. Let it work on stories, or give the story to another agent.",
+        def.id
+    )))
+}
+
 /// The state of one run of `execute`.
 struct Run<'a> {
     ctx: &'a RunCtx,
@@ -626,11 +649,7 @@ impl Run<'_> {
                 inputs::memory_for_prompt(c, product, agent)?,
             ))
         })?;
-        if !def.access.is_work() {
-            return Err(Error::invalid(format!(
-                "The agent {agent} only reads. Let it work on stories, or give the story to another agent."
-            )));
-        }
+        can_work(&def)?;
         // A fixed model is one of Claude.
         let own_model = model.filter(|_| def.provider.is_claude());
         let model = own_model.unwrap_or(&def.model).to_string();
@@ -748,6 +767,19 @@ impl Run<'_> {
         if let Some(e) = sandbox_error() {
             return self.fail(e, None);
         }
+        // The owner agent works after the paid session of QA, so both are checked now.
+        let mut workers = vec![self.story.owner_role.clone()];
+        if !test_paths(&self.story).is_empty() {
+            workers.push(qa_agent(ctx)?);
+        }
+        let workers = read_with(&ctx.store, |c| {
+            workers
+                .iter()
+                .map(|a| inputs::role(c, &ctx.product.id, a))
+                .collect::<Result<Vec<RoleDef>>>()
+        })?;
+        workers.iter().try_for_each(can_work)?;
+        (ctx.ready)(&workers.iter().collect::<Vec<_>>()).map_err(Error::invalid)?;
         let repo = Path::new(&config.repo);
         self.mask = sandbox::story_mask(repo, &sandbox::home(), &ctx.root);
         if ctx.code_graph {

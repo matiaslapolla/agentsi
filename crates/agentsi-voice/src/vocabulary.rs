@@ -10,6 +10,7 @@ use serde_json::Value;
 
 /// The setting that holds the list.
 pub const KEY: &str = "vocabulary.entry";
+pub const SECTION: &str = "vocabulary";
 
 /// Forms that the P2 dry run heard for our own product name.
 const KNOWN_HEARD: &[(&str, &[&str])] = &[("AgentSI", &["Agent C", "Agent CI", "Agent sea"])];
