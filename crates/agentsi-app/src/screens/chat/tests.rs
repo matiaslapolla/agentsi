@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::ChatScreen;
 use super::rows::Kind;
 use crate::model::{CoreState, LinkState, take_event};
+use crate::screens::changes::ChangesScreen;
 use crate::shell::fake::{Data, FakeCore, item, note, product, said, thread};
 use crate::voice;
 
@@ -894,6 +895,48 @@ fn the_changed_files_are_counted_at_the_end_of_a_run_and_not_during_it(cx: &mut 
     assert_eq!(r.asked("threads.changes").len(), 1);
     r.chat
         .read_with(r.cx, |c, _| assert_eq!(c.changed, Some(1)));
+}
+
+/// A merge always asks: `Cancel` sends nothing, and `Merge` sends the version that the owner saw.
+#[gpui::test]
+fn apply_asks_first_and_sends_the_version_that_shows(cx: &mut TestAppContext) {
+    let mut d = data(Vec::new());
+    d.answers.insert("threads.changes", super::shots::changes());
+    d.answers.insert("threads.allowed", json!({"allowed": []}));
+    d.answers.insert(
+        "threads.apply",
+        json!({"result": "applied", "branch": "main", "commit": "0123456789"}),
+    );
+    let mut r = rig(cx, d);
+    let core = r.core.clone();
+    let changes = r.cx.update(|window, cx| {
+        let view = cx.new(|cx| ChangesScreen::new("c1".into(), core, cx));
+        let shown = view.clone();
+        window.replace_root(cx, |window, cx| Root::new(shown, window, cx));
+        view
+    });
+    r.settle();
+    for (tabs, sent) in [(1, 0), (2, 1)] {
+        changes.update(r.cx, |c, cx| {
+            c.ask_apply();
+            cx.notify();
+        });
+        r.settle();
+        assert_eq!(r.asked("threads.apply").len(), 0, "the dialog asks first");
+        for _ in 0..tabs {
+            r.keys("tab");
+        }
+        r.keys("enter");
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        r.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        r.settle();
+        let asked = r.asked("threads.apply");
+        assert_eq!(asked.len(), sent, "{tabs} tabs: {asked:?}");
+        if sent == 1 {
+            assert_eq!(asked[0]["version"], "v1");
+            assert_eq!(asked[0]["into"], "main");
+        }
+    }
 }
 
 #[gpui::test]

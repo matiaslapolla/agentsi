@@ -174,7 +174,7 @@ fn shown() -> Data {
     d
 }
 
-fn changes() -> Value {
+pub(super) fn changes() -> Value {
     json!({"work": {"path": "/tmp/w", "branch": "agentsi/plan-c1", "not_in_copy": 2}, "version": "v1", "diff_cut": false,
         "into": "main", "problem": null,
         "diff": "diff --git a/src/queue.ts b/src/queue.ts\n--- a/src/queue.ts\n+++ b/src/queue.ts\n@@ -10,3 +10,5 @@\n const job = next();\n-send(job);\n+for (const wait of [2, 8, 30]) {\n+  if (send(job)) break;\n+}\n",
