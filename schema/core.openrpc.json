@@ -1,6 +1,377 @@
 {
   "components": {
     "schemas": {
+      "ActivityEntry": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Actor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent or the person, when the core knows it."
+          },
+          "at": {
+            "description": "ISO 8601 UTC with 3 fraction digits.",
+            "type": "string"
+          },
+          "id": {
+            "description": "An entry that changes keeps its id, so a client replaces it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ActivityRef"
+          },
+          "product": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`agent`: `blocked`, `done` or `error`. `ci`: `pending`, `passed` or `failed`. `pr`:\n`open`, `draft`, `merged` or `closed`. `branch`: `created`, `deleted` or `switched`.\n`ticket`: the state of the ticket. `story`: `proposed`, `changes_requested`,\n`approved`, `running`, `ready`, `failed`, `implemented` or `discarded`. `meeting`:\n`valid` or `invalid`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "One short line.",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ActivityType"
+          }
+        },
+        "required": [
+          "id",
+          "product",
+          "at",
+          "type",
+          "text",
+          "open"
+        ],
+        "type": "object"
+      },
+      "ActivityFact": {
+        "description": "The one fact that the line of a project shows, by rank.",
+        "oneOf": [
+          {
+            "enum": [
+              "needs_you",
+              "failed",
+              "working",
+              "commit"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "Nothing to say. `text` is empty.",
+            "type": "string"
+          }
+        ]
+      },
+      "ActivityLine": {
+        "description": "The line of a project in the sidebar.",
+        "properties": {
+          "ci": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CiState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The checks of the head commit, when GitHub has any."
+          },
+          "fact": {
+            "$ref": "#/components/schemas/ActivityFact"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "product": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "fact",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ActivityLinesResult": {
+        "properties": {
+          "lines": {
+            "description": "One line for each project of the registry, in its order.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityLine"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
+      "ActivityListResult": {
+        "properties": {
+          "agents": {
+            "description": "The agents of the record of this project, for the filter.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "entries": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntry"
+            },
+            "type": "array"
+          },
+          "next": {
+            "default": null,
+            "description": "For `before` of the next page. Null when this page is the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "agents"
+        ],
+        "type": "object"
+      },
+      "ActivityOpenResult": {
+        "properties": {
+          "github": {
+            "$ref": "#/components/schemas/GithubState",
+            "description": "The state from before this call. A change comes as `activity.github`."
+          }
+        },
+        "required": [
+          "github"
+        ],
+        "type": "object"
+      },
+      "ActivityRef": {
+        "description": "What an entry opens.",
+        "oneOf": [
+          {
+            "description": "A commit, for `git.show`.",
+            "properties": {
+              "kind": {
+                "const": "commit",
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "sha": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "repo",
+              "sha"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "branch",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "repo",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "terminal",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The conversation of the project.",
+            "properties": {
+              "kind": {
+                "const": "chat",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "ticket",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "story",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "meeting",
+                "type": "string"
+              },
+              "minutes": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "minutes"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A page on GitHub.",
+            "properties": {
+              "kind": {
+                "const": "url",
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ActivitySettingsResult": {
+        "properties": {
+          "github": {
+            "description": "False: the core starts no `gh` program.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "github"
+        ],
+        "type": "object"
+      },
+      "ActivityType": {
+        "oneOf": [
+          {
+            "enum": [
+              "commit",
+              "branch",
+              "agent",
+              "ticket",
+              "story",
+              "meeting"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ci",
+            "description": "The checks of one commit on GitHub.",
+            "type": "string"
+          },
+          {
+            "const": "pr",
+            "description": "A pull request on GitHub.",
+            "type": "string"
+          }
+        ]
+      },
+      "Actor": {
+        "description": "Who did it.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ActorKind": {
+        "enum": [
+          "agent",
+          "person"
+        ],
+        "type": "string"
+      },
       "AgentMeetingStats": {
         "properties": {
           "agent": {
@@ -837,6 +1208,15 @@
           "line",
           "area",
           "pie"
+        ],
+        "type": "string"
+      },
+      "CiState": {
+        "description": "The state of the checks of a commit.",
+        "enum": [
+          "pending",
+          "passed",
+          "failed"
         ],
         "type": "string"
       },
@@ -2891,6 +3271,52 @@
           "head"
         ],
         "type": "object"
+      },
+      "GithubState": {
+        "description": "Whether the core can read the checks and the pull requests of a project.",
+        "oneOf": [
+          {
+            "enum": [
+              "ok"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "off",
+            "description": "The owner turned the GitHub switch off.",
+            "type": "string"
+          },
+          {
+            "const": "unchecked",
+            "description": "The core did not ask yet.",
+            "type": "string"
+          },
+          {
+            "const": "no_gh",
+            "description": "The `gh` program is not installed.",
+            "type": "string"
+          },
+          {
+            "const": "no_login",
+            "description": "`gh` is not signed in.",
+            "type": "string"
+          },
+          {
+            "const": "no_remote",
+            "description": "No repo of the project has a GitHub remote.",
+            "type": "string"
+          },
+          {
+            "const": "offline",
+            "description": "GitHub did not answer.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "`gh` failed for another reason.",
+            "type": "string"
+          }
+        ]
       },
       "HelloResult": {
         "properties": {
@@ -7015,7 +7441,8 @@
           "models",
           "desk",
           "git",
-          "files"
+          "files",
+          "activity"
         ],
         "type": "string"
       },
@@ -15783,6 +16210,239 @@
           "$ref": "#/components/schemas/Empty"
         }
       }
+    },
+    {
+      "description": "One page of the activity record of a project, newest first, with filters by type and by agent. The record keeps the newest 2000 entries of each project.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Only the entries of this agent, by a name from `agents`.",
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "description": "Only the entries of this agent, by a name from `agents`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The `next` of the page before. Without it, the newest entries.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "description": "The `next` of the page before. Without it, the newest entries.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The entries of the page: 50 without it, at most 200.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "The entries of the page: 50 without it, at most 200.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Only these types. Empty: each type.",
+          "name": "types",
+          "required": false,
+          "schema": {
+            "description": "Only these types. Empty: each type.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityType"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivityListResult"
+        }
+      }
+    },
+    {
+      "description": "The line of each project, as the last `activity.line` event gave it.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.lines",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivityLinesResult"
+        }
+      }
+    },
+    {
+      "description": "The owner opened a project. The core reads its checks and pull requests from GitHub in the background and replies at once. Call it once for each time that a project opens, on a connection with the `activity` topic.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.open",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivityOpenResult"
+        }
+      }
+    },
+    {
+      "description": "Reads or sets the stored switch for the GitHub checks. It is on until the owner turns it off.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid"
+          },
+          "message": "invalid"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        }
+      ],
+      "name": "activity.settings",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Turns the GitHub checks on or off. Without it, the call only reads.",
+          "name": "github",
+          "required": false,
+          "schema": {
+            "description": "Turns the GitHub checks on or off. Without it, the call only reads.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ActivitySettingsResult"
+        }
+      }
     }
   ],
   "openrpc": "1.3.2",
@@ -16044,6 +16704,96 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The record of a project has a new entry, or an entry of the same id changed.",
+      "name": "activity.entry",
+      "params": [
+        {
+          "name": "entry",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ActivityEntry"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The line of a project changed. The core sends at most one for a project in 15 s.",
+      "name": "activity.line",
+      "params": [
+        {
+          "description": "The checks of the head commit, when GitHub has any.",
+          "name": "ci",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CiState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The checks of the head commit, when GitHub has any."
+          }
+        },
+        {
+          "name": "fact",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ActivityFact"
+          }
+        },
+        {
+          "name": "open",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "text",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "description": "The GitHub state of a project changed. A failure comes once, not at each try.",
+      "name": "activity.github",
+      "params": [
+        {
+          "name": "product",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "state",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/GithubState"
           }
         }
       ]

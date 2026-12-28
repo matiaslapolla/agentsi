@@ -89,7 +89,7 @@ Each method that the CLI uses returns the same JSON as the `--json` output of th
 
 ### Events
 
-`core.subscribe {topics}` starts notifications on channel 0. The topics are the event namespaces: `terminal`, `data`, `meeting`, `voice`, `dictation`, `models`, `desk`, `git` and `files`. A second call adds topics. The events are:
+`core.subscribe {topics}` starts notifications on channel 0. The topics are the event namespaces: `terminal`, `data`, `meeting`, `voice`, `dictation`, `models`, `desk`, `git`, `files` and `activity`. A second call adds topics. The events are:
 
 - `terminal.state {id, state, kind?, msg?}`, `terminal.exit {id, code}`, `terminal.title {id, title}`.
 - `data.changed {product, kind}` after each write. The kind `tickets` follows each write of a ticket. `ticket.promote` sends `stories` or `decision` first.
