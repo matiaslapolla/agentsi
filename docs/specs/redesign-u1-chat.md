@@ -104,6 +104,19 @@ The tests are in `crates/agentsi-app/src/screens/chat/tests.rs` when no other fi
 - [x] 2,000 items open and stream, and a chat at rest asks for no frame. `two_thousand_items_open_scroll_and_stream_in_little_time`, `a_chat_at_rest_asks_for_no_frame_and_reads_nothing`, `agentsi-app --bench stream --wheel`
 - [x] The screens read well at 420, 680 and 880 px, in light and dark, and with text at 200%. The images of the section above, by eye
 
+## Speed
+
+Measured on 2026-12-28 with a release build, on a cloud machine with no screen: Intel Xeon 2.30 GHz, 4 threads, Xvfb at 1920x1200, and the CPU as the GPU (llvmpipe). Each bench ran once, with `--unfocused`.
+
+| Bench | Frame p95 | Render and layout p95 |
+|---|---|---|
+| `stream --items 0` | 20.0 ms | 13.8 ms |
+| `stream` (2,000 items) | 18.8 ms | 12.8 ms |
+| `stream --wheel` (2,000 items, the wheel turns) | 6.7 ms, one frame of 57 ms | 2.1 ms |
+| `idle --screen desk` | 0 frames in 10 s | |
+
+The length of the conversation costs nothing that shows. N1 measured 38 ms for the old desk on a similar machine. The line of the bench is 16 ms on a real GPU, and nobody measured one.
+
 ## Limits
 
 - The images come from a software renderer and a fake core. Nobody used the screen with a real agent, a real voice or a screen reader.
