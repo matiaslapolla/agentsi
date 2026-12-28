@@ -235,6 +235,7 @@ pub(super) fn draw_ring(ring: Ring) -> Div {
         .border(measure::RING)
         .border_color(ink().accent)
         .debug_selector(|| "kit-focus-ring".into())
+        .child(super::page::note_focus())
 }
 
 /// Fades in what floats. With reduced motion it is there at once.

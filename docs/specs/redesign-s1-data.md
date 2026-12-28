@@ -48,7 +48,10 @@ It runs at the first use of the data, under the lock `move.lock`, which also cov
 | A damaged old database | Stops, and names the newest good backup |
 | No space or no permission in the new place | Stops, and says how much space it needs |
 | Data in the new place and in the old folder, and no record of a move | Stops, names both, and says how to choose |
+| No data here, and data in the folder of the last start (another `XDG_DATA_HOME`) | Stops, names both, and says how to choose. `$XDG_STATE_HOME/agentsi/data-folder` has the folder of the last start |
 | A record of a move and no database | Stops, and names the newest good backup. It does not copy the old data again |
+
+When the database is gone and its log is not, the start renames the log. SQLite would write it into the backup that the owner puts in its place.
 
 In each of these cases nothing changes, and the app shows the words. The terminals work without the data.
 
@@ -75,7 +78,7 @@ Talk adds each turn to `voice_transcripts`. `voice.transcripts` and `agentsi tra
 - `agentsi-proto/src/settings.rs` lists each setting with its rule, its default and one line about it.
 - `settings.get` gives the stored values of some sections. `settings.list` gives each setting with its value. `settings.set` checks all its changes and stores all of them or none. `null` brings the default back. A name can go into a value: `pill.models.keep`.
 - The event `settings.changed` (topic `settings`) has the names. `voice.models`, `voice.settings` and `data.changed` with the kind `git` stay for the clients that follow only those.
-- The window keeps a copy in memory (`crates/agentsi-app/src/shelf.rs`). A change applies at once, and a thread sends it to the core. If the core refuses it, the section shows why.
+- The window keeps a copy in memory (`crates/agentsi-app/src/shelf.rs`). A change applies at once, and a thread sends it to the core. If the core refuses it, the window goes back to the value of the core and the section shows why.
 - At its start the window waits 200 ms for the settings. If the core has not answered, it opens with the copy of the last run, `$XDG_STATE_HOME/agentsi/window.json`, and with the old files at the first start of this version. The layout comes when the core answers.
 - The pill reads its settings at each connection and at each change.
 

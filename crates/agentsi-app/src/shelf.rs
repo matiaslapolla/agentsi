@@ -9,7 +9,7 @@
 //!
 //! The layout is not in the copy: its restore needs the terminals of the core anyway.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -60,8 +60,10 @@ struct State {
     values: Values,
     /// The changes that the core does not have yet. The first one can be on its way.
     pending: VecDeque<Vec<SettingChange>>,
-    /// Why the core did not take the last change.
-    error: Option<String>,
+    /// Why the core did not take the last change, by section. The empty name is a failed read.
+    errors: BTreeMap<String, String>,
+    /// The values came from the core.
+    loaded: bool,
     /// The core answered, or it said that it has no data.
     ready: bool,
     waiting: Vec<oneshot::Sender<()>>,
@@ -98,6 +100,7 @@ impl Shelf {
             state: Mutex::new(State {
                 values,
                 ready,
+                loaded: ready,
                 ..State::default()
             }),
             changed: Condvar::new(),
@@ -147,6 +150,11 @@ impl Shelf {
         self.lock().ready
     }
 
+    /// False while the core has given no settings, so the layout of the owner is not known.
+    pub fn is_loaded(&self) -> bool {
+        self.lock().loaded
+    }
+
     /// Ends when the core has given the settings, or has said that it cannot.
     pub fn ready(&self) -> impl Future<Output = ()> + use<> {
         let (tell, wait) = oneshot::channel();
@@ -186,7 +194,8 @@ impl Shelf {
         let values = match answer {
             Ok(a) => a.values,
             Err(e) => {
-                s.error = Some(format!("The settings were not read: {e}."));
+                s.errors
+                    .insert(String::new(), format!("The settings were not read: {e}."));
                 Self::set_ready(&mut s);
                 return Vec::new();
             }
@@ -205,7 +214,8 @@ impl Shelf {
             .map(|k| section_of(k).to_string())
             .collect();
         s.values = values;
-        s.error = None;
+        s.loaded = true;
+        s.errors.remove("");
         Self::set_ready(&mut s);
         drop(s);
         if !changed.is_empty() {
@@ -222,7 +232,9 @@ impl Shelf {
             .name("settings".into())
             .spawn(move || shelf.send_loop(&link, &tell));
         if let Err(e) = started {
-            self.lock().error = Some(format!("The settings cannot be saved: {e}."));
+            self.lock()
+                .errors
+                .insert(String::new(), format!("The settings cannot be saved: {e}."));
         }
         events
     }
@@ -237,15 +249,26 @@ impl Shelf {
                 s = self.0.changed.wait(s).unwrap_or_else(|p| p.into_inner());
                 continue;
             };
+            let section = changes.first().map(|c| section_of(&c.key).to_string());
+            let section = section.unwrap_or_default();
             drop(s);
             let sent = block_on(link.call::<SettingsSet>(&SettingsSetParams { changes }));
             let failed = sent.is_err();
             s = self.lock();
             s.pending.pop_front();
-            s.error = sent.err().map(|e| {
-                let why = e.to_string();
-                format!("Not saved: {}.", why.trim_end_matches('.'))
-            });
+            match sent {
+                Ok(_) => {
+                    s.errors.remove(&section);
+                }
+                Err(e) => {
+                    let why = e.to_string();
+                    let why = format!("Not saved: {}.", why.trim_end_matches('.'));
+                    s.errors.insert(section, why);
+                    // The window goes back to what the core has, so the same choice can be sent
+                    // again.
+                    s.fetch = true;
+                }
+            }
             let fetch = s.pending.is_empty() && std::mem::take(&mut s.fetch);
             let idle = s.pending.is_empty();
             drop(s);
@@ -390,7 +413,7 @@ impl Doc {
             // The change is on its way, and the core can still take it.
             return Err("Not saved: the core does not answer".into());
         }
-        match s.error.clone() {
+        match s.errors.get(self.section).cloned() {
             None => Ok(()),
             Some(e) => {
                 s.values.retain(|k, _| section_of(k) != self.section);
@@ -443,7 +466,10 @@ impl Doc {
     /// Why the core did not take the last change, or did not give the settings.
     pub fn error(&self) -> Option<String> {
         match &self.store {
-            Store::Shelf(shelf) => shelf.lock().error.clone(),
+            Store::Shelf(shelf) => {
+                let s = shelf.lock();
+                s.errors.get(self.section).or(s.errors.get("")).cloned()
+            }
             #[cfg(test)]
             Store::File(_) => None,
         }
@@ -608,6 +634,14 @@ pub(crate) mod tests {
         assert_eq!(block_on(told.next()), Some(ShelfEvent::Failed));
         let error = shelf.doc("alerts").error().unwrap();
         assert!(error.starts_with("Not saved: No space"), "{error}");
+        // The window reads the settings again, and the reason stays with its section.
+        assert_eq!(block_on(told.next()), Some(ShelfEvent::Fetch));
+        assert!(!shelf.take(Ok(SettingsValues::default())).is_empty());
+        assert!(shelf.doc("alerts").error().is_some());
+        assert!(shelf.doc("look").error().is_none());
+        set_mute(&shelf, true);
+        let req = core.request();
+        core.reply(&req["id"], json!({"keys": ["alerts.mute"]}));
         // A caller that waits gets the reason, and its change is gone.
         let other = shelf.clone();
         let waited = std::thread::spawn(move || {

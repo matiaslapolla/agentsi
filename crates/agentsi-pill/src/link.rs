@@ -46,6 +46,8 @@ pub enum LinkEvent {
     DictationTarget(Option<String>),
     /// `voice.models`, or the keep time of the settings at a new connection to the core.
     Keep(crate::keep::KeepTime),
+    /// The voices or the lexicon changed, so a loaded voice is old.
+    Voices,
 }
 
 /// What the pill takes from the settings: the devices, with what the flags and the environment
@@ -183,6 +185,12 @@ fn read_settings(client: &mut Client) -> Result<Values, String> {
         .map_err(|e| describe(&e))
 }
 
+fn voices(values: &Values) -> impl Iterator<Item = (&String, &serde_json::Value)> {
+    values
+        .iter()
+        .filter(|(k, _)| k.starts_with("voices.") || k.starts_with("lexicon."))
+}
+
 /// One connection, until it breaks. `Ok` only when the window is gone.
 /// After the subscribe, it sets `wait` back to the first retry wait.
 fn session(
@@ -203,14 +211,21 @@ fn session(
     client.set_timeout(None).map_err(|e| e.to_string())?;
     let mut values = Values::new();
     let mut read = true;
+    let mut first = true;
     loop {
         if std::mem::take(&mut read) {
             // An event that came while the link was down is lost, so each connection reads. The
             // pill goes on with the defaults when the core has no data.
+            let before = std::mem::take(&mut values);
             values = read_settings(&mut client).unwrap_or_else(|e| {
                 eprintln!("agentsi-pill: the settings were not read: {e}");
                 Values::new()
             });
+            // A voice that loads now reads the settings itself.
+            if !first && voices(&before).ne(voices(&values)) {
+                let _ = tx.unbounded_send(LinkEvent::Voices);
+            }
+            first = false;
             let config = Config::of(&values).over(follow.over.clone());
             let old = std::mem::replace(
                 &mut *follow.devices.lock().unwrap_or_else(|p| p.into_inner()),
@@ -234,6 +249,8 @@ fn session(
             read = true;
             continue;
         }
+        // A change of the settings can be among the lost events.
+        read |= n.parse::<Lagged>().is_some();
         if let Some(mut event) = translate(&n) {
             if let LinkEvent::Input(Input::DictationStart { toggle, .. }) = &mut event {
                 *toggle = dictation_toggle(&values);

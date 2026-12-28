@@ -396,22 +396,26 @@ fn a_git_secret_does_not_go_into_the_database() {
     let old = Old::new();
     old.put(
         "config/git.toml",
-        "[shared]\n\"user.name\" = \"Ada\"\n\"http.https://h/.extraHeader\" = \"Authorization: Basic c2VjcmV0\"\n\n[product.demo]\n\"url.https://me:hunter2@h/.insteadOf\" = \"gh:\"\n\"user.email\" = \"a@x\"\n",
+        "[shared]\n\"user.name\" = \"Ada\"\nhttp.extraHeader = \"AUTHORIZATION: nested1\"\n\"hub.oauthtoken\" = \"oauth2\"\n\"credential.helper\" = \"!f() { echo password=helper3; }; f\"\n\"http.https://h/.extraHeader\" = \"Authorization: Basic c2VjcmV0\"\n\n[product.demo]\n\"url.https://me:hunter2@h/.insteadOf\" = \"gh:\"\n\"user.email\" = \"a@x\"\n",
     );
+    old.put("config/voice.toml", "[elevenlabs]\napi_key = \"eleven4\"\n");
     let store = old.open();
     let notes = old.import(&store);
-    assert_eq!(notes.len(), 1);
+    assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(
-        notes[0].contains("http.extraHeader, url.insteadOf"),
+        notes[0].contains("hub.oauthtoken, credential.helper, http.extraHeader, url.insteadOf"),
         "{notes:?}"
     );
+    assert!(notes[1].contains("voice.toml"), "{notes:?}");
     assert!(!notes[0].contains("hunter2"));
     let git = store.read(GitConfig::load).unwrap();
     assert_eq!(git.shared, [("user.name".into(), "Ada".into())]);
     assert_eq!(git.product("demo"), [("user.email".into(), "a@x".into())]);
     drop(store);
     let bytes = std::fs::read(old.at("data/agentsi.db")).unwrap();
-    for secret in ["hunter2", "c2VjcmV0"] {
+    for secret in [
+        "hunter2", "c2VjcmV0", "nested1", "oauth2", "helper3", "eleven4",
+    ] {
         assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
     }
 }
@@ -432,4 +436,29 @@ fn a_first_install_has_no_files_and_no_notes() {
         Ok(all.into_iter().map(|a| a.id).collect::<Vec<_>>())
     });
     assert_eq!(ids.unwrap(), ["dev", "pm", "qa", "scout", "social"]);
+}
+
+#[test]
+fn an_unreadable_role_file_keeps_the_role_of_the_build() {
+    use agentsi_agency::roles::files::RoleFiles;
+    let old = Old::new();
+    std::fs::create_dir_all(old.at("data/plugin/agents")).unwrap();
+    std::fs::write(old.at("data/plugin/agents/dev.md"), [0xff, 0xfe]).unwrap();
+    let store = old.open();
+    assert_eq!(old.import(&store).len(), 1);
+    let roles = store.read(RoleFiles::load).unwrap();
+    assert!(roles.read("dev").unwrap().contains("name: dev"));
+    // The folder has no `qa.md`, and that was a choice.
+    assert!(!roles.has("qa"));
+}
+
+#[test]
+fn a_registry_with_products_of_another_form_is_told_and_read_again() {
+    let old = Old::new();
+    old.put("data/agentsi.config.json", r#"{"products": {"p": {}}}"#);
+    let store = old.open();
+    assert!(old.import(&store)[0].contains("products is not a list"));
+    old.put("data/agentsi.config.json", &old.registry().to_string());
+    assert!(old.import(&store).is_empty());
+    assert_eq!(store.read(Registry::load).unwrap().products.len(), 2);
 }
