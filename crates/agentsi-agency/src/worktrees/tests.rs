@@ -458,3 +458,75 @@ fn a_worktree_of_the_owner_that_is_away_is_not_forgotten() {
     std::fs::rename(&away, &own).unwrap();
     assert_eq!(sh(&own, &["branch", "--show-current"]), "own");
 }
+
+/// A git that starts in the submodule would read the settings that the agent wrote there.
+#[test]
+fn a_submodule_with_settings_of_the_agent_runs_nothing() {
+    let w = World::new();
+    let sub = w.project().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    sh(&sub, &["init", "-q"]);
+    std::fs::write(sub.join("x"), "x").unwrap();
+    sh(&sub, &["add", "-A"]);
+    sh(&sub, &["commit", "-qm", "x"]);
+    w.commit("with a submodule");
+    let copy = w.copy();
+    assert_eq!(copy.unmerged().unwrap(), 0);
+    let ran = w.dir.path().join("ran");
+    let there = copy.path.join("sub");
+    for git_dir in ["sub/.git", "zz"] {
+        let git_dir = copy.path.join(git_dir);
+        let _ = std::fs::remove_dir_all(&there);
+        std::fs::create_dir_all(&there).unwrap();
+        sh(
+            &copy.path,
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                sub.to_str().unwrap(),
+                git_dir.to_str().unwrap(),
+            ],
+        );
+        let config = format!(
+            "[core]\n\tbare = false\n\trepositoryformatversion = 0\n[filter \"e\"]\n\tclean = \"touch {}; cat\"\n",
+            ran.display()
+        );
+        std::fs::write(git_dir.join("config"), config).unwrap();
+        std::fs::create_dir_all(git_dir.join("info")).unwrap();
+        std::fs::write(git_dir.join("info/attributes"), "* filter=e\n").unwrap();
+        if !there.join(".git").exists() {
+            std::fs::write(there.join(".git"), "gitdir: ../zz\n").unwrap();
+        }
+        std::fs::write(there.join("x"), "changed").unwrap();
+        // The attack works on a plain git, so the test proves something.
+        let _ = Command::new("git")
+            .args(["add", "--all"])
+            .current_dir(&there)
+            .output();
+        assert!(ran.exists(), "the filter of the agent is in place");
+        std::fs::remove_file(&ran).unwrap();
+        let _ = std::fs::remove_file(git_dir.join("index"));
+        copy.changes().unwrap();
+        assert!(
+            copy.unmerged().unwrap() > 0,
+            "the work in it is not lost in silence"
+        );
+        assert!(!ran.exists());
+    }
+    let version = copy.changes().unwrap().version;
+    copy.discard(&version).unwrap();
+    assert!(!ran.exists() && !copy.path.exists());
+}
+
+#[test]
+fn a_link_in_place_of_the_project_folder_does_not_move_the_agent_out() {
+    let w = World::new();
+    std::fs::create_dir(w.project().join("new")).unwrap();
+    let repo = Repo::open(&w.project().join("new")).unwrap();
+    let path = w.dir.path().canonicalize().unwrap().join("state/p/3");
+    let copy = Copy::create(repo, path.clone(), "agentsi/three".into()).unwrap();
+    assert_eq!(copy.cwd(), path, "the commit does not have the folder");
+    std::os::unix::fs::symlink(w.dir.path(), path.join("new")).unwrap();
+    assert_eq!(copy.cwd(), path);
+}

@@ -141,7 +141,7 @@ fn command_verdict(copy: &Path, command: &str, cwd: Option<&Path>, inside: bool)
     }
     let grant = (inside && !hidden && danger.is_none() && repeats(command)).then(|| Grant {
         keys: vec![json!(["command", cwd.unwrap_or(copy), command]).to_string()],
-        text: format!("Allow exactly this command in this chat, inside the sandbox: {command}"),
+        text: format!("Allow exactly this command in this chat, inside the sandbox, also when the files that it runs change: {command}"),
     });
     Verdict::Ask(Card {
         kind: PermissionKind::Command,
@@ -166,9 +166,11 @@ fn place(copy: &Path, cwd: Option<&Path>) -> Option<String> {
     }
 }
 
-/// Control characters, and the ones that change the order of a text or have no width.
+/// Control characters, the ones that change the order of a text or have no width, and each space
+/// that is not the one of the shell: it looks like the end of a word and is not.
 fn is_hidden(c: char) -> bool {
-    (c.is_control() && c != '\n' && c != '\t')
+    (c.is_whitespace() && !c.is_ascii())
+        || (c.is_control() && c != '\n' && c != '\t')
         || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
             | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}' | '\u{3164}' | '\u{115f}'
@@ -203,9 +205,29 @@ fn repeats(command: &str) -> bool {
 }
 
 /// Words that take something away, send something out, or run a text as a program.
-const DELETES: [&str; 18] = [
-    "rm", "mv", "dd", "kill", "pkill", "rmdir", "unlink", "shred", "delete", "del", "remove",
-    "prune", "clean", "truncate", "trash", "drop", "purge", "wipe",
+const DELETES: [&str; 22] = [
+    "rimraf",
+    "erase",
+    "destroy",
+    "uninstall",
+    "rm",
+    "mv",
+    "dd",
+    "kill",
+    "pkill",
+    "rmdir",
+    "unlink",
+    "shred",
+    "delete",
+    "del",
+    "remove",
+    "prune",
+    "clean",
+    "truncate",
+    "trash",
+    "drop",
+    "purge",
+    "wipe",
 ];
 const SENDS: [&str; 6] = ["push", "publish", "deploy", "release", "upload", "sync"];
 /// `git` as a whole: a short option such as `branch -D` deletes, and no list has all of them.
@@ -299,20 +321,20 @@ fn is_range(arg: &str) -> bool {
 /// The words of a part, with single quotes only around a whole word.
 fn words(part: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
-    let mut rest = part.trim_start();
+    let mut rest = part.trim_start_matches([' ', '\t']);
     while !rest.is_empty() {
         let (word, after) = match rest.strip_prefix('\'') {
             Some(quoted) => quoted.split_once('\'')?,
             None => {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let end = rest.find([' ', '\t']).unwrap_or(rest.len());
                 rest.split_at(end)
             }
         };
-        if word.contains('\'') || !(after.is_empty() || after.starts_with(char::is_whitespace)) {
+        if word.contains('\'') || !(after.is_empty() || after.starts_with([' ', '\t'])) {
             return None;
         }
         out.push(word.to_string());
-        rest = after.trim_start();
+        rest = after.trim_start_matches([' ', '\t']);
     }
     Some(out)
 }
@@ -596,6 +618,8 @@ mod tests {
             "'rm' src/a.rs",
             "/bin/rm x",
             "find . -name x -delete",
+            "rimraf src",
+            "npx rimraf src",
             "git push",
             "git push origin main",
             "git  push --force",
@@ -708,6 +732,12 @@ mod tests {
             "'ls' 'a''b'",
             "./ls",
             "cat a\nrm a",
+            // The shell sees one word here, a program of the agent.
+            "cat\u{a0}/../gradlew",
+            "cat\u{2003}x",
+            "ls\u{3000}/x",
+            "cat\u{85}/x",
+            "cat\u{b}/x",
             "git log --output=x",
             "tee x",
             "head --help=x",

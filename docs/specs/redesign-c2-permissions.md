@@ -53,7 +53,7 @@ Both programs ask for each action, and this module gives the answer: yes, no, or
 - **Always asks:** a command that can leave the sandbox, a delete, a move, a guarded file, and each command with `git`.
 - A command that is longer than 16,000 bytes gets a no, because nobody reads it.
 
-A script that the owner allowed can change later, for example the tests of `cargo test`. The sandbox limits what it can do: it writes only in the work copy, and has no network, no git data, no logins and no way to the core.
+A script that the owner allowed can change later, for example the tests of `cargo test`. The sandbox limits what it can do: it writes only in the work copy, and has no network, no git data, no logins and no way to the core. The sentence of the answer says that the files can change.
 
 ### Claude (`provider/claude.rs`)
 
@@ -85,7 +85,7 @@ A script that the owner allowed can change later, for example the tests of `carg
 - Place: `$XDG_STATE_HOME/agentsi/worktrees/<project>/<id>`, for conversations and for stories. Branch: `agentsi/<title>-<id>`, or `story/<id>-<slug>`.
 - The first message in a mode that works makes the copy, from the present commit of the project folder. A line in the conversation says how many files with open changes are not in it, and each request has the number too.
 - With changes in its copy, a conversation also reads there, so its agent sees its own work. Without changes, `read` reads the project folder.
-- The agent can write the file `.git` of the copy. So AgentSI finds the git data from the repo and gives it to git, and never reads that file. Hooks and the file monitor are off.
+- The agent can write the file `.git` of the copy. So AgentSI finds the git data from the repo and gives it to git, and never reads that file. Hooks and the file monitor are off, and git never looks into a submodule of a copy, because its settings can name a program.
 - A story worktree of a version before 0.3.0 stays in `.worktrees/`: a story keeps its absolute path. `.worktrees/` in `.gitignore` is not necessary any more.
 - `threads.changes` gives a `version`, the tree of git with all the files. `apply`, `discard` and `delete` need it, so a yes is for what the owner saw.
 - `apply` makes the merge with `git merge-tree`, apart from the folder, and then moves the branch forward. A conflict or an open change in the same file changes nothing, and the answer names the files. It needs git 2.38.
@@ -134,7 +134,7 @@ The sandboxes make `.codex`, `.agents` or `.claude/.cc-writes` to protect the na
 - A race between a check of a path and the edit is possible for a program that runs at the same time. Claude Code checks the path again.
 - Codex: a command from a script that is not a list of plain calls asks each time. How often the real models write such scripts is not measured.
 - A diff in a request has at most 200,000 bytes, and a warning says when it is cut.
-- A submodule is empty in a work copy, and a repo inside a copy is not merged.
+- A submodule is empty in a work copy, and a repo inside a copy is not merged. An archive keeps a copy with something in a submodule. The files that git ignores go with a copy, and nothing names them.
 
 ## Acceptance criteria
 

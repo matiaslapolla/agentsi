@@ -145,12 +145,7 @@ pub(super) fn place(
         Some(work) => open(folder, &work).map_err(failed)?,
         None => make(core, row, folder)?,
     };
-    // The project can be a part of the repo that has no file in this commit.
-    let cwd = if copy.cwd().is_dir() {
-        copy.cwd()
-    } else {
-        copy.path.clone()
-    };
+    let cwd = copy.cwd();
     let root = agentsi_store::paths::data_root(None).map_err(rpc_store)?;
     Ok(Place {
         cwd,

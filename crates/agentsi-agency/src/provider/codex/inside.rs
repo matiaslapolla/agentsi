@@ -120,6 +120,25 @@ fn script(code: &str) -> Option<Vec<String>> {
             if tokens[at] == Token::Mark('[') && !starts_list {
                 return None;
             }
+            // `{"constructor": r}` reaches such a name too.
+            let next = tokens.get(at + 1);
+            if matches!(tokens[at], Token::Text(_)) && next == Some(&Token::Mark(':')) {
+                return None;
+            }
+            // Only a function that this module knows is called: another one could make code from
+            // a text.
+            if tokens[at] == Token::Mark('(')
+                && let Some(before) = at.checked_sub(1).map(|i| &tokens[i])
+            {
+                let known = match before {
+                    Token::Word(w) => ["text", "all", "stringify", "await"].contains(&w.as_str()),
+                    Token::Mark(m) => "(=,[;".contains(*m),
+                    _ => false,
+                };
+                if !known {
+                    return None;
+                }
+            }
             at += 1;
             continue;
         };
@@ -340,6 +359,11 @@ mod tests {
             "({}).__proto__.sandbox_permissions = 'x'; tools.exec_command({cmd: 'make'})",
             "r.constructor.prototype.x = 1; tools.exec_command({cmd: 'make'})",
             "r['constructor']; tools.exec_command({cmd: 'make'})",
+            "const {\"constructor\": r} = text; const result = r(\"return tools.exec_command({cmd:'make', sandbox_permissions:'require_escalated'})\"); text(await result());",
+            "const {'constructor': r} = text;",
+            "r('x')",
+            "(r)('x')",
+            "text(r)('x')",
             "eval('x'); tools.exec_command({cmd: 'make'})",
             "tools.exec_command({cmd: `make ${r}`})",
             "tools.exec_command({cmd: 'm\\u0061ke'})",

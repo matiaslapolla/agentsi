@@ -406,9 +406,29 @@ impl Copy {
         })
     }
 
-    /// Where an agent works: the project folder in the copy.
+    /// Where an agent works: the project folder in the copy, or the whole copy when this commit
+    /// does not have it. An agent can put a link there, and the sandbox can write in the folder
+    /// where a program starts, so a folder that leads out of the copy does not count.
     pub fn cwd(&self) -> PathBuf {
-        self.path.join(&self.repo.inside)
+        let real = std::fs::canonicalize(self.path.join(&self.repo.inside)).ok();
+        let root = std::fs::canonicalize(&self.path).ok();
+        match (real, root) {
+            (Some(real), Some(root)) if real.is_dir() && real.starts_with(&root) => real,
+            _ => self.path.clone(),
+        }
+    }
+
+    /// The submodules in an index of the copy.
+    fn submodules(&self, index: Option<&Path>) -> Result<Vec<String>> {
+        let all = self
+            .git(index, &["ls-files", "--stage", "-z"])?
+            .ok("AgentSI cannot read the work copy")?;
+        Ok(all
+            .parts()
+            .iter()
+            .filter(|p| p.starts_with("160000 "))
+            .filter_map(|p| p.split_once('\t').map(|(_, path)| path.to_string()))
+            .collect())
     }
 
     /// The git data of the copy, from the side of the repo.
@@ -479,7 +499,16 @@ impl Copy {
             self.git(Some(&index), &["read-tree", &self.base])?
                 .ok("AgentSI cannot read the work copy")?;
         }
-        self.git(Some(&index), &["add", "--all", "--", "."])?
+        // For a submodule, git would start another git in its folder. That one reads settings
+        // that the agent can write, and a filter there is a program.
+        let submodules: Vec<String> = self
+            .submodules(Some(&index))?
+            .iter()
+            .map(|p| format!(":(top,exclude,literal){p}"))
+            .collect();
+        let mut add = vec!["add", "--all", "--", "."];
+        add.extend(submodules.iter().map(String::as_str));
+        self.git(Some(&index), &add)?
             .ok("AgentSI cannot read the changes of the work copy")?;
         self.git(Some(&index), &["write-tree"])?
             .ok("AgentSI cannot read the changes of the work copy")
@@ -576,7 +605,12 @@ impl Copy {
         let committed = self
             .head()
             .is_some_and(|h| !self.repo.is_ancestor(&h, &self.base));
-        Ok(n.max(u32::from(committed)))
+        // A submodule is an empty folder in a copy. Anything in it is work that git does not see.
+        let hidden = self
+            .submodules(None)?
+            .iter()
+            .any(|p| std::fs::read_dir(self.path.join(p)).is_ok_and(|mut d| d.next().is_some()));
+        Ok(n.max(u32::from(committed || hidden)))
     }
 
     /// Merges the changes into the branch `into` of the project folder. The merge is made
