@@ -182,73 +182,78 @@ fn main() {
                 window.focus(&pane.focus_handle(cx), cx);
                 pane
             });
-            let (handle, pane) = opened.expect("open the pane window");
-            let out = pty.clone();
-            cx.subscribe(&pane, move |pane, event, cx| match event {
-                PaneEvent::Output(PaneOutput::Input(b) | PaneOutput::Auto(b)) => {
-                    let _ = out.write(b);
-                }
-                PaneEvent::Output(PaneOutput::Resize { cols, rows }) => {
-                    let _ = out.resize(PtySize {
-                        cols: *cols,
-                        rows: *rows,
-                    });
-                }
-                PaneEvent::Output(PaneOutput::Focus(f)) => {
-                    if let Some(b) = pane.read(cx).focus_report(*f) {
-                        let _ = out.write(&b);
-                    }
-                }
-                PaneEvent::Title(t) => {
-                    let t = t.clone();
-                    let _ = handle.update(cx, |_, window, _| window.set_window_title(&t));
-                }
-                PaneEvent::OpenLink(Link::Url(url)) => cx.open_url(url),
-                PaneEvent::OpenLink(Link::Path { .. })
-                | PaneEvent::ContextMenu(_)
-                | PaneEvent::Bell => {}
-            })
-            .detach();
-            let feed = pane.clone();
             cx.spawn(async move |cx| {
-                while let Some((t, mut bytes)) = rx.next().await {
-                    while let Ok((_, more)) = rx.try_recv() {
-                        bytes.extend(more);
-                    }
-                    feed.update(cx, |p, cx| p.feed(&bytes, t, cx));
-                }
-                // The program ended. A bench keeps the window until its report.
-                if bench.is_none() {
-                    cx.update(|cx| cx.quit());
-                }
-            })
-            .detach();
-            let typed = pty.clone();
-            let script = args.script;
-            cx.spawn(async move |cx| {
-                for (delay, bytes) in script {
-                    cx.background_executor().timer(delay).await;
-                    let _ = typed.write(&bytes);
-                }
-            })
-            .detach();
-            if let Some(after) = args.exit_after {
-                let dump = args.dump.clone();
-                let quit_pane = pane.clone();
-                let child = pty.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(after).await;
-                    cx.update(|cx| {
-                        if let Some(path) = &dump {
-                            let text = quit_pane.read(cx).text_lines().join("\n");
-                            let _ = std::fs::write(path, text + "\n");
+                let (handle, pane) = opened.await.expect("open the pane window");
+                cx.update(|cx| {
+                    let out = pty.clone();
+                    cx.subscribe(&pane, move |pane, event, cx| match event {
+                        PaneEvent::Output(PaneOutput::Input(b) | PaneOutput::Auto(b)) => {
+                            let _ = out.write(b);
                         }
-                        let _ = child.kill();
-                        cx.quit();
-                    });
-                })
-                .detach();
-            }
+                        PaneEvent::Output(PaneOutput::Resize { cols, rows }) => {
+                            let _ = out.resize(PtySize {
+                                cols: *cols,
+                                rows: *rows,
+                            });
+                        }
+                        PaneEvent::Output(PaneOutput::Focus(f)) => {
+                            if let Some(b) = pane.read(cx).focus_report(*f) {
+                                let _ = out.write(&b);
+                            }
+                        }
+                        PaneEvent::Title(t) => {
+                            let t = t.clone();
+                            let _ = handle.update(cx, |_, window, _| window.set_window_title(&t));
+                        }
+                        PaneEvent::OpenLink(Link::Url(url)) => cx.open_url(url),
+                        PaneEvent::OpenLink(Link::Path { .. })
+                        | PaneEvent::ContextMenu(_)
+                        | PaneEvent::Bell => {}
+                    })
+                    .detach();
+                    let feed = pane.clone();
+                    cx.spawn(async move |cx| {
+                        while let Some((t, mut bytes)) = rx.next().await {
+                            while let Ok((_, more)) = rx.try_recv() {
+                                bytes.extend(more);
+                            }
+                            feed.update(cx, |p, cx| p.feed(&bytes, t, cx));
+                        }
+                        // The program ended. A bench keeps the window until its report.
+                        if bench.is_none() {
+                            cx.update(|cx| cx.quit());
+                        }
+                    })
+                    .detach();
+                    let typed = pty.clone();
+                    let script = args.script;
+                    cx.spawn(async move |cx| {
+                        for (delay, bytes) in script {
+                            cx.background_executor().timer(delay).await;
+                            let _ = typed.write(&bytes);
+                        }
+                    })
+                    .detach();
+                    if let Some(after) = args.exit_after {
+                        let dump = args.dump.clone();
+                        let quit_pane = pane.clone();
+                        let child = pty.clone();
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(after).await;
+                            cx.update(|cx| {
+                                if let Some(path) = &dump {
+                                    let text = quit_pane.read(cx).text_lines().join("\n");
+                                    let _ = std::fs::write(path, text + "\n");
+                                }
+                                let _ = child.kill();
+                                cx.quit();
+                            });
+                        })
+                        .detach();
+                    }
+                });
+            })
+            .detach();
             cx.activate(true);
         });
 }

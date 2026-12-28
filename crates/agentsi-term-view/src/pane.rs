@@ -26,7 +26,7 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, DispatchPhase, Entity,
     EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Path, PathBuilder, Pixels, Point,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point,
     Render, ScrollDelta, ScrollEvent, ShapedLine, SharedString, StatefulInteractiveElement,
     StrikethroughStyle, StyleRefinement, Styled, Subscription, TextAlign, TextRun, UnderlineStyle,
     WeakEntity, Window, canvas, div, fill, outline, point, px, size as gsize,
@@ -1285,8 +1285,18 @@ fn shape_run(r: &Run, m: &Metrics, window: &Window) -> ShapedLine {
 
 /// One part of a shape cell, placed in a cell whose origin is at zero.
 enum Part {
-    Quad { bounds: Bounds<Pixels>, alpha: f32 },
-    Path(Path<Pixels>),
+    Quad {
+        bounds: Bounds<Pixels>,
+        alpha: f32,
+    },
+    /// A line, or a curve with a control point. A built `Path` cannot move, so each cell
+    /// builds its own.
+    Stroke {
+        from: Point<Pixels>,
+        ctrl: Option<Point<Pixels>>,
+        to: Point<Pixels>,
+        width: Pixels,
+    },
 }
 
 /// A shape character and the bits of the cell width and height.
@@ -1296,8 +1306,7 @@ type ShapeKey = (char, u32, u32);
 const SHAPE_CACHE_MAX: usize = 4096;
 
 thread_local! {
-    /// The parts of each shape character at each cell size. A path costs a tessellation, so the
-    /// pane makes it once and moves a copy to each cell.
+    /// The parts of each shape character at each cell size.
     static SHAPE_PARTS: RefCell<HashMap<ShapeKey, Rc<[Part]>>> = RefCell::default();
 }
 
@@ -1309,31 +1318,31 @@ fn shape_parts(ch: char, w: f32, h: f32) -> Rc<[Part]> {
     let at = |(x, y): (f32, f32)| point(px(x), px(y));
     let parts: Rc<[Part]> = shapes(ch, w, h)
         .into_iter()
-        .filter_map(|shape| match shape {
-            Shape::Rect { x, y, w, h, alpha } => Some(Part::Quad {
+        .map(|shape| match shape {
+            Shape::Rect { x, y, w, h, alpha } => Part::Quad {
                 bounds: Bounds {
                     origin: at((x, y)),
                     size: gsize(px(w), px(h)),
                 },
                 alpha,
-            }),
+            },
             Shape::Curve {
                 from,
                 ctrl,
                 to,
                 width,
-            } => {
-                let mut p = PathBuilder::stroke(px(width));
-                p.move_to(at(from));
-                p.curve_to(at(to), at(ctrl));
-                p.build().ok().map(Part::Path)
-            }
-            Shape::Line { from, to, width } => {
-                let mut p = PathBuilder::stroke(px(width));
-                p.move_to(at(from));
-                p.line_to(at(to));
-                p.build().ok().map(Part::Path)
-            }
+            } => Part::Stroke {
+                from: at(from),
+                ctrl: Some(at(ctrl)),
+                to: at(to),
+                width: px(width),
+            },
+            Shape::Line { from, to, width } => Part::Stroke {
+                from: at(from),
+                ctrl: None,
+                to: at(to),
+                width: px(width),
+            },
         })
         .collect();
     SHAPE_PARTS.with_borrow_mut(|c| {
@@ -1358,13 +1367,21 @@ fn paint_shape(ch: char, color: Hsla, cell: Bounds<Pixels>, window: &mut Window)
                 };
                 window.paint_quad(fill(b, c));
             }
-            Part::Path(path) => {
-                let mut path = path.clone();
-                path.bounds.origin += cell.origin;
-                for v in &mut path.vertices {
-                    v.xy_position += cell.origin;
+            Part::Stroke {
+                from,
+                ctrl,
+                to,
+                width,
+            } => {
+                let mut p = PathBuilder::stroke(*width);
+                p.move_to(cell.origin + *from);
+                match ctrl {
+                    Some(ctrl) => p.curve_to(cell.origin + *to, cell.origin + *ctrl),
+                    None => p.line_to(cell.origin + *to),
                 }
-                window.paint_path(path, color);
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, color);
+                }
             }
         }
     }

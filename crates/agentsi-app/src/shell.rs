@@ -839,6 +839,13 @@ impl Shell {
         self.bench.as_ref()
     }
 
+    /// The bench that times each frame of this window.
+    fn stream_bench(&self) -> Option<&Bench> {
+        self.bench
+            .as_ref()
+            .filter(|b| b.kind() == BenchKind::Stream)
+    }
+
     pub fn open(&self) -> &Rc<RefCell<Open>> {
         &self.open
     }
@@ -1764,6 +1771,9 @@ fn shell_argv_for(remote: bool, cx: &App) -> Vec<String> {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(b) = self.stream_bench() {
+            b.frame_start();
+        }
         let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
         let top_row = self.top_row(window, cx);
         let left = self.pane_column(Side::Left, window, cx);
@@ -2170,6 +2180,7 @@ impl Render for Shell {
                     .children(right),
             )
             .children(self.layers(cx))
+            .when_some(self.stream_bench(), |el, b| el.child(b.frame_end()))
     }
 }
 

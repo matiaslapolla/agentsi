@@ -1,4 +1,4 @@
-//! Bench mode: `--bench <idle|scroll|terminal|start|attention|alert|open|keys|tui> --seconds <n> --json`.
+//! Bench mode: `--bench <idle|scroll|terminal|start|attention|alert|open|keys|tui|stream> --seconds <n> --json`.
 //!
 //! A view puts `Bench::marker` in its root and calls `Bench::start` in its context.
 //! The marker records the time of each paint and each input event. After a warm-up,
@@ -40,6 +40,8 @@ pub enum BenchKind {
     Keys,
     /// Play a TUI replay into a pane and take the time from each PTY read to its paint.
     Tui,
+    /// Stream a long Markdown reply into the conversation and take the time of each frame.
+    Stream,
 }
 
 impl BenchKind {
@@ -54,6 +56,7 @@ impl BenchKind {
             "open" => BenchKind::Open,
             "keys" => BenchKind::Keys,
             "tui" => BenchKind::Tui,
+            "stream" => BenchKind::Stream,
             _ => return None,
         })
     }
@@ -68,6 +71,7 @@ impl BenchKind {
             BenchKind::Open => "open",
             BenchKind::Keys => "keys",
             BenchKind::Tui => "tui",
+            BenchKind::Stream => "stream",
         }
     }
 
@@ -96,7 +100,7 @@ pub struct BenchArgs {
     pub replay: Option<String>,
 }
 
-pub const USAGE: &str = "usage: --bench <idle|scroll|terminal|start|attention|alert|open|keys|tui> [--seconds <0.1..3600>] \
+pub const USAGE: &str = "usage: --bench <idle|scroll|terminal|start|attention|alert|open|keys|tui|stream> [--seconds <0.1..3600>] \
 [--warmup-ms <0..600000>] [--speed <px/s>] [--runs <1..100>] [--replay <claude|nvim|htop>] [--unfocused] [--json]";
 
 /// The TUI replays of `verification/replays/`.
@@ -119,6 +123,10 @@ const ATTENTION_P95_MS: f64 = 100.;
 const OPEN_P99_MS: f64 = 100.;
 const KEYS_P99_MS: f64 = 16.;
 const TUI_P99_MS: f64 = 8.;
+/// The pass line of `docs/adr/0009-the-app-builds-its-own-kit-on-gpui-base.md`, for a real GPU.
+const STREAM_P95_MS: f64 = 16.;
+/// With fewer frames, the conversation did not draw the stream.
+const STREAM_FRAMES_MIN: usize = 20;
 /// The open bench opens and closes one terminal this many times: one sample each.
 pub const OPEN_RUNS: usize = 50;
 /// The alert bench waits this long after the `blocked` state before it counts frames.
@@ -218,6 +226,14 @@ struct State {
     paints: Vec<Instant>,
     first_paint_unix_ms: Option<f64>,
     latencies: Vec<(Instant, f64)>,
+    /// When the root view of the frame that draws now started to render.
+    frame_from: Option<Instant>,
+    /// The time of each frame up to the end of its paint, and up to its present.
+    layouts: Vec<(Instant, f64)>,
+    frames: Vec<(Instant, f64)>,
+    /// The stream bench sent its whole reply.
+    streamed: bool,
+    gpu: Option<String>,
     window_from: Option<Instant>,
     cpu_from: Option<f64>,
     active: Vec<bool>,
@@ -249,6 +265,13 @@ pub struct Report {
     pub fps: f64,
     pub interval_ms: Stats,
     pub latency_ms: Stats,
+    /// The stream bench: the time of a frame on the window thread before the present: the
+    /// render, the layout and the paint.
+    pub layout_ms: Stats,
+    /// The stream bench: `layout_ms` plus the present, so it depends on the GPU driver.
+    pub frame_ms: Stats,
+    pub cpu: Option<String>,
+    pub gpu: Option<String>,
     pub refresh_ms: Option<f64>,
     pub first_paint_ms: Option<f64>,
     pub first_paint_unix_ms: Option<f64>,
@@ -326,6 +349,11 @@ impl Bench {
             paints: Vec::new(),
             first_paint_unix_ms: None,
             latencies: Vec::new(),
+            frame_from: None,
+            layouts: Vec::new(),
+            frames: Vec::new(),
+            streamed: false,
+            gpu: None,
             window_from: None,
             cpu_from: None,
             active: Vec::new(),
@@ -383,6 +411,43 @@ impl Bench {
             },
         )
         .size_0()
+    }
+
+    /// The root view calls it first in its `render`, and draws [`Bench::frame_end`] as its last
+    /// child. Together they time each frame of the stream bench.
+    pub fn frame_start(&self) {
+        self.0.borrow_mut().frame_from = Some(Instant::now());
+    }
+
+    /// An empty element that ends the time of the frame that [`Bench::frame_start`] started.
+    pub fn frame_end(&self) -> impl IntoElement + use<> {
+        let b = self.clone();
+        canvas(
+            |_, _, _| (),
+            move |_, _, _, cx| {
+                let Some(from) = b.0.borrow_mut().frame_from.take() else {
+                    return;
+                };
+                let ms = move || from.elapsed().as_secs_f64() * 1000.;
+                b.0.borrow_mut().layouts.push((Instant::now(), ms()));
+                // The window thread presents the frame right after this paint, so a task
+                // sees the end of the present. A task that was already in the queue runs first and
+                // counts too, so the value is an upper bound.
+                cx.spawn(async move |_| b.0.borrow_mut().frames.push((Instant::now(), ms())))
+                    .detach();
+            },
+        )
+        .size_0()
+    }
+
+    /// The warm-up ended and the measurement runs.
+    pub fn measuring(&self) -> bool {
+        self.0.borrow().window_from.is_some()
+    }
+
+    /// The stream bench sent its whole reply. Without it, the report gives no verdict.
+    pub fn stream_done(&self) {
+        self.0.borrow_mut().streamed = true;
     }
 
     /// Records one latency sample, for example from a PTY read to its paint.
@@ -453,6 +518,9 @@ impl Bench {
                         s.cpu_from = proc_stat().map(|p| p.cpu_ms);
                         s.active.push(window.is_window_active());
                         s.refresh = window.refresh_interval(cx);
+                        s.gpu = window.gpu_specs().map(|g| {
+                            format!("{} ({} {})", g.device_name, g.driver_name, g.driver_info)
+                        });
                     });
                     cx.background_executor()
                         .timer(Duration::from_secs_f64(args.seconds))
@@ -481,13 +549,18 @@ impl Bench {
             .map(|w| w[1].duration_since(w[0]).as_secs_f64() * 1000.)
             .collect::<Vec<_>>();
         let interval_ms = Stats::of(intervals);
-        let latency_ms = Stats::of(
-            s.latencies
-                .iter()
-                .filter(|(t, _)| *t >= from)
-                .map(|(_, ms)| *ms)
-                .collect(),
-        );
+        let measured = |samples: &[(Instant, f64)]| {
+            Stats::of(
+                samples
+                    .iter()
+                    .filter(|(t, _)| *t >= from)
+                    .map(|(_, ms)| *ms)
+                    .collect(),
+            )
+        };
+        let latency_ms = measured(&s.latencies);
+        let layout_ms = measured(&s.layouts);
+        let frame_ms = measured(&s.frames);
         let refresh_ms = s.refresh.map(|d| d.as_secs_f64() * 1000.);
         let first_paint_ms = s
             .paints
@@ -517,6 +590,8 @@ impl Bench {
                 .then_some(latency_ms.n >= OPEN_RUNS && latency_ms.p99 < OPEN_P99_MS),
             BenchKind::Keys => (latency_ms.n > 0).then_some(latency_ms.p99 < KEYS_P99_MS),
             BenchKind::Tui => (latency_ms.n > 0).then_some(latency_ms.p99 < TUI_P99_MS),
+            BenchKind::Stream => (s.streamed && frame_ms.n >= STREAM_FRAMES_MIN)
+                .then_some(frame_ms.p95 <= STREAM_P95_MS),
             BenchKind::Start => {
                 first_paint_ms.map(|f| f + process_age_at_main_ms.unwrap_or(0.) <= START_P95_MS)
             }
@@ -541,6 +616,10 @@ impl Bench {
             },
             interval_ms,
             latency_ms,
+            layout_ms,
+            frame_ms,
+            cpu: cpu_name(),
+            gpu: s.gpu.clone(),
             refresh_ms,
             first_paint_ms,
             first_paint_unix_ms: s.first_paint_unix_ms,
@@ -571,6 +650,10 @@ impl Report {
             "fps": self.fps,
             "interval_ms": self.interval_ms.json(),
             "latency_ms": self.latency_ms.json(),
+            "layout_ms": self.layout_ms.json(),
+            "frame_ms": self.frame_ms.json(),
+            "cpu": self.cpu,
+            "gpu": self.gpu,
             "refresh_ms": self.refresh_ms,
             "first_paint_ms": self.first_paint_ms,
             "first_paint_unix_ms": self.first_paint_unix_ms,
@@ -588,8 +671,25 @@ impl Report {
     }
 
     pub fn to_text(&self) -> String {
+        let line = |name: &str, s: &Stats| {
+            format!(
+                "{name} n {}, p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+                s.n, s.p50, s.p95, s.max
+            )
+        };
+        let stream = if self.kind == BenchKind::Stream {
+            format!(
+                "; {}; {}; cpu {}; gpu {}",
+                line("frame", &self.frame_ms),
+                line("layout", &self.layout_ms),
+                self.cpu.as_deref().unwrap_or("?"),
+                self.gpu.as_deref().unwrap_or("?"),
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "bench {}: {} frames in {:.1} s ({:.2} fps), {} before the window; interval p50 {:.2} ms, p95 {:.2} ms; latency n {}, p95 {:.2} ms, p99 {:.2} ms; refresh {} ms; first paint {} ms; focus changes {}; input events {}; valid {}; pass {:?}",
+            "bench {}: {} frames in {:.1} s ({:.2} fps), {} before the window; interval p50 {:.2} ms, p95 {:.2} ms; latency n {}, p95 {:.2} ms, p99 {:.2} ms; refresh {} ms; first paint {} ms; focus changes {}; input events {}{stream}; valid {}; pass {:?}",
             self.kind.name(),
             self.frames,
             self.seconds,
@@ -698,6 +798,17 @@ fn process_age_ms() -> Option<f64> {
         .parse()
         .ok()?;
     Some((uptime * 1000. - proc_stat()?.start_ms).max(0.))
+}
+
+/// The model and the thread count of the processor (Linux).
+fn cpu_name() -> Option<String> {
+    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let model = info
+        .lines()
+        .find_map(|l| l.strip_prefix("model name")?.split_once(": "))?
+        .1;
+    let threads = info.lines().filter(|l| l.starts_with("processor")).count();
+    Some(format!("{model}, {threads} threads"))
 }
 
 fn process_rss_mb() -> Option<f64> {
@@ -946,6 +1057,35 @@ mod tests {
         let mut slow = vec![3.; 500];
         slow[..10].fill(8.);
         assert_eq!(measured("tui --replay htop", &slow).pass, Some(false));
+    }
+
+    #[test]
+    fn the_stream_bench_passes_on_the_p95_of_the_frame_time() {
+        let report = |layout: &[f64], frame: &[f64], done: bool| {
+            let b = measuring("stream");
+            if done {
+                b.stream_done();
+            }
+            let now = Instant::now();
+            let mut s = b.0.borrow_mut();
+            s.window_from = Some(now);
+            // A sample of the warm-up does not count.
+            s.frames
+                .extend(now.checked_sub(Duration::from_secs(1)).map(|t| (t, 900.)));
+            s.layouts.extend(layout.iter().map(|ms| (now, *ms)));
+            s.frames.extend(frame.iter().map(|ms| (now, *ms)));
+            drop(s);
+            b.report()
+        };
+        assert_eq!(report(&[], &[], true).pass, None);
+        assert_eq!(report(&[3.; 5], &[12.; 5], true).pass, None);
+        assert_eq!(report(&[3.; 100], &[12.; 100], false).pass, None);
+        let r = report(&[3.; 100], &[12.; 100], true);
+        assert_eq!(
+            (r.layout_ms.p95, r.frame_ms.max, r.pass),
+            (3., 12., Some(true))
+        );
+        assert_eq!(report(&[3.; 100], &[17.; 100], true).pass, Some(false));
     }
 
     #[test]

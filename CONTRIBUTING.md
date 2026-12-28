@@ -44,7 +44,7 @@ The Rust rebuild lives in `crates/`. `crates/README.md` lists the crates. The Ty
 
    On Arch: `base-devel clang cmake wayland libxkbcommon-x11 fontconfig freetype2 alsa-lib vulkan-icd-loader`.
 
-2. Install Rust with `rustup`. `rust-toolchain.toml` pins Rust 1.99.1.
+2. Install Rust with `rustup`. `rust-toolchain.toml` pins Rust 1.101.0.
 3. Get Zig 0.17.0. `mise install` reads `mise.toml`. Without mise, run `scripts/zig.sh`. It prints a Zig 0.17.0 path, and it downloads a checksummed copy into `~/.cache/agentsi/zig/0.17.0/` when none is on the machine.
 4. Share one target folder between worktrees: `export CARGO_TARGET_DIR=~/.cache/agentsi-target`. Cargo locks the folder, so two builds wait for each other.
 5. Build and test:

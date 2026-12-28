@@ -29,6 +29,6 @@ Each binary prints `<name> <version>` for `--version`. Until the switch-over, th
 ## Rules
 
 - Pin shared crates in `[workspace.dependencies]` of the root `Cargo.toml`. A crate uses `dep = { workspace = true }`.
-- `gpui-pre`, `gpui-pre-platform` and `gpui-kit` stay pinned with `=`. The `wayland` feature is required.
+- `gpui`, `gpui_platform`, `gpui_renderer_wgpu` and `gpui-kit` stay pinned with `=` and move together (ADR 0009). The `wayland` feature is required.
 - Set `CARGO_TARGET_DIR=~/.cache/agentsi-target`.
 - Before a commit, run `cargo check`, `cargo clippy --workspace -- -D warnings`, `cargo nextest run --workspace` and `cargo test --doc --workspace`.
