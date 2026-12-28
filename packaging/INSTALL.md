@@ -40,14 +40,13 @@ Run the same command again. An install of version 0.2.0 updates in place: the sc
 
 The script never restarts the core, because that ends your open terminals. When the core or the app runs the old version, the script says what to do.
 
-In Claude Code, open the repo of a product and run `/agentsi`. The setup registers the product in the registry.
-
 ## 4. The app
 
 1. Open AgentSI from the launcher, or run `agentsi-app`.
-2. Open Settings with `Ctrl+,`. In "Voice models", download the speech-in model, the voice and the voice detector.
-3. On Hyprland: in the section "Dictation key", pick a key, then add the include line that the section shows to the end of `~/.config/hypr/hyprland.lua`. On another compositor, the section shows the two commands to bind by hand.
+2. Open Settings with `Ctrl+,`. In the section "Voice", under "Downloads", download the models for dictation, for the voice and for the voice detector.
+3. On Hyprland: in the section "Dictate and Talk", pick a key, then add the include line that the section shows to the end of `~/.config/hypr/hyprland.lua`. On another compositor, the section shows the two commands to bind by hand.
 4. Read the guide: use the palette entry "Open the guide". The app holds the guide.
+5. Add your first project with "Add a project". To work with its agents in Claude Code, open its repo there and run `/agentsi`.
 
 ## When something fails
 
