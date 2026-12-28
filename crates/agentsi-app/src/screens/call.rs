@@ -16,6 +16,7 @@ use agentsi_proto::call_api::{
     CallAudio, CallAudioParams, CallCancel, CallCancelParams, CallGet, CallGetParams,
     CallGetResult, CallHeard, CallHeardParams, CallRender, CallRenderParams, Segment, decode_pcm,
 };
+use agentsi_proto::speech_api::{Stop, StopParams};
 use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{AgentCard, Button, Card, Force, neutral_tag, status_tag};
 use agentsi_ui::tokens::{
@@ -327,6 +328,12 @@ impl CallScreen {
         }
         self.load_tape(cx);
         self.flash = None;
+        // Only one thing plays: the pill stops first.
+        let stop = self.core.read(cx).link.call::<Stop>(&StopParams::default());
+        cx.background_spawn(async move {
+            let _ = stop.await;
+        })
+        .detach();
         match self.player.play() {
             Ok(()) => self.start_ticker(cx),
             Err(e) => self.fail(e, cx),
@@ -545,6 +552,18 @@ impl Calls {
         let calls = cx.default_global::<Calls>();
         calls.0.retain(|w| w.upgrade().is_some());
         calls.0.push(screen);
+    }
+
+    /// Pauses each call that plays.
+    pub fn pause(cx: &mut App) {
+        let calls = cx.try_global::<Calls>().map_or(Vec::new(), |c| c.0.clone());
+        for call in calls.iter().filter_map(WeakEntity::upgrade) {
+            call.update(cx, |c, cx| {
+                if c.playing() {
+                    c.pause(cx);
+                }
+            });
+        }
     }
 
     /// The call screen in view that the owner used last.
@@ -1083,8 +1102,10 @@ mod tests {
         ui.fill_tape(10);
         ui.screen.update(ui.cx, |s, cx| s.toggle_play(cx));
         assert_eq!(*ui.log.lock().unwrap(), ["play"]);
-        // The first play asks the core for the samples.
         ui.cx.run_until_parked();
+        // Only one thing plays, so the pill stops.
+        assert_eq!(sent(&mut ui.other).unwrap()["method"], "voice.stop");
+        // The first play asks the core for the samples.
         let req = sent(&mut ui.other).expect("a request");
         assert_eq!(req["method"], "call.audio");
         assert_eq!(

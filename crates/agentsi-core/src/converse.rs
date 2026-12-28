@@ -1,10 +1,10 @@
 //! Conversation mode in the core.
 //!
-//! The mode talks to one pane. `voice.converse` starts it for the focused pane (or the pane in
-//! the call), turns on voice mode of that pane, and tells the pill with `converse.state`. While
+//! Talk is its name on the screen. The mode talks to one pane. `voice.converse` starts it for the
+//! focused pane (or the pane in the call), and tells the pill with `converse.state`. While
 //! the mode runs, `voice.transcript` submits the text of each turn to the target pane, and a
 //! reply with nothing to speak sends `converse.state` with `silent_reply`, so the pill listens
-//! again. A stop puts voice mode back as it was. The mode ends when the target pane closes.
+//! again. The mode ends when the target pane closes.
 //!
 //! A compositor bind of the owner runs `agentsi-core converse toggle` on press.
 
@@ -24,28 +24,21 @@ use std::time::Duration;
 const USAGE: &str = "usage: agentsi-core converse <start|stop|toggle>";
 const CALL_LIMIT: Duration = Duration::from_secs(5);
 
-/// The mode that runs: its pane, and voice mode of that pane before the start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Active {
-    pub terminal: String,
-    pub voice_was_on: bool,
-}
-
 fn announce(core: &Core, state: ConverseStateKind, terminal: Option<String>) {
     core.publish::<ConverseState>(&ConverseStateParams { state, terminal });
 }
 
 /// The pane of the mode that runs.
 pub fn target(core: &Core) -> Option<String> {
-    lock(&core.converse).as_ref().map(|a| a.terminal.clone())
+    lock(&core.converse).clone()
 }
 
-/// Ends the mode and puts voice mode back. It does nothing when no mode runs, or when
+/// Ends the mode. It does nothing when no mode runs, or when
 /// `only` names another pane than the target. Gives true when a mode ended.
 pub fn end(core: &Core, only: Option<&str>) -> bool {
     let ended = {
         let mut active = lock(&core.converse);
-        if only.is_some_and(|id| active.as_ref().is_none_or(|a| a.terminal != id)) {
+        if only.is_some_and(|id| active.as_deref() != Some(id)) {
             return false;
         }
         active.take()
@@ -53,11 +46,7 @@ pub fn end(core: &Core, only: Option<&str>) -> bool {
     let Some(ended) = ended else {
         return false;
     };
-    // The pane may be gone: nothing is left to restore then.
-    if let Ok(term) = core.terminals.get(&ended.terminal) {
-        term.voice_mode(Some(ended.voice_was_on));
-    }
-    announce(core, ConverseStateKind::Stopped, Some(ended.terminal));
+    announce(core, ConverseStateKind::Stopped, Some(ended));
     true
 }
 
@@ -91,7 +80,7 @@ fn start(core: &Core, terminal: Option<String>) -> Result<ConverseResult, RpcErr
             "Focus a pane first.",
         ));
     };
-    let term = core.terminals.get(&id)?;
+    core.terminals.get(&id)?;
     // The same pane again changes nothing. Another pane takes over.
     if target(core).as_deref() == Some(id.as_str()) {
         return Ok(ConverseResult {
@@ -100,12 +89,9 @@ fn start(core: &Core, terminal: Option<String>) -> Result<ConverseResult, RpcErr
         });
     }
     end(core, None);
-    let voice_was_on = term.voice_on();
-    term.voice_mode(Some(true));
-    *lock(&core.converse) = Some(Active {
-        terminal: id.clone(),
-        voice_was_on,
-    });
+    *lock(&core.converse) = Some(id.clone());
+    // The microphone opens now, and it must not hear a play.
+    core.speech.stop(core, None);
     announce(core, ConverseStateKind::Started, Some(id.clone()));
     Ok(ConverseResult {
         on: true,

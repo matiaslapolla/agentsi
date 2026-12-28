@@ -16,20 +16,14 @@ use agentsi_proto::models_api::{
     ModelsListResult, ModelsVoices, RoleVoice, VoicesResult,
 };
 use agentsi_proto::rpc::ErrorKind;
-use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use agentsi_voice::Lang;
+use agentsi_voice::voices::{KOKORO, Voices};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// `agentsi_voice::tts::Voices` reads the same file, but it sits behind the `tts` feature,
-/// which links ONNX Runtime into the core. So the core repeats its rules here.
-const VOICES: &str = include_str!("../../../agentsi-voice/voices.toml");
-/// The engines that `voices.toml` may name. The pill speaks only Kokoro, and uses the
-/// default voice for a role with another engine.
-const ENGINES: [&str; 3] = ["kokoro", "piper", "chatterbox"];
-const KOKORO: &str = "kokoro";
 /// At most 10 progress events each second, so the app draws at most 10 frames each second.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
@@ -228,6 +222,12 @@ impl Models {
         }
     }
 
+    /// The model `id` is on the disk, with each file. It reads the folder of the model.
+    pub fn is_downloaded(&self, id: &str) -> bool {
+        self.model(id)
+            .is_ok_and(|m| self.info(m).state == ModelState::Downloaded)
+    }
+
     /// The number of downloaded models and the number of models of the catalog.
     pub fn downloaded(&self) -> (usize, usize) {
         let models = self.catalog.models();
@@ -393,94 +393,71 @@ async fn delete(ctx: Ctx, p: ModelParams) -> Result<ModelInfo, RpcError> {
     .await
 }
 
-#[derive(Deserialize)]
-struct VoicesFile {
-    lang: Option<String>,
-    default: String,
-    #[serde(default)]
-    roles: BTreeMap<String, String>,
-}
-
 async fn voices(ctx: Ctx, _: Empty) -> Result<VoicesResult, RpcError> {
     blocking(&ctx, |_| {
+        let lang = crate::speech::Voicing::read().spoken();
         let path = agentsi_store::paths::data_root(None)
             .ok()
             .map(|root| root.join("voices.toml"))
             .filter(|p| p.is_file());
-        let (source, text) = match &path {
-            Some(p) => (
-                p.display().to_string(),
-                std::fs::read_to_string(p).map_err(|e| RpcError::internal(e.to_string()))?,
-            ),
-            None => ("built-in".to_string(), VOICES.to_string()),
-        };
-        parse_voices(&source, &text)
+        match &path {
+            None => Ok(rows("built-in", Voices::builtin(), lang)),
+            Some(p) => {
+                let text =
+                    std::fs::read_to_string(p).map_err(|e| RpcError::internal(e.to_string()))?;
+                parse_voices(&p.display().to_string(), &text, lang)
+            }
+        }
     })
     .await
 }
 
-/// The rows of `voices.toml`. The pill reads the same file with `agentsi_voice::tts::Voices`.
-fn parse_voices(source: &str, text: &str) -> Result<VoicesResult, RpcError> {
-    let file: VoicesFile = toml::from_str(text).map_err(|e| {
+fn parse_voices(source: &str, text: &str, lang: Lang) -> Result<VoicesResult, RpcError> {
+    let file = Voices::parse(text).map_err(|e| {
         RpcError::new(
             ErrorKind::Invalid,
             format!("{source}: {e}"),
-            "Fix voices.toml, or remove it to use the built-in voices.",
+            "Fix voices.toml, or remove it to use the built-in voices. The pill does not speak until then.",
         )
     })?;
-    let engine = |voice: &str| match voice.split_once(':') {
-        Some((engine, name)) if ENGINES.contains(&engine) && !name.is_empty() => {
-            Ok(engine == KOKORO)
-        }
-        _ => Err(RpcError::new(
-            ErrorKind::Invalid,
-            format!(
-                "{source}: invalid voice \"{voice}\", expected <{}>:<voice>",
-                ENGINES.join("|")
-            ),
-            "Fix voices.toml, or remove it to use the built-in voices. The pill does not speak until then.",
-        )),
-    };
-    // The pill also falls back for a Kokoro voice name that its model does not have. Only the
-    // model file knows those names, so the screen does not show that case.
-    let builtin = || {
-        toml::from_str::<VoicesFile>(VOICES)
-            .map(|f| f.default)
-            .unwrap_or_default()
-    };
-    let default_note = (!engine(&file.default)?).then(|| {
-        format!(
-            "Not a Kokoro voice. The pill speaks with the built-in default {}.",
-            builtin()
-        )
+    Ok(rows(source, file, lang))
+}
+
+/// The voices for `lang`, the language of the owner. The pill also falls back for a Kokoro voice
+/// name that its model does not have. Only the model file knows those names, so the screen does
+/// not show that case.
+fn rows(source: &str, file: Voices, lang: Lang) -> VoicesResult {
+    let voices = file.for_lang(lang);
+    let builtin = Voices::builtin().for_lang(lang).default.id();
+    let default_note = (voices.default.engine != KOKORO).then(|| {
+        format!("Not a Kokoro voice. The pill speaks with the built-in default {builtin}.")
     });
     let fallback = if default_note.is_some() {
-        builtin()
+        builtin
     } else {
-        file.default.clone()
+        voices.default.id()
     };
-    let mut roles = Vec::new();
-    for (role, voice) in &file.roles {
-        roles.push(RoleVoice {
-            role: role.clone(),
-            voice: voice.clone(),
-            note: (!engine(voice)?).then(|| {
-                format!("Not a Kokoro voice. The pill speaks with the default voice {fallback}.")
-            }),
-        });
-    }
-    Ok(VoicesResult {
+    let roles = voices.roles.iter().map(|(role, voice)| RoleVoice {
+        role: role.clone(),
+        voice: voice.id(),
+        note: (voice.engine != KOKORO).then(|| {
+            format!("Not a Kokoro voice. The pill speaks with the default voice {fallback}.")
+        }),
+    });
+    VoicesResult {
         source: source.to_string(),
-        lang: file.lang.clone().unwrap_or_else(|| "en-us".into()),
-        default: file.default.clone(),
+        roles: roles.collect(),
+        lang: voices.lang,
+        default: voices.default.id(),
         default_note,
-        roles,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Gate, PROGRESS_EVERY, VOICES, parse_voices};
+    use super::{Gate, PROGRESS_EVERY, parse_voices, rows};
+    use agentsi_voice::Lang;
+    use agentsi_voice::voices::Voices;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -500,11 +477,16 @@ mod tests {
 
     #[test]
     fn the_built_in_voices_give_one_kokoro_voice_for_each_role() {
-        let v = parse_voices("built-in", VOICES).unwrap();
+        let v = rows("built-in", Voices::builtin(), Lang::En);
         assert_eq!(v.default, "kokoro:af_heart");
         let pm = v.roles.iter().find(|r| r.role == "pm").unwrap();
         assert_eq!(pm.voice, "kokoro:af_heart");
         assert!(v.roles.iter().all(|r| r.note.is_none()));
+        let v = rows("built-in", Voices::builtin(), Lang::Es);
+        assert_eq!(
+            (v.lang.as_str(), v.default.as_str()),
+            ("es-419", "kokoro:ef_dora")
+        );
     }
 
     #[test]
@@ -512,11 +494,12 @@ mod tests {
         let v = parse_voices(
             "x",
             "default = \"kokoro:af_heart\"\n[roles]\ndev = \"piper:amy\"\n",
+            Lang::En,
         )
         .unwrap();
         assert_eq!(v.lang, "en-us");
         assert!(v.roles[0].note.as_deref().unwrap().contains("af_heart"));
-        let e = parse_voices("x", "roles = 3").unwrap_err();
+        let e = parse_voices("x", "roles = 3", Lang::En).unwrap_err();
         assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid);
     }
 
@@ -524,10 +507,10 @@ mod tests {
     fn a_voice_that_the_pill_rejects_makes_the_file_invalid() {
         for bad in ["foo:x", "piper", "kokoro:"] {
             let text = format!("default = \"kokoro:af_heart\"\n[roles]\ndev = \"{bad}\"\n");
-            let e = parse_voices("x", &text).unwrap_err();
+            let e = parse_voices("x", &text, Lang::En).unwrap_err();
             assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid, "{bad}");
         }
-        let e = parse_voices("x", "default = \"nope\"\n").unwrap_err();
+        let e = parse_voices("x", "default = \"nope\"\n", Lang::En).unwrap_err();
         assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid);
     }
 
@@ -536,6 +519,7 @@ mod tests {
         let v = parse_voices(
             "x",
             "default = \"piper:amy\"\n[roles]\ndev = \"chatterbox:bob\"\npm = \"kokoro:af_sky\"\n",
+            Lang::En,
         )
         .unwrap();
         assert!(

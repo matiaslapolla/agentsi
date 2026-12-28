@@ -84,6 +84,16 @@ impl Session {
         }
     }
 
+    /// Ends the events of the connection. True when it was the one of the pill.
+    pub fn end_events(&self) -> bool {
+        self.stop_forwarder();
+        lock(&self.subscriber).take().is_some_and(|s| {
+            let pill = s.wants(Some(Topic::Dictation));
+            s.clear_topics();
+            pill
+        })
+    }
+
     pub fn ask_framed(&self) {
         self.framed.store(true, Ordering::SeqCst);
     }

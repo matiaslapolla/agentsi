@@ -151,14 +151,14 @@ fn a_terminal_id_names_its_core_run_and_an_id_of_another_run_is_not_found() {
     assert_eq!(n, "1");
     assert_eq!(run.len(), 6, "{id}");
     assert!(run.chars().all(|ch| ch.is_ascii_alphanumeric()), "{id}");
-    assert_eq!(c.ok("voice.mode", json!({"terminal": id}))["on"], false);
+    c.ok("focus.report", json!({"terminal": id}));
     for other in [
         "t1",
         &format!("t1-{run}x"),
         "t1-aaaaaa",
         &format!("t2-{run}"),
     ] {
-        let r = c.call("voice.mode", json!({"terminal": other}));
+        let r = c.call("focus.report", json!({"terminal": other}));
         assert_eq!(r["error"]["data"]["kind"], "not_found", "{other}: {r}");
     }
     drop(c);

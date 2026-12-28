@@ -16,8 +16,6 @@ pub fn register(c: &mut Catalog) {
         .event::<GitProgress>()
         .event::<FilesChanged>()
         .event::<MeetingEvent>()
-        .event::<VoiceSpeak>()
-        .event::<VoiceStop>()
         .event::<VoiceMic>()
         .event::<VoiceModels>()
         .event::<DictationTarget>()
@@ -194,34 +192,6 @@ impl Event for MeetingEvent {
     const NAME: &'static str = "meeting.event";
     const DESCRIPTION: &'static str = "One stream-json line of one role in a meeting.";
     type Params = MeetingEventParams;
-}
-
-pub struct VoiceSpeak;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct VoiceSpeakParams {
-    pub terminal: String,
-    pub role: String,
-    pub text: String,
-}
-
-impl Event for VoiceSpeak {
-    const NAME: &'static str = "voice.speak";
-    const DESCRIPTION: &'static str = "The pill speaks this text with the voice of the role.";
-    type Params = VoiceSpeakParams;
-}
-
-pub struct VoiceStop;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct VoiceStopParams {
-    pub terminal: String,
-}
-
-impl Event for VoiceStop {
-    const NAME: &'static str = "voice.stop";
-    const DESCRIPTION: &'static str = "The pill stops the speech of this terminal.";
-    type Params = VoiceStopParams;
 }
 
 pub struct VoiceMic;

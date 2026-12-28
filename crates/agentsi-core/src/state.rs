@@ -8,7 +8,7 @@ use agentsi_proto::core_api::Topic;
 use agentsi_proto::events::{DictationTarget, DictationTargetParams, Lagged, LaggedParams};
 use agentsi_proto::rpc::Notification;
 use agentsi_store::Store;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use tokio::sync::Notify;
@@ -50,7 +50,12 @@ impl Subscriber {
         all.iter().copied().collect()
     }
 
-    fn wants(&self, topic: Option<Topic>) -> bool {
+    /// Ends the events: its connection is gone.
+    pub fn clear_topics(&self) {
+        lock(&self.topics).clear();
+    }
+
+    pub fn wants(&self, topic: Option<Topic>) -> bool {
         topic.is_none_or(|t| lock(&self.topics).contains(&t))
     }
 
@@ -108,10 +113,11 @@ pub struct Core {
     pub desks: crate::desk::Desks,
     /// The folders of the file trees that the clients read.
     pub files: crate::methods::files_watch::FileWatch,
-    /// The conversation mode that runs, if any.
-    pub(crate) converse: Mutex<Option<crate::converse::Active>>,
-    /// The prompt of the running turn of each session outside the app that has voice mode on.
-    session_prompts: Mutex<HashMap<String, String>>,
+    /// The terminal that Talk is on, if any.
+    pub(crate) converse: Mutex<Option<String>>,
+    /// What plays now.
+    pub speech: crate::speech::Speech,
+    pub elevenlabs: crate::elevenlabs::ElevenLabs,
     subscribers: Mutex<Vec<Weak<Subscriber>>>,
     stop: Notify,
     closing: AtomicBool,
@@ -137,7 +143,8 @@ impl Core {
             desks: crate::desk::Desks::default(),
             files: Default::default(),
             converse: Mutex::default(),
-            session_prompts: Mutex::default(),
+            speech: Default::default(),
+            elevenlabs: crate::elevenlabs::ElevenLabs::standard(),
             subscribers: Mutex::default(),
             stop: Notify::new(),
             closing: AtomicBool::new(false),
@@ -230,27 +237,6 @@ impl Core {
     /// Why the database cannot open until the owner acts, and what the owner does next.
     pub fn blocked(&self) -> Option<(String, String)> {
         lock(&self.blocked).clone()
-    }
-
-    /// Keeps the prompt of the turn that a session with voice mode on began.
-    pub fn set_session_prompt(&self, session: &str, prompt: String) {
-        let mut prompts = lock(&self.session_prompts);
-        // A session that never reaches Stop leaves its prompt. The map stays small.
-        if prompts.len() >= 256 {
-            prompts.clear();
-        }
-        prompts.insert(session.to_string(), prompt);
-    }
-
-    /// The prompt of the turn that ends, or `None` when voice mode went on after the turn
-    /// began. An empty string stays behind, so a forced second Stop of the turn is saved.
-    pub fn take_session_prompt(&self, session: &str) -> Option<String> {
-        lock(&self.session_prompts).insert(session.to_string(), String::new())
-    }
-
-    /// Forgets the prompt. Voice mode went on or off, so the turn in progress is not a turn of it.
-    pub fn forget_session_prompt(&self, session: &str) {
-        lock(&self.session_prompts).remove(session);
     }
 
     /// The terminal of the focused pane, from the last `focus.report`.

@@ -24,7 +24,6 @@ mod roles;
 mod snapshot;
 mod status;
 mod story;
-mod voice;
 mod web;
 mod whoami;
 mod wizard;
@@ -216,12 +215,6 @@ pub const COMMANDS: &[Command] = &[
         "Render the audio of a meeting",
         render::USAGE,
         render::run,
-    ),
-    command(
-        "voice",
-        "Turn voice mode on or off for the current Claude Code session",
-        voice::USAGE,
-        voice::run,
     ),
     command("web", "Open the desktop app", web::USAGE, web::run),
     command(

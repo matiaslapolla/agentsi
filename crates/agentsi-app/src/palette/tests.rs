@@ -463,10 +463,6 @@ pub const OLD_ENTRIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Turn voice mode of the focused pane on or off",
-        &["voice", "speak"],
-    ),
-    (
         "Talk to this pane",
         &[
             "voice",
@@ -626,7 +622,7 @@ fn the_match_reads_the_label_and_the_keywords_with_no_regard_to_case() {
 
 #[test]
 fn each_old_entry_is_still_there_with_its_old_keywords() {
-    assert_eq!(OLD_ENTRIES.len(), 132);
+    assert_eq!(OLD_ENTRIES.len(), 131);
     for (label, keywords) in OLD_ENTRIES {
         let entry = ENTRIES
             .iter()

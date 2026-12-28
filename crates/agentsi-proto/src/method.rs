@@ -104,6 +104,8 @@ pub fn catalog() -> Catalog {
     crate::core_api::register(&mut c);
     crate::terminal_api::register(&mut c);
     crate::voice_api::register(&mut c);
+    crate::speech_api::register(&mut c);
+    crate::elevenlabs_api::register(&mut c);
     crate::desk_api::register(&mut c);
     crate::desk_session_api::register(&mut c);
     crate::agency_api::register(&mut c);

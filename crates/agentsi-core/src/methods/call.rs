@@ -206,7 +206,9 @@ impl Synth for KokoroSynth {
 }
 
 fn open_voice() -> call::Result<KokoroSynth> {
+    let lang = crate::speech::Voicing::read().spoken();
     Voice::open(Options::standard())
+        .and_then(|mut voice| voice.set_language(lang).map(|()| voice))
         .map(KokoroSynth)
         .map_err(|e| match e {
             agentsi_voice::tts::Error::NotDownloaded(_) => CallError::Unavailable(

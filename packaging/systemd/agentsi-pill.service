@@ -1,4 +1,4 @@
-# AgentSI pill, as a systemd user service. The pill speaks the replies of voice mode and records
+# AgentSI pill, as a systemd user service. The pill speaks messages and replies, and records
 # the dictation. It needs the graphical session (Wayland display) and the audio server.
 # packaging/install.sh copies this file to ~/.config/systemd/user/. %h is the home of the user.
 # By hand: systemctl --user enable --now agentsi-pill

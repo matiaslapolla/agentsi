@@ -1,5 +1,5 @@
-//! The `voice`, `hook` and `focus` namespaces: voice mode of a terminal,
-//! dictation, the events of the Claude Code hooks and the focused pane.
+//! The two controls of the pill, Dictate and Talk, the events of the Claude Code hooks and the
+//! focused pane. Speech out is in `speech_api`.
 
 use crate::core_api::Empty;
 use crate::method::{Catalog, Method};
@@ -8,71 +8,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub fn register(c: &mut Catalog) {
-    c.method::<Mode>()
-        .method::<SessionMode>()
-        .method::<Dictate>()
+    c.method::<Dictate>()
         .method::<Converse>()
         .method::<Transcript>()
         .method::<ModelsKeep>()
         .method::<HookEvent>()
         .method::<FocusReport>();
-}
-
-pub struct Mode;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ModeParams {
-    pub terminal: String,
-    /// true turns voice mode on, false turns it off. Omit it to read the state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ModeResult {
-    pub terminal: String,
-    /// The state of voice mode after the call.
-    pub on: bool,
-}
-
-impl Method for Mode {
-    const NAME: &'static str = "voice.mode";
-    const DESCRIPTION: &'static str = "Turns voice mode on or off for a terminal, or reads it. \
-        With voice mode on, the core sends voice.speak after each reply of the Claude session \
-        of that terminal and saves a transcript.";
-    const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound];
-    type Params = ModeParams;
-    type Result = ModeResult;
-}
-
-pub struct SessionMode;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionModeParams {
-    /// The id of a Claude Code session that runs outside the app.
-    pub session: String,
-    /// true turns voice mode on, false turns it off. Omit it to read the state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionModeResult {
-    pub session: String,
-    /// The state of voice mode after the call.
-    pub on: bool,
-}
-
-impl Method for SessionMode {
-    const NAME: &'static str = "voice.session";
-    const DESCRIPTION: &'static str = "Turns voice mode on or off for a Claude Code session \
-        that runs outside the app, or reads it. The state is a file in the data root, so it \
-        survives a restart of the core. The hook bridge forwards the hooks of such a session \
-        when its file exists. The core then sends voice.speak after each reply and saves a \
-        transcript.";
-    const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid];
-    type Params = SessionModeParams;
-    type Result = SessionModeResult;
 }
 
 pub struct Dictate;
@@ -137,9 +78,9 @@ pub struct ConverseResult {
 
 impl Method for Converse {
     const NAME: &'static str = "voice.converse";
-    const DESCRIPTION: &'static str = "Starts or stops conversation mode, in which the pill \
-        listens, sends each spoken turn to one pane and speaks the reply. A start turns on voice \
-        mode of the target pane, and a stop puts it back as it was. While the mode runs, \
+    const DESCRIPTION: &'static str = "Starts or stops Talk (conversation mode), in which the \
+        pill listens, sends each spoken turn to one pane and speaks the reply. A start stops a \
+        play that runs. While Talk runs, \
         voice.transcript submits the text to the target pane. A compositor bind runs it with \
         agentsi-core converse toggle. The core sends converse.state. It answers unavailable \
         when no pill is subscribed to the dictation topic or a dictation runs, and invalid when a \
@@ -320,7 +261,7 @@ pub struct HookEvent;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HookEventParams {
-    /// The terminal of the hook, or an empty string for a Claude Code session outside the app.
+    /// The terminal of the hook.
     pub terminal: String,
     /// The Claude Code session id, or an empty string.
     pub session: String,
@@ -332,7 +273,7 @@ pub struct HookEventParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HookEventResult {
     /// Text that the bridge prints for Claude Code as hook output: the voice
-    /// style rules on UserPromptSubmit with voice mode on.
+    /// style rules on UserPromptSubmit while Talk runs with this terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
 }
@@ -340,7 +281,8 @@ pub struct HookEventResult {
 impl Method for HookEvent {
     const NAME: &'static str = "hook.event";
     const DESCRIPTION: &'static str = "A Claude Code hook ran in a terminal. The core takes the \
-        state of the terminal from it when the program sends no OSC 7501 state, and runs voice mode.";
+        state of the terminal from it when the program sends no OSC 7501 state. While \
+        Talk runs with the terminal, the core speaks the reply.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound];
     type Params = HookEventParams;
     type Result = HookEventResult;

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """End-to-end timings of the speech of the pill, against a real core.
 
-It starts its own core and pill on a private socket and data root, makes a
-terminal with voice mode on, and for each run:
+It starts its own core and pill on a private socket, data root and config folder, and for
+each run:
 
-1. sends `hook.event` Stop with a reply of 2 sentences, and waits for the pill
-   line "first sound at <ns>": the first sample of the reply in the output stream;
-2. while the reply plays, sends `hook.event` UserPromptSubmit, which makes the
-   core send `voice.stop`, and waits for the pill line "silence at <ns>": the first
-   buffer of only zeros, or the pause of the stream. Sound already in the device
-   buffer (20 ms asked) still plays after that;
-3. with `--criterion`, reads `hyprctl activewindow -j` before the Stop hook, and
+1. calls `voice.play` with a message of 2 sentences, and waits for the pill
+   line "first sound at <ns>": the first sample of the message in the output stream;
+2. while the message plays, calls `voice.stop`, and waits for the pill line
+   "silence at <ns>": the first buffer of only zeros, or the pause of the stream.
+   Sound already in the device buffer (20 ms asked) still plays after that;
+3. with `--criterion`, reads `hyprctl activewindow -j` before the play, and
    `hyprctl layers -j` and `hyprctl activewindow -j` while the reply plays. The exit code is then the overlay criterion only.
 
 The sound goes to a PipeWire null sink that the script loads and unloads, so
@@ -115,8 +114,12 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix="agentsi-speech-bench-")
     home = os.path.join(tmp, "home")
+    config = os.path.join(tmp, "config")
     os.makedirs(home)
-    env = dict(os.environ, AGENTSI_HOME=home, AGENTSI_CORE_SOCKET=os.path.join(tmp, "core.sock"), AGENTSI_PILL_STATS="1")
+    os.makedirs(os.path.join(config, "agentsi"))
+    with open(os.path.join(config, "agentsi/pill.toml"), "w") as f:
+        f.write('[models]\nkeep = "start"\n')
+    env = dict(os.environ, AGENTSI_HOME=home, XDG_CONFIG_HOME=config, AGENTSI_CORE_SOCKET=os.path.join(tmp, "core.sock"), AGENTSI_PILL_STATS="1")
     module = None
     if not args.speakers:
         module = null_sink()
@@ -141,23 +144,16 @@ def main():
         if not wait_line(lines, r"voice ready", 60):
             sys.exit("the pill voice did not start:\n" + "".join(log))
         c = Core(env["AGENTSI_CORE_SOCKET"])
-        term = c.call("terminal.create", {"cwd": tmp, "argv": ["sleep", "3600"]})["id"]
-        c.call("voice.mode", {"terminal": term, "on": True})
         time.sleep(0.5)
-
-        def hook(event, payload):
-            c.call("hook.event", {"terminal": term, "session": "bench", "event": event, "payload": payload})
 
         starts, stops, loads, checks = [], [], [], []
         for run in range(args.runs):
-            hook("UserPromptSubmit", {"prompt": f"run {run}"})
-            time.sleep(0.3)
             while not lines.empty():
                 lines.get()
             load = loadavg()
             before = hyprctl("activewindow").get("address", "") if args.criterion else ""
             t0 = time.time_ns()
-            hook("Stop", {"last_assistant_message": REPLY, "stop_hook_active": False})
+            c.call("voice.play", {"parts": [{"agent": "pm", "text": REPLY}]})
             m = wait_line(lines, r"first sound at (\d+)", 10)
             if not m:
                 sys.exit(f"run {run}: no sound:\n" + "".join(log[-20:]))
@@ -170,7 +166,7 @@ def main():
                 after = hyprctl("activewindow").get("address", "")
                 checks.append((layer, before, after))
             t2 = time.time_ns()
-            hook("UserPromptSubmit", {"prompt": f"stop {run}"})
+            c.call("voice.stop", {})
             m = wait_line(lines, r"silence at (\d+)", 5)
             if not m:
                 sys.exit(f"run {run}: no silence:\n" + "".join(log[-20:]))
@@ -188,7 +184,7 @@ def main():
             return verdict
 
         verdicts = [
-            summary("Stop hook to first sound", starts, 1500),
+            summary("voice.play to first sound", starts, 1500),
             summary("voice.stop to silence in the output stream", stops, 200),
         ]
         print(f"load average: min {min(loads):.2f}, max {max(loads):.2f}")

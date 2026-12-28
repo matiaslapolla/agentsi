@@ -1,22 +1,26 @@
 # Voices
 
-AgentSI speaks a reply and renders a call with a text-to-speech model. The repo ships no model weights. The user downloads them.
+AgentSI speaks messages and replies, and renders a call, with a text-to-speech model. The repo ships no model weights. The user downloads them.
 
 License readings here are not legal advice. Each source link was checked on 2026-10-21.
 
-## Default: Kokoro, English
+## Default: Kokoro, English and Spanish
 
 The file `crates/agentsi-voice/voices.toml` maps the five roles to Kokoro voices. The programs hold a copy of it.
 
-| Role | Voice |
-|---|---|
-| pm | `af_heart` |
-| dev | `am_adam` |
-| social | `af_sarah` |
-| qa | `am_puck` |
-| scout | `af_aoede` |
+The language of the owner in the registry selects the column.
 
-These five voices scored best in a blind listening test of 12 Kokoro English voices, on 2026-10-21. The model card gives its own grades, which are estimates.
+| Role | English | Spanish |
+|---|---|---|
+| pm | `af_heart` | `ef_dora` |
+| dev | `am_adam` | `em_alex` |
+| social | `af_sarah` | `ef_dora` |
+| qa | `am_puck` | `em_santa` |
+| scout | `af_aoede` | `em_alex` |
+
+Kokoro has only these three Spanish voices. The accent is Latin American (`es-419` of `espeak-ng`). The model card gives them no grade. The lexicon says English technical words as a Spanish speaker does, for example "deploy" as "deplói".
+
+The five English voices scored best in a blind listening test of 12 Kokoro English voices, on 2026-10-21. The model card gives its own grades, which are estimates.
 
 Kokoro runs on a CPU. To download the model, open Settings, section "Voice models", and press Download. `agentsi doctor` checks the model and the `espeak-ng` program.
 
@@ -50,11 +54,20 @@ The model mishears product names, for example "Agent C" for "AgentSI". The vocab
 ## Change a voice
 
 1. Copy `crates/agentsi-voice/voices.toml` into the data root. The file in the data root replaces the built-in file.
-2. Change a line, as `role = "kokoro:<voice>"`. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
-3. A `lexicon.toml` in the data root replaces the built-in lexicon the same way. It gives the spoken form of a word. The key `lang` in `voices.toml` selects its section.
+2. Change a line, as `role = "kokoro:<voice>"`. The top of the file is English, and `[es.roles]` is Spanish. A file with no `[es]` keeps the built-in Spanish voices. The voices are in the file `voices-v1.0.bin` of the model, and the model page lists their names.
+3. A `lexicon.toml` in the data root replaces the built-in lexicon the same way. It gives the spoken form of a word. The language of the owner selects its section.
 
-The app speaks with Kokoro only. An old `voices.toml` can still name a `piper:` or a `chatterbox:` voice. The pill then speaks with the default Kokoro voice, and Settings says so.
+The local voice is Kokoro only. An old `voices.toml` can still name a `piper:` or a `chatterbox:` voice. The pill then speaks with the default Kokoro voice, and Settings says so.
+
+## ElevenLabs
+
+ElevenLabs is a second engine for speech out, with your own account and key. It is off until you turn it on. AgentSI uses its public API (<https://elevenlabs.io/docs/api-reference>) and ships nothing of it. The terms and the prices are those of ElevenLabs.
+
+- The key goes into the keyring of your system. A system with no keyring gets the file `elevenlabs.key` in the config folder, which only you can read.
+- If ElevenLabs does not answer, Kokoro speaks the same sentence, and AgentSI says why.
 
 ## Privacy
 
 The speech models run on your machine. They send no text and no audio.
+
+**With ElevenLabs on, the text of each message that you play, and of each reply in Talk, leaves your machine and goes to elevenlabs.io.** Your voice and your dictations never do.
