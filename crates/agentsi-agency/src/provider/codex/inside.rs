@@ -150,11 +150,8 @@ fn call(tokens: &[Token], at: usize) -> Option<(Option<String>, usize)> {
     }
     let mut at = at + 5;
     let mut command = None;
-    loop {
-        let (Token::Word(key) | Token::Text(key)) = tokens.get(at)? else {
-            // A comma after the last value.
-            break;
-        };
+    // It ends at a comma after the last value too.
+    while let Some(Token::Word(key) | Token::Text(key)) = tokens.get(at) {
         if !KEYS.contains(&key.as_str()) || *tokens.get(at + 1)? != Token::Mark(':') {
             return None;
         }

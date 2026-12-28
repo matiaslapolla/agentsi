@@ -510,7 +510,8 @@ impl Copy {
             file.added = parts.next().and_then(|n| n.parse().ok());
             file.removed = parts.next().and_then(|n| n.parse().ok());
             if parts.next() == Some("") {
-                (counts.next(), counts.next());
+                counts.next();
+                counts.next();
             }
         }
         Ok(files)

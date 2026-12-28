@@ -803,7 +803,7 @@ fn action(cwd: &Path, tool: &str, input: &Value) -> Action {
     let old = before.clone().unwrap_or_default();
     let after = match (text("content"), text("old_string"), text("new_string")) {
         (Some(content), ..) => content.to_string(),
-        (None, Some(from), Some(to)) if from.is_empty() => format!("{to}{old}"),
+        (None, Some(""), Some(to)) => format!("{to}{old}"),
         (None, Some(from), Some(to)) if input["replace_all"] == true => old.replace(from, to),
         (None, Some(from), Some(to)) => old.replacen(from, to, 1),
         _ => return refused("AgentSI cannot read this edit.".into()),

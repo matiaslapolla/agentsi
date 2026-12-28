@@ -153,26 +153,25 @@ fn ended(core: &Arc<Core>, id: &str, generation: u64, end: End, inbox: &Receiver
                 ask::program_gone(core, &mut inner, id);
             }
         }
-        if let Some(slot) = inner.slots.get_mut(id) {
-            if slot.generation == generation {
-                slot.commands = None;
-                slot.live = None;
-                wants = std::mem::take(&mut slot.go_on);
-                match end {
-                    End::Rest if items::runs(slot.state) => slot.set(ThreadState::Idle, None),
-                    End::Rest => {}
-                    End::Failed(message) => slot.set(ThreadState::Failed, Some(message)),
-                    End::Auth(message) => slot.set(ThreadState::Auth, message),
-                }
-                let lost = std::iter::from_fn(|| inbox.try_recv().ok())
-                    .any(|cmd| matches!(cmd, Cmd::Send(_)));
-                if lost && !slot.deleted {
-                    let item = ThreadItem::Error {
-                        message: "The agent stopped before it read your message. Send it again."
-                            .into(),
-                    };
-                    let _ = items::add(core, &mut inner, id, &item, Put::default());
-                }
+        if let Some(slot) = inner.slots.get_mut(id)
+            && slot.generation == generation
+        {
+            slot.commands = None;
+            slot.live = None;
+            wants = std::mem::take(&mut slot.go_on);
+            match end {
+                End::Rest if items::runs(slot.state) => slot.set(ThreadState::Idle, None),
+                End::Rest => {}
+                End::Failed(message) => slot.set(ThreadState::Failed, Some(message)),
+                End::Auth(message) => slot.set(ThreadState::Auth, message),
+            }
+            let lost =
+                std::iter::from_fn(|| inbox.try_recv().ok()).any(|cmd| matches!(cmd, Cmd::Send(_)));
+            if lost && !slot.deleted {
+                let item = ThreadItem::Error {
+                    message: "The agent stopped before it read your message. Send it again.".into(),
+                };
+                let _ = items::add(core, &mut inner, id, &item, Put::default());
             }
         }
         // The owner stopped the run for a message of the queue, and the program ended with it.
