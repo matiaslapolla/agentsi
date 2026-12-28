@@ -1,8 +1,11 @@
 //! One story (U23): its criteria, its session state, the diff of its branch, its log,
-//! and the review actions that are legal now. Approve writes at once. Changes, Discard,
-//! Run, Accept and Reject show what they will do first, and a click on Confirm does it.
-//! Changes opens a form with a note field and the check box "The PM rewrites the story".
-//! "Record a merge" opens a form with the commit. Archive and Restore write at once.
+//! and the review actions that are legal now. Approve and Reject of a proposal take one press,
+//! and wait with Undo (see `crate::delayed`). Reject is `story.discard`. Run, Accept and
+//! "Reject the session" cost money, merge or delete, so they ask first, and so does a change
+//! request. "Request changes" opens a form with a note and the check box "The PM rewrites the
+//! story". "Record a merge" opens a form with the commit. Archive and Restore write at once.
+
+use std::rc::Rc;
 
 use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore};
 use agentsi_proto::story_api::{
@@ -10,15 +13,17 @@ use agentsi_proto::story_api::{
     StoryConfigGet, StoryConfigParams, StoryDiscard, StoryGet, StoryGetResult, StoryIdParams,
     StoryReject, StoryRejectParams, StoryResultParams, StoryResultSet, StoryReview, StoryRun,
 };
-use agentsi_ui::components::ScrollYExt as _;
-use agentsi_ui::components::{Button, Card, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text, weight};
-use gpui_kit::prelude::FluentBuilder as _;
+use agentsi_ui::kit::{
+    Badge, Button, Choice, Code, CopyButton, Decision, Dialog, Field, Gap, Header, Line, Section,
+    Text, Tone, Verdict, layout,
+};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
-use super::form::{Form, FormEvent};
-use super::parts::{Load, column, first_screen_ready, mono, notice, section};
-use super::ticket_rows::story_tag;
+use super::detail::{self, Fetch};
+use super::parts::first_screen_ready;
+use super::ticket_rows::story_state;
+use crate::delayed::{self, Dispatch};
 use crate::menus::{self, Target};
 use crate::model::{CoreState, ProductRef};
 
@@ -32,32 +37,43 @@ const LOG_LINES: usize = 80;
 pub struct StoryData {
     pub get: StoryGetResult,
     pub config: Option<StoryConfig>,
-    pub stat: String,
-    pub diff: String,
+    pub stat: SharedString,
+    pub diff: SharedString,
 }
 
 /// An action that waits for the owner to confirm it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
     Changes { note: String, rewrite: bool },
-    Discard,
     Run,
     Accept,
     Reject { force: bool },
+}
+
+/// The form "Request changes" or "Record a merge".
+struct Form {
+    merge: bool,
+    /// The note of a change request, or the commit of a merge.
+    text: Line,
+    /// The PM rewrites the story with the note.
+    rewrite: bool,
+    /// The merge changed the story before it went in.
+    changed: bool,
+    _enter: Subscription,
 }
 
 pub struct StoryScreen {
     product: String,
     id: String,
     core: Entity<CoreState>,
-    data: Load<StoryData>,
+    data: Fetch<Rc<StoryData>>,
     pending: Option<Pending>,
     message: Option<Result<String, String>>,
     busy: bool,
-    scroll: ScrollHandle,
-    /// The form that the next draw opens: "changes" or "merge".
-    want_form: Option<&'static str>,
-    form: Option<(Entity<Form>, Subscription)>,
+    /// The form that the next draw opens: true for a merge.
+    want_form: Option<bool>,
+    form: Option<Form>,
+    _delayed: [Subscription; 2],
 }
 
 /// What a pending action will do, in plain lines.
@@ -82,10 +98,6 @@ pub fn pending_lines(
                     "The approval becomes changes_requested. Only the note is recorded.".into()
                 },
             ],
-        ),
-        Pending::Discard => (
-            "Discard the story".into(),
-            vec!["The status becomes discarded. No session runs for it again.".into()],
         ),
         Pending::Run => (
             "Start the story session".into(),
@@ -133,17 +145,33 @@ impl StoryScreen {
         core: Entity<CoreState>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let verdicts = delayed::shared(cx);
+        let subscriptions = [
+            cx.observe(&verdicts, |_, _, cx| cx.notify()),
+            cx.subscribe(&verdicts, |this, verdicts, e: &delayed::Settled, cx| {
+                if e.key != this.key() {
+                    return;
+                }
+                let id = &this.id;
+                this.message = match verdicts.read(cx).decision(&e.key) {
+                    Some(Decision::Approved) => Some(Ok(format!("Approved {id}."))),
+                    Some(Decision::Rejected) => Some(Ok(format!("Rejected {id}."))),
+                    _ => None,
+                };
+                this.reload(cx);
+            }),
+        ];
         let mut screen = StoryScreen {
             product,
             id,
             core,
-            data: Load::Loading,
+            data: Fetch::default(),
             pending: None,
             message: None,
             busy: false,
-            scroll: ScrollHandle::new(),
             want_form: None,
             form: None,
+            _delayed: subscriptions,
         };
         screen.reload(cx);
         screen
@@ -184,14 +212,15 @@ impl StoryScreen {
                     Ok(StoryData {
                         get,
                         config,
-                        stat,
-                        diff,
+                        stat: stat.into(),
+                        diff: diff.into(),
                     })
                 }
                 Err(e) => Err(e.to_string()),
             };
             let _ = this.update(cx, |this, cx| {
-                this.data.settle(result);
+                this.data.settle(result.map(Rc::new));
+                this.forget_closed(cx);
                 first_screen_ready();
                 cx.notify();
             });
@@ -200,10 +229,56 @@ impl StoryScreen {
     }
 
     fn story(&self) -> Option<&Story> {
-        match &self.data {
-            Load::Ready(d) => Some(&d.get.story),
-            _ => None,
+        self.data.value().map(|d| &d.get.story)
+    }
+
+    /// The name of the verdict on this proposal.
+    fn key(&self) -> String {
+        format!("story:{}:{}", self.product, self.id)
+    }
+
+    /// Drops the record of a verdict that the data of the story shows.
+    fn forget_closed(&self, cx: &mut App) {
+        let Some(d) = self.data.value().filter(|_| self.data.error().is_none()) else {
+            return;
+        };
+        let closed = match delayed::shared(cx).read(cx).decision(&self.key()) {
+            Some(Decision::Approved) => !d.get.actions.iter().any(|a| a == "approve"),
+            Some(Decision::Rejected) => !d.get.actions.iter().any(|a| a == "discard"),
+            // A verdict that failed has no use once the proposal is closed.
+            Some(Decision::Failed(..)) => !d
+                .get
+                .actions
+                .iter()
+                .any(|a| a == "approve" || a == "discard"),
+            _ => false,
+        };
+        if closed {
+            delayed::forget(&self.key(), cx);
         }
+    }
+
+    /// What one press on Approve or Reject sends, after the delay.
+    fn verdict(&self, cx: &App) -> Dispatch {
+        let link = self.core.read(cx).link.clone();
+        let params = self.params();
+        std::rc::Rc::new(move |verdict, cx: &mut App| {
+            // The call sends its request here, so a quit does not lose it.
+            match verdict {
+                Verdict::Approve => {
+                    let call = link.call::<StoryApprove>(&params);
+                    cx.background_spawn(
+                        async move { call.await.map(drop).map_err(|e| e.to_string()) },
+                    )
+                }
+                Verdict::Reject => {
+                    let call = link.call::<StoryDiscard>(&params);
+                    cx.background_spawn(
+                        async move { call.await.map(drop).map_err(|e| e.to_string()) },
+                    )
+                }
+            }
+        })
     }
 
     /// An action waits for the Confirm of the owner.
@@ -212,23 +287,27 @@ impl StoryScreen {
         self.pending.is_some()
     }
 
-    /// Starts an action: Approve at once, the others after a confirm.
+    /// Starts an action. Approve and Reject (`discard`) wait with Undo. The others that cost,
+    /// merge or delete ask first.
     pub fn act(&mut self, action: &str, cx: &mut Context<Self>) {
         self.message = None;
         let running = self.story().is_some_and(running);
         self.pending = match action {
-            "approve" => {
+            "approve" | "discard" => {
                 self.pending = None;
-                self.send(None, cx);
+                let verdict = if action == "approve" {
+                    Verdict::Approve
+                } else {
+                    Verdict::Reject
+                };
+                let send = self.verdict(cx);
+                delayed::decide(self.key(), verdict, send, cx);
+                cx.notify();
                 return;
             }
             "changes" | "merge" => {
                 self.pending = None;
-                self.want_form = Some(if action == "merge" {
-                    "merge"
-                } else {
-                    "changes"
-                });
+                self.want_form = Some(action == "merge");
                 self.form = None;
                 cx.notify();
                 return;
@@ -238,7 +317,6 @@ impl StoryScreen {
                 self.archive(action == "archive", cx);
                 return;
             }
-            "discard" => Some(Pending::Discard),
             "run" => Some(Pending::Run),
             "accept" => Some(Pending::Accept),
             "reject" => Some(Pending::Reject { force: running }),
@@ -247,21 +325,13 @@ impl StoryScreen {
         cx.notify();
     }
 
-    /// Sends the pending action, or Approve when `pending` is `None`.
-    fn send(&mut self, pending: Option<Pending>, cx: &mut Context<Self>) {
+    /// Sends a confirmed action.
+    fn send(&mut self, pending: Pending, cx: &mut Context<Self>) {
         let link = self.core.read(cx).link.clone();
         let p = self.params();
         let id = self.id.clone();
         let done: Task<Result<String, String>> = match pending {
-            None => {
-                let call = link.call::<StoryApprove>(&p);
-                cx.background_spawn(async move {
-                    call.await
-                        .map(|_| format!("Approved {id}."))
-                        .map_err(|e| e.to_string())
-                })
-            }
-            Some(Pending::Changes { note, rewrite }) => {
+            Pending::Changes { note, rewrite } => {
                 let call = link.call::<StoryChanges>(&StoryChangesParams {
                     product: p.product,
                     id: p.id,
@@ -274,26 +344,18 @@ impl StoryScreen {
                         .map_err(|e| e.to_string())
                 })
             }
-            Some(Pending::Discard) => {
-                let call = link.call::<StoryDiscard>(&p);
-                cx.background_spawn(async move {
-                    call.await
-                        .map(|_| format!("Discarded {id}."))
-                        .map_err(|e| e.to_string())
-                })
-            }
-            Some(Pending::Run) => {
+            Pending::Run => {
                 let call = link.call::<StoryRun>(&p);
                 cx.background_spawn(async move {
                     call.await
                         .map(|r| {
                             let branch = r.story.session.map(|s| s.branch).unwrap_or_default();
-                            format!("The story session of {id} started on {branch}. Reload to follow it.")
+                            format!("The story session of {id} started on {branch}. Press Reload to follow it.")
                         })
                         .map_err(|e| e.to_string())
                 })
             }
-            Some(Pending::Accept) => {
+            Pending::Accept => {
                 let call = link.call::<StoryAccept>(&p);
                 cx.background_spawn(async move {
                     call.await
@@ -306,7 +368,7 @@ impl StoryScreen {
                         .map_err(|e| e.to_string())
                 })
             }
-            Some(Pending::Reject { force }) => {
+            Pending::Reject { force } => {
                 let call = link.call::<StoryReject>(&StoryRejectParams {
                     product: p.product,
                     id: p.id,
@@ -369,26 +431,32 @@ impl StoryScreen {
     }
 
     fn ensure_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(which) = self.want_form else {
+        let Some(merge) = self.want_form else {
             return;
         };
         if self.form.is_some() {
             return;
         }
-        let form = cx.new(|cx| match which {
-            "merge" => Form::new("story-merge", "Record a merge", "Record the merge", cx)
-                .field("Commit", "The full commit hash", true, window, cx)
-                .pick("Result", &["merged unchanged", "merged with changes"]),
-            _ => Form::new("story-changes", "Request changes", "Review the request", cx)
-                .field("Note", "What should change?", true, window, cx)
-                .check("The PM rewrites the story", false),
+        let example = if merge {
+            "The full commit hash"
+        } else {
+            "What should change?"
+        };
+        let text = agentsi_ui::kit::line(example, window, cx);
+        let enter = cx.subscribe(&text, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::PressEnter { .. } => this.submit_form(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
         });
-        let sub = cx.subscribe(&form, move |this, form, e: &FormEvent, cx| match e {
-            FormEvent::Submit => this.submit_form(which, &form, cx),
-            FormEvent::Cancel => this.close_form(cx),
+        let focus = text.focus_handle(cx);
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        self.form = Some(Form {
+            merge,
+            text,
+            rewrite: false,
+            changed: false,
+            _enter: enter,
         });
-        form.update(cx, |f, cx| f.focus_first(window, cx));
-        self.form = Some((form, sub));
     }
 
     fn close_form(&mut self, cx: &mut Context<Self>) {
@@ -397,18 +465,23 @@ impl StoryScreen {
         cx.notify();
     }
 
-    fn submit_form(&mut self, which: &str, form: &Entity<Form>, cx: &mut Context<Self>) {
-        let (text, option, rewrite) = {
-            let f = form.read(cx);
-            let picked = if f.has_picks() { f.picked(0) } else { "" };
-            (f.value(0, cx), picked, f.has_checks() && f.checked(0))
+    /// Records the merge, or asks the Confirm of the change request. With no text there is
+    /// nothing to do.
+    fn submit_form(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = &self.form else {
+            return;
         };
+        let text = form.text.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let (merge, rewrite, changed) = (form.merge, form.rewrite, form.changed);
         self.close_form(cx);
-        if which == "merge" {
+        if merge {
             if self.busy {
                 return;
             }
-            let kind = if option == "merged with changes" {
+            let kind = if changed {
                 "merged_changed"
             } else {
                 "merged_unchanged"
@@ -441,7 +514,7 @@ impl StoryScreen {
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.pending.take() {
-            self.send(Some(p), cx);
+            self.send(p, cx);
         }
     }
 
@@ -462,149 +535,217 @@ fn label(action: &str) -> &'static str {
     match action {
         "approve" => "Approve",
         "changes" => "Request changes",
-        "discard" => "Discard",
+        "discard" => "Reject",
         "run" => "Run the story session",
         "accept" => "Accept and merge",
         _ => "Reject the session",
     }
 }
 
-fn text_block(s: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(size::sm())
-        .text_color(text::secondary())
-        .child(s.into())
-}
-
-fn lines_block(lines: &[String]) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(1))
-        .children(lines.iter().map(|l| mono(l.clone())))
+fn lines(id: &'static str, name: &'static str, lines: Vec<String>) -> Code {
+    Code::new(id, name, lines.join("\n"))
 }
 
 impl StoryScreen {
-    fn header(&self, d: &StoryData, cx: &mut Context<Self>) -> Div {
+    fn facts(&self, d: &StoryData) -> Div {
         let s = &d.get.story;
-        let mut tags = vec![neutral_tag(s.kind.clone()), story_tag(s)];
+        let minutes = s
+            .minutes
+            .as_ref()
+            .map_or(String::new(), |m| format!(" in minutes {m}"));
+        let mut badges = layout::line(Gap::Small)
+            .child(Text::mono(s.id.clone()))
+            .child(Badge::new(s.kind.clone()))
+            .child(Badge::new(story_state(s)));
         if d.get.archived {
-            tags.push(status_tag("archived", Status::Warn));
+            badges = badges.child(Badge::new("archived").tone(Tone::Warn));
         }
-        let busy = self.busy;
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(3))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(space(1))
-                    .child(
-                        div()
-                            .text_size(size::xl())
-                            .font_weight(weight::SEMIBOLD)
-                            .text_color(text::primary())
-                            .child(s.title.clone()),
-                    )
-                    .child(mono(format!(
-                        "{} · owner {} · {} · approval {} · proposed by {}{}",
-                        s.id,
-                        s.owner_role,
-                        s.status,
-                        s.approval,
-                        s.proposed_by,
-                        s.minutes
-                            .as_ref()
-                            .map_or(String::new(), |m| format!(" in minutes {m}"))
-                    ))),
-            )
-            .child(div().flex().gap(space(2)).children(tags))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(space(2))
-                    .children(d.get.actions.iter().enumerate().map(|(i, a)| {
-                        let action = a.clone();
-                        let button = Button::new(("story-action", i)).small().label(label(a));
-                        let button = match a.as_str() {
-                            "approve" | "accept" => button.primary(),
-                            "discard" | "reject" => button.danger(),
-                            _ => button.secondary(),
-                        };
-                        button
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| this.act(&action, cx)))
-                    }))
-                    .child(
-                        Button::new("story-merge")
-                            .secondary()
-                            .small()
-                            .label("Record a merge")
-                            .disabled(busy || s.status == "implemented")
-                            .on_click(cx.listener(|this, _, _, cx| this.act("merge", cx))),
-                    )
-                    .child(if d.get.archived {
-                        Button::new("story-restore")
-                            .secondary()
-                            .small()
-                            .label("Restore")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.act("restore", cx)))
-                    } else {
-                        Button::new("story-archive")
-                            .secondary()
-                            .small()
-                            .label("Archive")
-                            .disabled(busy || running(s))
-                            .on_click(cx.listener(|this, _, _, cx| this.act("archive", cx)))
-                    })
-                    .child(
-                        Button::new("story-reload")
-                            .ghost()
-                            .small()
-                            .label("Reload")
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                    ),
-            )
+        layout::column(Gap::Small)
+            .child(Text::title(s.title.clone()))
+            .child(badges)
+            .child(Text::meta(format!(
+                "owner {} · {} · approval {} · proposed by {}{minutes}",
+                s.owner_role, s.status, s.approval, s.proposed_by,
+            )))
     }
 
-    fn pending_card(&self, d: &StoryData, cx: &mut Context<Self>) -> Option<Div> {
-        let p = self.pending.as_ref()?;
-        let (title, lines) = pending_lines(p, &d.get.story, d.config.as_ref());
+    /// The proposal that waits for a verdict, or the verdict that waits to go.
+    fn decision(&self, d: &StoryData, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let has = |a: &str| d.get.actions.iter().any(|x| x == a);
+        let recorded = delayed::shared(cx).read(cx).decision(&self.key()).is_some();
+        if !recorded && !(has("approve") && has("discard")) {
+            return None;
+        }
+        let send = self.verdict(cx);
+        let story = &d.get.story;
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(space(3))
-                .p(space(4))
-                .rounded(radius::lg())
-                .shadow(shadow::sm())
-                .bg(surface::raised())
-                .child(section(&title, None))
-                .child(lines_block(&lines))
+            delayed::block(
+                "story-decision",
+                format!("Proposal: {}", story.title),
+                self.key(),
+                Decision::Pending,
+                send,
+                cx,
+            )
+            .from(story.proposed_by.clone())
+            .into_any_element(),
+        )
+    }
+
+    fn actions(&self, d: &StoryData, decides: bool, cx: &mut Context<Self>) -> Div {
+        let s = &d.get.story;
+        let entity = cx.entity();
+        let waits = matches!(
+            delayed::shared(cx).read(cx).decision(&self.key()),
+            Some(Decision::Saving(_))
+        );
+        let busy = self.busy || waits;
+        let act = |button: Button, action: &str| {
+            let (entity, action) = (entity.clone(), action.to_string());
+            button.on_press(move |_, cx| entity.update(cx, |this, cx| this.act(&action, cx)))
+        };
+        layout::line(Gap::Small)
+            .children(
+                d.get
+                    .actions
+                    .iter()
+                    .enumerate()
+                    // The block above has these two.
+                    .filter(|(_, a)| !(decides && matches!(a.as_str(), "approve" | "discard")))
+                    .map(|(i, a)| {
+                        let id = ("story-action", i);
+                        let button = match a.as_str() {
+                            "approve" | "accept" => Button::primary(id, label(a)),
+                            "discard" | "reject" => Button::danger(id, label(a)),
+                            _ => Button::secondary(id, label(a)),
+                        };
+                        act(button.disabled(busy), a)
+                    }),
+            )
+            .child(act(
+                Button::secondary("story-merge", "Record a merge")
+                    .disabled(busy || s.status == "implemented"),
+                "merge",
+            ))
+            .child(if d.get.archived {
+                act(
+                    Button::secondary("story-restore", "Restore").disabled(busy),
+                    "restore",
+                )
+            } else {
+                act(
+                    Button::secondary("story-archive", "Archive").disabled(busy || running(s)),
+                    "archive",
+                )
+            })
+    }
+
+    fn form_view(&self, form: &Form, cx: &mut Context<Self>) -> Div {
+        let (check, pick, submit, cancel, escape) = (
+            cx.entity(),
+            cx.entity(),
+            cx.entity(),
+            cx.entity(),
+            cx.entity(),
+        );
+        let empty = form.text.read(cx).value().trim().is_empty();
+        let (title, label, submit_label) = if form.merge {
+            ("Record a merge", "Commit", "Record the merge")
+        } else {
+            ("Request changes", "Note", "Review the request")
+        };
+        let column = layout::column(Gap::Medium)
+            .child(Text::heading(title))
+            .child(
+                Field::line("story-form-text", label, &form.text)
+                    .on_cancel(move |_, cx| escape.update(cx, |this, cx| this.close_form(cx))),
+            );
+        let column = if form.merge {
+            column.child(Choice::one_of(
+                "story-form-result",
+                "Result",
+                ["merged unchanged", "merged with changes"],
+                usize::from(form.changed),
+                move |i, _, cx| {
+                    pick.update(cx, |this, cx| {
+                        if let Some(form) = &mut this.form {
+                            form.changed = i == 1;
+                        }
+                        cx.notify();
+                    })
+                },
+            ))
+        } else {
+            column.child(Choice::check(
+                "story-form-rewrite",
+                "The PM rewrites the story",
+                form.rewrite,
+                move |on, _, cx| {
+                    check.update(cx, |this, cx| {
+                        if let Some(form) = &mut this.form {
+                            form.rewrite = on;
+                        }
+                        cx.notify();
+                    })
+                },
+            ))
+        };
+        column.child(
+            layout::line(Gap::Small)
                 .child(
-                    div()
-                        .flex()
-                        .gap(space(2))
-                        .child(
-                            Button::new("story-confirm")
-                                .danger()
-                                .small()
-                                .label("Confirm")
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
-                        )
-                        .child(
-                            Button::new("story-cancel")
-                                .secondary()
-                                .small()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                        ),
+                    Button::primary("story-form-submit", submit_label)
+                        .disabled(empty)
+                        .on_press(move |_, cx| submit.update(cx, |this, cx| this.submit_form(cx))),
+                )
+                .child(
+                    Button::secondary("story-form-cancel", "Cancel")
+                        .on_press(move |_, cx| cancel.update(cx, |this, cx| this.close_form(cx))),
                 ),
         )
+    }
+
+    /// The Confirm of an action that costs, merges or deletes. It stays in the tree, so the
+    /// focus goes back where it was.
+    fn confirm_dialog(&self, d: &StoryData, cx: &mut Context<Self>) -> Dialog {
+        let (title, lines) = match &self.pending {
+            Some(p) => pending_lines(p, &d.get.story, d.config.as_ref()),
+            None => Default::default(),
+        };
+        let (go, cancel, close) = (cx.entity(), cx.entity(), cx.entity());
+        Dialog::new("story-confirm-dialog", title, self.pending.is_some())
+            .child(layout::column(Gap::Small).children(lines.into_iter().map(Text::ui)))
+            .action(
+                Button::secondary("story-cancel", "Cancel")
+                    .on_press(move |_, cx| cancel.update(cx, |this, cx| this.cancel(cx))),
+            )
+            .action(
+                Button::primary("story-confirm", "Confirm")
+                    .on_press(move |_, cx| go.update(cx, |this, cx| this.confirm(cx))),
+            )
+            .on_close(move |_, cx| close.update(cx, |this, cx| this.cancel(cx)))
+    }
+
+    fn page(&mut self, d: &StoryData, cx: &mut Context<Self>) -> Div {
+        let s = &d.get.story;
+        let decision = self.decision(d, cx);
+        let actions = self.actions(d, decision.is_some(), cx);
+        let message = self.message.as_ref().map(|m| match m {
+            Ok(t) => Text::ui(t.clone()).tone(Tone::Ok),
+            Err(e) => Text::ui(e.clone()).tone(Tone::Danger),
+        });
+        let form = self.form.as_ref().map(|f| self.form_view(f, cx));
+        layout::column(Gap::Wide)
+            .child(self.facts(d))
+            .children(decision)
+            .child(actions)
+            .children(message)
+            .children(form)
+            .child(want(s))
+            .child(criteria(s))
+            .children(session_block(d))
+            .children(diff_block(d))
+            .children(results_block(s))
+            .children(log_block(d))
     }
 }
 
@@ -622,25 +763,18 @@ fn want(s: &Story) -> Div {
     {
         lines.push(format!("Changes requested: {note}"));
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(1))
-        .children(lines.into_iter().map(text_block))
+    layout::column(Gap::Tight).children(lines.into_iter().map(Text::reading))
 }
 
-fn criteria(s: &Story) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(space(3))
-        .child(section("Criteria", Some(s.criteria.len())))
-        .children(s.criteria.iter().enumerate().map(|(i, c)| {
-            Card::new(("story-criterion", i))
-                .child(text_block(format!("Given {}", c.given)))
-                .child(text_block(format!("When {}", c.when)))
-                .child(text_block(format!("Then {}", c.then)))
-                .child(mono(format!(
+fn criteria(s: &Story) -> Section {
+    Section::new("Criteria")
+        .count(s.criteria.len())
+        .children(s.criteria.iter().map(|c| {
+            layout::column(Gap::Tight)
+                .child(Text::ui(format!("Given {}", c.given)))
+                .child(Text::ui(format!("When {}", c.when)))
+                .child(Text::ui(format!("Then {}", c.then)))
+                .child(Text::meta(format!(
                     "Test: {} · {}",
                     c.test.as_deref().unwrap_or("none"),
                     c.checks
@@ -648,164 +782,117 @@ fn criteria(s: &Story) -> Div {
         }))
 }
 
-fn session_block(d: &StoryData) -> Option<Div> {
-    let s = &d.get.story;
-    let x = s.session.as_ref()?;
-    let mut lines = vec![
-        format!("State: {} · attempt {}", x.state, x.attempts),
-        format!("Branch: {}", x.branch),
-        format!("Worktree: {}", x.worktree),
-    ];
+fn session_block(d: &StoryData) -> Option<Section> {
+    let x = d.get.story.session.as_ref()?;
+    let mut section = Section::new("Story session")
+        .fact("State", format!("{} · attempt {}", x.state, x.attempts))
+        .path("Branch", x.branch.clone())
+        .path("Worktree", x.worktree.clone());
     if let Some(c) = &x.tests_commit {
-        lines.push(format!("Tests commit: {c}"));
+        section = section.path("Tests commit", c.clone());
     }
     if let Some(c) = &x.final_commit {
-        lines.push(format!("Final commit: {c}"));
+        section = section.path("Final commit", c.clone());
     }
     if let Some(Some(stop)) = &x.stop {
-        lines.push(format!(
-            "Stopped: {}, cap USD {:.2} for each session.",
-            stop.reason, stop.cap_usd
-        ));
+        section = section.fact(
+            "Stopped",
+            format!(
+                "{}, cap USD {:.2} for each session.",
+                stop.reason, stop.cap_usd
+            ),
+        );
     }
-    let failure = x
-        .failure
-        .as_deref()
-        .map(|f| f.lines().map(String::from).collect::<Vec<_>>());
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .child(section("Session", None))
-            .child(lines_block(&lines))
-            .when_some(failure, |el, f| {
-                el.child(text_block("Failure")).child(lines_block(&f))
-            }),
+        section.children(
+            x.failure
+                .as_ref()
+                .map(|f| Code::new("story-failure", "Failure", f.clone())),
+        ),
     )
 }
 
-fn diff_block(d: &StoryData) -> Option<Div> {
+fn diff_block(d: &StoryData) -> Option<Section> {
     if d.stat.is_empty() && d.diff.is_empty() {
         return None;
     }
-    let all: Vec<String> = d.diff.lines().map(String::from).collect();
-    let shown = &all[..all.len().min(DIFF_LINES)];
-    let more = all.len().saturating_sub(DIFF_LINES);
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .child(section("Diff", None))
-            .child(lines_block(
-                &d.stat.lines().map(String::from).collect::<Vec<_>>(),
-            ))
-            .child(
-                div()
-                    .p(space(3))
-                    .rounded(radius::lg())
-                    .shadow(shadow::sm())
-                    .bg(surface::raised())
-                    .child(lines_block(shown)),
-            )
-            .when(more > 0, |el| {
-                el.child(text_block(format!(
-                    "{more} more lines. Read them with git diff in the repo."
+    let total = d.diff.lines().count();
+    let shown: Vec<&str> = d.diff.lines().take(DIFF_LINES).collect();
+    let more = total.saturating_sub(DIFF_LINES);
+    let mut section = Section::new("Diff");
+    if !d.stat.is_empty() {
+        section = section.child(Code::new("story-stat", "Changed files", d.stat.clone()));
+    }
+    section = section.child(Code::new("story-diff", "Diff", shown.join("\n")).diff());
+    if more > 0 {
+        section = section.child(
+            layout::line(Gap::Small)
+                .child(Text::meta(format!(
+                    "{more} more lines are not shown. Copy takes the whole diff."
                 )))
-            }),
-    )
+                .child(CopyButton::new("story-diff-all", d.diff.clone())),
+        );
+    }
+    Some(section)
 }
 
-fn log_block(d: &StoryData) -> Option<Div> {
+fn log_block(d: &StoryData) -> Option<Section> {
     if d.get.log.is_empty() {
         return None;
     }
-    let (skipped, lines) = last_lines(&d.get.log, LOG_LINES);
+    let (skipped, last) = last_lines(&d.get.log, LOG_LINES);
+    let older = (skipped > 0).then(|| Text::meta(format!("{skipped} older lines are not shown.")));
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .child(section("Log", None))
-            .when(skipped > 0, |el| {
-                el.child(text_block(format!("{skipped} older lines are not shown.")))
-            })
-            .child(lines_block(&lines)),
+        Section::new("Log")
+            .children(older)
+            .child(lines("story-log", "Log", last)),
     )
 }
 
-fn results_block(s: &Story) -> Option<Div> {
+fn results_block(s: &Story) -> Option<Section> {
     if s.results.is_empty() {
         return None;
     }
-    let lines: Vec<String> = s
-        .results
-        .iter()
-        .map(|r| match &r.commit {
-            Some(c) => format!("{}: {} ({c})", r.at, r.result),
-            None => format!("{}: {}", r.at, r.result),
-        })
-        .collect();
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(2))
-            .child(section("Results", Some(lines.len())))
-            .child(lines_block(&lines)),
+        Section::new("Results")
+            .count(s.results.len())
+            .children(s.results.iter().map(|r| {
+                Text::mono(match &r.commit {
+                    Some(c) => format!("{}: {} ({c})", r.at, r.result),
+                    None => format!("{}: {}", r.at, r.result),
+                })
+            })),
     )
 }
 
 impl Render for StoryScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_form(window, cx);
-        let form = self.form.as_ref().map(|(f, _)| f.clone());
         let (product, id) = (self.product(), self.id.clone());
-        let root = div()
-            .id("story-screen")
+        let entity = cx.entity();
+        let retry =
+            move |_: &mut Window, cx: &mut App| entity.update(cx, |this, cx| this.reload(cx));
+        let reload = retry.clone();
+        let root = detail::frame()
             .debug_selector(|| "story-screen".into())
-            .size_full()
-            .bg(surface::panel())
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                 menus::request(cx, Target::Story(product.clone(), id.clone()), e.position)
-            });
-        let d = match &self.data {
-            Load::Loading => {
-                return root
-                    .child(notice("Reading the story…", None))
-                    .into_any_element();
-            }
-            Load::Failed(e) => {
-                return root
-                    .child(notice(
-                        format!("The story did not load: {e}"),
-                        Some(super::parts::reload_hint(cx)),
-                    ))
-                    .into_any_element();
-            }
-            Load::Ready(d) => d.clone(),
-        };
-        let message = self.message.as_ref().map(|m| match m {
-            Ok(t) => mono(t.clone()),
-            Err(e) => mono(format!("Error: {e}")),
-        });
-        let s = &d.get.story;
-        root.scroll_y_with(&self.scroll)
+            })
             .child(
-                column()
-                    .child(self.header(&d, cx))
-                    .children(message)
-                    .children(self.pending_card(&d, cx))
-                    .children(form)
-                    .child(want(s))
-                    .child(criteria(s))
-                    .children(session_block(&d))
-                    .children(diff_block(&d))
-                    .children(results_block(s))
-                    .children(log_block(&d)),
-            )
-            .into_any_element()
+                Header::new(format!("Story {}", self.id)).action(
+                    Button::quiet("story-reload", "Reload")
+                        .small()
+                        .on_press(reload),
+                ),
+            );
+        let Some(d) = self.data.value().cloned() else {
+            return root.child(detail::not_loaded(&self.data, "the story", retry));
+        };
+        let stale = detail::stale(&self.data, &self.core, cx, retry);
+        let page = self.page(&d, cx);
+        root.children(stale.map(|n| layout::inset().child(n)))
+            .child(detail::body("story-scroll", "Story", page))
+            .child(self.confirm_dialog(&d, cx))
     }
 }
 
@@ -854,7 +941,10 @@ mod tests {
             methods(&mut t.sent),
             ["story.get", "story.config", "story.review"]
         );
-        screen.update(cx, |s, cx| s.send(None, cx));
+        screen.update(cx, |s, cx| s.act("approve", cx));
+        assert!(methods(&mut t.sent).is_empty(), "the delay comes first");
+        cx.executor().advance_clock(crate::delayed::DELAY);
+        cx.run_until_parked();
         assert_eq!(methods(&mut t.sent), ["story.approve"]);
     }
 
@@ -906,11 +996,11 @@ mod tests {
         let (screen, mut other, cx) = screen(cx);
         screen.update(cx, |s, cx| s.act("changes", cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let form = screen.read_with(cx, |s, _| s.form.as_ref().expect("a form").0.clone());
-        form.update_in(cx, |f, w, cx| {
-            f.set_value(0, "Add a test", w, cx);
-            f.set_checked(0, true, cx);
-            f.submit(cx);
+        let text = screen.read_with(cx, |s, _| s.form.as_ref().expect("a form").text.clone());
+        text.update_in(cx, |t, w, cx| t.set_value("Add a test", w, cx));
+        screen.update(cx, |s, cx| {
+            s.form.as_mut().unwrap().rewrite = true;
+            s.submit_form(cx);
         });
         assert!(request(&mut other).is_none(), "the Confirm comes first");
         assert_eq!(
@@ -944,11 +1034,11 @@ mod tests {
 
         screen.update(cx, |s, cx| s.act("merge", cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let form = screen.read_with(cx, |s, _| s.form.as_ref().unwrap().0.clone());
-        form.update_in(cx, |f, w, cx| {
-            f.set_value(0, "abc123", w, cx);
-            f.select(0, 1, cx);
-            f.submit(cx);
+        let text = screen.read_with(cx, |s, _| s.form.as_ref().unwrap().text.clone());
+        text.update_in(cx, |t, w, cx| t.set_value("abc123", w, cx));
+        screen.update(cx, |s, cx| {
+            s.form.as_mut().unwrap().changed = true;
+            s.submit_form(cx);
         });
         let r = request(&mut other).unwrap();
         assert_eq!(r["method"], "story.result");
@@ -956,5 +1046,111 @@ mod tests {
             r["params"],
             serde_json::json!({"product": "demo", "id": "S001", "kind": "merged_changed", "commit": "abc123"})
         );
+    }
+
+    #[gpui::test]
+    fn a_rejected_proposal_goes_after_the_delay_and_undo_takes_it_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (screen, mut other, cx) = screen(cx);
+        screen.update(cx, |s, cx| s.act("discard", cx));
+        screen.update(cx, |s, cx| crate::delayed::undo(&s.key(), cx));
+        cx.executor().advance_clock(crate::delayed::DELAY);
+        cx.run_until_parked();
+        assert!(request(&mut other).is_none());
+        screen.update(cx, |s, cx| s.act("discard", cx));
+        cx.executor().advance_clock(crate::delayed::DELAY);
+        cx.run_until_parked();
+        assert_eq!(request(&mut other).unwrap()["method"], "story.discard");
+    }
+
+    #[test]
+    #[ignore = "writes images"]
+    fn shots_of_work_story() {
+        use super::{StoryData, StoryScreen};
+        use gpui_kit::AppContext as _;
+        fn data(approval: &str, actions: &[&str], session: bool) -> StoryData {
+            let mut s = serde_json::json!({
+                "id": "S001", "type": "story", "slug": "filter-mail",
+                "title": "Filter the mail of the team by the project that it is about",
+                "owner_role": "dev", "status": "not_implemented", "approval": approval,
+                "proposed_by": "pm", "created_at": "2026-10-01T10:00:00.000Z",
+                "updated_at": "2026-10-01T10:00:00.000Z", "as_a": "owner",
+                "i_want": "to see only the mail of one project",
+                "so_that": "I do not miss the mail that matters",
+                "criteria": [{"given": "two projects with mail", "when": "I choose one",
+                    "then": "only its mail shows", "checks": "bubblewrap",
+                    "test": "tests/filter_of_the_mail_by_project.rs"}]
+            });
+            if session {
+                s["session"] = serde_json::json!({
+                    "state": "ready", "attempts": 2,
+                    "branch": "story/S001-filter-mail-by-the-project-that-it-is-about",
+                    "worktree": "/home/x/.local/state/agentsi/worktrees/demo/S001",
+                    "tests_commit": "1a2b3c4d5e6f7a8b9c0d", "failure": null, "stop": null,
+                    "final_commit": "9f8e7d6c5b4a39281706", "base": "main", "log": "", "started_at": "2026-10-01T10:00:00.000Z"
+                });
+            }
+            let diff = "diff --git a/src/mail.rs b/src/mail.rs\n@@ -1,3 +1,4 @@\n fn send() {\n-    queue.push(r);\n+    queue.push(r)?;\n+    log(r);\n }\n";
+            let get = serde_json::json!({
+                "story": s, "actions": actions, "archived": false, "markdown": "",
+                "log": if session { "09:00 QA wrote the tests\n09:12 Dev did the work" } else { "" }
+            });
+            StoryData {
+                get: serde_json::from_value(get).expect("a story"),
+                config: None,
+                stat: if session {
+                    "src/mail.rs | 3 ++-".into()
+                } else {
+                    String::new().into()
+                },
+                diff: if session {
+                    diff.to_string().into()
+                } else {
+                    String::new().into()
+                },
+            }
+        }
+        fn view(
+            reads: Vec<Result<StoryData, String>>,
+            act: Option<&'static str>,
+            cx: &mut gpui_kit::App,
+        ) -> (gpui_kit::AnyView, std::os::unix::net::UnixStream) {
+            let (core, end) = crate::shots::core(cx);
+            let screen = cx.new(|cx| StoryScreen::new("demo".into(), "S001".into(), core, cx));
+            screen.update(cx, |s, cx| {
+                for d in reads {
+                    s.data.settle(d.map(std::rc::Rc::new));
+                }
+                if let Some(a) = act {
+                    s.act(a, cx);
+                }
+            });
+            (screen.into(), end)
+        }
+        let pending = || data("pending", &["approve", "changes", "discard"], false);
+        let ready = || data("approved", &["accept", "reject"], true);
+        crate::shots::take("story", |_, cx| view(vec![Ok(pending())], None, cx));
+        crate::shots::take("story-undo", |_, cx| {
+            view(vec![Ok(pending())], Some("approve"), cx)
+        });
+        crate::shots::take("story-session", |_, cx| view(vec![Ok(ready())], None, cx));
+        crate::shots::take("story-confirm", |_, cx| {
+            view(vec![Ok(ready())], Some("accept"), cx)
+        });
+        crate::shots::take("story-changes", |_, cx| {
+            view(vec![Ok(pending())], Some("changes"), cx)
+        });
+        crate::shots::take("story-loading", |_, cx| view(vec![], None, cx));
+        crate::shots::take("story-error", |_, cx| {
+            view(vec![Err("No story S001.".into())], None, cx)
+        });
+        crate::shots::take("story-stale", |_, cx| {
+            view(
+                vec![Ok(pending()), Err("The core did not answer.".into())],
+                None,
+                cx,
+            )
+        });
     }
 }

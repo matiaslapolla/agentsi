@@ -7,6 +7,7 @@
 //! from `scale.rs`.
 mod button;
 mod choice;
+mod code;
 mod composer;
 mod cursor;
 mod decision;
@@ -41,12 +42,13 @@ use gpui_kit::{App, Window};
 
 pub use button::Button;
 pub use choice::Choice;
+pub use code::Code;
 pub use composer::{Composer, Composing};
 pub use decision::{Decision, DecisionBlock, Verdict};
 pub use field::{Area, Field, Line, area, line, secret};
 pub use header::Header;
 pub use icon::{Assets, Icon};
-pub use message::{Body, Message, Reply};
+pub use message::{Body, CopyButton, Message, Reply};
 pub use notice::Notice;
 pub use object::{Object, ObjectBlock};
 pub use overlay::{Dialog, Menu, MenuItem, Popover};
@@ -55,11 +57,12 @@ pub use palette::{Found, Palette};
 pub use progress::Progress;
 pub use row::{Row, Rows};
 pub use scale::Gap;
+pub use scroll::Scroller;
 pub use section::Section;
 pub use select::Select;
-pub use status::{Status, Work};
+pub use status::{Badge, Status, Work};
 pub use tab::{Tab, Tabs};
-pub use text::Text;
+pub use text::{Text, Tone};
 pub use toast::{Toast, Toasts};
 pub use tool_line::ToolLine;
 #[doc(hidden)]

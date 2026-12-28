@@ -10,13 +10,13 @@ use agentsi_proto::git_api::{
     GitConfigEntry, GitConfigGet, GitConfigGetParams, GitConfigResult, GitConfigSet,
     GitConfigSetParams, starts_program,
 };
-use agentsi_ui::components::{Button, neutral_tag, status_tag};
-use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use agentsi_ui::kit::{self, Badge, Gap, Text, Tone, layout};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::parts::{Load, mono, section};
+use super::detail::{self, Fetch};
+use super::git::press;
 use crate::model::CoreState;
 
 /// The table that an action writes.
@@ -62,7 +62,7 @@ pub fn programs_added(old: &[GitConfigEntry], new: &[GitConfigEntry]) -> Vec<Str
 }
 
 /// The words under the editor. A pane keeps the values that it started with.
-pub const PANE_NOTE: &str = "A pane that runs now keeps its old values. A new pane, story session or meeting gets the new ones.";
+pub const PANE_NOTE: &str = "A terminal that runs now keeps its old values. A new terminal, story session or meeting gets the new ones.";
 
 struct Form {
     key: Entity<InputState>,
@@ -73,7 +73,7 @@ pub struct GitConfigEditor {
     /// The product of the second table, or none for the shared table only.
     product: Option<String>,
     core: Entity<CoreState>,
-    data: Load<GitConfigResult>,
+    data: Fetch<GitConfigResult>,
     form: Option<Form>,
     /// The table that the form adds to.
     target: Table,
@@ -87,7 +87,7 @@ impl GitConfigEditor {
         let mut editor = GitConfigEditor {
             product,
             core,
-            data: Load::Loading,
+            data: Fetch::default(),
             form: None,
             target: Table::Shared,
             pending: None,
@@ -120,9 +120,9 @@ impl GitConfigEditor {
     }
 
     fn table(&self, table: Table) -> Vec<GitConfigEntry> {
-        match (&self.data, table) {
-            (Load::Ready(d), Table::Shared) => d.shared.clone(),
-            (Load::Ready(d), Table::Product) => d.product.clone(),
+        match (self.data.value(), table) {
+            (Some(d), Table::Shared) => d.shared.clone(),
+            (Some(d), Table::Product) => d.product.clone(),
             _ => Vec::new(),
         }
     }
@@ -190,7 +190,7 @@ impl GitConfigEditor {
     pub fn saved(&mut self, result: Result<GitConfigResult, String>, cx: &mut Context<Self>) {
         match result {
             Ok(r) => {
-                self.data = Load::Ready(r);
+                self.data.settle(Ok(r));
                 self.note = None;
             }
             Err(e) => self.note = Some(format!("The git config was not saved: {e}")),
@@ -291,182 +291,155 @@ impl GitConfigEditor {
         entries: &[GitConfigEntry],
         cx: &mut Context<Self>,
     ) -> Div {
-        let col = div().flex().flex_col().gap(space(1));
+        let col = layout::column(Gap::Tight);
         if entries.is_empty() {
-            return col.child(mono("No keys."));
+            return col.child(Text::meta("No keys."));
         }
         col.children(entries.iter().enumerate().map(|(i, e)| {
             let (edit, key) = (e.clone(), e.key.clone());
             let shown = if e.value.is_empty() {
-                format!("{} = (removed for this product)", e.key)
+                format!("{} = (removed for this project)", e.key)
             } else {
                 format!("{} = {}", e.key, e.value)
             };
-            div()
-                .flex()
-                .items_center()
-                .gap(space(2))
-                .child(div().flex_1().min_w_0().child(mono(shown)))
-                .when(starts_program(&e.key), |el| {
-                    el.child(status_tag("starts a program", Status::Warn))
-                })
-                .child(
-                    Button::new((id, i * 2))
-                        .ghost()
-                        .small()
-                        .label("Edit")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.edit(table, &edit, window, cx)
-                        })),
-                )
-                .child(
-                    Button::new((id, i * 2 + 1))
-                        .ghost()
-                        .small()
-                        .label("Remove")
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove(table, &key, cx))),
-                )
+            layout::column(Gap::Tight).child(Text::mono(shown)).child(
+                layout::line(Gap::Small)
+                    .items_center()
+                    .child(
+                        kit::Button::quiet((id, i * 2), "Edit")
+                            .small()
+                            .on_press(press(cx, move |this: &mut Self, window, cx| {
+                                this.edit(table, &edit, window, cx)
+                            })),
+                    )
+                    .child(
+                        kit::Button::quiet((id, i * 2 + 1), "Remove")
+                            .small()
+                            .on_press(press(cx, move |this: &mut Self, _, cx| {
+                                this.remove(table, &key, cx)
+                            })),
+                    )
+                    .when(starts_program(&e.key), |el| {
+                        el.child(Badge::new("starts a program").tone(Tone::Warn))
+                    }),
+            )
         }))
     }
 
     fn confirm_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         let save = self.pending.as_ref()?;
-        let lines: Vec<String> = save
+        let lines = save
             .programs
             .iter()
             .map(|k| format!("{k} makes git start a program."))
-            .chain(["AgentSI and the agents then run that program in this product.".to_string()])
-            .collect();
+            .chain(["AgentSI and the agents then run that program in this project.".to_string()]);
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(space(3))
-                .p(space(4))
-                .rounded(radius::lg())
-                .shadow(shadow::sm())
-                .bg(surface::raised())
-                .child(section("Save a key that starts a program", None))
-                .children(lines.into_iter().map(|l| {
-                    div()
-                        .text_size(size::sm())
-                        .text_color(text::secondary())
-                        .child(l)
-                }))
+            layout::column(Gap::Small)
+                .child(Text::heading("Save a key that starts a program"))
+                .children(lines.map(|l| Text::ui(l).quiet()))
                 .child(
-                    div()
-                        .flex()
-                        .gap(space(2))
+                    layout::line(Gap::Small)
                         .child(
-                            Button::new("git-config-confirm")
-                                .danger()
+                            kit::Button::danger("git-config-confirm", "Confirm")
                                 .small()
-                                .label("Confirm")
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
+                                .on_press(press(cx, |this: &mut Self, _, cx| this.confirm(cx))),
                         )
                         .child(
-                            Button::new("git-config-cancel")
-                                .secondary()
+                            kit::Button::secondary("git-config-cancel", "Cancel")
                                 .small()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                                .on_press(press(cx, |this: &mut Self, _, cx| this.cancel(cx))),
                         ),
                 ),
         )
-    }
-
-    fn target_button(
-        &self,
-        id: &'static str,
-        table: Table,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        let b = Button::new(id).small().label(label);
-        let b = if self.target == table {
-            b.primary()
-        } else {
-            b.secondary()
-        };
-        b.on_click(cx.listener(move |this, _, _, cx| {
-            this.target = table;
-            cx.notify();
-        }))
     }
 }
 
 impl Render for GitConfigEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().flex().flex_col().gap(space(3));
-        let d = match &self.data {
-            Load::Loading => return root.child(mono("Reading the git config…")),
-            Load::Failed(e) => {
-                return root.child(
-                    div()
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(format!("The git config was not read: {e}")),
-                );
-            }
-            Load::Ready(d) => d.clone(),
+        let root = layout::column(Gap::Large).w_full();
+        let again = press(cx, |this: &mut Self, _, cx| this.reload(cx));
+        let Some(d) = self.data.value().cloned() else {
+            return root.child(detail::not_loaded(&self.data, "the git config", again));
         };
+        let stale = detail::stale(&self.data, &self.core, cx, again);
         let (key, value) = self.form(window, cx);
         let two = self.product.is_some();
-        root.child(section("Shared for all products", Some(d.shared.len())))
-            .child(self.rows("git-shared", Table::Shared, &d.shared, cx))
-            .when(two, |el| {
-                el.child(section("Override for this product", Some(d.product.len())))
-                    .child(self.rows("git-product", Table::Product, &d.product, cx))
-                    .child(section("Result for this product", Some(d.result.len())))
+        let none = d.shared.is_empty() && d.product.is_empty() && d.result.is_empty();
+        let tables = if none {
+            let first = key.clone();
+            let set = kit::Button::secondary("git-config-first", "Set a key").on_press(
+                move |window, cx| {
+                    first.update(cx, |i, cx| i.focus(window, cx));
+                },
+            );
+            layout::column(Gap::Small).child(detail::empty("No key is set.", set).inline())
+        } else {
+            layout::column(Gap::Large)
+                .child(
+                    kit::Section::new("Shared for all projects")
+                        .count(d.shared.len())
+                        .child(self.rows("git-shared", Table::Shared, &d.shared, cx)),
+                )
+                .when(two, |el| {
+                    el.child(
+                        kit::Section::new("Override for this project")
+                            .count(d.product.len())
+                            .child(self.rows("git-product", Table::Product, &d.product, cx)),
+                    )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(space(1))
+                        kit::Section::new("Result for this project")
+                            .count(d.result.len())
                             .children(d.result.iter().map(|r| {
-                                div()
-                                    .flex()
+                                layout::line(Gap::Small)
                                     .items_center()
-                                    .gap(space(2))
-                                    .child(mono(format!("{} = {}", r.key, r.value)))
-                                    .child(neutral_tag(r.source.clone()))
+                                    .child(Text::mono(format!("{} = {}", r.key, r.value)))
+                                    .child(Badge::new(r.source.clone()))
                             })),
                     )
-            })
+                })
+        };
+        let target = usize::from(self.target == Table::Product);
+        let this = cx.weak_entity();
+        root.children(stale)
+            .child(tables)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(2))
-                    .child(div().flex_1().min_w_0().child(Input::new(&key)))
-                    .child(div().flex_1().min_w_0().child(Input::new(&value)))
+                layout::column(Gap::Small)
+                    .child(kit::Field::line(
+                        "git-config-key",
+                        "Key, for example user.email",
+                        &key,
+                    ))
+                    .child(kit::Field::line("git-config-value", "Value", &value))
                     .when(two, |el| {
-                        el.child(self.target_button(
-                            "git-target-shared",
-                            Table::Shared,
-                            "Shared",
-                            cx,
-                        ))
-                        .child(self.target_button(
-                            "git-target-product",
-                            Table::Product,
-                            "This product",
-                            cx,
+                        el.child(kit::Choice::one_of(
+                            "git-config-target",
+                            "Save for",
+                            ["All projects", "This project"],
+                            target,
+                            move |i, _, cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.target = if i == 0 {
+                                        Table::Shared
+                                    } else {
+                                        Table::Product
+                                    };
+                                    cx.notify();
+                                });
+                            },
                         ))
                     })
                     .child(
-                        Button::new("git-config-add")
-                            .primary()
-                            .small()
-                            .label("Save key")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.add_from_form(window, cx)),
-                            ),
+                        layout::line(Gap::Small).child(
+                            kit::Button::primary("git-config-add", "Save key")
+                                .on_press(press(cx, |this: &mut Self, window, cx| {
+                                    this.add_from_form(window, cx)
+                                })),
+                        ),
                     ),
             )
             .when(two, |el| {
-                el.child(mono(
-                    "An empty value in the override removes the shared key for this product.",
+                el.child(Text::meta(
+                    "An empty value in the override removes the shared key for this project.",
                 ))
             })
             .children(self.confirm_card(cx))
@@ -474,12 +447,10 @@ impl Render for GitConfigEditor {
                 el.child(
                     div()
                         .debug_selector(|| "git-config-note".into())
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(n),
+                        .child(Text::ui(n).tone(Tone::Danger)),
                 )
             })
-            .child(mono(format!("{} · {PANE_NOTE}", d.path)))
+            .child(Text::meta(format!("{} · {PANE_NOTE}", d.path)))
     }
 }
 

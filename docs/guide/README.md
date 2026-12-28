@@ -162,7 +162,8 @@ The Agents page lists the agent trees of the terminals of one product, the focus
 In the Files pane:
 
 - A folder reads its entries when you open it. A file that a terminal makes shows within a second.
-- The color of a name shows its git state: changed, new or ignored. The eye button shows or hides the ignored entries.
+- A name that git sees as changed, new or ignored says so with a word and a color. The eye button shows or hides the ignored entries.
+- Keys: the arrows move and open or close folders, `Home` and `End` go to the ends, and `Enter` opens a file.
 - The field at the top filters the names that the tree read.
 - The menu of a folder has New file, New folder, Rename, Move to trash, Open terminal here, Copy path, Reveal in system and Add to favorites. The menu of a file has Open, Open with `$EDITOR` in a terminal, Rename, Move to trash, Copy path and Reveal in system.
 - New file, New folder and Rename show a name field in the tree. `Enter` makes the change. `Escape` cancels. A name such as `docs/tmp` makes each folder on the way.
@@ -269,15 +270,15 @@ agentsi settings set terminal.font_size --default
 
 ### The Git screen
 
-The Git screen shows the branch and the changed files of one product. You select a file to see its diff. You stage files and commit.
+The Git screen shows the branch and the changed files of one project. You select a file to see its diff. You stage files and commit.
 
 - History lists the last 50 commits. Click a commit to see its files at the left and the diff of the selected file at the right.
 - Branches lists the local branches with the current one first, the remote branches and the worktrees. Select a branch for Switch, New branch from here and Copy name. If the tree has changes, the switch does not run, and the screen shows `dirty` and the files.
 - The header has Fetch, Pull and Push, with the count of commits behind and ahead. Pull only fast-forwards. If the branch and its upstream both have new commits, the screen tells you to merge or rebase in a terminal. Push shows the branch, the remote and the commits that go out, and pushes after you press Push. A branch with no upstream goes to `origin` and gets it as the upstream. The app never forces a push.
 - The palette has "Git: Fetch", "Git: Pull", "Git: Push", "Git: Switch branch…" and "Git: New branch…".
-- The screen reads again when a file, the branch or a ref of the product changes.
+- The screen reads again when a file, the branch or a ref of the project changes.
 
-The section "Git" of the Settings screen sets the git config for all products. A product overrides a key on its own Git screen. AgentSI never changes `.git/config` or `~/.gitconfig`.
+The section "Git" of the Settings screen sets the git config for all products. A project overrides a key on its own Git screen. AgentSI never changes `.git/config` or `~/.gitconfig`.
 
 ![The Git screen of Lumen. The branch main, the changed files README.md and docs/notes.md, and the diff of README.md show, with a field for the commit message.](img/git.png)
 
@@ -390,11 +391,13 @@ From the top, the page shows:
 
 Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the marks and the status. Press `Enter` or click to open one minutes.
 
-One minutes has five tabs: Priorities, Disagreements, Decisions, Roles and Usage. The header shows the check result and the cost.
+One minutes has five views: Priorities, Disagreements, Decisions, Agents and Usage. The header shows the check result and the cost.
 
-![One minutes with its question, the buttons Listen and Archive these minutes, the figures, and the tabs Priorities, Disagreements, Decisions, Roles and Usage.](img/minute.png)
+On the view Decisions, a decision that waits has Approve and Reject. One press decides: the app waits 5 seconds, and Undo takes the decision back in that time. If you close the app in those seconds, the decision applies. An approved decision with an action has "Run in Claude".
 
-*One minutes. The buttons "Listen" and "Archive these minutes" sit under the question.*
+![One minutes with its question, the buttons Listen and Archive, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage.](img/minute.png)
+
+*One minutes. The buttons "Listen" and "Archive" sit with the question.*
 
 ### Listen to the call
 
@@ -438,7 +441,7 @@ An approved decision can carry an action. The action says what an agent does aft
 
 ### Mark the priorities
 
-On the Priorities tab of one minutes, each priority has the buttons Accept, Change and Reject. A button "New" flags a priority that you did not have in mind.
+On the view Priorities of one minutes, each priority has the buttons Accept, Change and Reject. A button "New" flags a priority that you did not have in mind.
 
 - Keys: `A` accepts, `C` changes, `R` rejects and `N` flips the "new" flag.
 - You can change a mark later.
@@ -474,12 +477,12 @@ The story sessions run the `test` and `gate` commands through `sh -c`. Write onl
 ### The steps
 
 1. Propose. In the app, use "New story" (a text and a type: Story, Task or "The PM picks") or "Suggest" on the Stories screen. Each asks one Confirm, because the PM calls the model. In a terminal, run `agentsi story new "<text>"`, or `agentsi story suggest`. The PM writes the criteria.
-2. Approve with the Approve button, or `agentsi story approve <id>`.
+2. Approve with the Approve button, or `agentsi story approve <id>`. Reject drops the proposal. Each takes one press, and you have 5 seconds to Undo. If you close the app in those seconds, it applies.
 3. Run with `agentsi story run <id>`. QA writes the tests first, and each test must fail. Then the owner role writes the code.
 4. Review. The Stories screen shows the diff, the checks and the session log.
-5. Accept or reject. Accept merges the branch into the main branch of the product, locally. Reject drops it.
+5. Accept or reject. "Accept and merge" merges the branch into the main branch of the project, locally. "Reject the session" removes its worktree and its branch.
 
-The Stories screen opens with `Ctrl+Shift+S`. A button that changes a story shows what it will do first, and writes after you press Confirm.
+The Stories screen opens with `Ctrl+Shift+S`. A merge, a delete and an action that costs money show what they will do first, and run after you press Confirm.
 
 The story screen has more buttons. "Request changes" opens a form with a note and the box "The PM rewrites the story". "Record a merge" takes the commit hash and the choice "merged unchanged" or "merged with changes", for a merge that happened outside the app. "Archive" hides the story, and "Restore" brings it back. Archive is off while a session runs.
 
