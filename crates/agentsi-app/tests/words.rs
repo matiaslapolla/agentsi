@@ -27,12 +27,6 @@ const OLD: &[(&str, &str)] = &[
 
 /// The screens that another unit replaces, with their words. The unit deletes its line.
 const LATER: &[(&str, &str)] = &[
-    ("screens/desk.rs", "U1"),
-    ("screens/desk_conversation.rs", "U1"),
-    ("screens/desk_model.rs", "U1"),
-    ("screens/desk_thread.rs", "U1"),
-    ("screens/desk_tickets.rs", "U1"),
-    ("screens/desk_views.rs", "U1"),
     ("agents.rs", "U2"),
     ("screens/roles.rs", "U2"),
     ("screens/roles_report.rs", "U2"),

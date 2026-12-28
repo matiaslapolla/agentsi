@@ -824,11 +824,13 @@ impl Composer {
     fn menu(&self, field: Field, cx: &Context<Self>) -> Option<kit::Menu> {
         let (options, now) = self.options(field, cx);
         let shown = options.iter().find(|o| o.value == now)?;
-        let (id, name) = match field {
-            Field::Model => ("model", "Model"),
-            Field::Effort => ("effort", "Effort"),
+        // The mark that it is the choice of the agent is only in the list.
+        let name = shown.label.trim_end_matches(" (agent)");
+        let menu = match field {
+            Field::Model if name == "Default" => kit::Menu::new("model", "Default model"),
+            Field::Model => kit::Menu::new("model", name.to_string()),
+            Field::Effort => kit::Menu::new("effort", format!("{name} effort")),
         };
-        let menu = kit::Menu::new(id, format!("{name}: {}", shown.label));
         Some(options.iter().fold(menu, |menu, o| {
             let (me, value) = (cx.weak_entity(), o.value.clone());
             let item = kit::MenuItem::new(o.label.clone(), move |_, cx| {

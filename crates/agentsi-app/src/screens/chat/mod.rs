@@ -1006,7 +1006,7 @@ impl Render for ChatScreen {
                     cx.stop_propagation();
                 }
             })
-            .children(over)
+            .children((!over.is_empty()).then(|| layout::panel(Gap::Small).children(over)))
             .child(layout::rest().child(body))
             .children(ready.then(|| {
                 layout::foot()

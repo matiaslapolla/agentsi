@@ -45,11 +45,11 @@ You approve every change.
   </tr>
   <tr>
     <td><img alt="The front desk with a toast that says the build failed with 2 errors. In the sidebar, the rows docs and diff have a colored border." src="docs/guide/img/alert-toast-glow.png"></td>
-    <td><img alt="The Call screen. The circle of the PM is lit while the call plays, above the transcript." src="docs/guide/img/call.png"></td>
+    <td><img alt="The minutes of a meeting with its question, the figures, and the views Priorities, Disagreements, Decisions, Agents and Usage." src="docs/guide/img/minute.png"></td>
   </tr>
   <tr>
     <td><b>Alerts.</b> A blocked pane or a failed build gets a border in its state color, a toast, a tone and a system notification.</td>
-    <td><b>Calls.</b> A meeting plays as audio, with one voice for each role.</td>
+    <td><b>Minutes.</b> A meeting ends in priorities and decisions. Play reads it aloud, with one voice for each agent.</td>
   </tr>
   <tr>
     <td><img alt="One story, Send a reminder the day before, with the buttons Accept and merge and Reject the session, and its criteria." src="docs/guide/img/story.png"></td>

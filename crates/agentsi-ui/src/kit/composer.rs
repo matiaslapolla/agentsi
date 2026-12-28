@@ -269,35 +269,39 @@ impl RenderOnce for Composer {
                             .child(input),
                     )
                     .child(
-                        // Send stays at the right, also when the controls need two lines.
+                        // Send stays at the right, on a line of its own when the controls need theirs.
                         bar(Gap::Small)
+                            .flex_wrap()
                             .items_end()
                             .p(Gap::Small.px())
                             .child(
                                 bar(Gap::Small)
                                     .flex_wrap()
                                     .flex_1()
-                                    .min_w_0()
+                                    .min_w(scale::measure::WORDS)
                                     .children(self.controls),
                             )
-                            .when_some(stop, |el, f| {
-                                el.child(
-                                    Button::secondary((id.clone(), "stop"), "Stop")
-                                        .small()
-                                        .with_icon(Icon::Stop)
-                                        .on_press_rc(Some(f)),
-                                )
-                            })
                             .child(
-                                Button::primary(
-                                    (id, "send"),
-                                    if running { "Send next" } else { "Send" },
-                                )
-                                .small()
-                                .with_icon(Icon::Send)
-                                .loading(sending)
-                                .disabled(empty || !takes && !sending)
-                                .on_press_rc(Some(send)),
+                                bar(Gap::Small)
+                                    .flex_none()
+                                    .ml_auto()
+                                    .children(stop.map(|f| {
+                                        Button::secondary((id.clone(), "stop"), "Stop")
+                                            .small()
+                                            .with_icon(Icon::Stop)
+                                            .on_press_rc(Some(f))
+                                    }))
+                                    .child(
+                                        Button::primary(
+                                            (id, "send"),
+                                            if running { "Send next" } else { "Send" },
+                                        )
+                                        .small()
+                                        .with_icon(Icon::Send)
+                                        .loading(sending)
+                                        .disabled(empty || !takes && !sending)
+                                        .on_press_rc(Some(send)),
+                                    ),
                             ),
                     ),
             )
