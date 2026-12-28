@@ -1,14 +1,11 @@
-//! `<config>/agentsi/appearance.toml`: the density, the corners, the text offset, the color
-//! theme, the motion, the fonts and the terminal navigation.
+//! `<config>/agentsi/appearance.toml`: the color theme, the text size and the motion. The font of
+//! the terminals and the terminal navigation are in the same file.
 //!
 //! ```toml
-//! density = "compact"   # compact, normal or comfortable
-//! corners = "round"     # square, subtle or round
-//! text_offset = 2       # -2 to 4 px
 //! theme = "light"       # system, dark or light
+//! text_offset = 2       # -2 to 4 px
 //! motion = "reduced"    # system, reduced or full
-//! ui_font = "Inter"     # a family that the text system knows
-//! mono_font = "JetBrains Mono"
+//! mono_font = "JetBrains Mono"  # a family that the text system knows
 //! navigation = "top"    # sidebar or top
 //! ```
 //!
@@ -16,6 +13,8 @@
 //!   bad value does: GPUI stops at the first line in a family that it cannot find.
 //! - The old key `text = "small|medium|large"` reads as the offset -1, 0 or 2. A save writes
 //!   `text_offset` in its place.
+//! - The keys of [`OLD_KEYS`] have no effect. An old file loads with no note, and a save leaves
+//!   them in place, so the version before the redesign still reads them.
 //! - A missing file means the defaults. An unknown key, an unknown value or a file that does
 //!   not parse gives the default for that part and one line in [`note`]. The app starts anyway.
 //! - [`change`] applies a choice at once and saves it. A file that does not parse is not
@@ -24,7 +23,7 @@
 use std::path::{Path, PathBuf};
 
 use agentsi_ui::appearance::{
-    Appearance, ColorTheme, Corners, Density, Fonts, Motion, TEXT_OFFSETS, text_offset_of_size,
+    Appearance, ColorTheme, MonoFont, Motion, TEXT_OFFSETS, text_offset_of_size,
 };
 use agentsi_ui::tokens::font;
 use gpui_kit::{App, Global, SharedString};
@@ -36,7 +35,7 @@ pub struct Look {
     pub appearance: Appearance,
     pub theme: ColorTheme,
     pub motion: Motion,
-    pub fonts: Fonts,
+    pub mono_font: MonoFont,
     pub navigation: Navigation,
 }
 
@@ -91,6 +90,9 @@ impl Navigation {
 
 pub const FILE_NAME: &str = "appearance.toml";
 
+/// The choices that the redesign removed.
+const OLD_KEYS: [&str; 3] = ["density", "corners", "ui_font"];
+
 /// `<config>/agentsi/appearance.toml`.
 pub fn path() -> Option<PathBuf> {
     crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
@@ -131,22 +133,7 @@ fn parse(text: &str, path: &Path) -> (Look, Option<String>) {
     let mut offset_key = false;
     for (key, item) in doc.iter() {
         match key {
-            "density" => pick(
-                key,
-                item,
-                &mut problems,
-                Density::from_key,
-                &mut look.appearance.density,
-                &Density::ALL.map(Density::key),
-            ),
-            "corners" => pick(
-                key,
-                item,
-                &mut problems,
-                Corners::from_key,
-                &mut look.appearance.corners,
-                &Corners::ALL.map(Corners::key),
-            ),
+            old if OLD_KEYS.contains(&old) => {}
             // `text_offset` wins over the old key, in any order of the file.
             "text" if !offset_key => pick(
                 key,
@@ -195,14 +182,9 @@ fn parse(text: &str, path: &Path) -> (Look, Option<String>) {
                 &mut look.navigation,
                 &Navigation::ALL.map(Navigation::key),
             ),
-            "ui_font" | "mono_font" => match item.as_str().map(str::trim) {
+            "mono_font" => match item.as_str().map(str::trim) {
                 Some(name) if !name.is_empty() => {
-                    let slot = if key == "ui_font" {
-                        &mut look.fonts.ui
-                    } else {
-                        &mut look.fonts.mono
-                    };
-                    *slot = SharedString::from(name.to_string());
+                    look.mono_font = MonoFont(SharedString::from(name.to_string()));
                 }
                 _ => problems.push(format!("{key} must be the name of a font family.")),
             },
@@ -249,24 +231,17 @@ pub fn families(cx: &App) -> Vec<SharedString> {
     names
 }
 
-/// `fonts` with each family that `known` does not name replaced by its default, and one line
-/// for each.
-fn known_fonts(fonts: Fonts, known: &[SharedString]) -> (Fonts, Vec<String>) {
-    let default = Fonts::default();
-    let mut problems = Vec::new();
-    let mut check = |key: &str, name: SharedString, default: SharedString| {
-        if known.contains(&name) {
-            name
-        } else {
-            problems.push(format!(
-                "{key} \"{name}\" is not a font of this system, so {default} stays."
-            ));
-            default
-        }
-    };
-    let ui = check("ui_font", fonts.ui, default.ui);
-    let mono = check("mono_font", fonts.mono, default.mono);
-    (Fonts { ui, mono }, problems)
+/// `font`, or the default and one line when `known` does not name it.
+fn known_font(font: MonoFont, known: &[SharedString]) -> (MonoFont, Option<String>) {
+    if known.contains(&font.0) {
+        return (font, None);
+    }
+    let default = MonoFont::default();
+    let line = format!(
+        "mono_font \"{}\" is not a font of this system, so {} stays.",
+        font.0, default.0
+    );
+    (default, Some(line))
 }
 
 /// The file and the line about it, kept as a global so the settings screen shows them.
@@ -291,19 +266,13 @@ pub fn install(cx: &mut App, path: Option<PathBuf>) {
         None => (Look::default(), None),
     };
     // The bundled families need no list of the system: that list costs time at each start.
-    let bundled = |f: &SharedString| font::BUNDLED.contains(&f.as_ref());
-    let (fonts, problems) = if bundled(&look.fonts.ui) && bundled(&look.fonts.mono) {
-        (look.fonts, Vec::new())
-    } else {
-        known_fonts(look.fonts, &families(cx))
-    };
-    look.fonts = fonts;
-    if !problems.is_empty() {
-        let line = problems.join(" ");
-        note = Some(match note {
-            Some(n) => format!("{n} {line}"),
-            None => line,
-        });
+    if !font::BUNDLED.contains(&look.mono_font.0.as_ref()) {
+        let (font, problem) = known_font(look.mono_font, &families(cx));
+        look.mono_font = font;
+        note = match (note, problem) {
+            (Some(n), Some(p)) => Some(format!("{n} {p}")),
+            (n, p) => n.or(p),
+        };
     }
     cx.set_global(Setting { path, note });
     apply(cx, look);
@@ -336,7 +305,7 @@ pub fn current(cx: &App) -> Look {
         appearance: Appearance::get(cx),
         theme: ColorTheme::get(cx),
         motion: Motion::get(cx),
-        fonts: Fonts::get(cx),
+        mono_font: MonoFont::get(cx),
         navigation: Navigation::get(cx),
     }
 }
@@ -345,20 +314,17 @@ fn apply(cx: &mut App, look: Look) {
     look.appearance.apply(cx);
     look.theme.apply(cx);
     look.motion.apply(cx);
-    look.fonts.apply(cx);
+    look.mono_font.apply(cx);
     look.navigation.apply(cx);
 }
 
 fn write(path: &Path, look: &Look) -> Result<(), String> {
     crate::keys::edit(path, |doc| {
-        doc["density"] = value(look.appearance.density.key());
-        doc["corners"] = value(look.appearance.corners.key());
         doc.remove("text");
         doc["text_offset"] = value(i64::from(look.appearance.text_offset));
         doc["theme"] = value(look.theme.key());
         doc["motion"] = value(look.motion.key());
-        doc["ui_font"] = value(look.fonts.ui.as_ref());
-        doc["mono_font"] = value(look.fonts.mono.as_ref());
+        doc["mono_font"] = value(look.mono_font.0.as_ref());
         doc["navigation"] = value(look.navigation.key());
         Ok(())
     })
@@ -391,19 +357,10 @@ mod tests {
 
     #[test]
     fn each_word_of_the_file_picks_its_choice() {
-        let (a, note) = of("density = \"compact\"\ncorners = \"round\"\ntext_offset = 4\n");
-        assert_eq!(
-            a.appearance,
-            Appearance {
-                density: Density::Compact,
-                corners: Corners::Round,
-                text_offset: 4,
-            }
-        );
-        assert_eq!(note, None);
+        let (a, note) = of("text_offset = 4\n");
+        assert_eq!((a.appearance, note), (Appearance { text_offset: 4 }, None));
         let (a, _) = of("text_offset = -2");
         assert_eq!(a.appearance.text_offset, -2);
-        assert_eq!(a.appearance.density, Density::Normal);
         assert_eq!((a.theme, a.motion), (ColorTheme::Dark, Motion::System));
         let (a, note) = of("theme = \"light\"\nmotion = \"reduced\"\n");
         assert_eq!(
@@ -418,14 +375,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_the_old_look_loads_with_no_note_and_keeps_its_old_keys() {
+        let old = "density = \"compact\"\ncorners = \"round\"\ntext_offset = 2\ntheme = \"light\"\n\
+                   motion = \"reduced\"\nui_font = \"Inter\"\nmono_font = \"JetBrains Mono\"\n\
+                   navigation = \"top\"\n";
+        let (a, note) = of(old);
+        assert_eq!(note, None);
+        assert_eq!(
+            a,
+            Look {
+                appearance: Appearance { text_offset: 2 },
+                theme: ColorTheme::Light,
+                motion: Motion::Reduced,
+                mono_font: MonoFont::default(),
+                navigation: Navigation::Top,
+            }
+        );
+        let path = tempdir("old-look").join(FILE_NAME);
+        std::fs::write(&path, old).unwrap();
+        write(&path, &a).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("density = \"compact\""), "{text}");
+        assert_eq!(read(&path), (a, None));
+    }
+
+    #[test]
     fn a_bad_value_keeps_its_default_and_the_good_ones_stay() {
-        let (a, note) =
-            of("density = \"huge\"\ncorners = \"round\"\ntext_offset = 5\nfont = \"x\"\n");
-        assert_eq!(a.appearance.density, Density::Normal);
-        assert_eq!(a.appearance.corners, Corners::Round);
+        let (a, note) = of("theme = \"huge\"\nmotion = \"full\"\ntext_offset = 5\nfont = \"x\"\n");
+        assert_eq!((a.theme, a.motion), (ColorTheme::Dark, Motion::Full));
         assert_eq!(a.appearance.text_offset, 0);
         let note = note.expect("one note");
-        assert!(note.contains("density \"huge\" is not a choice (compact, normal, comfortable)"));
+        assert!(note.contains("theme \"huge\" is not a choice (system, dark, light)"));
         assert!(note.contains("text_offset must be a whole number from -2 to 4"));
         assert!(note.contains("font: no setting has this name"));
         assert_eq!(note.lines().count(), 1, "one note, one line: {note}");
@@ -433,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_file_that_does_not_parse_gives_the_defaults_and_one_note() {
-        let (a, note) = of("density = = compact");
+        let (a, note) = of("theme = = light");
         assert_eq!(a, Look::default());
         assert!(note.unwrap().contains("does not parse"));
     }
@@ -442,19 +422,12 @@ mod tests {
     fn a_saved_choice_reads_back_and_comments_stay() {
         let path = tempdir("save").join("agentsi").join(FILE_NAME);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "# my look\ndensity = \"comfortable\"\n").unwrap();
+        std::fs::write(&path, "# my look\ntheme = \"dark\"\n").unwrap();
         let a = Look {
-            appearance: Appearance {
-                density: Density::Compact,
-                corners: Corners::Square,
-                text_offset: 3,
-            },
+            appearance: Appearance { text_offset: 3 },
             theme: ColorTheme::Light,
             motion: Motion::Full,
-            fonts: Fonts {
-                ui: "Noto Sans".into(),
-                mono: "Fira Mono".into(),
-            },
+            mono_font: MonoFont("Fira Mono".into()),
             navigation: Navigation::Top,
         };
         write(&path, &a).unwrap();
@@ -488,35 +461,25 @@ mod tests {
 
     #[test]
     fn a_font_family_reads_as_text_and_an_unknown_one_gives_the_default() {
-        let (a, note) = of("ui_font = \"Noto Sans\"\nmono_font = \" Fira Mono \"\n");
-        assert_eq!(note, None);
-        assert_eq!(
-            (a.fonts.ui.as_ref(), a.fonts.mono.as_ref()),
-            ("Noto Sans", "Fira Mono")
-        );
-        let (a, note) = of("ui_font = 3\nmono_font = \"\"\n");
-        assert_eq!(a.fonts, Fonts::default());
-        let note = note.unwrap();
+        let (a, note) = of("mono_font = \" Fira Mono \"\n");
+        assert_eq!((a.mono_font.0.as_ref(), note), ("Fira Mono", None));
+        let (a, note) = of("mono_font = \"\"\n");
+        assert_eq!(a.mono_font, MonoFont::default());
         assert!(
-            note.contains("ui_font must be the name of a font family"),
-            "{note}"
+            note.unwrap()
+                .contains("mono_font must be the name of a font family")
         );
-        assert!(note.contains("mono_font must be the name"), "{note}");
 
-        let known: Vec<SharedString> = ["Inter", "JetBrains Mono", "Fira Mono"]
-            .map(SharedString::from)
-            .to_vec();
-        let (fonts, problems) = known_fonts(
-            Fonts {
-                ui: "Comic Mono".into(),
-                mono: "Fira Mono".into(),
-            },
-            &known,
+        let known = ["JetBrains Mono", "Fira Mono"].map(SharedString::from);
+        let fira = MonoFont("Fira Mono".into());
+        assert_eq!(known_font(fira.clone(), &known), (fira, None));
+        let (font, problem) = known_font(MonoFont("Comic Mono".into()), &known);
+        assert_eq!(font, MonoFont::default());
+        assert!(
+            problem
+                .unwrap()
+                .contains("mono_font \"Comic Mono\" is not a font of this system")
         );
-        assert_eq!(fonts.ui.as_ref(), "Inter");
-        assert_eq!(fonts.mono.as_ref(), "Fira Mono");
-        assert_eq!(problems.len(), 1);
-        assert!(problems[0].contains("ui_font \"Comic Mono\" is not a font of this system"));
     }
 
     #[test]
@@ -535,8 +498,8 @@ mod tests {
     #[test]
     fn a_file_that_does_not_parse_is_not_overwritten() {
         let path = tempdir("broken").join(FILE_NAME);
-        std::fs::write(&path, "density = = x").unwrap();
+        std::fs::write(&path, "theme = = x").unwrap();
         assert!(write(&path, &Look::default()).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "density = = x");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = = x");
     }
 }

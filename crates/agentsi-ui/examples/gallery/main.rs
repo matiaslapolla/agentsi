@@ -4,6 +4,9 @@
 //! `cargo run -p agentsi-ui --example gallery --release -- --bench idle --seconds 10 --json`
 //!
 //! `AGENTSI_LIFETIME=<s>` closes the window after that many seconds.
+mod shots;
+mod specimens;
+
 use agentsi_ui::components::ScrollYExt as _;
 use std::time::{Duration, Instant};
 
@@ -609,8 +612,58 @@ impl Render for Gallery {
     }
 }
 
+const USAGE: &str = "\
+gallery                                 the components of the present screens, in a window
+gallery --kit                           the kit of the redesign, in a window
+gallery --shots <dir> [--only <name>] [--long] [--text <offset>]
+                                        an image of each component of the kit, with no display";
+
+/// The value after `name` on the command line.
+fn option(args: &[String], name: &str) -> Option<String> {
+    let at = args.iter().position(|a| a == name)?;
+    match args.get(at + 1) {
+        Some(value) => Some(value.clone()),
+        None => {
+            eprintln!("{name} needs a value.\n{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The kit in a window, to try it with the pointer and the keys.
+fn kit_window() {
+    gpui_kit::application()
+        .with_assets(agentsi_ui::kit::Assets)
+        .run(|cx| {
+            agentsi_ui::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| shots::Book)
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}
+
 fn main() {
     let main_start = Instant::now();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(dir) = option(&args, "--shots") {
+        let text_offset = option(&args, "--text").map_or(0, |n| {
+            n.parse().unwrap_or_else(|_| {
+                eprintln!("--text needs a number from -2 to 4.\n{USAGE}");
+                std::process::exit(2);
+            })
+        });
+        return shots::write(shots::Shots {
+            dir: dir.into(),
+            only: option(&args, "--only"),
+            long: args.iter().any(|a| a == "--long"),
+            text_offset,
+        });
+    }
+    if args.iter().any(|a| a == "--kit") {
+        return kit_window();
+    }
     let bench = Bench::from_env(main_start);
     let lifetime = std::env::var("AGENTSI_LIFETIME")
         .ok()

@@ -344,7 +344,7 @@ pub struct SettingsScreen {
     owner_state: owner::OwnerState,
     /// The error of the last save of the Appearance section.
     appearance_error: Option<String>,
-    /// The Fonts section: the families, the search fields and the filter.
+    /// The Fonts section: the families, the search field and the filter.
     fonts: fonts::FontsState,
     /// The Terminal section: the sample pane, the shell field and the last error.
     terminal: terminal::TerminalState,

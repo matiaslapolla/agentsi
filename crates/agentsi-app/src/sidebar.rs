@@ -1666,7 +1666,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_sidebar_lays_out_in_each_of_the_63_combinations(cx: &mut TestAppContext) {
+    fn the_sidebar_lays_out_at_each_text_size(cx: &mut TestAppContext) {
         let (_core_end, cx) = fixture(cx);
         let mut heights = std::collections::BTreeSet::new();
         for a in Appearance::all() {
@@ -1701,24 +1701,18 @@ mod tests {
             for pair in rows.windows(2) {
                 assert!(pair[0].bottom() <= pair[1].top(), "{ctx}: two rows overlap");
             }
-            // The text of a row with a path stays inside the row. A compact row hides its meta.
+            // The text of a row with a path stays inside the row.
             let text = bounds(cx, "tree-row:product-a:text");
-            let meta_line = if control::shows_meta() {
-                f32::from(size::xs())
-            } else {
-                0.
-            };
-            let ink = (f32::from(size::sm()) + meta_line) * INK_EM;
-            assert_eq!(
+            let ink = f32::from(size::sm() + size::xs()) * INK_EM;
+            assert!(
                 cx.debug_bounds("tree-row:product-a:meta").is_some(),
-                a.density != agentsi_ui::appearance::Density::Compact,
-                "{ctx}: only a compact row hides the meta"
+                "{ctx}: the row shows its meta"
             );
             let mid = f32::from(text.top() + text.size.height / 2.);
             assert!(mid - ink / 2. >= f32::from(rows[0].top()), "{ctx}");
             assert!(mid + ink / 2. <= f32::from(rows[0].bottom()), "{ctx}");
         }
-        assert_eq!(heights.len(), 9, "3 densities, and the rows grow above +2");
+        assert_eq!(heights.len(), 3, "the rows grow above +2");
     }
 
     mod tree_tests {

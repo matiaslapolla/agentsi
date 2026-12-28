@@ -263,7 +263,7 @@ impl RenderOnce for ProductRow {
                                 )
                             }),
                     )
-                    .when_some(self.meta.filter(|_| control::shows_meta()), |el, m| {
+                    .when_some(self.meta, |el, m| {
                         el.child(
                             div()
                                 .debug_selector(|| format!("{selector}:meta"))

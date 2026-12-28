@@ -12,7 +12,7 @@ use agentsi_proto::events::ProgramState;
 use agentsi_proto::terminal_api::{AgentRecord, AgentTokens};
 use agentsi_ui::components::StateMark;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{WorkState, control, grid, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{WorkState, control, radius, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -68,9 +68,9 @@ pub fn badge_mark(b: Badge, id: &str) -> AnyElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .h(grid(4))
-        .min_w(grid(4))
-        .pad_x(grid(1))
+        .h(space(4))
+        .min_w(space(4))
+        .pad_x(space(1))
         .rounded(radius::FULL)
         .bg(b.state.tint())
         .text_size(size::xs())

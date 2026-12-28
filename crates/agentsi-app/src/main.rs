@@ -101,7 +101,7 @@ fn main() -> ExitCode {
     let mut events = Some(events);
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(agentsi_ui::kit::Assets)
         .run(move |cx| {
             agentsi_ui::init(cx);
             appearance::install(cx, appearance::path());
