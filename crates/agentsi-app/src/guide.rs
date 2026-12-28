@@ -308,6 +308,7 @@ mod tests {
                 "The language and the voices",
                 "the-language-and-the-voices",
             ),
+            (3, "ElevenLabs", "elevenlabs"),
             (3, "The vocabulary", "the-vocabulary"),
             (2, "Keys", "keys"),
             (3, "The dictation key", "the-dictation-key"),

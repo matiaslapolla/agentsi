@@ -19,6 +19,9 @@ enum Options {
     Failed { why: SharedString, retry: Handler },
 }
 
+/// The options that a list draws. The search finds the others.
+const SHOWN: usize = 200;
+
 /// One of many options, behind a button. Down opens it, letters find an option, Enter chooses.
 #[derive(IntoElement)]
 pub struct Select {
@@ -111,10 +114,15 @@ impl RenderOnce for Select {
         let query = self
             .searchable
             .then(|| super::field::keyed_line(&id, "Search", window, cx));
-        let found = matching(
+        let mut found = matching(
             &options,
             query.as_ref().map(|q| q.read(cx).value().to_string()),
         );
+        let more = match query {
+            Some(_) => found.len().saturating_sub(SHOWN),
+            None => 0,
+        };
+        found.truncate(found.len() - more);
         let enabled: Rc<[bool]> = vec![true; found.len()].into();
         let at_chosen = found.iter().position(|(i, _)| Some(*i) == self.chosen);
         let cursor = Cursor::of(&id, at_chosen, &enabled, window, cx);
@@ -296,6 +304,13 @@ impl RenderOnce for Select {
                         .into_any_element()
                 } else {
                     list.into_any_element()
+                })
+                .when(more > 0, |el| {
+                    el.child(
+                        div()
+                            .p(Gap::Small.px())
+                            .child(Text::meta(format!("{more} more. Type to find one."))),
+                    )
                 });
             appear((id.clone(), "in"), div().child(area))
         });

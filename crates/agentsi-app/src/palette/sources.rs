@@ -149,7 +149,7 @@ fn page(f: Feature) -> (IconName, Box<dyn Action>) {
         Feature::Voice => (
             IconName::Mic,
             Box::new(OpenSettingsSection {
-                section: Section::VoiceModels,
+                section: Section::Voice,
             }),
         ),
         Feature::Setup => (IconName::Plus, Box::new(actions::NewProduct)),

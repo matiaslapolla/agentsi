@@ -138,7 +138,11 @@ impl RenderOnce for Notice {
                     .child(
                         stack(Gap::Tight)
                             .when(!inline, |el| el.w_full())
-                            .when(inline, |el| el.flex_1())
+                            // With less room than this for the words, the buttons go below them.
+                            .when(inline, |el| {
+                                let least = measure::WORDS * (Type::UI.size() / Type::UI_SIZE);
+                                el.flex_1().min_w(least).max_w_full()
+                            })
                             .child(
                                 bar(Gap::Small)
                                     .items_start()
