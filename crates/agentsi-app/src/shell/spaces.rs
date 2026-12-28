@@ -255,7 +255,7 @@ impl Shell {
         self.schedule_save(cx);
     }
 
-    /// Each space with a tab, as `layout.json` keeps it.
+    /// Each space with a tab, as the saved layout keeps it.
     pub(super) fn save_spaces(&self, cx: &App) -> BTreeMap<String, SpaceSave> {
         self.spaces
             .iter()

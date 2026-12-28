@@ -161,6 +161,8 @@ mod tests {
         CoreStatusResult {
             version: "0.1.0".into(),
             data_root: "/data".into(),
+            old_data_root: None,
+            notices: Vec::new(),
             database: Some(DatabaseStatus {
                 path: "/data/agentsi.db".into(),
                 schema_version: schema,

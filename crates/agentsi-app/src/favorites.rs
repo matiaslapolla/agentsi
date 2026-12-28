@@ -1,4 +1,4 @@
-//! `<config>/agentsi/favorites.toml`: the targets that the owner saved to open again.
+//! The settings `favorites.*`, in the form of the old `favorites.toml`: the targets that the owner saved to open again.
 //!
 //! ```toml
 //! [[favorite]]
@@ -15,32 +15,25 @@
 //! folder = "/home/me/demo"           # the folder of the command
 //! ```
 //!
-//! - The order of the file is the order of the sidebar.
+//! - The order of the entries is the order of the sidebar.
 //! - The app reads what it knows. An entry that it cannot use is skipped with a note and stays
-//!   at the end of the file of the next write, and so does a key that it does not know. A file that does not parse is
-//!   not overwritten.
+//!   at the end, and so does a key that it does not know.
 //! - An entry of an SSH host, from version 0.2.0, has a product `@host/id`. The app does not
-//!   read it, and it stays in the file.
+//!   read it, and it stays.
 
-use std::path::{Path, PathBuf};
+use crate::shelf::Doc;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Global};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+use toml_edit::{ArrayOfTables, Item, Table, value};
 
 use crate::layout::of_removed_host;
 use crate::look::clean_label;
 use crate::model::ProductRef;
 use crate::screens::{ScreenKind, ScreenSpec};
 
-pub const FILE_NAME: &str = "favorites.toml";
 const ENTRY: &str = "favorite";
 /// The keys of an entry that the app writes.
 const KNOWN: [&str; 5] = ["label", "product", "kind", "target", "folder"];
-
-/// `<config>/agentsi/favorites.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
 
 /// What a favorite opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,9 +92,9 @@ impl Favorite {
     }
 }
 
-/// The file and the list, as an entity that the sidebar observes.
+/// The settings and the list, as an entity that the sidebar observes.
 pub struct Favorites {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     pub list: Vec<Favorite>,
     /// One line about the file when something in it cannot be used or saved.
     pub note: Option<String>,
@@ -118,29 +111,29 @@ impl FavoritesGlobal {
     }
 }
 
-/// Reads the file at `path` and makes it the favorites of the window. Call it once, at start.
-pub fn install(cx: &mut App, path: Option<PathBuf>) -> Entity<Favorites> {
-    let (list, note) = match &path {
-        Some(p) => read(p),
+/// Makes the settings of `doc` the favorites of the window. Call it once, at start.
+pub fn install(cx: &mut App, doc: Option<Doc>) -> Entity<Favorites> {
+    let (list, note) = match &doc {
+        Some(d) => read(d),
         None => (Vec::new(), None),
     };
-    let favorites = cx.new(|_| Favorites { path, list, note });
+    let favorites = cx.new(|_| Favorites { doc, list, note });
     cx.set_global(FavoritesGlobal(favorites.clone()));
     favorites
 }
 
 impl Favorites {
     fn changed(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = &self.path {
-            self.note = write(path, &self.list).err();
+        if let Some(doc) = &self.doc {
+            self.note = write(doc, &self.list).err();
         }
         cx.notify();
     }
 
     /// Reads the file again, for an edit by hand.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        (self.list, self.note) = match &self.path {
-            Some(p) => read(p),
+        (self.list, self.note) = match &self.doc {
+            Some(d) => read(d),
             None => (Vec::new(), None),
         };
         cx.notify();
@@ -202,33 +195,9 @@ pub fn default_label(saved: &Saved) -> String {
     clean_label(&text).unwrap_or_else(|| "Favorite".into())
 }
 
-/// The file in `path`, and one line for the owner when something in it cannot be used.
-pub fn read(path: &Path) -> (Vec<Favorite>, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
-        Err(e) => (
-            Vec::new(),
-            Some(format!("{} cannot be read: {e}.", path.display())),
-        ),
-    }
-}
-
-fn parse(text: &str, path: &Path) -> (Vec<Favorite>, Option<String>) {
-    let doc: DocumentMut = match text.parse() {
-        Ok(d) => d,
-        Err(e) => {
-            let e: toml_edit::TomlError = e;
-            return (
-                Vec::new(),
-                Some(format!(
-                    "{} does not parse: {}. The favorites stay off until you fix it.",
-                    path.display(),
-                    e.message()
-                )),
-            );
-        }
-    };
+/// The settings of `from`, and one line for the owner when something in them cannot be used.
+pub fn read(from: &Doc) -> (Vec<Favorite>, Option<String>) {
+    let doc = from.read();
     let mut problems = Vec::new();
     let mut out = Vec::new();
     if let Some(entries) = doc.get(ENTRY).and_then(Item::as_array_of_tables) {
@@ -239,13 +208,8 @@ fn parse(text: &str, path: &Path) -> (Vec<Favorite>, Option<String>) {
             }
         }
     }
-    let note = (!problems.is_empty()).then(|| {
-        format!(
-            "{}: {} The app skips each of these.",
-            path.display(),
-            problems.join(" ")
-        )
-    });
+    let note = (!problems.is_empty())
+        .then(|| format!("{} The app skips each of these.", problems.join(" ")));
     (out, note)
 }
 
@@ -261,7 +225,7 @@ fn entry(t: &Table) -> Result<Favorite, String> {
 }
 
 /// The favorite of the keys of one entry: `label`, `product`, `kind`, `target` and `folder`.
-/// The recent targets of `layout.json` use the same keys.
+/// The recent targets of the saved layout use the same keys.
 pub fn from_fields<'a>(text: impl Fn(&str) -> Option<&'a str>) -> Result<Favorite, String> {
     let target = text("target")
         .filter(|s| !s.trim().is_empty())
@@ -316,10 +280,10 @@ impl Favorite {
     }
 }
 
-/// Writes the list into the file in place: the entries change, the other keys of the file stay,
+/// Writes the list into the settings: the entries change, the other keys stay,
 /// and so do the keys of an entry that the app does not know.
-fn write(path: &Path, list: &[Favorite]) -> Result<(), String> {
-    crate::keys::edit(path, |doc| {
+fn write(to: &Doc, list: &[Favorite]) -> Result<(), String> {
+    to.edit(|doc| {
         let old: Vec<Table> = doc
             .get(ENTRY)
             .and_then(Item::as_array_of_tables)
@@ -443,10 +407,10 @@ pub fn split_words(line: &str) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
-    fn file(name: &str) -> PathBuf {
+    fn file(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("agentsi-fav-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join(FILE_NAME)
+        dir.join("favorites.toml")
     }
 
     fn mine(id: &str) -> Option<ProductRef> {
@@ -496,7 +460,7 @@ target = "make"
 kind = "screen"
 target = "desk"
 "#;
-        let (list, note) = parse(text, Path::new("favorites.toml"));
+        let (list, note) = read(&Doc::text("favorites", text));
         assert_eq!(list.len(), 4, "the entry of a host is not read");
         assert_eq!(list[0].label, "Desk");
         assert_eq!(list[0].saved, Saved::Screen(ScreenKind::Desk, None));
@@ -531,9 +495,6 @@ target = "desk"
             "{note}"
         );
         assert_eq!(note.lines().count(), 1);
-        let (none, note) = parse("[[favorite]\n", Path::new("favorites.toml"));
-        assert!(none.is_empty());
-        assert!(note.unwrap().contains("does not parse"));
     }
 
     #[test]
@@ -542,10 +503,10 @@ target = "desk"
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
-            "# mine\ntheme = 1\n\n[[favorite]]\nlabel = \"Src\"\nkind = \"folder\"\ntarget = \"/src\"\nicon = \"star\"\n\n[[favorite]]\nkind = \"portal\"\ntarget = \"x\"\n",
+            "theme = 1\n\n[[favorite]]\nlabel = \"Src\"\nkind = \"folder\"\ntarget = \"/src\"\nicon = \"star\"\n\n[[favorite]]\nkind = \"portal\"\ntarget = \"x\"\n",
         )
         .unwrap();
-        let (mut list, note) = read(&path);
+        let (mut list, note) = read(&Doc::file(&path));
         assert!(note.unwrap().contains("portal"));
         list.insert(
             0,
@@ -558,33 +519,20 @@ target = "desk"
                 },
             },
         );
-        write(&path, &list).unwrap();
+        write(&Doc::file(&path), &list).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            text.contains("# mine") && text.contains("theme = 1"),
-            "{text}"
-        );
+        assert!(text.contains("theme = 1"), "{text}");
         assert!(text.contains("icon = \"star\""), "{text}");
         assert!(text.find("Claude") < text.find("Src"), "{text}");
         assert!(
             text.contains("kind = \"portal\""),
             "a skipped entry stays: {text}"
         );
-        let (back, _) = read(&path);
+        let (back, _) = read(&Doc::file(&path));
         assert_eq!(back, list);
         std::fs::write(&path, "").unwrap();
-        write(&path, &[]).unwrap();
+        write(&Doc::file(&path), &[]).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains("favorite"));
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn a_file_that_does_not_parse_is_not_overwritten() {
-        let path = file("bad");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "[[favorite]\n").unwrap();
-        assert!(write(&path, &[]).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[[favorite]\n");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -609,7 +557,7 @@ target = "desk"
         cx: &mut gpui::TestAppContext,
     ) {
         let path = file("entity");
-        let favorites = cx.update(|cx| install(cx, Some(path.clone())));
+        let favorites = cx.update(|cx| install(cx, Some(Doc::file(&path))));
         let add = |label: &str, target: &str, cx: &mut gpui::TestAppContext| {
             let f = Favorite {
                 label: label.into(),
@@ -632,7 +580,7 @@ target = "desk"
         favorites.update(cx, |l, cx| l.rename(1, "", cx));
         assert_eq!(labels(cx), ["Three", "First", "Two"]);
         favorites.update(cx, |l, cx| l.remove(2, cx));
-        let (back, _) = read(&path);
+        let (back, _) = read(&Doc::file(&path));
         let saved: Vec<_> = back.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(saved, ["Three", "First"]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

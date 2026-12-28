@@ -1,13 +1,15 @@
-//! Where the global role files are. The rule is the same for every program:
+//! Where the global role files are:
 //!
-//! 1. `<data root>/plugin/agents`, when that folder exists;
+//! 1. the table `role_files`, when it has a row: then it holds all the roles;
 //! 2. else `$AGENTSI_PLUGIN_DIR/agents`, when the variable is set;
 //! 3. else the role files that the build holds.
 //!
 //! The build holds the files of `plugin/agents/` of this repo. A program
 //! has no checkout to read, so rule 3 needs no setup.
 
-use std::path::{Path, PathBuf};
+use rusqlite::Connection;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// The role files that the build holds, by role name.
 const BUILTIN: [(&str, &str); 5] = [
@@ -34,25 +36,31 @@ pub fn is_builtin(role: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoleFiles {
+    /// The files of the owner, by role name.
+    Stored(BTreeMap<String, String>),
     Dir(PathBuf),
     Builtin,
 }
 
 impl RoleFiles {
-    pub fn at(root: &Path) -> RoleFiles {
-        let own = root.join("plugin").join("agents");
-        if own.exists() {
-            return RoleFiles::Dir(own);
+    pub fn load(c: &Connection) -> agentsi_store::Result<RoleFiles> {
+        let mut stmt = c.prepare_cached("select name, body from role_files")?;
+        let stored = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+        if !stored.is_empty() {
+            return Ok(RoleFiles::Stored(stored));
         }
         match std::env::var_os("AGENTSI_PLUGIN_DIR").filter(|v| !v.is_empty()) {
-            Some(dir) => RoleFiles::Dir(PathBuf::from(dir).join("agents")),
-            None => RoleFiles::Builtin,
+            Some(dir) => Ok(RoleFiles::Dir(PathBuf::from(dir).join("agents"))),
+            None => Ok(RoleFiles::Builtin),
         }
     }
 
     /// True when a file `<role>.md` exists.
     pub fn has(&self, role: &str) -> bool {
         match self {
+            RoleFiles::Stored(files) => files.contains_key(role),
             RoleFiles::Dir(dir) => dir.join(format!("{role}.md")).exists(),
             RoleFiles::Builtin => BUILTIN.iter().any(|(name, _)| *name == role),
         }
@@ -61,6 +69,7 @@ impl RoleFiles {
     /// The text of `<role>.md`, or `None` when there is none.
     pub fn read(&self, role: &str) -> Option<String> {
         match self {
+            RoleFiles::Stored(files) => files.get(role).cloned(),
             RoleFiles::Dir(dir) => {
                 let file = dir.join(format!("{role}.md"));
                 file.exists()
@@ -76,6 +85,7 @@ impl RoleFiles {
     /// What the message of an unknown role names as the missing file.
     pub fn describe(&self, role: &str) -> String {
         match self {
+            RoleFiles::Stored(_) => format!("role file {role}.md"),
             RoleFiles::Dir(dir) => dir.join(format!("{role}.md")).display().to_string(),
             RoleFiles::Builtin => format!("built-in {role}.md"),
         }
@@ -85,6 +95,11 @@ impl RoleFiles {
     /// order of the roster (pm, social, dev, qa, scout), then the others.
     pub fn names(&self) -> Result<Vec<String>, String> {
         let mut names: Vec<String> = match self {
+            RoleFiles::Stored(files) => files
+                .keys()
+                .filter(|n| !n.starts_with('_'))
+                .cloned()
+                .collect(),
             RoleFiles::Dir(dir) => std::fs::read_dir(dir)
                 .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
                 .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -131,27 +146,20 @@ mod tests {
     }
 
     #[test]
-    fn the_data_root_folder_wins_and_other_roles_follow_the_roster_order() {
+    fn the_stored_files_win_and_other_roles_follow_the_roster_order() {
         let dir = tempfile::tempdir().unwrap();
-        let agents = dir.path().join("plugin/agents");
-        std::fs::create_dir_all(&agents).unwrap();
-        for f in [
-            "zed.md",
-            "dev.md",
-            "_shared.md",
-            "pm.md",
-            "alpha.md",
-            "notes.txt",
-        ] {
-            std::fs::write(agents.join(f), "x").unwrap();
+        let c = agentsi_store::db::open_writer(&dir.path().join("t.db")).unwrap();
+        for name in ["zed", "dev", "_shared", "pm", "alpha"] {
+            c.execute(
+                "insert into role_files (name, body, updated_at) values (?1, 'x', 'now')",
+                [name],
+            )
+            .unwrap();
         }
-        let files = RoleFiles::at(dir.path());
-        assert_eq!(files, RoleFiles::Dir(agents.clone()));
+        let files = RoleFiles::load(&c).unwrap();
         assert_eq!(files.names().unwrap(), ["pm", "dev", "alpha", "zed"]);
         assert!(files.has("zed") && !files.has("qa"));
-        assert_eq!(
-            files.describe("qa"),
-            agents.join("qa.md").display().to_string()
-        );
+        assert_eq!(files.read("_shared").as_deref(), Some("x"));
+        assert_eq!(files.describe("qa"), "role file qa.md");
     }
 }

@@ -1,14 +1,14 @@
 //! Dictation and the vocabulary on a real core: `voice.dictate` reaches the subscribers of the
 //! `dictation` topic, `voice.transcript` applies the vocabulary and types into the focused pane
-//! with no Return, and `vocabulary.get` and `vocabulary.set` keep the file.
+//! with no Return, and `vocabulary.get` and `vocabulary.set` keep the list.
 
 mod common;
 
 use agentsi_proto::Event as _;
-use agentsi_proto::client::Client;
-use agentsi_proto::client::ClientError;
+use agentsi_proto::client::{Client, ClientError};
 use agentsi_proto::core_api::{Empty, Subscribe, SubscribeParams, Topic};
 use agentsi_proto::events::{DictationStart, DictationStop, VoiceMic, VoiceModels};
+use agentsi_proto::ops_api::CoreStatus;
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_proto::terminal_api::{Create, CreateParams};
 use agentsi_proto::vocabulary_api::{
@@ -18,7 +18,7 @@ use agentsi_proto::voice_api::{
     Dictate, DictateAction, DictateParams, FocusReport, FocusReportParams, KeepTime, ModelsKeep,
     ModelsKeepParams, Transcript, TranscriptParams,
 };
-use common::{BIN, CoreProc, TempDir, wait_until};
+use common::{BIN, CoreProc, TempDir, cell, wait_until};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -260,7 +260,7 @@ fn a_transcript_gets_the_vocabulary_and_types_into_the_pane_with_no_return() {
 }
 
 #[test]
-fn a_broken_vocabulary_file_does_not_lose_the_sentence() {
+fn a_broken_old_vocabulary_file_does_not_lose_the_sentence() {
     let dir = TempDir::new();
     let config = dir.0.join("config");
     std::fs::create_dir_all(config.join("agentsi")).unwrap();
@@ -277,10 +277,13 @@ fn a_broken_vocabulary_file_does_not_lose_the_sentence() {
             text: "Open Agent C.".into(),
         })
         .unwrap();
-    assert_eq!(r.text, "Open Agent C.");
+    assert_eq!(r.text, "Open AgentSI.");
     wait_until("the text is in the pane", || {
-        std::fs::read(&out).is_ok_and(|b| b == b"Open Agent C.")
+        std::fs::read(&out).is_ok_and(|b| b == b"Open AgentSI.")
     });
+    let status = client.call::<CoreStatus>(&Empty {}).unwrap();
+    assert_eq!(status.notices.len(), 1, "{:?}", status.notices);
+    assert!(status.notices[0].contains("vocabulary.toml does not parse"));
 }
 
 #[test]
@@ -318,14 +321,18 @@ fn the_vocabulary_is_seeded_from_the_registry_once_and_the_owner_edits_it() {
     )
     .unwrap();
     let (_core, mut client) = core(&dir, &config);
-    let file = config.join("agentsi/vocabulary.toml");
-    assert!(!file.exists());
+    let stored = || {
+        cell(
+            &home,
+            "select value from settings where key = 'vocabulary.entry'",
+        )
+    };
 
     let first = client.call::<VocabularyGet>(&Empty {}).unwrap();
     let terms: Vec<&str> = first.entries.iter().map(|e| e.term.as_str()).collect();
     assert_eq!(terms, ["AgentSI", "Herdr"]);
-    assert_eq!(first.path, file.display().to_string());
-    assert!(file.is_file(), "the first read writes the seed");
+    assert_eq!(first.path, home.join("agentsi.db").display().to_string());
+    assert!(stored().contains("Herdr"), "the first read writes the seed");
 
     // The owner removes one entry. A later read does not bring it back.
     let saved = client
@@ -339,16 +346,8 @@ fn the_vocabulary_is_seeded_from_the_registry_once_and_the_owner_edits_it() {
     assert_eq!(saved.entries, vec![entry("AgentSI", &["Agent C"])]);
     let again = client.call::<VocabularyGet>(&Empty {}).unwrap();
     assert_eq!(again.entries, saved.entries);
-    assert!(std::fs::read_to_string(&file).unwrap().contains("Agent C"));
-
-    // A file that does not parse is an error with a hint, and the core does not overwrite it.
-    std::fs::write(&file, "not [toml").unwrap();
-    let e = client.call::<VocabularyGet>(&Empty {}).unwrap_err();
-    assert!(
-        matches!(&e, ClientError::Rpc(r) if r.kind() == ErrorKind::Unavailable),
-        "{e}"
-    );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not [toml");
+    assert_eq!(stored(), r#"[{"term":"AgentSI","heard":["Agent C"]}]"#);
+    assert!(!config.exists(), "no settings file comes back");
 }
 
 #[test]
@@ -394,7 +393,7 @@ fn each_dictate_start_and_stop_also_sends_voice_mic_on_the_voice_topic() {
 }
 
 #[test]
-fn the_keep_time_goes_into_pill_toml_and_to_the_pill() {
+fn the_keep_time_goes_into_the_settings_and_to_the_pill() {
     let dir = TempDir::new();
     let config = dir.0.join("config");
     let file = config.join("agentsi/pill.toml");
@@ -422,11 +421,16 @@ fn the_keep_time_goes_into_pill_toml_and_to_the_pill() {
     let n = pill.next_notification().unwrap();
     assert_eq!(n.method, VoiceModels::NAME);
     assert_eq!(n.parse::<VoiceModels>().unwrap().keep, KeepTime::OneMinute);
-    let after = std::fs::read_to_string(&file).unwrap();
-    assert!(
-        after.starts_with("# The USB microphone.\ninput = \"USB\"\n\n[models]\nkeep = \"1m\""),
-        "{after}"
-    );
+    let home = dir.0.join("home");
+    let stored = |key: &str| {
+        cell(
+            &home,
+            &format!("select value from settings where key = '{key}'"),
+        )
+    };
+    assert_eq!(stored("pill.models"), r#"{"keep":"1m"}"#);
+    assert_eq!(stored("pill.input"), "\"USB\"");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     assert_eq!(
         client
             .call::<ModelsKeep>(&ModelsKeepParams { keep: None })

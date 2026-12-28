@@ -15,6 +15,7 @@ use crate::menus::{Cmd, Target};
 use crate::model::{ProductRef, test_core::received};
 use crate::panes::PaneKind;
 use crate::screens::{ScreenKind, ScreenSpec};
+use crate::shelf::Doc;
 use crate::tabs::SpaceId;
 use crate::tree::ItemKey;
 
@@ -219,11 +220,11 @@ fn the_spaces_the_pins_and_the_favorites_are_the_same_after_a_restart(cx: &mut T
     let (layout_file, look_file, fav_file) = (
         dir.join("layout.json"),
         dir.join("look.toml"),
-        dir.join(favorites::FILE_NAME),
+        dir.join("favorites.toml"),
     );
     {
-        cx.update(|cx| favorites::install(cx, Some(fav_file.clone())));
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        cx.update(|cx| favorites::install(cx, Some(Doc::file(&fav_file))));
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         f.shell.update(cx, |s, _| s.restored = true);
         select(&f, cx, "a");
         with_tabs(&f, cx);
@@ -235,16 +236,17 @@ fn the_spaces_the_pins_and_the_favorites_are_the_same_after_a_restart(cx: &mut T
         redraw(cx);
         assert_eq!(shown(&f, cx), space("b"));
         assert_eq!(order(&f, cx), ["screen:desk", "t3-b"]);
-        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+        f.shell
+            .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
     }
-    let saved = layout::read(&layout_file).unwrap().unwrap();
+    let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
     assert_eq!(saved.pinned, ["t2-a"]);
-    let (back, note) = favorites::read(&fav_file);
+    let (back, note) = favorites::read(&Doc::file(&fav_file));
     assert_eq!(note, None);
     assert_eq!(back.len(), 1);
 
-    cx.update(|cx| favorites::install(cx, Some(fav_file.clone())));
-    let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+    cx.update(|cx| favorites::install(cx, Some(Doc::file(&fav_file))));
+    let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     redraw(cx);
     assert_eq!(shown(&f, cx), space("b"));
@@ -273,8 +275,8 @@ fn the_spaces_the_pins_and_the_favorites_are_the_same_after_a_restart(cx: &mut T
 #[gpui::test]
 fn a_favorite_of_a_terminal_command_opens_that_command_in_that_folder(cx: &mut TestAppContext) {
     let dir = folder("spaces-fav");
-    let fav_file = dir.join(favorites::FILE_NAME);
-    let list = cx.update(|cx| favorites::install(cx, Some(fav_file.clone())));
+    let fav_file = dir.join("favorites.toml");
+    let list = cx.update(|cx| favorites::install(cx, Some(Doc::file(&fav_file))));
     let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     // The Favorites header is folded while the list is empty.
     assert!(at(cx, "tree-row:favorites").is_some());
@@ -335,13 +337,13 @@ fn a_favorite_of_a_terminal_command_opens_that_command_in_that_folder(cx: &mut T
         l.list.iter().map(|f| f.label.clone()).collect::<Vec<_>>()
     });
     assert_eq!(labels, ["Tickets of b"]);
-    assert_eq!(favorites::read(&fav_file).0.len(), 1);
+    assert_eq!(favorites::read(&Doc::file(&fav_file)).0.len(), 1);
 }
 
 #[gpui::test]
 fn a_favorite_row_dragged_onto_another_takes_its_place(cx: &mut TestAppContext) {
     let dir = folder("spaces-fav-drag");
-    let list = cx.update(|cx| favorites::install(cx, Some(dir.join(favorites::FILE_NAME))));
+    let list = cx.update(|cx| favorites::install(cx, Some(Doc::file(&dir.join("favorites.toml")))));
     let (_f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     for name in ["one", "two", "three"] {
         list.update(cx, |l, cx| {
@@ -415,8 +417,8 @@ fn the_file_tree_opens_a_terminal_in_a_folder_saves_a_favorite_and_trashes_after
     cx: &mut TestAppContext,
 ) {
     let dir = folder("spaces-files");
-    let fav_file = dir.join(favorites::FILE_NAME);
-    let list = cx.update(|cx| favorites::install(cx, Some(fav_file.clone())));
+    let fav_file = dir.join("favorites.toml");
+    let list = cx.update(|cx| favorites::install(cx, Some(Doc::file(&fav_file))));
     let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     f.core.update(cx, |s, cx| {
         let a = agentsi_proto::desk_api::ProductInfo {

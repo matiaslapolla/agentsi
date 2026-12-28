@@ -1,32 +1,34 @@
-//! The saved layout: `<config>/agentsi/layout.json`.
+//! The saved layout: the settings `layout.*`, one for each field of [`Layout`].
 //!
-//! The file holds one dock of `gpui-component` for each space, and the active product. A
+//! It holds one dock of `gpui-component` for each space, and the active product. A
 //! space is the dock of one product, or "Home" (`HOME`) for the tabs of no product. A terminal
 //! panel names its terminal id. `pinned` lists the pinned terminals of every space, in pin order.
 //! At start, the app drops each panel and each pin whose terminal the core does not know: a terminal id names one terminal of one core run, so a panel
 //! of an earlier core never attaches to another program.
 //!
-//! A file of version 0.2.0 can name an SSH host, which the app no longer has. [`read`] drops
+//! The `layout.json` of version 0.2.0, which the core imports, can name an SSH host,
+//! which the app no longer has. [`read`] drops
 //! that data and keeps the rest.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui_kit::component::dock::{DockAreaState, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::shelf::{Doc, LAYOUT};
 
 /// The panel name of a terminal pane in the layout file.
 pub const TERMINAL_PANEL: &str = "terminal";
 /// The panel name of a screen of a product, for example the front desk.
 pub const SCREEN_PANEL: &str = "screen";
 /// The version of the file. Version 2 added `tab_groups`, version 3 `spaces`, version 4 the pane
-/// stacks, the bottom column and the folders. A file of an older version goes to [`BACKUP`],
-/// and the app starts from the default layout. A file of a newer version is not read.
+/// stacks, the bottom column and the folders. With a layout of an older version the app starts
+/// from the default layout. A layout of a newer version is not read.
 pub const VERSION: u32 = 4;
 /// The oldest version that still reads.
 const OLDEST: u32 = 4;
-/// The name of the backup of a file of an older version, next to the file.
-pub const BACKUP: &str = "layout.v3.json.bak";
 /// The key of the space "Home" in `Layout::spaces`. A product id has no `@`, so it cannot
 /// be this.
 pub const HOME: &str = "@home";
@@ -88,7 +90,7 @@ pub struct SpaceSave {
     pub tab_groups: Vec<TabGroupSave>,
 }
 
-/// One recent target: the keys of a favorite of `favorites.toml`, and the kind `file` for a
+/// One recent target: the keys of a favorite, and the kind `file` for a
 /// file of a product, with its path from the folder of the product as the target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentSave {
@@ -128,12 +130,7 @@ pub fn dir() -> Option<PathBuf> {
     config_home().map(|c| c.join("agentsi"))
 }
 
-/// `<config>/agentsi/layout.json`.
-pub fn path() -> Option<PathBuf> {
-    dir().map(|d| d.join("layout.json"))
-}
-
-/// The version of a file, read before the rest: an older file has fields of another shape.
+/// The version of a layout, read before the rest: an older one has fields of another shape.
 #[derive(Deserialize)]
 struct Versioned {
     version: u32,
@@ -142,38 +139,30 @@ struct Versioned {
     active_host: Option<String>,
 }
 
-/// The layout in `path`. A missing file gives `Ok(None)`. A file of an older version moves to
-/// [`BACKUP`] with its bytes unchanged, and gives `Ok(None)`. A file that does not parse, or has
-/// a newer version, is an error with the reason.
-pub fn read(path: &Path) -> Result<Option<Layout>, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
-    let parse_error = |e: serde_json::Error| format!("{} does not parse: {e}", path.display());
+/// The layout of `from`. No layout, and one of an older version, give `Ok(None)`. One that this
+/// version cannot read is an error with the reason.
+pub fn read(from: &Doc) -> Result<Option<Layout>, String> {
+    let values: serde_json::Map<String, Value> = from
+        .values()
+        .into_iter()
+        .map(|(k, v)| (k[LAYOUT.len() + 1..].to_string(), v))
+        .collect();
+    if values.is_empty() {
+        return Ok(None);
+    }
+    let values = Value::Object(values);
+    let unread = |e: serde_json::Error| e.to_string();
     let Versioned {
         version,
         active_host,
-    } = serde_json::from_str(&text).map_err(parse_error)?;
+    } = Versioned::deserialize(&values).map_err(unread)?;
     if (1..OLDEST).contains(&version) {
-        let backup = path.with_file_name(BACKUP);
-        std::fs::rename(path, &backup).map_err(|e| {
-            format!(
-                "cannot move {} of version {version} to {}: {e}",
-                path.display(),
-                backup.display()
-            )
-        })?;
         return Ok(None);
     }
     if version != VERSION {
-        return Err(format!(
-            "{} has version {version}, not {VERSION}",
-            path.display()
-        ));
+        return Err(format!("it has version {version}, not {VERSION}"));
     }
-    let mut layout: Layout = serde_json::from_str(&text).map_err(parse_error)?;
+    let mut layout = Layout::deserialize(&values).map_err(unread)?;
     // The key names no product of this device, so the restore takes the first one.
     if let Some(host) = active_host {
         layout.active_product = layout.active_product.map(|id| format!("@{host}/{id}"));
@@ -183,7 +172,7 @@ pub fn read(path: &Path) -> Result<Option<Layout>, String> {
 }
 
 /// True for the key that version 0.2.0 gave a product or a terminal of an SSH host,
-/// `@host/id`, in `layout.json`, `look.toml` and `favorites.toml`.
+/// `@host/id`, in the layout, the look and the favorites.
 pub fn of_removed_host(key: &str) -> bool {
     key.starts_with('@') && key.contains('/')
 }
@@ -208,10 +197,17 @@ fn drop_host_data(layout: &mut Layout) {
         .retain(|r| !r.product.as_deref().is_some_and(of_removed_host));
 }
 
-/// Writes the layout through a temporary file, so a crash leaves the old file whole.
-pub fn write(path: &Path, layout: &Layout) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(layout).map_err(std::io::Error::other)?;
-    crate::atomic::write(path, &(text + "\n"))
+/// Saves the layout. The core changes the fields that differ in one step.
+pub fn write(to: &Doc, layout: &Layout) -> Result<(), String> {
+    let Value::Object(fields) = serde_json::to_value(layout).map_err(|e| e.to_string())? else {
+        return Err("the layout is not an object".into());
+    };
+    to.save(
+        fields
+            .into_iter()
+            .map(|(k, v)| (format!("{LAYOUT}.{k}"), v))
+            .collect(),
+    )
 }
 
 /// The info of a terminal panel.
@@ -425,10 +421,10 @@ mod tests {
     }
 
     #[test]
-    fn the_file_round_trips_and_a_bad_file_is_an_error() {
+    fn the_layout_round_trips_and_a_bad_one_is_an_error() {
         let dir = std::env::temp_dir().join(format!("agentsi-layout-{}", std::process::id()));
         let file = dir.join("agentsi").join("layout.json");
-        assert_eq!(read(&file), Ok(None));
+        assert_eq!(read(&Doc::file(&file)), Ok(None));
         let layout = Layout {
             version: VERSION,
             active_product: Some("demo".into()),
@@ -467,46 +463,47 @@ mod tests {
             }],
             pinned: vec!["t1-a".into()],
         };
-        write(&file, &layout).unwrap();
-        assert_eq!(read(&file), Ok(Some(layout.clone())));
+        write(&Doc::file(&file), &layout).unwrap();
+        assert_eq!(read(&Doc::file(&file)), Ok(Some(layout.clone())));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\"spaces\"") && text.contains("\"tab_groups\""));
-        assert!(text.contains("\"git-list\": 320.0"), "{text}");
+        assert!(text.contains("\"git-list\":320.0"), "{text}");
         // A space with no group writes no `tab_groups` key.
         let mut bare = layout.clone();
         for s in bare.spaces.values_mut() {
             s.tab_groups.clear();
         }
-        write(&file, &bare).unwrap();
+        write(&Doc::file(&file), &bare).unwrap();
         assert!(
             !std::fs::read_to_string(&file)
                 .unwrap()
                 .contains("tab_groups")
         );
-        std::fs::write(&file, "{").unwrap();
-        assert!(read(&file).unwrap_err().contains("does not parse"));
+        std::fs::write(&file, r#"{"version": 4, "tree": 3}"#).unwrap();
+        assert!(
+            read(&Doc::file(&file))
+                .unwrap_err()
+                .contains("invalid type")
+        );
         std::fs::write(&file, r#"{"version": 9}"#).unwrap();
-        assert!(read(&file).unwrap_err().contains("version 9"));
+        assert!(read(&Doc::file(&file)).unwrap_err().contains("version 9"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn a_layout_of_version_3_moves_to_the_backup_and_the_app_takes_the_default_layout() {
+    fn with_a_layout_of_version_3_the_app_takes_the_default_layout() {
         let dir = std::env::temp_dir().join(format!("agentsi-layout-v3-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (file, backup) = (dir.join("layout.json"), dir.join(BACKUP));
+        let file = dir.join("layout.json");
         for old in [
             r#"{"version": 3, "spaces": {}, "sidebar_mode": "files",
                 "panes": {"panes": [{"pane": "files", "column": "left", "order": 0, "share": 1, "open": true}]}}"#,
             r#"{"version": 1, "dock": {"center": {"panel_name": "", "children": [], "info": {"panel": null}}}}"#,
         ] {
-            let _ = std::fs::remove_file(&backup);
             std::fs::write(&file, old).unwrap();
-            let read_back = read(&file).unwrap();
+            let read_back = read(&Doc::file(&file)).unwrap();
             assert_eq!(read_back, None, "the app starts from the default layout");
-            assert!(!file.exists(), "the old file moved");
-            assert_eq!(std::fs::read(&backup).unwrap(), old.as_bytes());
             let panes = crate::panes::Panes::load(read_back.and_then(|l| l.panes).as_ref());
             assert_eq!(panes, crate::panes::Panes::default());
         }
@@ -552,8 +549,8 @@ mod tests {
             panes: Some(saved.clone()),
             ..Layout::default()
         };
-        write(&file, &layout).unwrap();
-        let back = read(&file).unwrap().unwrap();
+        write(&Doc::file(&file), &layout).unwrap();
+        let back = read(&Doc::file(&file)).unwrap().unwrap();
         assert_eq!(back, layout);
         let back_panes = back.panes.expect("the panes read");
         assert_eq!(back_panes.folders, saved.folders);
@@ -565,9 +562,9 @@ mod tests {
         );
         assert_eq!(again.column(Side::Right)[0].front, PaneKind::Files);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
-        assert!(text.contains("\"right_width\": 300.0"), "{text}");
-        assert!(text.contains("\"left_width\": 400.0"), "{text}");
+        assert!(text.contains("\"version\":4"), "{text}");
+        assert!(text.contains("\"right_width\":300.0"), "{text}");
+        assert!(text.contains("\"left_width\":400.0"), "{text}");
         assert!(!text.contains("bottom"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -589,7 +586,9 @@ mod tests {
             "tickets_closed": ["planning"]
         }}"#;
         std::fs::write(&file, old).unwrap();
-        let back = read(&file).unwrap().expect("a version 4 file reads");
+        let back = read(&Doc::file(&file))
+            .unwrap()
+            .expect("a version 4 file reads");
         assert_eq!(back.version, VERSION);
         let panes = Panes::load(back.panes.as_ref());
         assert_eq!(panes.side(PaneKind::Alerts), Side::Right);
@@ -614,8 +613,8 @@ mod tests {
             pinned: vec!["t3-b".into(), "t1-a".into(), "t2-a".into()],
             ..Layout::default()
         };
-        write(&file, &layout).unwrap();
-        let back = read(&file).unwrap().unwrap();
+        write(&Doc::file(&file), &layout).unwrap();
+        let back = read(&Doc::file(&file)).unwrap().unwrap();
         assert_eq!(back.pinned, ["t3-b", "t1-a", "t2-a"]);
         // The core of this run does not know t1-a.
         let pins = known_pins(back.pinned, &known(&["t2-a", "t3-b"]));

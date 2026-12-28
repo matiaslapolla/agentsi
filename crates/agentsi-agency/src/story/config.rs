@@ -1,32 +1,16 @@
-//! `storyConfig` of `registry.ts`: the `stories` block of a product in
-//! `agentsi.config.json`, with its defaults. The `Product` of the registry
-//! module does not hold the block, so this reads the registry text again.
+//! The `stories` block of a product, with its defaults.
 
 use super::{Error, Result};
-use crate::registry::{FILE, Product};
+use crate::registry::{self, Product};
 use agentsi_proto::story_api::StoryConfig;
+use rusqlite::Connection;
 use serde_json::Value;
-use std::path::Path;
 
 pub const BUDGET_USD: f64 = 5.0;
 
-/// The stories block of `product`, from the registry of `root`.
-pub fn story_config(root: &Path, product: &Product) -> Result<StoryConfig> {
-    let file = root.join(FILE);
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| Error::invalid(format!("cannot read {}: {e}", file.display())))?;
-    let doc: Value = serde_json::from_str(&text)
-        .map_err(|e| Error::invalid(format!("{FILE} does not parse: {e}")))?;
-    let block = doc
-        .get("products")
-        .and_then(Value::as_array)
-        .and_then(|ps| {
-            ps.iter()
-                .find(|p| p.get("id").and_then(Value::as_str) == Some(&product.id))
-        })
-        .and_then(|p| p.get("stories"))
-        .filter(|b| !b.is_null());
-    from_block(product, block)
+/// The stories block of `product`, from the database.
+pub fn story_config(c: &Connection, product: &Product) -> Result<StoryConfig> {
+    from_block(product, registry::stories(c, &product.id)?.as_ref())
 }
 
 /// The rules of `storyConfig` on one block.
@@ -34,7 +18,7 @@ pub fn from_block(product: &Product, block: Option<&Value>) -> Result<StoryConfi
     let id = &product.id;
     let Some(block) = block else {
         return Err(Error::invalid(format!(
-            "Stories mode is off for {id}: add a stories block to agentsi.config.json"
+            "Stories mode is off for {id}: turn it on in the setup of the product"
         )));
     };
     let repo = match block.get("repo") {

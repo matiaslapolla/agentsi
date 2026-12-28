@@ -2,7 +2,6 @@
 //! logic is in `agentsi-agency::setup`.
 
 use super::{Ctx, Router};
-use agentsi_agency::registry::Registry;
 use agentsi_agency::story::claude::run_call;
 use agentsi_agency::{clock, setup};
 use agentsi_proto::RpcError;
@@ -41,12 +40,11 @@ fn folder(path: &str) -> Result<PathBuf, RpcError> {
     Ok(dir)
 }
 
-async fn scan(_: Ctx, p: SetupScanParams) -> Result<SetupScanResult, RpcError> {
+async fn scan(ctx: Ctx, p: SetupScanParams) -> Result<SetupScanResult, RpcError> {
     let dir = folder(&p.path)?;
+    let core = ctx.core.clone();
     crate::blocking::spawn(move || {
-        let registry = agentsi_store::paths::data_root(None)
-            .ok()
-            .and_then(|root| Registry::load(&root).ok());
+        let registry = core.registry().ok();
         setup::scan(&dir, registry.as_ref())
     })
     .await
@@ -54,11 +52,7 @@ async fn scan(_: Ctx, p: SetupScanParams) -> Result<SetupScanResult, RpcError> {
 }
 
 fn unavailable(m: String) -> RpcError {
-    RpcError::new(
-        ErrorKind::Unavailable,
-        m,
-        "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-    )
+    RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
 }
 
 fn data_root() -> Result<PathBuf, RpcError> {

@@ -1,6 +1,6 @@
 //! `agentsi-pill`: the pill process.
 
-use agentsi_pill::audio::{self, Direction};
+use agentsi_pill::audio;
 use agentsi_pill::config::Config;
 use agentsi_pill::state::{Effect, Model, Phase};
 use std::process::ExitCode;
@@ -15,8 +15,8 @@ usage: agentsi-pill [--input <device>] [--output <device>]
   --show     draw one phase for a few seconds (at most 30) and stop. It does not talk to the core.
   --toggle   with --show listening, draw the mark of toggle dictation.
   --conversation   with --show, draw the mark of conversation mode.
-  settings   <config>/agentsi/pill.toml (keys input, output), then AGENTSI_PILL_INPUT and AGENTSI_PILL_OUTPUT, then the flags.
-             [models] keep in pill.toml: how long a voice model stays after its last use,
+  settings   agentsi settings set pill.input and pill.output, then AGENTSI_PILL_INPUT and AGENTSI_PILL_OUTPUT, then the flags.
+             pill.models.keep: how long a voice model stays after its last use,
              \"1m\", \"5m\" (default), \"15m\", \"1h\", \"always\", or \"start\" to load the models at the start.
 ";
 
@@ -109,7 +109,6 @@ fn run(args: Args) -> ExitCode {
     use agentsi_pill::keep::{KeepTime, Policy};
     use agentsi_pill::link::{self, LinkEvent};
     use agentsi_pill::speak;
-    use agentsi_pill::state::Input;
     use agentsi_pill::view;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
@@ -118,20 +117,13 @@ fn run(args: Args) -> ExitCode {
         eprintln!("agentsi-pill: {e}. The pill needs a Wayland session.");
         return ExitCode::from(2);
     }
-    let config = match Config::load() {
-        Ok(file) => file.over(Config::from_env()).over(args.flags.clone()),
-        Err(e) => {
-            eprintln!("agentsi-pill: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    let (keep, bad_keep) = agentsi_pill::config::keep_file();
-    if let Some(line) = bad_keep {
-        eprintln!("agentsi-pill: {line}");
-    }
     let (tx, events) = futures::channel::mpsc::unbounded::<LinkEvent>();
     let mut start = Model::default();
     let mut lifetime = None;
+    let follow = link::Follow {
+        over: Config::from_env().over(args.flags.clone()),
+        ..Default::default()
+    };
     if let Some(phase) = args.show {
         start = Model::in_phase(
             phase,
@@ -147,33 +139,7 @@ fn run(args: Args) -> ExitCode {
         }
         lifetime = Some(Duration::from_secs(args.seconds));
     } else {
-        // A device that is missing or ambiguous shows as an error line, and the pill runs on.
-        let mut failures = Vec::new();
-        match audio::list() {
-            Ok(devices) => {
-                for (direction, list, wanted) in [
-                    (Direction::Input, &devices.input, &config.input),
-                    (Direction::Output, &devices.output, &config.output),
-                ] {
-                    match audio::choose(list, direction, wanted.as_deref()) {
-                        Ok(device) => {
-                            eprintln!("agentsi-pill: {direction:?} device: {}", device.name)
-                        }
-                        Err(e) => {
-                            eprintln!("agentsi-pill: {e}");
-                            if wanted.is_some() {
-                                failures.push(e.to_string());
-                            }
-                        }
-                    }
-                }
-            }
-            Err(e) => eprintln!("agentsi-pill: cannot list the audio devices: {e}"),
-        }
-        if !failures.is_empty() {
-            start.apply(Input::Fail(failures.join(". ")));
-        }
-        link::spawn(tx.clone());
+        link::spawn(tx.clone(), follow.clone());
     }
     let (hook, keep_hook): (view::EffectHook, view::KeepHook) = if args.show.is_some() {
         (
@@ -181,16 +147,17 @@ fn run(args: Args) -> ExitCode {
             Arc::new(|_| {}),
         )
     } else {
-        eprintln!("agentsi-pill: voice models keep {}", keep.key());
+        // The link sends the keep time of the settings when it has them.
+        let keep = KeepTime::default();
         let speaker = Arc::new(speak::Speaker::start(
             speak::open_voice(),
-            speak::open_cpal(config.output.clone()),
+            speak::open_cpal(follow.devices.clone()),
             tx.clone(),
             Policy::new(keep),
             agentsi_pill::stats_enabled(),
         ));
         let dictator = Arc::new(dictate::Dictator::start(
-            dictate::CpalMic::open(config.input.clone()),
+            dictate::CpalMic::open(follow.devices.clone()),
             dictate::open_recognizer(),
             dictate::open_detector(),
             Box::new(dictate::CoreDelivery),

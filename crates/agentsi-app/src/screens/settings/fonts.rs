@@ -3,7 +3,7 @@
 //!
 //! The picker lists the bundled families first, then the families of the system, with a search
 //! field. The monospace filter reads the family names, because a measure of each family would
-//! load each font file. A click applies the family at once and saves it in `appearance.toml`
+//! load each font file. A click applies the family at once and saves it
 //! (see `crate::appearance`).
 
 use agentsi_ui::appearance::MonoFont;
@@ -259,8 +259,8 @@ mod tests {
         let family = "Atkinson Hyperlegible Next";
         assert_eq!(cx.update(|_, cx| MonoFont::get(cx).0.to_string()), family);
         assert_eq!(agentsi_ui::tokens::font::mono().as_ref(), family);
-        let file = t.file.with_file_name(crate::appearance::FILE_NAME);
-        let (look, note) = crate::appearance::read(&file);
+        let file = t.file.with_file_name("appearance.toml");
+        let (look, note) = crate::appearance::read(&crate::shelf::Doc::file(&file));
         assert_eq!((look.mono_font.0.as_ref(), note), (family, None));
     }
 }

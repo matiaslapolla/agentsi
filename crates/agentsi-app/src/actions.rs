@@ -4,7 +4,7 @@
 //! an action with a key binding: GPUI matches the bindings before the key listeners.
 //! A new action gets a line in `key_table!` and an entry in `ENTRIES`. A binding never takes a
 //! key of the pane (`Ctrl+Shift+C`, `Ctrl+Shift+V`) or a common key of a terminal program.
-//! The owner changes each key in `keys.toml`: see `keys.rs`.
+//! The owner changes each key in the settings: see `keys.rs`.
 
 use gpui_kit::component::IconName;
 use gpui_kit::{Action, App, Context};
@@ -317,7 +317,7 @@ gpui_kit::actions!(
         PreviousSpace,
         /// Restarts the core of this device after one Confirm. Its terminals end.
         RestartCore,
-        /// Reads the settings files of the app again.
+        /// Reads the settings of the app again.
         ReloadSettingsFiles,
         /// Closes the window. The core and its terminals keep running.
         Quit,
@@ -369,14 +369,14 @@ pub fn product_id(n: usize) -> Option<&'static str> {
 /// Makes the action of a key binding or a palette entry.
 pub type MakeAction = fn() -> Box<dyn Action>;
 
-/// One action that has a key: the id in `keys.toml` and the label on the settings screen.
+/// One action that has a key: the id in the settings and the label on the settings screen.
 pub struct KeyAction {
     pub id: &'static str,
     pub label: &'static str,
 }
 
 /// Both tables come from one list, so the id of a row and its default key cannot drift apart.
-/// The ids are the names in the `[app]` table of `keys.toml`: keep them stable.
+/// The ids are the names in the settings `keys.app.*`: keep them stable.
 macro_rules! key_table {
     ($(($id:expr, $label:expr, $keys:expr, $make:expr)),* $(,)?) => {
         /// Each key binding. `secondary` is `Cmd` on macOS and `Ctrl` elsewhere.
@@ -473,16 +473,16 @@ fn on_writes(cx: &mut App) {
     cx.on_action(|_: &RestoreMinutes, cx| minute(cx, |s, cx| s.archive_minutes(false, cx)));
 }
 
-/// Registers the handlers of the actions and the default keys, with no key file.
+/// Registers the handlers of the actions and the default keys, with no settings.
 #[cfg(test)]
 pub fn bind(cx: &mut App) {
     bind_from(cx, None);
 }
 
-/// Registers the handlers and the keys in effect: the defaults and the key file at `path`.
-pub fn bind_from(cx: &mut App, path: Option<std::path::PathBuf>) {
+/// Registers the handlers and the keys in effect: the defaults and the settings of `doc`.
+pub fn bind_from(cx: &mut App, doc: Option<crate::shelf::Doc>) {
     on_writes(cx);
-    crate::keys::install(cx, path);
+    crate::keys::install(cx, doc);
 }
 
 /// Opens the settings at one section. The palette has one entry for each section that the app
@@ -1517,7 +1517,7 @@ pub const ENTRIES: &[Entry] = &[
         action: || Box::new(RestartCore),
     },
     Entry {
-        label: "Reload settings files",
+        label: "Reload the settings",
         icon: IconName::RefreshCw,
         keywords: &[
             "reload",

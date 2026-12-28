@@ -48,7 +48,7 @@ fn setup(dir: &TempDir) -> World {
         "created_at": "2026-10-01T10:00:00.000Z", "roles": {}, "decisions": [],
         "priorities": [{"title": "A", "owner_role": "dev", "mark": "rejected"}]});
     conn.execute_batch(&format!(
-        "insert into products (id, name, paths, status) values ('alpha', 'Alpha', '[]', 'active');
+        "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
          insert into minutes (id, product, status, created_at, data)
            values ('m1', 'alpha', 'valid', '2026-10-01T10:00:00.000Z', '{minutes}');
          insert into memory (product, agent, id, position, text, kind, helpful, harmful, source, created_at)

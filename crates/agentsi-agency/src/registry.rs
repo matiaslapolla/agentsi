@@ -1,18 +1,22 @@
-//! The registry `agentsi.config.json` of the data root, and the lookup of a
-//! product by folder. It stays a file (ADR 0003). The rules copy
-//! `packages/core/src/registry.ts` and `paths.ts`.
+//! The registry: the owner and the products with their folders and rosters, and the lookup of a
+//! product by folder. It lives in the database. [`Registry::parse`] reads the form of the old
+//! file `agentsi.config.json`, for the import.
 
 use crate::error::{Error, Result};
 use agentsi_proto::agency_api::{DataRoot, Owner, ProductIdentity};
+use agentsi_store::{folders, settings};
+use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
-pub const FILE: &str = "agentsi.config.json";
+/// The old file. Only the import reads it.
+pub const FILE: &str = agentsi_store::relocate::REGISTRY_FILE;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Product {
     pub id: String,
     pub name: String,
+    /// Absolute folders, the main one first.
     pub paths: Vec<String>,
     pub status: String,
     /// The agent ids of the roster: a role (`dev`) or a specialist (`dev.backend`).
@@ -23,42 +27,6 @@ pub struct Product {
 pub struct Registry {
     pub owner: Owner,
     pub products: Vec<Product>,
-}
-
-impl Product {
-    /// Writes the `products` row of the product, which `product.list` reads. The registry
-    /// file stays the source of the roster and the stories block.
-    pub fn store_row(&self, c: &rusqlite::Connection) -> rusqlite::Result<()> {
-        c.execute(
-            "insert into products (id, name, paths, status) values (?1, ?2, ?3, ?4) \
-             on conflict (id) do update set name = excluded.name, paths = excluded.paths, \
-             status = excluded.status",
-            rusqlite::params![
-                self.id,
-                self.name,
-                Value::from(self.paths.clone()).to_string(),
-                self.status
-            ],
-        )?;
-        Ok(())
-    }
-}
-
-/// Replaces the registry file of `root` with `text` in one step: a write of a temporary
-/// file next to it, then a rename. A failed step leaves the file as it was.
-pub fn write_file(root: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let file = root.join(FILE);
-    let tmp = root.join(format!("{FILE}.tmp"));
-    let mode = std::fs::metadata(&file).map(|m| m.permissions()).ok();
-    let mut out = std::fs::File::create(&tmp)?;
-    out.write_all(text.as_bytes())?;
-    out.sync_all()?;
-    drop(out);
-    if let Some(mode) = mode {
-        std::fs::set_permissions(&tmp, mode)?;
-    }
-    std::fs::rename(&tmp, &file)
 }
 
 const DEFAULT_OWNER: (&str, &str) = ("the owner", "English");
@@ -121,7 +89,10 @@ impl Registry {
                         Product {
                             id: id.into(),
                             name: p.get("name").and_then(Value::as_str).unwrap_or(id).into(),
-                            paths: strings(p, "paths"),
+                            paths: strings(p, "paths")
+                                .iter()
+                                .map(|p| agentsi_store::paths::expand(p).display().to_string())
+                                .collect(),
                             status: p
                                 .get("status")
                                 .and_then(Value::as_str)
@@ -139,12 +110,39 @@ impl Registry {
         })
     }
 
-    /// The registry of a data root.
-    pub fn load(root: &Path) -> Result<Registry> {
-        let file = root.join(FILE);
-        let text = std::fs::read_to_string(&file)
-            .map_err(|e| Error::Unavailable(format!("cannot read {}: {e}", file.display())))?;
-        Registry::parse(&text)
+    /// The registry in the database: each product that has a roster.
+    pub fn load(c: &Connection) -> agentsi_store::Result<Registry> {
+        let owner = |key: &str, default: &str| -> agentsi_store::Result<String> {
+            let value = settings::get(c, key)?;
+            let text = value.as_ref().and_then(Value::as_str).map(str::trim);
+            Ok(text.filter(|t| !t.is_empty()).unwrap_or(default).into())
+        };
+        let owner = Owner {
+            name: owner("owner.name", DEFAULT_OWNER.0)?,
+            language: owner("owner.language", DEFAULT_OWNER.1)?,
+        };
+        let mut stmt = c.prepare_cached(
+            "select id, coalesce(name, id), coalesce(status, 'active'), roster from products
+             where roster is not null order by position, id",
+        )?;
+        let mut products = stmt
+            .query_map([], |r| {
+                Ok(Product {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    paths: Vec::new(),
+                    status: r.get(2)?,
+                    roles: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for p in &mut products {
+            p.paths = folders::of(c, &p.id)?
+                .iter()
+                .map(|f| f.absolute().display().to_string())
+                .collect();
+        }
+        Ok(Registry { owner, products })
     }
 
     pub fn product(&self, id: &str) -> Result<&Product> {
@@ -202,14 +200,80 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// The data root and where the core found it. The Rust programs have no code
-/// checkout, so the source is `AGENTSI_HOME` or the home file.
+/// Puts a product in the registry, after the others. A product that has rows gets its place.
+pub fn add(c: &Connection, p: &Product) -> agentsi_store::Result<()> {
+    c.execute(
+        "insert into products (id, name, status, roster, position)
+         values (?1, ?2, ?3, ?4, (select coalesce(max(position), -1) + 1 from products))
+         on conflict (id) do update set name = excluded.name, status = excluded.status,
+           roster = excluded.roster, position = coalesce(position, excluded.position)",
+        params![
+            p.id,
+            p.name,
+            p.status,
+            Value::from(p.roles.clone()).to_string()
+        ],
+    )?;
+    set_paths(c, &p.id, &p.paths)
+}
+
+pub fn set_paths(c: &Connection, id: &str, paths: &[String]) -> agentsi_store::Result<()> {
+    let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    folders::replace(c, id, &paths)
+}
+
+pub fn set_name(c: &Connection, id: &str, name: &str) -> agentsi_store::Result<()> {
+    c.execute("update products set name = ?2 where id = ?1", [id, name])?;
+    Ok(())
+}
+
+pub fn set_roster(c: &Connection, id: &str, roster: &[String]) -> agentsi_store::Result<()> {
+    c.execute(
+        "update products set roster = ?2 where id = ?1",
+        params![id, Value::from(roster.to_vec()).to_string()],
+    )?;
+    Ok(())
+}
+
+/// The stories block of a product, with `repo` as an absolute folder.
+pub fn stories(c: &Connection, id: &str) -> agentsi_store::Result<Option<Value>> {
+    let mut stmt = c.prepare_cached("select stories from products where id = ?1")?;
+    let text: Option<String> = stmt
+        .query_map([id], |r| r.get(0))?
+        .next()
+        .transpose()?
+        .flatten();
+    let mut block = text.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    if let Some(repo) = block.as_mut().and_then(|b| b.get_mut("repo"))
+        && let Some(stored) = repo.as_str().filter(|r| !r.is_empty())
+    {
+        *repo = folders::absolute(stored).display().to_string().into();
+    }
+    Ok(block)
+}
+
+/// Sets the stories block of a product, or removes it. Its `repo` is stored as a folder is.
+pub fn set_stories(c: &Connection, id: &str, block: Option<&Value>) -> agentsi_store::Result<()> {
+    let mut block = block.cloned();
+    if let Some(repo) = block.as_mut().and_then(|b| b.get_mut("repo"))
+        && let Some(path) = repo.as_str().filter(|r| !r.is_empty())
+    {
+        *repo = folders::stored(&agentsi_store::paths::expand(path)).into();
+    }
+    c.execute(
+        "update products set stories = ?2 where id = ?1",
+        params![id, block.map(|b| b.to_string())],
+    )?;
+    Ok(())
+}
+
+/// The data root and how the core chose it.
 pub fn data_root() -> Result<DataRoot> {
     let root = agentsi_store::paths::data_root(None)?;
     let from = if std::env::var("AGENTSI_HOME").is_ok_and(|v| !v.trim().is_empty()) {
         "AGENTSI_HOME"
     } else {
-        "home file"
+        "default"
     };
     Ok(DataRoot {
         root: root.to_string_lossy().into_owned(),

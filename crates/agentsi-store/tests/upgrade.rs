@@ -54,16 +54,21 @@ fn old_file(root: &Path, version: usize) -> PathBuf {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        let values: Vec<Value> = table
-            .columns
-            .iter()
-            .zip(row(table.name, &[]))
-            .filter(|(c, _)| columns.iter().any(|name| name == c.name))
-            .map(|(_, v)| v)
-            .collect();
         if columns.is_empty() {
             continue;
         }
+        let new_row = row(table.name, &[]);
+        let values: Vec<Value> = columns
+            .iter()
+            .map(|name| {
+                let at = table.columns.iter().position(|c| c.name == name);
+                // `products.paths` is not in the newest schema.
+                at.map_or_else(
+                    || Value::Text(r#"["/x/old"]"#.into()),
+                    |i| new_row[i].clone(),
+                )
+            })
+            .collect();
         let marks: Vec<String> = (1..=values.len()).map(|k| format!("?{k}")).collect();
         conn.execute(
             &format!(
@@ -116,13 +121,23 @@ fn assert_sound(db: &Path) {
     assert_eq!(check, "ok");
 }
 
-/// Each row of each table that schema 4 has.
+/// Each row of each table that schema 4 has. The products have their own columns there.
 fn rows(db: &Path) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let conn = Connection::open(db).unwrap();
-    TABLES
+    let products = conn
+        .prepare("select id, name, paths, status from products")
+        .unwrap()
+        .query_map([], |r| (0..4).map(|k| r.get(k)).collect())
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut all: Vec<_> = TABLES
         .iter()
+        .filter(|t| t.name != "products" && conn.table_exists(None, t.name).unwrap())
         .map(|t| (t.name, select_all(&conn, t)))
-        .collect()
+        .collect();
+    all.push(("products", products));
+    all
 }
 
 fn backups(root: &Path) -> Vec<String> {
@@ -206,7 +221,8 @@ fn a_schema_1_file_gets_a_backup_with_each_row_and_opens_in_the_store() {
     let in_copy = |name: &str| copy.table_exists(None, name).unwrap();
     let tables: Vec<_> = TABLES.iter().filter(|t| in_copy(t.name)).collect();
     assert_eq!(tables.len(), 17, "the tables of schema 1");
-    for table in tables {
+    // The products have other columns now. `the_folders_of_schema_4_get_a_table` compares them.
+    for table in tables.iter().filter(|t| t.name != "products") {
         let old = select_all(&copy, table);
         assert_eq!(old.len(), 1, "{}", table.name);
         assert_eq!(
@@ -216,6 +232,49 @@ fn a_schema_1_file_gets_a_backup_with_each_row_and_opens_in_the_store() {
             table.name
         );
     }
+}
+
+#[test]
+fn the_folders_of_schema_4_get_a_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = old_file(dir.path(), 4);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        r#"insert into products values ('two', 'Two', '["/a/1","/b/2"]', 'planned'), ('none', null, null, null),
+             ('odd', 'Odd', '{"a":1}', 'active');"#,
+    )
+    .unwrap();
+    conn.close().unwrap();
+    let conn = open_writer(&db).unwrap();
+    let all = |sql: &str| -> Vec<Vec<Value>> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let n = stmt.column_count();
+        let rows = stmt.query_map([], |r| (0..n).map(|k| r.get(k)).collect());
+        rows.unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let t = |s: &str| Value::Text(s.into());
+    assert_eq!(
+        all("select id, name, status, roster from products order by id"),
+        [
+            vec![t("none"), Value::Null, Value::Null, Value::Null],
+            vec![t("odd"), t("Odd"), t("active"), Value::Null],
+            vec![
+                t("products-id"),
+                t("products-name"),
+                t("products-status"),
+                Value::Null
+            ],
+            vec![t("two"), t("Two"), t("planned"), Value::Null],
+        ]
+    );
+    assert_eq!(
+        all("select product, position, path from product_folders order by 1, 2"),
+        [
+            vec![t("products-id"), Value::Integer(0), t("/x/old")],
+            vec![t("two"), Value::Integer(0), t("/a/1")],
+            vec![t("two"), Value::Integer(1), t("/b/2")],
+        ]
+    );
 }
 
 #[test]
@@ -262,7 +321,7 @@ fn no_pruning_and_no_clear_of_the_backups_takes_the_backup_of_an_upgrade() {
     let kept = backups(dir.path());
     assert!(kept.contains(&"agentsi-schema-4-2026-12-28.db".to_string()));
     assert!(kept.contains(&"agentsi.config-schema-4-2026-12-28.json".to_string()));
-    assert_eq!(kept.len(), 4, "one daily backup and its registry: {kept:?}");
+    assert_eq!(kept.len(), 3, "one daily backup: {kept:?}");
 }
 
 #[test]
@@ -344,7 +403,7 @@ fn a_damaged_file_is_not_migrated_and_the_error_names_the_newest_backup() {
     assert!(why.contains("damaged"), "{why}");
     assert!(next.contains(&daily.display().to_string()), "{next}");
     assert_eq!(std::fs::read(&db).unwrap(), bytes);
-    assert_eq!(backups(dir.path()).len(), 2, "only the daily backup stays");
+    assert_eq!(backups(dir.path()).len(), 1, "only the daily backup stays");
 
     // A daily copy of the damaged file has the same damage, so it is not the one to use.
     let conn = Connection::open(&db).unwrap();
@@ -352,7 +411,7 @@ fn a_damaged_file_is_not_migrated_and_the_error_names_the_newest_backup() {
     conn.close().unwrap();
     let (_, next) = blocked(upgrade_at(&db, NOW, &mut |_| {}).unwrap_err());
     assert!(next.contains(&daily.display().to_string()), "{next}");
-    assert_eq!(backups(dir.path()).len(), 4, "the check writes no file");
+    assert_eq!(backups(dir.path()).len(), 2, "the check writes no file");
 
     // A file with no SQLite header has no version to read.
     std::fs::write(&db, vec![7u8; 8192]).unwrap();

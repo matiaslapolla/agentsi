@@ -36,7 +36,7 @@ The text has one more newline after each part. The output passes through `normal
 
 All data is synthetic. The repo will be public.
 
-- `fixture/root/` is the data root: the registry `agentsi.config.json` and three global role files.
+- `fixture/root/` is the data root: the old registry `agentsi.config.json` and three global role files. The core imports them at its first start.
 - `fixture/repos/` holds the folders of the products. `alpha` has no git repo and rich data. `beta` is a git repo with docs, a journal and three commits, and thin data. The three commits get dates 3, 2 and 1 minutes before the fixed git date, so "the last commit" has no tie. `gamma` is an archived product.
 - `fixture/data.sql` is the database. It loads into SQLite.
 - `{{WORK}}` in the registry and in `data.sql` is the work folder of one run. `dot-claude/` becomes `.claude/` in the work folder, because the repo ignores `.claude/`.
@@ -56,7 +56,7 @@ A golden file that the program wrote proves only that the output did not change 
 
 ## Cases that write
 
-A case with `fresh` in the fourth column of `cases.tsv` writes. It runs on a new work folder and a new database, with its own core. Its steps are separated by ` ;; `, and the golden file holds `## <step>` before the output of each step. A step that starts with `@` is a harness step: `@registry` prints `agentsi.config.json`, `@commits` prints the subjects of the commits of the data root, and proves that no command adds one, and `@story-branch` makes the branch of the story S001, and `@tree` prints the files under `root` and `repos` (no `.git`, no `backups`, no database).
+A case with `fresh` in the fourth column of `cases.tsv` writes. It runs on a new work folder and a new database, with its own core. Its steps are separated by ` ;; `, and the golden file holds `## <step>` before the output of each step. A step that starts with `@` is a harness step: `@registry` prints the registry of the database in the form of the old `agentsi.config.json`, `@commits` prints the subjects of the commits of the data root, and proves that no command adds one, and `@story-branch` makes the branch of the story S001, and `@tree` prints the files under `root` and `repos` (no `.git`, no `backups`, no database, no `move.lock`).
 
 The data root is a git repo with one commit. Each run gets a fixed git identity and a fixed git date in 2099, so each commit hash is the same in each run: `story accept` prints the hash of its merge (U23). A date in the future keeps the commits in the 14 days of the snapshot. `prepare` also runs git with `core.excludesFile=/dev/null`: `GIT_CONFIG_GLOBAL` does not turn off the default `~/.config/git/ignore`, and one that ignores `.claude/` gives `beta` other hashes.
 

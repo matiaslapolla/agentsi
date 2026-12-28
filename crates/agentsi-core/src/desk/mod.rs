@@ -226,9 +226,9 @@ pub(crate) fn open_store(core: &Core) -> Result<Arc<Store>, RpcError> {
     core.store_or_create().map_err(rpc_store)
 }
 
-pub(crate) fn registry() -> Result<Registry, RpcError> {
-    let root = agentsi_store::paths::data_root(None).map_err(rpc_store)?;
-    Registry::load(&root).map_err(|e| RpcError::new(ErrorKind::Unavailable, e.to_string(), ""))
+pub(crate) fn registry(core: &Core) -> Result<Registry, RpcError> {
+    core.registry()
+        .map_err(|e| RpcError::new(ErrorKind::Unavailable, e.to_string(), ""))
 }
 
 pub(crate) fn unknown_product(id: &str) -> RpcError {
@@ -343,26 +343,19 @@ struct Plan {
 /// The `pm` role of the product, as the desk session and the settings read it.
 fn pm_role(store: &Store, product: &str) -> Result<RoleDef, RpcError> {
     let id = product.to_string();
-    let overlays = store
+    let (files, overlays) = store
         .read(move |c| {
-            agentsi_agency::roster::read_overlays(c, &id)
-                .map_err(|e| agentsi_store::Error::Other(e.to_string()))
+            let overlays = agentsi_agency::roster::read_overlays(c, &id)
+                .map_err(|e| agentsi_store::Error::Other(e.to_string()))?;
+            Ok((RoleFiles::load(c)?, overlays))
         })
         .map_err(rpc_store)?;
-    let root = agentsi_store::paths::data_root(None).map_err(rpc_store)?;
-    load_role(
-        "pm",
-        product,
-        &RoleFiles::at(&root),
-        &overlays,
-        &mut Vec::new(),
-    )
-    .map_err(RpcError::internal)
+    load_role("pm", product, &files, &overlays, &mut Vec::new()).map_err(RpcError::internal)
 }
 
 /// The `pm` agent of the product, with its persona and its role default, and the folder.
 fn plan(core: &Core, product: &str) -> Result<Plan, RpcError> {
-    let registry = registry()?;
+    let registry = registry(core)?;
     let p = registry
         .product(product)
         .map_err(|_| unknown_product(product))?
@@ -594,7 +587,7 @@ fn record_owner(core: &Core, product: &str, text: &str) -> Result<Recorded, RpcE
 
 /// The stored desk model and desk effort of a product, with its role default.
 pub fn settings(core: &Core, product: &str) -> Result<DeskChoice, RpcError> {
-    registry()?
+    registry(core)?
         .product(product)
         .map_err(|_| unknown_product(product))?;
     let store = open_store(core)?;
@@ -653,7 +646,7 @@ pub fn configure(
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<DeskChoice, RpcError> {
-    registry()?
+    registry(core)?
         .product(product)
         .map_err(|_| unknown_product(product))?;
     let models: Vec<&str> = DESK_MODELS.iter().map(|(id, _)| *id).collect();
@@ -703,7 +696,7 @@ pub fn stop(core: &Core, product: &str) -> bool {
 
 /// `desk.reset`: stops the process, deletes the items and gives the product a new session.
 pub fn reset(core: &Core, product: &str) -> Result<String, RpcError> {
-    registry()?
+    registry(core)?
         .product(product)
         .map_err(|_| unknown_product(product))?;
     stop(core, product);

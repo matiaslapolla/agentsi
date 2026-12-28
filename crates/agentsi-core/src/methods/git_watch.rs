@@ -10,7 +10,6 @@
 use crate::state::Core;
 use agentsi_agency::files::{ignored, walker};
 use agentsi_agency::gitpanel;
-use agentsi_agency::registry::Registry;
 use agentsi_proto::core_api::Topic;
 use agentsi_proto::events::{GitChanged, GitChangedParams};
 use agentsi_proto::git_api::GitSummaryInfo;
@@ -73,7 +72,10 @@ fn run(core: Weak<Core>) {
     let mut listed: Option<Instant> = None;
     loop {
         if listed.is_none_or(|t| t.elapsed() >= REGISTRY_EVERY) {
-            reconcile(watcher.as_mut(), &mut products, wanted());
+            let Some(core) = core.upgrade() else {
+                return;
+            };
+            reconcile(watcher.as_mut(), &mut products, wanted(&core));
             listed = Some(Instant::now());
         }
         let Some(listening) = core.upgrade().map(|c| c.has_subscriber(Topic::Git)) else {
@@ -150,11 +152,8 @@ fn next_read(products: &[Product]) -> Option<Duration> {
 }
 
 /// The id and the first path of each product of the registry.
-fn wanted() -> Vec<(String, PathBuf)> {
-    let Ok(root) = agentsi_store::paths::data_root(None) else {
-        return Vec::new();
-    };
-    let Ok(registry) = Registry::load(&root) else {
+fn wanted(core: &Core) -> Vec<(String, PathBuf)> {
+    let Ok(registry) = core.registry() else {
         return Vec::new();
     };
     registry

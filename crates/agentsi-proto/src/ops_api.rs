@@ -33,6 +33,13 @@ pub struct CoreStatusResult {
     pub version: String,
     /// The data root of the core.
     pub data_root: String,
+    /// The data folder of an older version that the data came from. AgentSI never changes it.
+    #[serde(default)]
+    pub old_data_root: Option<String>,
+    /// What the owner must know about the data: an old file that does not parse, or an older
+    /// AgentSI that still writes in the old folder.
+    #[serde(default)]
+    pub notices: Vec<String>,
     /// `None` while the data root has no `agentsi.db`.
     pub database: Option<DatabaseStatus>,
     /// True while the pill is connected. Only the pill subscribes to the dictation topic.
@@ -95,15 +102,13 @@ pub struct DataBackupParams {
 pub struct DataBackupResult {
     /// The backup file, `<data root>/backups/agentsi-<UTC date>.db`.
     pub file: String,
-    /// The copy of `agentsi.config.json`. `None` while the data root has no registry.
-    pub registry: Option<String>,
     /// The files of the old backups that this call removed.
     pub removed: Vec<String>,
 }
 
 impl Method for DataBackup {
     const NAME: &'static str = "data.backup";
-    const DESCRIPTION: &'static str = "Copies the database with the SQLite online backup API and the registry \
+    const DESCRIPTION: &'static str = "Copies the database with the SQLite online backup API \
         into the backups folder of the data root, then keeps the newest backups. The copy is complete \
         while the core writes. A second backup on the same UTC date takes the place of the first.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::Invalid, ErrorKind::Unavailable];

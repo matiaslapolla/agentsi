@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const TABLES: [&str; 20] = [
+const TABLES: [&str; 21] = [
     "priorities",
     "usage",
     "documents",
@@ -30,6 +30,7 @@ const TABLES: [&str; 20] = [
     "tickets",
     "desk_items",
     "desk_sessions",
+    "product_folders",
     "products",
 ];
 
@@ -47,7 +48,8 @@ fn put(root: &Path, rel: &str, bytes: usize) {
 fn seed(c: &Connection, p: &str) {
     let (m1, m2) = (format!("m1{p}"), format!("m2{p}"));
     c.execute_batch(&format!(
-        "insert into products values ('{p}', '{p}', '[]', 'active');
+        "insert into products (id, name, status) values ('{p}', '{p}', 'active');
+         insert into product_folders (product, position, path) values ('{p}', 0, '/x/{p}');
          insert into documents (product, kind, ref, title, body) values
            ('{p}', 'minutes', '{m1}', 't', 'b'), ('{p}', 'minutes', '{m2}', 't', 'b'),
            ('{p}', 'memory', 'dev', 't', 'b'), ('{p}', 'doc', 'README', 't', 'b');
@@ -291,10 +293,10 @@ fn a_product_leaves_the_registry_and_the_backup_holds_the_old_rows() {
         c.next_event("data.changed"),
         json!({"product": "alpha", "kind": "clear"})
     );
-    let registry = std::fs::read_to_string(w.home.join("agentsi.config.json")).unwrap();
-    assert!(!registry.contains("alpha") && registry.contains("beta") && registry.contains("owner"));
-    let copy = done["registry_backup"].as_str().unwrap();
-    assert!(std::fs::read_to_string(copy).unwrap().contains("alpha"));
+    let registry = c.ok("registry.get", json!({}));
+    assert_eq!(registry["owner"]["name"], "Ada");
+    assert_eq!(registry["products"].as_array().unwrap().len(), 1);
+    assert_eq!(registry["products"][0]["id"], "beta");
     // The backup is the way back: it has the rows that the delete removed.
     let b = Connection::open(done["backup"].as_str().unwrap()).unwrap();
     let n: i64 = b
@@ -305,6 +307,12 @@ fn a_product_leaves_the_registry_and_the_backup_holds_the_old_rows() {
         )
         .unwrap();
     assert_eq!(n, 2);
+    let roster: String = b
+        .query_row("select roster from products where id = 'alpha'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(roster, r#"["pm"]"#);
     // The file of the database shrinks off the request thread.
     wait_until("the checkpoint", || {
         std::fs::metadata(w.home.join("agentsi.db-wal")).map_or(true, |m| m.len() == 0)
@@ -361,18 +369,10 @@ fn everything_empties_the_database_and_keeps_the_root_and_the_newest_backup() {
         .filter(|p| p != "agentsi.db" && !p.starts_with("agentsi.db-"))
         .collect();
     let backup = PathBuf::from(done["backup"].as_str().unwrap());
-    let registry_copy = done["registry_backup"].as_str().unwrap();
     let mut want: Vec<String> = vec![
         "agentsi.config.json".into(),
+        "move.lock".into(),
         format!("backups/{}", backup.file_name().unwrap().to_str().unwrap()),
-        format!(
-            "backups/{}",
-            Path::new(registry_copy)
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-        ),
     ];
     want.sort();
     assert_eq!(left, want);
@@ -463,10 +463,9 @@ fn a_failed_backup_deletes_nothing() {
             .contains("backup")
     );
     assert_eq!((total(&w.home), tree(&w.home)), before);
-    assert!(
-        std::fs::read_to_string(w.home.join("agentsi.config.json"))
-            .unwrap()
-            .contains("alpha")
+    assert_eq!(
+        c.ok("registry.get", json!({}))["products"][0]["id"],
+        "alpha"
     );
 }
 
@@ -569,12 +568,10 @@ fn a_bad_item_and_a_repo_inside_the_data_root_are_refused() {
     // A product repo inside its workspace folder is never deleted.
     let inside = w.home.join("workspace/alpha/repo");
     std::fs::create_dir_all(&inside).unwrap();
-    let text = std::fs::read_to_string(w.home.join("agentsi.config.json")).unwrap();
-    let text = text.replace(
-        w.repos.join("alpha").to_str().unwrap(),
-        inside.to_str().unwrap(),
+    c.ok(
+        "registry.update",
+        json!({"product": {"id": "alpha", "paths": [inside.display().to_string()]}}),
     );
-    std::fs::write(w.home.join("agentsi.config.json"), text).unwrap();
     let reply = c.call(
         "data.clear_plan",
         json!({"items": [item("product", Some("alpha"), None)]}),

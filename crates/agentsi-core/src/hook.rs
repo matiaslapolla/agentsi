@@ -8,12 +8,12 @@
 //!
 //! Outside the app (`AGENTSI_TERMINAL` unset) the bridge serves only a Claude Code
 //! session with voice mode on, and only `UserPromptSubmit` and `Stop`. A session
-//! without a file in `<data root>/voice/sessions/` costs one directory read.
+//! without voice mode costs one directory read.
 
 use crate::clock::iso_now;
 use crate::voice_session;
 use agentsi_proto::client::Client;
-use agentsi_proto::socket::{SOCKET_ENV, socket_path};
+use agentsi_proto::socket::socket_path;
 use agentsi_proto::terminal_api::TERMINAL_ENV;
 use agentsi_proto::voice_api::{HookEvent, HookEventParams, HookKind};
 use serde_json::{Value, json};
@@ -57,7 +57,12 @@ pub fn run(args: &[&str]) -> ExitCode {
 /// True when a session outside the app could have voice mode on. It reads no stdin.
 fn session_may_speak(event: Option<HookKind>) -> bool {
     matches!(event, Some(HookKind::UserPromptSubmit | HookKind::Stop))
-        && agentsi_store::paths::data_root(None).is_ok_and(|root| voice_session::any_on(&root))
+        && socket_file().is_ok_and(|socket| voice_session::any_marked(&socket))
+}
+
+/// The socket of the core of this session.
+fn socket_file() -> Result<PathBuf, String> {
+    Ok(socket_path()?.path)
 }
 
 fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String> {
@@ -85,17 +90,10 @@ fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if terminal.is_empty() {
-        let on = agentsi_store::paths::data_root(None)
-            .is_ok_and(|root| voice_session::is_on(&root, &session));
-        if !on {
-            return Ok(());
-        }
+    let socket = socket_file()?;
+    if terminal.is_empty() && !voice_session::is_marked(&socket, &session) {
+        return Ok(());
     }
-    let socket = match std::env::var_os(SOCKET_ENV).filter(|v| !v.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => socket_path()?.path,
-    };
     let mut client = Client::connect(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     let left = BUDGET
         .saturating_sub(start.elapsed())

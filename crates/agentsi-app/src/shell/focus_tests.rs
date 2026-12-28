@@ -14,6 +14,7 @@ use super::{FocusedProduct, PaneRef, Persist};
 use crate::actions;
 use crate::alerts::{Alerts, Name};
 use crate::model::ProductRef;
+use crate::shelf::Doc;
 
 type Events = Rc<RefCell<Vec<Option<ProductRef>>>>;
 
@@ -222,16 +223,17 @@ fn files_saved_open_reads_the_folder_of_the_restored_product(cx: &mut TestAppCon
         });
     };
     {
-        let (f, cx) = super::tests::fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        let (f, cx) = super::tests::fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         with_path(&f, cx);
         cx.dispatch_action(actions::ShowFiles);
         f.shell.update_in(cx, |s, window, cx| {
             s.select_product(&product("b"), window, cx)
         });
         redraw(cx);
-        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+        f.shell
+            .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
     }
-    let (mut f, cx) = super::tests::fixture(cx, Persist::File(layout_file), &look_file);
+    let (mut f, cx) = super::tests::fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
     with_path(&f, cx);
     let _ = crate::model::test_core::methods(&mut f.core_end);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));

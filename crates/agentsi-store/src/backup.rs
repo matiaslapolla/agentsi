@@ -1,18 +1,17 @@
-//! Backups with the SQLite online backup API: `<root>/backups/agentsi-<UTC date>.db`
-//! and a copy of the registry, `agentsi.config-<UTC date>.json`.
+//! Backups with the SQLite online backup API: `<root>/backups/agentsi-<UTC date>.db`. The
+//! database holds all the data, so one file is a whole backup.
 
 use crate::error::{Error, Result};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// The number of backups to keep, as `KEEP_BACKUPS` in `packages/core/src/backup.ts`.
+/// The number of daily backups to keep.
 pub const KEEP_BACKUPS: usize = 14;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupResult {
     pub file: PathBuf,
-    pub registry: Option<PathBuf>,
     pub removed: Vec<PathBuf>,
 }
 
@@ -72,7 +71,7 @@ pub fn backup_due(root: &Path, now: SystemTime) -> Result<bool> {
     Ok(!backup_dates(root)?.contains(&utc_date(now)))
 }
 
-/// Copies the database of `conn` and the registry of `root` into
+/// Copies the database of `conn` into
 /// `<root>/backups/`, then keeps the newest `keep` backups. A second backup
 /// on the same UTC date takes the place of the first.
 pub fn backup(
@@ -103,19 +102,12 @@ pub fn backup(
         return Err(e);
     }
 
-    let config = root.join("agentsi.config.json");
-    let registry = config
-        .exists()
-        .then(|| dir.join(format!("agentsi.config-{date}.json")));
-    if let Some(copy) = &registry {
-        std::fs::copy(&config, copy)?;
-    }
-
     let dates = backup_dates(root)?;
     let mut removed = Vec::new();
     for old in &dates[..dates.len().saturating_sub(keep)] {
         for f in [
             dir.join(format!("agentsi-{old}.db")),
+            // The registry of a backup from before 0.3.0.
             dir.join(format!("agentsi.config-{old}.json")),
         ] {
             if f.exists() {
@@ -124,11 +116,7 @@ pub fn backup(
             }
         }
     }
-    Ok(BackupResult {
-        file,
-        registry,
-        removed,
-    })
+    Ok(BackupResult { file, removed })
 }
 
 #[cfg(test)]

@@ -44,6 +44,34 @@ impl Drop for TempDir {
     }
 }
 
+/// Gives this process its own data and config folders, for a test that starts a core through
+/// the client. That core takes the environment of the test, and must not reach the data of the
+/// person who runs it.
+pub fn own_environment() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let dir = std::env::temp_dir().join(format!("agentsi-u3-env-{}", std::process::id()));
+        // SAFETY: each caller calls this first, and `Once` makes the others wait.
+        unsafe {
+            std::env::remove_var("AGENTSI_HOME");
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
+        }
+    });
+}
+
+/// The first column of the first row of `sql` in the database of `home`, as text. Empty with no
+/// row.
+pub fn cell(home: &Path, sql: &str) -> String {
+    let conn = rusqlite::Connection::open(home.join("agentsi.db")).unwrap();
+    let mut stmt = conn.prepare(sql).unwrap();
+    let mut rows = stmt.query([]).unwrap();
+    rows.next()
+        .unwrap()
+        .map(|r| r.get::<_, Option<String>>(0).unwrap().unwrap_or_default())
+        .unwrap_or_default()
+}
+
 pub fn wait_until(what: &str, ok: impl FnMut() -> bool) {
     wait_within(what, Duration::from_secs(5), ok);
 }
@@ -90,6 +118,10 @@ impl CoreProc {
         c.arg("serve")
             .env("AGENTSI_CORE_SOCKET", &socket.path)
             .env("AGENTSI_NO_SHELL_PATH", "1")
+            .env_remove("AGENTSI_HOME")
+            // A test never reaches the data and the settings of the person who runs it.
+            .env("XDG_DATA_HOME", socket.path.with_file_name("xdg-data"))
+            .env("XDG_CONFIG_HOME", socket.path.with_file_name("xdg-config"))
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         c

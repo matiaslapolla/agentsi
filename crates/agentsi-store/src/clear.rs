@@ -16,8 +16,9 @@ use std::time::SystemTime;
 /// The only places of the data root where a delete removes files.
 pub const ALLOWED: [&str; 4] = ["workspace", "voice/transcripts", "logs", "backups"];
 
-/// Each table, children first.
-pub const TABLES: [&str; 20] = [
+/// Each table with the work of the owner, children first. The settings, the role files and the
+/// voice mode of the sessions stay.
+pub const TABLES: [&str; 22] = [
     "priorities",
     "usage",
     "documents",
@@ -37,6 +38,8 @@ pub const TABLES: [&str; 20] = [
     "tickets",
     "desk_items",
     "desk_sessions",
+    "voice_transcripts",
+    "product_folders",
     "products",
 ];
 
@@ -363,6 +366,10 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                     "desk_sessions",
                     "delete from desk_sessions where product = ?1",
                 ),
+                (
+                    "product_folders",
+                    "delete from product_folders where product = ?1",
+                ),
                 ("products", "delete from products where id = ?1"),
             ] {
                 del(tx, t, table, sql, [product])?;
@@ -512,7 +519,18 @@ fn apply(tx: &Connection, root: &Path, item: &Item) -> Result<ItemPlan> {
                 }
             }
         }
-        Kind::VoiceTranscripts => files.extend(transcripts(root, item.before.as_deref())),
+        Kind::VoiceTranscripts => {
+            let limit = item.before.as_deref().and_then(parse_day);
+            del(
+                tx,
+                &mut tables,
+                "voice_transcripts",
+                "delete from voice_transcripts where ?1 is null or updated_at < ?1",
+                [limit],
+            )?;
+            // The files of a version before 0.3.0 have the same text.
+            files.extend(transcripts(root, item.before.as_deref()));
+        }
         Kind::Logs => files.extend(log_files(root)),
         Kind::Backups => files.extend(old_backups(root)?),
         Kind::Everything => {
@@ -683,7 +701,9 @@ mod tests {
     fn seed_product(c: &Connection, p: &str) {
         let (m1, m2) = (format!("m1{p}"), format!("m2{p}"));
         c.execute_batch(&format!(
-            "insert into products values ('{p}', '{p}', '[]', 'active');
+            "insert into products (id, name, status) values ('{p}', '{p}', 'active');
+             insert into product_folders (product, position, path) values ('{p}', 0, 'src/{p}');
+             insert into voice_transcripts values ('s-{p}', 't', 1900000000);
              insert into documents (product, kind, ref, title, body) values
                ('{p}', 'minutes', '{m1}', 't', 'b'), ('{p}', 'minutes', '{m2}', 't', 'b'),
                ('{p}', 'memory', 'dev', 't', 'b'), ('{p}', 'doc', 'README', 't', 'b');
@@ -767,6 +787,8 @@ mod tests {
         let by_minutes = "minutes_id in (select id from minutes where product = ?1)";
         TABLES
             .iter()
+            // A transcript has no product.
+            .filter(|t| **t != "voice_transcripts")
             .map(|t| {
                 let pred = match *t {
                     "priorities" | "usage" => by_minutes,
@@ -917,6 +939,12 @@ mod tests {
     #[test]
     fn transcripts_go_all_or_by_date_and_logs_go() {
         let mut w = world();
+        w.conn
+            .execute(
+                "insert into voice_transcripts values ('old', 't', 1000000000)",
+                [],
+            )
+            .unwrap();
         do_clear(
             &mut w,
             &[item(Kind::VoiceTranscripts, None, Some("2000-01-01"))],
@@ -930,6 +958,10 @@ mod tests {
             &[item(Kind::VoiceTranscripts, None, Some("2026-01-01"))],
         );
         assert_eq!(files_of(w.root(), "voice/transcripts"), ["new.md"]);
+        let left = |c: &Connection| -> Vec<String> {
+            strings(c, "select session from voice_transcripts order by 1", []).unwrap()
+        };
+        assert_eq!(left(&w.conn), ["s-a", "s-b"], "the rows of 2001 went");
         do_clear(
             &mut w,
             &[
@@ -938,6 +970,7 @@ mod tests {
             ],
         );
         assert!(files_of(w.root(), "voice/transcripts").is_empty());
+        assert!(left(&w.conn).is_empty());
         assert!(!w.root().join("logs/hook.log").exists());
         assert!(!w.root().join("logs/setup.jsonl").exists());
     }

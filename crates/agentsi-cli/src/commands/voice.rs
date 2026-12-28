@@ -8,14 +8,32 @@ use crate::core::Core;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::ops_api::CoreStatus;
 use agentsi_proto::terminal_api::TERMINAL_ENV;
-use agentsi_proto::voice_api::{Mode, ModeParams, SessionMode, SessionModeParams};
+use agentsi_proto::voice_api::{
+    Mode, ModeParams, SessionMode, SessionModeParams, Transcripts, TranscriptsParams,
+};
 
 const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
-pub const USAGE: &str = "agentsi voice on|off|status";
+pub const USAGE: &str = "agentsi voice on|off|status | agentsi voice transcript [<session>]";
+
+/// Prints the transcript of a session, or the sessions that have one.
+fn transcript(session: Option<&String>) -> Result<i32, Fail> {
+    let done = Core::connect()?.call::<Transcripts>(&TranscriptsParams {
+        session: session.cloned(),
+    })?;
+    match (session, done.text) {
+        (_, Some(text)) => print!("{text}"),
+        (Some(id), None) => {
+            return Err(Fail::Error(format!("there is no transcript of {id}")));
+        }
+        (None, None) => done.sessions.iter().for_each(|s| println!("{s}")),
+    }
+    Ok(0)
+}
 
 pub fn run(argv: &[String]) -> Result<i32, Fail> {
     let action = match argv {
+        [a, rest @ ..] if a == "transcript" && rest.len() < 2 => return transcript(rest.first()),
         [a] if matches!(a.as_str(), "on" | "off" | "status") => a.as_str(),
         _ => return Err(Fail::Usage(USAGE.into())),
     };
@@ -45,7 +63,7 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
     );
     if action == "on" {
         let status = core.call::<CoreStatus>(&Empty {})?;
-        println!("Transcripts: {}/voice/transcripts", status.data_root);
+        println!("Transcripts: agentsi voice transcript");
         if !status.pill {
             eprintln!(
                 "Warning: agentsi-pill is not running, so nothing is spoken and the dictation key does nothing. Start agentsi-pill."

@@ -20,7 +20,7 @@ fn root(dir: &TempDir, with_db: bool) -> std::path::PathBuf {
     if with_db {
         let conn = agentsi_store::db::open_writer(&root.join("agentsi.db")).unwrap();
         conn.execute_batch(
-            "insert into products (id, name, paths, status) values ('alpha', 'Alpha', '[\"/work/alpha\"]', 'active');
+            "insert into products (id, name, status) values ('alpha', 'Alpha', 'active');
              insert into decisions (id, product, text, status, kind) values (1, 'alpha', 'Pick a name', 'pending', 'product');
              insert into archive_records (product, kind, ref) values ('beta', 'product', '');",
         )
@@ -127,10 +127,9 @@ fn an_unknown_product_is_not_found_and_a_missing_database_is_made_on_first_use()
 }
 
 #[test]
-fn whoami_without_a_registry_is_unavailable() {
+fn whoami_without_a_data_folder_is_unavailable() {
     let dir = TempDir::new();
-    let home = dir.0.join("empty");
-    std::fs::create_dir_all(&home).unwrap();
+    let home = dir.0.join("gone");
     let (_core, mut c) = start(&dir, &home);
     let r = c.call("product.whoami", json!({"cwd": "/work/alpha"}));
     assert_eq!(kind(&r), "unavailable", "{r}");
@@ -138,6 +137,7 @@ fn whoami_without_a_registry_is_unavailable() {
         r["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("agentsi.config.json")
+            .contains("holds no AgentSI data")
     );
+    assert!(!home.exists());
 }

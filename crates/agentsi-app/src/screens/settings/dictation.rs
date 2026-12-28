@@ -1,11 +1,10 @@
 //! The "Dictation key" section of the settings screen.
 //!
 //! The compositor holds the key, so the section writes the bind file of `dictation_bind` and
-//! keeps the key in `[dictation] key` of `keys.toml`. Each read of `hyprctl` and each write of
+//! keeps the key in the setting `keys.dictation.key`. Each read of `hyprctl` and each write of
 //! a file runs on a background thread. The section reads at the start of the screen, after a
 //! change and on a click on "Check again", so an idle screen draws no frame for it.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agentsi_ui::components::{Button, neutral_tag, status_tag};
@@ -17,6 +16,7 @@ use super::{CaptureGuard, SettingsScreen, pair};
 use crate::dictation_bind::{self as bind, CoreCall, Form, Hyprctl, Mode, SaveError, Setup, State};
 use crate::keys::{self, Captured, KeyFile};
 use crate::screens::parts::{mono, section};
+use crate::shelf::Doc;
 
 /// What the section needs from the machine.
 #[derive(Clone)]
@@ -157,7 +157,7 @@ fn read_view(env: &DictationEnv, key: Option<String>, converse: Option<String>) 
     let view_of = |key: Option<String>, read: &dyn Fn(&str) -> Result<State, String>| match key {
         None => View::NoKey,
         Some(key) => match gpui(&key) {
-            Err(e) => View::Failed(format!("The key in keys.toml cannot be used: {e}")),
+            Err(e) => View::Failed(format!("The saved key cannot be used: {e}")),
             Ok(g) => match read(&g) {
                 Ok(state) => View::State(state),
                 Err(e) => View::Failed(format!("Cannot read the binds: {e}")),
@@ -183,29 +183,25 @@ const CONF_RELOADS: &str = "The conf form reloads Hyprland on each change. On Om
 
 struct Job {
     env: DictationEnv,
-    keys_file: Option<PathBuf>,
+    keys: Option<Doc>,
 }
 
 impl Job {
-    /// The key file must parse, or nothing is written.
-    fn keys_file(&self) -> Result<&Path, String> {
-        let path = self
-            .keys_file
-            .as_deref()
-            .ok_or("There is no config folder, so the key cannot be saved.")?;
-        KeyFile::read(path)?;
-        Ok(path)
+    fn keys(&self) -> Result<&Doc, String> {
+        self.keys
+            .as_ref()
+            .ok_or_else(|| "The settings are not open, so the key cannot be saved.".into())
     }
 
-    /// Writes the bind file for the GPUI key `gpui`, then the key file. If the key file cannot
-    /// be written, the old bind file comes back. `Ok(Some(line))` says the key is saved and
+    /// Writes the bind file for the GPUI key `gpui`, then the key setting. If that cannot
+    /// be changed, the old bind file comes back. `Ok(Some(line))` says the key is saved and
     /// Hyprland did not apply it.
     fn save(&self, gpui: &str) -> Result<Option<String>, String> {
-        let keys_file = self.keys_file()?;
+        let keys = self.keys()?;
         let hypr = bind::to_hypr(gpui)?;
         let before = self.bind_file();
         let warning = Self::apply_warning(self.env.setup.save(gpui, &*self.env.hyprctl))?;
-        if let Err(e) = KeyFile::write_dictation(keys_file, Some(&hypr)) {
+        if let Err(e) = KeyFile::write_dictation(keys, Some(&hypr)) {
             self.restore(before);
             return Err(format!("{e}. The old bind file is back."));
         }
@@ -213,10 +209,10 @@ impl Job {
     }
 
     /// Writes the bind file for the GPUI conversation key `gpui`, with the dictation key
-    /// `dictation`, then the key file. If the key file cannot be written, the old bind file
+    /// `dictation`, then the key setting. If that cannot be changed, the old bind file
     /// comes back.
     fn save_converse(&self, gpui: &str, dictation: Option<&str>) -> Result<Option<String>, String> {
-        let keys_file = self.keys_file()?;
+        let keys = self.keys()?;
         let hypr = bind::to_hypr(gpui)?;
         let before = self.bind_file();
         let warning = Self::apply_warning(self.env.setup.save_converse(
@@ -224,52 +220,52 @@ impl Job {
             dictation,
             &*self.env.hyprctl,
         ))?;
-        if let Err(e) = KeyFile::write_conversation(keys_file, Some(&hypr)) {
+        if let Err(e) = KeyFile::write_conversation(keys, Some(&hypr)) {
             self.restore(before);
             return Err(format!("{e}. The old bind file is back."));
         }
         Ok(warning)
     }
 
-    /// Writes the bind file with no conversation bind, then drops the key from the key file.
+    /// Writes the bind file with no conversation bind, then removes the key setting.
     fn remove_converse(&self, dictation: Option<&str>) -> Result<Option<String>, String> {
-        let keys_file = self.keys_file()?;
+        let keys = self.keys()?;
         let before = self.bind_file();
         let warning = Self::apply_warning(
             self.env
                 .setup
                 .remove_converse(dictation, &*self.env.hyprctl),
         )?;
-        if let Err(e) = KeyFile::write_conversation(keys_file, None) {
+        if let Err(e) = KeyFile::write_conversation(keys, None) {
             self.restore(before);
             return Err(format!("{e}. The old bind file is back."));
         }
         Ok(warning)
     }
 
-    /// Writes the empty bind file, then drops the key from the key file.
+    /// Writes the empty bind file, then removes the key setting.
     fn remove(&self) -> Result<Option<String>, String> {
-        let keys_file = self.keys_file()?;
+        let keys = self.keys()?;
         let before = self.bind_file();
         let warning = Self::apply_warning(self.env.setup.remove(&*self.env.hyprctl))?;
-        if let Err(e) = KeyFile::write_dictation(keys_file, None) {
+        if let Err(e) = KeyFile::write_dictation(keys, None) {
             self.restore(before);
             return Err(format!("{e}. The old bind file is back."));
         }
         Ok(warning)
     }
 
-    /// Writes the mode into the key file, then the bind file in the form of the mode for the
-    /// GPUI key `gpui`, if there is one. If the bind file cannot be written, the key file keeps
-    /// the `previous` mode.
+    /// Saves the mode, then the bind file in the form of the mode for the
+    /// GPUI key `gpui`, if there is one. If the bind file cannot be written, the `previous`
+    /// mode comes back.
     fn set_mode(
         &self,
         mode: Mode,
         previous: Mode,
         gpui: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let keys_file = self.keys_file()?;
-        KeyFile::write_dictation_mode(keys_file, mode)?;
+        let keys = self.keys()?;
+        KeyFile::write_dictation_mode(keys, mode)?;
         let Some(gpui) = gpui else {
             return Ok(None);
         };
@@ -278,7 +274,7 @@ impl Job {
             ..self.env.setup.clone()
         };
         Self::apply_warning(setup.save(gpui, &*self.env.hyprctl)).inspect_err(|_| {
-            let _ = KeyFile::write_dictation_mode(keys_file, previous);
+            let _ = KeyFile::write_dictation_mode(keys, previous);
         })
     }
 
@@ -309,8 +305,8 @@ impl Job {
 impl SettingsScreen {
     fn dictation_job(&self, cx: &App) -> Option<Job> {
         let env = self.dictation.as_ref()?.env.clone().ok()?;
-        let keys_file = keys::with(cx, |k| k.path().map(Path::to_path_buf));
-        let mut job = Job { env, keys_file };
+        let keys = keys::with(cx, |k| k.doc().cloned());
+        let mut job = Job { env, keys };
         job.env.setup.mode = keys::dictation_mode(cx);
         job.env.setup.converse = keys::conversation(cx).and_then(|k| bind::from_hypr(&k).ok());
         Some(job)
@@ -428,7 +424,7 @@ impl SettingsScreen {
         self.save_converse_key(gpui, cx);
     }
 
-    /// The dictation key of `keys.toml` in GPUI form, when it parses.
+    /// The dictation key of the settings in GPUI form, when it parses.
     fn dictation_gpui(cx: &App) -> Option<String> {
         keys::dictation(cx).and_then(|k| bind::from_hypr(&k).ok())
     }
@@ -442,7 +438,7 @@ impl SettingsScreen {
         self.run_dictation_job(cx, move || job.save_converse(&gpui, dictation.as_deref()));
     }
 
-    /// Writes the bind file again for the conversation key of `keys.toml`, with no capture.
+    /// Writes the bind file again for the conversation key of the settings, with no capture.
     pub(super) fn rewrite_converse_key(&mut self, cx: &mut Context<Self>) {
         let Some(Ok(gpui)) = keys::conversation(cx).map(|k| bind::from_hypr(&k)) else {
             return;
@@ -450,7 +446,7 @@ impl SettingsScreen {
         self.save_converse_key(gpui, cx);
     }
 
-    /// Writes the bind file with no conversation bind and drops the key from the key file.
+    /// Writes the bind file with no conversation bind and removes the key setting.
     pub(super) fn remove_converse_key(&mut self, cx: &mut Context<Self>) {
         let Some(job) = self.dictation_job(cx) else {
             return;
@@ -473,7 +469,7 @@ impl SettingsScreen {
         self.run_dictation_job(cx, move || job.save(&gpui));
     }
 
-    /// Writes the bind file again for the key of `keys.toml`, with no capture.
+    /// Writes the bind file again for the key of the settings, with no capture.
     pub(super) fn rewrite_dictation_key(&mut self, cx: &mut Context<Self>) {
         let Some(Ok(gpui)) = keys::dictation(cx).map(|k| bind::from_hypr(&k)) else {
             return;
@@ -499,7 +495,7 @@ impl SettingsScreen {
         self.run_dictation_job(cx, move || job.set_mode(mode, previous, gpui.as_deref()));
     }
 
-    /// Writes an empty bind file and drops the key from the key file.
+    /// Writes an empty bind file and removes the key setting.
     pub(super) fn remove_dictation_key(&mut self, cx: &mut Context<Self>) {
         let Some(job) = self.dictation_job(cx) else {
             return;
@@ -810,10 +806,10 @@ impl SettingsScreen {
                     el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 }).child(converse_row))
                 .when(converse_stray, |el| {
-                    el.child(line("The bind file holds a conversation key that keys.toml does not list. Remove clears it.".into()))
+                    el.child(line("The bind file holds a conversation key that the settings do not have. Remove clears it.".into()))
                 })
                 .when(stray, |el| {
-                    el.child(line("The bind file holds a key that keys.toml does not list. Remove clears it.".into()))
+                    el.child(line("The bind file holds a key that the settings do not have. Remove clears it.".into()))
                 })
                 .when_some(failed.or_else(|| d.note.clone()), |el, why| {
                     el.child(
@@ -1450,20 +1446,6 @@ mod tests {
             assert_eq!(bind_file(&r), bind_before, "{pressed}");
             assert_eq!(read(&r.t.file), keys_before, "{pressed}");
         }
-        assert_eq!(r.fake.reloads.load(Ordering::SeqCst), 0);
-    }
-
-    #[gpui::test]
-    fn a_key_file_that_does_not_parse_stops_the_change_before_any_write(cx: &mut TestAppContext) {
-        let (r, cx) = rig(cx, Form::Lua, Some("[dictation\nkey ="), vec![]);
-        cx.run_until_parked();
-        let (bind_before, keys_before) = (bind_file(&r), read(&r.t.file));
-        begin(&r, cx);
-        cx.simulate_keystrokes("super-f10");
-        cx.run_until_parked();
-        assert!(note(&r, cx).unwrap().contains("does not parse"));
-        assert_eq!(bind_file(&r), bind_before);
-        assert_eq!(read(&r.t.file), keys_before);
         assert_eq!(r.fake.reloads.load(Ordering::SeqCst), 0);
     }
 

@@ -1,20 +1,15 @@
 //! The vocabulary: terms that no speech model hears right, such as product names.
 //!
-//! `<config>/agentsi/vocabulary.toml` holds entries. Each entry has a `term` and the
-//! `heard` forms that the model gives for it. [`Vocabulary::apply`] replaces each heard
-//! form with its term, as a whole word and ignoring case.
-//!
-//! ```toml
-//! [[entry]]
-//! term = "AgentSI"
-//! heard = ["Agent C"]
-//! ```
+//! The setting `vocabulary.entry` is a list. Each entry has a `term` and the `heard` forms that
+//! the model gives for it. [`Vocabulary::apply`] replaces each heard form with its term, as a
+//! whole word and ignoring case.
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use serde_json::Value;
 
-pub const FILE: &str = "vocabulary.toml";
+/// The setting that holds the list.
+pub const KEY: &str = "vocabulary.entry";
 
 /// Forms that the P2 dry run heard for our own product name.
 const KNOWN_HEARD: &[(&str, &[&str])] = &[("AgentSI", &["Agent C", "Agent CI", "Agent sea"])];
@@ -27,23 +22,9 @@ pub struct Entry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(transparent)]
 pub struct Vocabulary {
-    #[serde(default, rename = "entry")]
     pub entries: Vec<Entry>,
-}
-
-/// `<config>/agentsi/vocabulary.toml`, where `<config>` is `$XDG_CONFIG_HOME` or `~/.config`.
-pub fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|h| PathBuf::from(h).join(".config"))
-        })?;
-    Some(base.join("agentsi").join(FILE))
 }
 
 fn is_word(c: char) -> bool {
@@ -51,23 +32,16 @@ fn is_word(c: char) -> bool {
 }
 
 impl Vocabulary {
-    pub fn parse(text: &str) -> Result<Vocabulary, String> {
-        let mut v: Vocabulary = toml::from_str(text).map_err(|e| e.to_string())?;
+    /// The list of the setting [`KEY`].
+    pub fn of(value: &Value) -> Result<Vocabulary, String> {
+        let mut v: Vocabulary =
+            serde_json::from_value(value.clone()).map_err(|e| format!("{KEY}: {e}"))?;
         v.clean();
         Ok(v)
     }
 
-    pub fn to_toml(&self) -> String {
-        let mut out = String::from(
-            "# Terms that the speech model hears wrong. The app replaces each heard form with its term.\n",
-        );
-        for e in &self.entries {
-            out.push_str("\n[[entry]]\n");
-            out.push_str(&format!("term = {}\n", toml_string(&e.term)));
-            let heard: Vec<String> = e.heard.iter().map(|h| toml_string(h)).collect();
-            out.push_str(&format!("heard = [{}]\n", heard.join(", ")));
-        }
-        out
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or_default()
     }
 
     /// Trims every text, drops empty ones and repeats, and merges entries with the same term.
@@ -100,28 +74,6 @@ impl Vocabulary {
             }
         }
         self.entries = merged;
-    }
-
-    /// Reads the file. A missing file gives `None`.
-    pub fn load(path: &Path) -> Result<Option<Vocabulary>, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Vocabulary::parse(&text)
-                .map(Some)
-                .map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", path.display())),
-        }
-    }
-
-    /// Writes the file next to a temporary file and renames it, so a stop cannot leave half a file.
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        let err = |e: std::io::Error| format!("{}: {e}", path.display());
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(err)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, self.to_toml()).map_err(err)?;
-        std::fs::rename(&tmp, path).map_err(err)
     }
 
     /// The list for a first start: one entry for each product name.
@@ -233,22 +185,6 @@ impl Matcher {
         out.push_str(&text[copied..]);
         out
     }
-}
-
-fn toml_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// Words of a camel-case name: `AgentSI` gives `Agent`, `SI`.
@@ -369,36 +305,19 @@ mod tests {
     }
 
     #[test]
-    fn the_file_round_trips_and_is_cleaned() {
-        let v = Vocabulary::parse(
-            "[[entry]]\nterm = \" AgentSI \"\nheard = [\"Agent C\", \"agent  c\", \"\"]\n\n[[entry]]\nterm = \"agentsi\"\nheard = [\"Agent see\"]\n\n[[entry]]\nterm = \"\"\n",
-        )
+    fn the_setting_round_trips_and_is_cleaned() {
+        let v = Vocabulary::of(&serde_json::json!([
+            {"term": " AgentSI ", "heard": ["Agent C", "agent  c", ""]},
+            {"term": "agentsi", "heard": ["Agent see"]},
+            {"term": ""},
+        ]))
         .unwrap();
         assert_eq!(v.entries.len(), 1);
         assert_eq!(v.entries[0].term, "AgentSI");
         assert_eq!(v.entries[0].heard, vec!["Agent C", "Agent see"]);
-        assert_eq!(Vocabulary::parse(&v.to_toml()).unwrap(), v);
-        assert!(Vocabulary::parse("[[entry]]\nterm = 1\n").is_err());
-        assert!(Vocabulary::parse("[[wrong]]\n").is_err());
-    }
-
-    #[test]
-    fn a_quote_in_a_term_survives_the_file() {
-        let v = vocab("say \"hi\"\\", &["a\tb"]);
-        let back = Vocabulary::parse(&v.to_toml()).unwrap();
-        assert_eq!(back.entries[0].term, "say \"hi\"\\");
-    }
-
-    #[test]
-    fn save_and_load_use_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("agentsi").join(FILE);
-        assert_eq!(Vocabulary::load(&path).unwrap(), None);
-        let v = vocab("AgentSI", &["Agent C"]);
-        v.save(&path).unwrap();
-        assert_eq!(Vocabulary::load(&path).unwrap(), Some(v));
-        std::fs::write(&path, "not [toml").unwrap();
-        assert!(Vocabulary::load(&path).is_err());
+        assert_eq!(Vocabulary::of(&v.to_value()).unwrap(), v);
+        assert!(Vocabulary::of(&serde_json::json!([{"term": 1}])).is_err());
+        assert!(Vocabulary::of(&serde_json::json!({"wrong": 1})).is_err());
     }
 
     #[test]

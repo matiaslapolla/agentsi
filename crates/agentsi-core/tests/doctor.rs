@@ -76,7 +76,7 @@ esac"#,
         row("data root")["detail"]
             .as_str()
             .unwrap()
-            .contains("no database yet")
+            .contains("schema ")
     );
     assert_eq!(row("claude")["status"], "ok");
     let at = |name: &str| bin.join(name).display().to_string();

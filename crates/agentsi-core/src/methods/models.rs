@@ -16,20 +16,15 @@ use agentsi_proto::models_api::{
     ModelsListResult, ModelsVoices, RoleVoice, VoicesResult,
 };
 use agentsi_proto::rpc::ErrorKind;
-use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use agentsi_proto::settings::Values;
+use agentsi_voice::tts::Voices;
+use agentsi_voice::tts::voices::KOKORO;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// `agentsi_voice::tts::Voices` reads the same file, but it sits behind the `tts` feature,
-/// which links ONNX Runtime into the core. So the core repeats its rules here.
-const VOICES: &str = include_str!("../../../agentsi-voice/voices.toml");
-/// The engines that `voices.toml` may name. The pill speaks only Kokoro, and uses the
-/// default voice for a role with another engine.
-const ENGINES: [&str; 3] = ["kokoro", "piper", "chatterbox"];
-const KOKORO: &str = "kokoro";
 /// At most 10 progress events each second, so the app draws at most 10 frames each second.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
@@ -393,95 +388,65 @@ async fn delete(ctx: Ctx, p: ModelParams) -> Result<ModelInfo, RpcError> {
     .await
 }
 
-#[derive(Deserialize)]
-struct VoicesFile {
-    lang: Option<String>,
-    default: String,
-    #[serde(default)]
-    roles: BTreeMap<String, String>,
-}
-
 async fn voices(ctx: Ctx, _: Empty) -> Result<VoicesResult, RpcError> {
-    blocking(&ctx, |_| {
-        let path = agentsi_store::paths::data_root(None)
-            .ok()
-            .map(|root| root.join("voices.toml"))
-            .filter(|p| p.is_file());
-        let (source, text) = match &path {
-            Some(p) => (
-                p.display().to_string(),
-                std::fs::read_to_string(p).map_err(|e| RpcError::internal(e.to_string()))?,
-            ),
-            None => ("built-in".to_string(), VOICES.to_string()),
-        };
-        parse_voices(&source, &text)
+    let core = ctx.core.clone();
+    blocking(&ctx, move |_| {
+        describe_voices(&crate::settings::all(&core)?)
     })
     .await
 }
 
-/// The rows of `voices.toml`. The pill reads the same file with `agentsi_voice::tts::Voices`.
-fn parse_voices(source: &str, text: &str) -> Result<VoicesResult, RpcError> {
-    let file: VoicesFile = toml::from_str(text).map_err(|e| {
+/// The voices of the settings. The pill reads the same ones with `agentsi_voice::tts::Voices`.
+fn describe_voices(values: &Values) -> Result<VoicesResult, RpcError> {
+    let v = Voices::of(values).map_err(|e| {
         RpcError::new(
             ErrorKind::Invalid,
-            format!("{source}: {e}"),
-            "Fix voices.toml, or remove it to use the built-in voices.",
+            e,
+            "Set the voice again. The pill does not speak until then.",
         )
     })?;
-    let engine = |voice: &str| match voice.split_once(':') {
-        Some((engine, name)) if ENGINES.contains(&engine) && !name.is_empty() => {
-            Ok(engine == KOKORO)
-        }
-        _ => Err(RpcError::new(
-            ErrorKind::Invalid,
-            format!(
-                "{source}: invalid voice \"{voice}\", expected <{}>:<voice>",
-                ENGINES.join("|")
-            ),
-            "Fix voices.toml, or remove it to use the built-in voices. The pill does not speak until then.",
-        )),
-    };
     // The pill also falls back for a Kokoro voice name that its model does not have. Only the
     // model file knows those names, so the screen does not show that case.
-    let builtin = || {
-        toml::from_str::<VoicesFile>(VOICES)
-            .map(|f| f.default)
-            .unwrap_or_default()
-    };
-    let default_note = (!engine(&file.default)?).then(|| {
-        format!(
-            "Not a Kokoro voice. The pill speaks with the built-in default {}.",
-            builtin()
-        )
+    let builtin = Voices::builtin().default.id();
+    let default_note = (v.default.engine != KOKORO).then(|| {
+        format!("Not a Kokoro voice. The pill speaks with the built-in default {builtin}.")
     });
-    let fallback = if default_note.is_some() {
-        builtin()
-    } else {
-        file.default.clone()
+    let fallback = match default_note {
+        Some(_) => builtin,
+        None => v.default.id(),
     };
-    let mut roles = Vec::new();
-    for (role, voice) in &file.roles {
-        roles.push(RoleVoice {
-            role: role.clone(),
-            voice: voice.clone(),
-            note: (!engine(voice)?).then(|| {
-                format!("Not a Kokoro voice. The pill speaks with the default voice {fallback}.")
-            }),
-        });
-    }
+    let own = values.keys().any(|k| k.starts_with("voices."));
     Ok(VoicesResult {
-        source: source.to_string(),
-        lang: file.lang.clone().unwrap_or_else(|| "en-us".into()),
-        default: file.default.clone(),
+        source: if own { "your voices" } else { "built-in" }.into(),
+        lang: v.lang.clone(),
+        default: v.default.id(),
         default_note,
-        roles,
+        roles: v
+            .roles
+            .iter()
+            .map(|(role, voice)| RoleVoice {
+                role: role.clone(),
+                voice: voice.id(),
+                note: (voice.engine != KOKORO).then(|| {
+                    format!(
+                        "Not a Kokoro voice. The pill speaks with the default voice {fallback}."
+                    )
+                }),
+            })
+            .collect(),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Gate, PROGRESS_EVERY, VOICES, parse_voices};
+    use super::{Gate, PROGRESS_EVERY, describe_voices};
+    use agentsi_proto::models_api::VoicesResult;
+    use agentsi_proto::{RpcError, settings_toml};
     use std::time::{Duration, Instant};
+
+    fn voices(text: &str) -> Result<VoicesResult, RpcError> {
+        describe_voices(&settings_toml::values("voices", text).unwrap())
+    }
 
     #[test]
     fn the_gate_lets_at_most_ten_progress_events_through_each_second() {
@@ -500,7 +465,7 @@ mod tests {
 
     #[test]
     fn the_built_in_voices_give_one_kokoro_voice_for_each_role() {
-        let v = parse_voices("built-in", VOICES).unwrap();
+        let v = voices("").unwrap();
         assert_eq!(v.default, "kokoro:af_heart");
         let pm = v.roles.iter().find(|r| r.role == "pm").unwrap();
         assert_eq!(pm.voice, "kokoro:af_heart");
@@ -509,14 +474,10 @@ mod tests {
 
     #[test]
     fn a_voice_of_another_engine_has_a_note_and_a_bad_file_is_invalid() {
-        let v = parse_voices(
-            "x",
-            "default = \"kokoro:af_heart\"\n[roles]\ndev = \"piper:amy\"\n",
-        )
-        .unwrap();
+        let v = voices("default = \"kokoro:af_heart\"\n[roles]\ndev = \"piper:amy\"\n").unwrap();
         assert_eq!(v.lang, "en-us");
         assert!(v.roles[0].note.as_deref().unwrap().contains("af_heart"));
-        let e = parse_voices("x", "roles = 3").unwrap_err();
+        let e = voices("default = 3").unwrap_err();
         assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid);
     }
 
@@ -524,17 +485,16 @@ mod tests {
     fn a_voice_that_the_pill_rejects_makes_the_file_invalid() {
         for bad in ["foo:x", "piper", "kokoro:"] {
             let text = format!("default = \"kokoro:af_heart\"\n[roles]\ndev = \"{bad}\"\n");
-            let e = parse_voices("x", &text).unwrap_err();
+            let e = voices(&text).unwrap_err();
             assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid, "{bad}");
         }
-        let e = parse_voices("x", "default = \"nope\"\n").unwrap_err();
+        let e = voices("default = \"nope\"\n").unwrap_err();
         assert_eq!(e.kind(), agentsi_proto::ErrorKind::Invalid);
     }
 
     #[test]
     fn a_default_of_another_engine_falls_back_to_the_built_in_default() {
-        let v = parse_voices(
-            "x",
+        let v = voices(
             "default = \"piper:amy\"\n[roles]\ndev = \"chatterbox:bob\"\npm = \"kokoro:af_sky\"\n",
         )
         .unwrap();

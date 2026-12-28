@@ -10,6 +10,7 @@ use crate::features::{Feature, Features};
 use crate::model::ProductRef;
 use crate::screens::ScreenSpec;
 use crate::screens::settings::{OpenedSection, Section};
+use crate::shelf::Doc;
 
 fn apply(cx: &mut VisualTestContext, features: Features) {
     cx.update(|_, cx| features.apply(cx));
@@ -140,8 +141,8 @@ fn the_features_section_turns_git_on_and_off_with_no_restart_and_keeps_the_open_
     cx: &mut TestAppContext,
 ) {
     let dir = folder("feature-pages-section");
-    let file = dir.join(crate::features::FILE_NAME);
-    cx.update(|cx| crate::features::install(cx, Some(file.clone())));
+    let file = dir.join("features.toml");
+    cx.update(|cx| crate::features::install(cx, Some(Doc::file(&file))));
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     f.shell.update_in(cx, |s, window, cx| {
         s.show_screen(ScreenSpec::git("a"), window, cx);
@@ -157,7 +158,7 @@ fn the_features_section_turns_git_on_and_off_with_no_restart_and_keeps_the_open_
     assert!(cx.update(|_, cx| Features::get(cx).on(Feature::Git)));
     assert!(at(cx, "tree-row:product-a-screen-git").is_some());
     assert!(at(cx, "tree-row:settings-section-git").is_some());
-    let saved = crate::features::read(&file).0;
+    let saved = crate::features::read(&Doc::file(&file)).0;
     assert!(saved.on(Feature::Git) && !saved.on(Feature::Desk));
 
     let toggle = at(cx, "feature-toggle:git").expect("the Git toggle is drawn");

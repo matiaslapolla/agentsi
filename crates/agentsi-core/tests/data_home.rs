@@ -1,0 +1,301 @@
+//! The one place of the data and the settings on a real core: a first install, the update of a
+//! whole folder of version 0.2.0, an older core that still runs, and `settings.*`.
+
+mod common;
+
+use common::framed::Framed;
+use common::{CoreProc, TempDir, cell};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+struct World {
+    dir: TempDir,
+}
+
+impl World {
+    fn at(&self, rel: &str) -> PathBuf {
+        self.dir.0.join(rel)
+    }
+    fn data(&self) -> PathBuf {
+        self.at("share/agentsi/data")
+    }
+    fn put(&self, rel: &str, text: &str) {
+        std::fs::create_dir_all(self.at(rel).parent().unwrap()).unwrap();
+        std::fs::write(self.at(rel), text).unwrap();
+    }
+    /// A core with no `AGENTSI_HOME`, as the owner has it.
+    fn start(&self) -> CoreProc {
+        CoreProc::start_with(
+            &self.dir,
+            &[
+                ("XDG_DATA_HOME", &self.at("share")),
+                ("XDG_CONFIG_HOME", &self.at("config")),
+                ("HOME", &self.dir.0),
+            ],
+        )
+    }
+}
+
+/// The folder and the config of version 0.2.0, with a row and a file of each kind.
+fn version_0_2() -> World {
+    let w = World {
+        dir: TempDir::new(),
+    };
+    let old = w.at("checkout/data");
+    w.put("config/agentsi/home", &format!("{}\n", old.display()));
+    w.put("config/agentsi/appearance.toml", "theme = \"dark\"\n");
+    w.put("config/agentsi/alerts.toml", "mute = \n");
+    w.put(
+        "checkout/data/agentsi.config.json",
+        &json!({"owner": {"name": "Ada", "language": "Spanish"}, "products": [
+            {"id": "alpha", "name": "Alpha", "paths": [w.at("src/alpha")], "status": "active", "roles": ["pm", "designer"]}]})
+        .to_string(),
+    );
+    w.put(
+        "checkout/data/plugin/agents/designer.md",
+        "---\nname: designer\n---\nMine.\n",
+    );
+    w.put(
+        "checkout/data/plugin/agents/pm.md",
+        "---\nname: pm\n---\nMy pm.\n",
+    );
+    w.put("checkout/data/voice/transcripts/s1.md", "# s1\n");
+    w.put("checkout/data/voice/sessions/s1", "");
+    w.put("checkout/data/workspace/alpha/audio/m1/call.opus", "sound");
+    let conn = rusqlite::Connection::open(old.join("agentsi.db")).unwrap();
+    conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+    for (n, sql) in &agentsi_store::db::MIGRATIONS[..4] {
+        conn.execute_batch(sql).unwrap();
+        conn.pragma_update(None, "user_version", n).unwrap();
+    }
+    conn.execute_batch(
+        "insert into products values ('alpha', 'Alpha', '[]', 'active');
+         insert into tickets (product, id, kind, state, title, author, updated_by, created_at, updated_at)
+           values ('alpha', 'C001', 'todo', 'open', 'Keep me', '{\"by\":\"owner\",\"id\":\"owner\"}', '{\"by\":\"owner\",\"id\":\"owner\"}', 'x', 'x');",
+    )
+    .unwrap();
+    conn.close().unwrap();
+    w
+}
+
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(tree(&p));
+        } else {
+            out.push((p.clone(), std::fs::read(&p).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn a_first_install_has_its_data_in_the_one_place() {
+    let w = World {
+        dir: TempDir::new(),
+    };
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    assert_eq!(c.ok("product.list", json!({})), json!({"products": []}));
+    let s = c.ok("core.status", json!({}));
+    assert_eq!(s["data_root"], w.data().display().to_string());
+    assert_eq!(s["old_data_root"], Value::Null);
+    assert_eq!(s["notices"], json!([]));
+    let home = c.ok("product.whoami", json!({"home": true}));
+    assert_eq!(home["home"]["from"], "default");
+}
+
+#[test]
+fn an_update_from_0_2_0_brings_each_kind_of_data_and_changes_no_old_file() {
+    let w = version_0_2();
+    let before = (tree(&w.at("checkout")), tree(&w.at("config")));
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    let r = c.ok("registry.get", json!({}));
+    assert_eq!(r["owner"], json!({"name": "Ada", "language": "Spanish"}));
+    assert_eq!(r["products"][0]["id"], "alpha");
+    assert_eq!(
+        cell(&w.data(), "select path from product_folders"),
+        "src/alpha"
+    );
+    let t = c.ok("ticket.list", json!({"product": "alpha"}));
+    assert_eq!(t["tickets"][0]["title"], "Keep me");
+    let roles = c.ok("role.general.list", json!({}));
+    assert_eq!(roles["roles"][0]["body"], "Mine.");
+    assert_eq!(c.ok("voice.session", json!({"session": "s1"}))["on"], true);
+    assert_eq!(
+        c.ok(
+            "settings.get",
+            json!({"sections": ["appearance", "alerts"]})
+        ),
+        json!({"values": {"appearance.theme": "dark"}})
+    );
+    assert!(w.data().join("workspace/alpha/audio/m1/call.opus").exists());
+
+    let s = c.ok("core.status", json!({}));
+    assert_eq!(
+        s["old_data_root"],
+        w.at("checkout/data").display().to_string()
+    );
+    let notices = s["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].as_str().unwrap().contains("alerts.toml"));
+
+    // The daily backup holds the role that the owner changed, the registry and the settings.
+    let done = c.ok("data.backup", json!({}));
+    let copy = PathBuf::from(done["file"].as_str().unwrap());
+    assert!(copy.starts_with(w.data().join("backups")));
+    let aside = w.at("aside");
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::copy(&copy, aside.join("agentsi.db")).unwrap();
+    for (sql, want) in [
+        (
+            "select body from role_files where name = 'pm'",
+            "---\nname: pm\n---\nMy pm.\n",
+        ),
+        ("select roster from products", r#"["pm","designer"]"#),
+        (
+            "select value from settings where key = 'appearance.theme'",
+            "\"dark\"",
+        ),
+        ("select body from voice_transcripts", "# s1\n"),
+    ] {
+        assert_eq!(cell(&aside, sql), want, "{sql}");
+    }
+
+    // A second start changes nothing, and new work goes to the new place only.
+    c.ok("registry.update", json!({"owner": {"name": "Bea"}}));
+    drop(c);
+    drop(core);
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    assert_eq!(c.ok("registry.get", json!({}))["owner"]["name"], "Bea");
+    assert_eq!((tree(&w.at("checkout")), tree(&w.at("config"))), before);
+}
+
+#[test]
+fn an_older_core_on_the_old_folder_stops_the_start_with_words_for_the_owner() {
+    let w = version_0_2();
+    // This process plays the older core: it holds the old database open.
+    let old = rusqlite::Connection::open(w.at("checkout/data/agentsi.db")).unwrap();
+    old.query_row("select count(*) from tickets", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    for (method, params) in [
+        ("product.list", json!({})),
+        ("registry.get", json!({})),
+        ("settings.get", json!({})),
+        (
+            "settings.set",
+            json!({"changes": [{"key": "alerts.mute", "value": true}]}),
+        ),
+    ] {
+        let r = c.call(method, params);
+        let message = r["error"]["message"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{r}"));
+        assert!(message.contains("older AgentSI still runs"), "{message}");
+        assert!(message.contains("Close each AgentSI window"), "{message}");
+    }
+    assert!(!w.data().join("agentsi.db").exists());
+    // A terminal works without the data.
+    c.ok(
+        "terminal.create",
+        json!({"cwd": w.dir.0, "argv": ["sleep", "30"]}),
+    );
+}
+
+#[test]
+fn settings_are_checked_stored_together_and_announced() {
+    let w = World {
+        dir: TempDir::new(),
+    };
+    let core = w.start();
+    let mut c = Framed::connect(&core.socket.path);
+    let mut other = Framed::connect(&core.socket.path);
+    other.ok("core.subscribe", json!({"topics": ["settings", "voice"]}));
+    let set = |c: &mut Framed, changes: Value| c.call("settings.set", json!({"changes": changes}));
+    let r = set(
+        &mut c,
+        json!([
+            {"key": "appearance.theme", "value": "dark"},
+            {"key": "pill.models.keep", "value": "1h"},
+            {"key": "voices.roles.dev", "value": "kokoro:bf_emma"},
+        ]),
+    );
+    let keys = json!(["appearance.theme", "pill.models", "voices.roles"]);
+    assert_eq!(r["result"]["keys"], keys, "{r}");
+    assert_eq!(other.next_event("settings.changed"), json!({"keys": keys}));
+    assert_eq!(other.next_event("voice.models"), json!({"keep": "1h"}));
+    // One part of the voices changed. The other voices of the build stay.
+    let voices = c.ok("models.voices", json!({}));
+    let voice = |role: &str| {
+        let roles = voices["roles"].as_array().unwrap();
+        roles.iter().find(|r| r["role"] == role).unwrap()["voice"].clone()
+    };
+    assert_eq!(
+        (voice("dev"), voice("qa")),
+        (json!("kokoro:bf_emma"), json!("kokoro:am_puck"))
+    );
+
+    // One bad value stops the whole call.
+    let r = set(
+        &mut c,
+        json!([
+            {"key": "alerts.mute", "value": true},
+            {"key": "appearance.theme", "value": "purple"},
+        ]),
+    );
+    assert_eq!(r["error"]["data"]["kind"], "invalid");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("system, dark, light")
+    );
+    let r = set(
+        &mut c,
+        json!([{"key": "git.shared.http.extraHeader", "value": "Authorization: x"}]),
+    );
+    assert_eq!(r["error"]["data"]["kind"], "invalid");
+    let list = c.ok("settings.list", json!({}));
+    let of = |key: &str| {
+        let all = list["settings"].as_array().unwrap();
+        all.iter().find(|s| s["key"] == key).unwrap().clone()
+    };
+    assert_eq!(
+        (
+            of("alerts.mute")["value"].clone(),
+            of("alerts.mute")["stored"].clone()
+        ),
+        (json!(false), json!(false))
+    );
+    assert_eq!(of("appearance.theme")["value"], "dark");
+    assert_eq!(of("lexicon.en")["value"]["qa"], "Q A");
+
+    // The same value again tells nobody. Null goes back to the default.
+    let r = set(
+        &mut c,
+        json!([{"key": "appearance.theme", "value": "dark"}]),
+    );
+    assert_eq!(r["result"]["keys"], json!([]));
+    set(&mut c, json!([{"key": "appearance.theme", "value": null}]));
+    assert_eq!(
+        other.next_event("settings.changed"),
+        json!({"keys": ["appearance.theme"]})
+    );
+    // The owner of the registry is a setting too.
+    c.ok("registry.update", json!({"owner": {"name": "Ada"}}));
+    assert_eq!(
+        other.next_event("settings.changed"),
+        json!({"keys": ["owner.name"]})
+    );
+    assert_eq!(
+        c.ok("settings.get", json!({"sections": ["owner", "appearance"]})),
+        json!({"values": {"owner.name": "Ada"}})
+    );
+}

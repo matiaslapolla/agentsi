@@ -214,11 +214,11 @@ pub fn read_overlays(c: &Connection, product: &str) -> Result<BTreeMap<String, S
 }
 
 /// Failures of the roster, its overlays and its brief; empty when all holds.
-pub fn validate_roster(c: &Connection, root: &Path, product: &Product) -> Result<Vec<String>> {
+pub fn validate_roster(c: &Connection, product: &Product) -> Result<Vec<String>> {
     let overlays = read_overlays(c, &product.id)?;
     let brief = read_brief(c, &product.id)?;
     Ok(check_roster(
-        &RoleFiles::at(root),
+        &RoleFiles::load(c)?,
         product,
         &overlays,
         brief.as_ref(),

@@ -1,6 +1,7 @@
 //! The link to the local core: one thread reads the voice events, and a click
 //! that stops a recording opens a short second connection.
 
+use crate::config::{Config, Devices, SECTIONS, dictation_toggle};
 use crate::state::{self, Input};
 use agentsi_proto::RpcError;
 use agentsi_proto::client::{Client, ClientError, connect_or_start, find_core_bin};
@@ -10,11 +11,14 @@ use agentsi_proto::events::{
     VoiceModels, VoiceSpeak, VoiceStop,
 };
 use agentsi_proto::rpc::Notification;
+use agentsi_proto::settings::Values;
+use agentsi_proto::settings_api::{SettingsChanged, SettingsGet, SettingsGetParams};
 use agentsi_proto::socket::socket_path;
 use agentsi_proto::voice_api::{
     Converse, ConverseAction, ConverseParams, Dictate, DictateAction, DictateParams, Transcript,
     TranscriptParams, TranscriptResult,
 };
+use agentsi_voice::keep::keep_of;
 use futures::channel::mpsc::UnboundedSender;
 use std::time::Duration;
 
@@ -33,8 +37,16 @@ pub enum LinkEvent {
     Input(Input),
     /// `dictation.target`: the terminal that gets dictated text.
     DictationTarget(Option<String>),
-    /// `voice.models`, or the keep time of `pill.toml` at a new connection to the core.
+    /// `voice.models`, or the keep time of the settings at a new connection to the core.
     Keep(crate::keep::KeepTime),
+}
+
+/// What the pill takes from the settings: the devices, with what the flags and the environment
+/// set on top.
+#[derive(Clone, Default)]
+pub struct Follow {
+    pub devices: Devices,
+    pub over: Config,
 }
 
 pub type LinkSender = UnboundedSender<LinkEvent>;
@@ -54,7 +66,7 @@ pub fn translate(n: &Notification) -> Option<LinkEvent> {
         }));
     }
     if let Some(p) = n.parse::<DictationStart>() {
-        // The mode is not in the event. The session reads it from the key file.
+        // The mode is not in the event. The session takes it from the settings.
         return Some(LinkEvent::Input(Input::DictationStart {
             at_us: p.at_us,
             toggle: false,
@@ -87,7 +99,7 @@ pub fn translate(n: &Notification) -> Option<LinkEvent> {
 }
 
 /// Starts the thread that keeps the subscription. It retries with a growing wait.
-pub fn spawn(tx: LinkSender) {
+pub fn spawn(tx: LinkSender, follow: Follow) {
     std::thread::Builder::new()
         .name("core-link".into())
         .spawn(move || {
@@ -95,7 +107,7 @@ pub fn spawn(tx: LinkSender) {
             // Only the first connect starts a core. A core that stops later stopped on purpose.
             let mut start = true;
             loop {
-                match session(&tx, start, &mut wait) {
+                match session(&tx, &follow, start, &mut wait) {
                     Ok(()) => return,
                     Err(e) => {
                         eprintln!("agentsi-pill: the link to the core ended: {e}");
@@ -147,30 +159,74 @@ fn describe(e: &ClientError) -> String {
     }
 }
 
+/// The settings of the core, on a connection of its own. It starts no core.
+pub fn settings() -> Result<Values, String> {
+    read_settings(&mut connect(false)?)
+}
+
+fn read_settings(client: &mut Client) -> Result<Values, String> {
+    client
+        .call::<SettingsGet>(&SettingsGetParams {
+            sections: SECTIONS.map(String::from).to_vec(),
+        })
+        .map(|r| r.values)
+        .map_err(|e| describe(&e))
+}
+
 /// One connection, until it breaks. `Ok` only when the window is gone.
 /// After the subscribe, it sets `wait` back to the first retry wait.
-fn session(tx: &LinkSender, start: bool, wait: &mut Duration) -> Result<(), String> {
+fn session(
+    tx: &LinkSender,
+    follow: &Follow,
+    start: bool,
+    wait: &mut Duration,
+) -> Result<(), String> {
     let mut client = connect(start)?;
     client
         .call::<Subscribe>(&SubscribeParams {
-            topics: vec![Topic::Voice, Topic::Dictation],
+            topics: vec![Topic::Voice, Topic::Dictation, Topic::Settings],
         })
         .map_err(|e| describe(&e))?;
     *wait = RETRY_FIRST;
-    // A `voice.models` event sent while the link was down is lost, so the file tells.
-    if tx
-        .unbounded_send(LinkEvent::Keep(crate::config::keep_now()))
-        .is_err()
-    {
-        return Ok(());
-    }
-    // The wait for an event has no limit. The core sends nothing while the pill is idle.
+    // The first start of a new version moves the data before it answers, so this wait and the
+    // wait for an event have no limit. The core sends nothing while the pill is idle.
     client.set_timeout(None).map_err(|e| e.to_string())?;
+    let mut values = Values::new();
+    let mut read = true;
     loop {
+        if std::mem::take(&mut read) {
+            // An event that came while the link was down is lost, so each connection reads. The
+            // pill goes on with the defaults when the core has no data.
+            values = read_settings(&mut client).unwrap_or_else(|e| {
+                eprintln!("agentsi-pill: the settings were not read: {e}");
+                Values::new()
+            });
+            let config = Config::of(&values).over(follow.over.clone());
+            let old = std::mem::replace(
+                &mut *follow.devices.lock().unwrap_or_else(|p| p.into_inner()),
+                config.clone(),
+            );
+            // A device that is missing or ambiguous shows as an error line, and the pill runs on.
+            if old != config
+                && let Some(problem) = crate::audio::problem(&config)
+            {
+                let _ = tx.unbounded_send(LinkEvent::Input(Input::Fail(problem)));
+            }
+            if tx
+                .unbounded_send(LinkEvent::Keep(keep_of(&values)))
+                .is_err()
+            {
+                return Ok(());
+            }
+        }
         let n = client.next_notification().map_err(|e| describe(&e))?;
+        if n.parse::<SettingsChanged>().is_some() {
+            read = true;
+            continue;
+        }
         if let Some(mut event) = translate(&n) {
             if let LinkEvent::Input(Input::DictationStart { toggle, .. }) = &mut event {
-                *toggle = crate::config::dictation_toggle();
+                *toggle = dictation_toggle(&values);
             }
             if tx.unbounded_send(event).is_err() {
                 return Ok(());

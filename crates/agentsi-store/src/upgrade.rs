@@ -139,7 +139,7 @@ fn locked(
 }
 
 /// Why no backup was kept.
-enum Failure {
+pub(crate) enum Failure {
     /// The copy is not a sound database, or it is not the same as the source.
     Damaged(String),
     Store(Error),
@@ -151,7 +151,7 @@ impl<E: Into<Error>> From<E> for Failure {
     }
 }
 
-/// Copies the database and the registry, checks the copy, and gives it its final name. The
+/// Copies the database, and the registry file of an old schema, checks the copy, and gives it its final name. The
 /// caller holds the write lock of `db`, so the source stands still, and no other process
 /// writes a file with these names.
 fn keep(
@@ -171,8 +171,9 @@ fn keep(
         step(Step::Copied);
         verify(db, &partial, version)?;
         File::open(&partial)?.sync_all()?;
-        let registry = root.join("agentsi.config.json");
-        let registry = registry.exists().then_some(registry);
+        // From schema 5 on, the registry is in the database.
+        let registry = root.join(crate::relocate::REGISTRY_FILE);
+        let registry = (version < 5 && registry.exists()).then_some(registry);
         if let Some(from) = &registry {
             std::fs::copy(from, &registry_partial)?;
             File::open(&registry_partial)?.sync_all()?;
@@ -247,7 +248,11 @@ fn read_only(path: &Path) -> rusqlite::Result<Connection> {
     )
 }
 
-fn copy(db: &Path, partial: &Path, step: &mut dyn FnMut(Step)) -> std::result::Result<(), Failure> {
+pub(crate) fn copy(
+    db: &Path,
+    partial: &Path,
+    step: &mut dyn FnMut(Step),
+) -> std::result::Result<(), Failure> {
     // SQLite does not copy from the connection that holds the write lock.
     let from = read_only(db)?;
     let mut to = Connection::open(partial)?;
@@ -268,7 +273,7 @@ fn copy(db: &Path, partial: &Path, step: &mut dyn FnMut(Step)) -> std::result::R
     Ok(())
 }
 
-fn verify(db: &Path, partial: &Path, version: u32) -> std::result::Result<(), Failure> {
+pub(crate) fn verify(db: &Path, partial: &Path, version: u32) -> std::result::Result<(), Failure> {
     let copy = read_only(partial)?;
     let problem = integrity(&copy)?;
     if problem != "ok" {
@@ -342,7 +347,7 @@ fn same(a: &Path, b: &Path) -> io::Result<bool> {
 
 /// The schema version in the header of a database file. It opens no connection, which could
 /// write next to a backup.
-fn version_of(file: &Path) -> Option<u32> {
+pub(crate) fn version_of(file: &Path) -> Option<u32> {
     let mut header = [0u8; 64];
     File::open(file).ok()?.read_exact(&mut header).ok()?;
     header
@@ -366,7 +371,7 @@ fn sound(file: &Path) -> bool {
     .is_ok_and(|problem| problem == "ok")
 }
 
-fn integrity(c: &Connection) -> rusqlite::Result<String> {
+pub(crate) fn integrity(c: &Connection) -> rusqlite::Result<String> {
     c.query_row("pragma integrity_check(1)", [], |r| r.get(0))
 }
 

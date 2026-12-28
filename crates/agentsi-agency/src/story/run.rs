@@ -487,7 +487,7 @@ fn qa_agent(ctx: &RunCtx) -> Result<String> {
     let product = &ctx.product;
     read_with(&ctx.store, |c| {
         for a in &product.roles {
-            if inputs::role(c, &ctx.root, &product.id, a).is_ok_and(|d| d.role == "qa") {
+            if inputs::role(c, &product.id, a).is_ok_and(|d| d.role == "qa") {
                 return Ok(a.clone());
             }
         }
@@ -620,7 +620,7 @@ impl Run<'_> {
         let product = &ctx.product.id;
         let (def, memory) = read_with(&ctx.store, |c| {
             Ok((
-                inputs::role(c, &ctx.root, product, agent)?,
+                inputs::role(c, product, agent)?,
                 inputs::memory_for_prompt(c, product, agent)?,
             ))
         })?;

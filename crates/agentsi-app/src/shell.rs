@@ -12,7 +12,6 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -22,6 +21,8 @@ use agentsi_proto::core_api::{Empty, Subscribe, SubscribeParams, Topic};
 use agentsi_proto::desk_api::ProductList;
 use agentsi_proto::events::Lagged;
 use agentsi_proto::marks_api::Verdict;
+use agentsi_proto::ops_api::CoreStatus;
+use agentsi_proto::settings_api::SettingsChanged;
 use agentsi_proto::terminal_api::{Create, CreateParams, List};
 use agentsi_ui::bench::{Bench, BenchKind};
 use agentsi_ui::layer::{Layer, layer};
@@ -56,6 +57,7 @@ use crate::screens::memory::MemoryScreen;
 use crate::screens::parts::{FIRST_SCREEN_READY, first_screen_ready};
 use crate::screens::settings::{ModelFeed, ModelFeedGlobal, OpenedSection, Section};
 use crate::screens::{ScreenKind, ScreenPanel, ScreenSpec, screen_of};
+use crate::shelf::{Doc, Shelf};
 use crate::sidebar::{
     AskRestart, CloseTab, NewProduct, OpenFavorite, OpenItem, SelectProduct, Sidebar, TreeChanged,
 };
@@ -93,11 +95,15 @@ mod roles_tests;
 mod space_tests;
 mod spaces;
 mod tab_actions;
+
+pub use palette_actions::keep_settings;
 #[cfg(test)]
 mod ticket_tests;
 
 /// The time between a change of the dock and the save of the layout.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
+/// How long the quit waits for the core to take the last settings.
+const QUIT_WAIT: Duration = Duration::from_secs(1);
 /// The version of the dock of a space in the layout file.
 const DOCK_VERSION: usize = 1;
 
@@ -112,10 +118,10 @@ pub struct Open {
 #[derive(Clone)]
 pub enum Persist {
     /// Read the layout at start and write it on each change.
-    File(PathBuf),
+    Save(Doc),
     /// Read it, never write it: the start bench.
-    ReadOnly(PathBuf),
-    /// No layout file: the other benches.
+    ReadOnly(Doc),
+    /// No saved layout: the other benches.
     None,
 }
 
@@ -421,6 +427,9 @@ impl Shell {
             while let Some(event) = events.next().await {
                 match event {
                     LinkEvent::Notification(n) => {
+                        if n.method == SettingsChanged::NAME || n.method == Lagged::NAME {
+                            cx.update(|cx| palette_actions::read_settings(&core, cx));
+                        }
                         // A lost event of the models topic makes the settings screen read its
                         // list again.
                         let models = n.method.starts_with("models.");
@@ -575,21 +584,32 @@ impl Shell {
                 Topic::Desk,
                 Topic::Git,
                 Topic::Files,
+                Topic::Settings,
             ],
         });
         let products = link.call::<ProductList>(&Empty {});
         let terminals = link.call::<List>(&Empty {});
         let agents = link.call::<agentsi_proto::terminal_api::Agents>(&Empty {});
+        let status = link.call::<CoreStatus>(&Empty {});
+        // The layout comes with the settings, which a core that moves the data gives late.
+        let ready = cx.try_global::<Shelf>().map(Shelf::ready);
         let core = self.core.clone();
         cx.spawn_in(window, async move |this, cx| {
             let up = subscribed.await.is_ok();
+            if let Some(ready) = ready {
+                ready.await;
+            }
             let products = products.await;
             let terminals = terminals.await;
             let agents = agents.await;
+            // What the core found in the data at its start, for example an old file that it could
+            // not read.
+            let found = status.await.map(|s| s.notices).unwrap_or_default();
             let listed = core.update(cx, |s, cx| {
                 if up && !matches!(s.link_state, LinkState::Off(_)) {
                     s.link_state = LinkState::Up;
                 }
+                s.notices.extend(found);
                 match products {
                     Ok(p) => s.products = crate::model::listed(p.products),
                     // The notices also show with the Products pane out of sight.
@@ -641,14 +661,14 @@ impl Shell {
             plan.run(self, window, cx);
             return;
         }
-        let path = match &self.persist {
-            Persist::File(p) | Persist::ReadOnly(p) => p.clone(),
+        let from = match &self.persist {
+            Persist::Save(d) | Persist::ReadOnly(d) => d.clone(),
             Persist::None => {
                 self.restored = true;
                 return;
             }
         };
-        match layout::read(&path) {
+        match layout::read(&from) {
             Ok(Some(mut saved)) => {
                 let known: BTreeSet<String> =
                     self.core.read(cx).terminals.keys().cloned().collect();
@@ -707,12 +727,8 @@ impl Shell {
             }
             Ok(None) => {}
             Err(e) => {
-                // The next save writes a new file: keep the old one for the owner.
-                let kept = path.with_extension("json.bad");
-                let _ = std::fs::rename(&path, &kept);
                 let note = format!(
-                    "The saved layout was not read: {e}. It is now {}.",
-                    kept.display()
+                    "The saved layout was not read: {e}. The window starts with the default layout."
                 );
                 eprintln!("agentsi-app: {note}");
                 self.core.update(cx, |s, _| s.notices.push(note));
@@ -743,7 +759,7 @@ impl Shell {
     }
 
     pub(crate) fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        let Persist::File(path) = self.persist.clone() else {
+        let Persist::Save(doc) = self.persist.clone() else {
             return;
         };
         if !self.restored {
@@ -751,11 +767,11 @@ impl Shell {
         }
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |this, cx| this.save_now(&path, cx));
+            let _ = this.update(cx, |this, cx| this.save_now(&doc, cx));
         }));
     }
 
-    pub fn save_now(&self, path: &std::path::Path, cx: &App) {
+    pub fn save_now(&self, to: &Doc, cx: &App) {
         let sidebar = self.sidebar.read(cx);
         let layout = Layout {
             version: layout::VERSION,
@@ -778,21 +794,22 @@ impl Shell {
             recent: self.recent.save(),
             pinned: self.pinned.clone(),
         };
-        if let Err(e) = layout::write(path, &layout) {
-            eprintln!(
-                "agentsi-app: cannot save the layout to {}: {e}",
-                path.display()
-            );
+        if let Err(e) = layout::write(to, &layout) {
+            eprintln!("agentsi-app: cannot save the layout: {e}");
         }
     }
 
-    /// Saves the layout at once and marks the quit, so no panel kills its terminal.
+    /// Saves the layout at once and marks the quit, so no panel kills its terminal. It waits for
+    /// the core to take the last settings, at most [`QUIT_WAIT`].
     pub fn before_quit(&self, cx: &App) {
         QUITTING.store(true, Ordering::Relaxed);
-        if let Persist::File(path) = &self.persist
+        if let Persist::Save(doc) = &self.persist
             && self.restored
         {
-            self.save_now(path, cx);
+            self.save_now(doc, cx);
+        }
+        if let Some(shelf) = cx.try_global::<Shelf>() {
+            shelf.close(QUIT_WAIT);
         }
     }
 
@@ -1776,7 +1793,7 @@ impl Render for Shell {
             }))
             .on_action(
                 cx.listener(|this, _: &actions::ReloadSettingsFiles, _, cx| {
-                    this.reload_settings_files(cx)
+                    this.reload_settings(cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::GitNewBranch, window, cx| {
@@ -2255,6 +2272,7 @@ mod tests {
     use crate::model::{StorySessionItem, test_core::methods};
     use crate::screens::meeting::{MeetingFeed, Meetings};
     use crate::screens::{ScreenSpec, screen_of};
+    use crate::shelf::Doc;
     use crate::tabs;
     use agentsi_ui::tokens::control;
     use gpui::{Pixels, WeakEntity};
@@ -2323,7 +2341,7 @@ mod tests {
             crate::alerts::Alerts::install(cx);
         });
         cx.update(crate::actions::bind);
-        let look = cx.update(|cx| look::install(cx, Some(look_file.to_path_buf())));
+        let look = cx.update(|cx| look::install(cx, Some(Doc::file(look_file))));
         let (end, core_end) = UnixStream::pair().unwrap();
         core_end.set_nonblocking(true).unwrap();
         let feed = cx.new(|_| MeetingFeed(Meetings::default()));
@@ -2567,10 +2585,11 @@ mod tests {
         let dir = folder("v1");
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         {
-            let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
             top_bar_mode(cx);
             with_tabs(&f, cx);
-            f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+            f.shell
+                .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
         }
         // Make the file the one that the app wrote before tab groups.
         let text = std::fs::read_to_string(&layout_file).unwrap();
@@ -2579,7 +2598,7 @@ mod tests {
             text.replace("\"version\": 2", "\"version\": 1"),
         )
         .unwrap();
-        let (f, cx) = fixture(cx, Persist::File(layout_file), &look_file);
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         top_bar_mode(cx);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
@@ -2809,7 +2828,7 @@ mod tests {
         cx.update(|_, cx| crate::appearance::Navigation::Sidebar.apply(cx));
         redraw(cx);
         assert!(at(cx, "tree-row:product-a-pane-t2-a:bar").is_some());
-        let (data, note) = look::read(&file);
+        let (data, note) = look::read(&crate::shelf::Doc::file(&file));
         assert_eq!(note, None);
         assert_eq!(data.product("a").label.as_deref(), Some("api"));
         assert_eq!(data.product("a").hue, Some(Hue::Teal));
@@ -2830,7 +2849,10 @@ mod tests {
         cx.simulate_keystrokes("enter");
         redraw(cx);
         assert!(at(cx, "tree-row:group-Work").is_some());
-        assert_eq!(look::read(&file).0.group_of("a"), Some("Work"));
+        assert_eq!(
+            look::read(&crate::shelf::Doc::file(&file)).0.group_of("a"),
+            Some("Work")
+        );
         // A second question lists the group. Escape changes nothing.
         cx.dispatch_action(actions::MoveProductToGroup);
         redraw(cx);
@@ -2838,12 +2860,18 @@ mod tests {
         cx.simulate_keystrokes("escape");
         redraw(cx);
         assert!(at(cx, "prompt").is_none());
-        assert_eq!(look::read(&file).0.group_of("a"), Some("Work"));
+        assert_eq!(
+            look::read(&crate::shelf::Doc::file(&file)).0.group_of("a"),
+            Some("Work")
+        );
         // "No group" takes the product out.
         cx.dispatch_action(actions::MoveProductToGroup);
         redraw(cx);
         click(cx, "prompt-choice:none");
-        assert_eq!(look::read(&file).0.group_of("a"), None);
+        assert_eq!(
+            look::read(&crate::shelf::Doc::file(&file)).0.group_of("a"),
+            None
+        );
         // With no active product the entry says so and asks nothing.
         f.core.update(cx, |s, _| s.active = None);
         cx.dispatch_action(actions::LabelProduct);
@@ -2883,7 +2911,7 @@ mod tests {
         .unwrap();
         // First run: close product a, make a group, save.
         {
-            let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
             with_tabs(&f, cx);
             f.shell.update(cx, |s, _| s.restored = true);
             click(cx, "tree-row:product-a:arrow");
@@ -2893,13 +2921,14 @@ mod tests {
             });
             // `before_quit` would set the process-wide QUITTING flag, and a terminal tab of a
             // test that runs at the same time would not kill its terminal.
-            f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+            f.shell
+                .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
             assert!(layout_file.exists());
         }
-        let saved = layout::read(&layout_file).unwrap().unwrap();
+        let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
         assert_eq!(saved.tree, BTreeMap::from([("a".to_string(), false)]));
         // Second run: a new window over the same files.
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
         assert!(!f.shell.read_with(cx, |s, cx| {
@@ -2928,8 +2957,8 @@ mod tests {
         let dir = folder("v020-host");
         let layout_file = dir.join("layout.json");
         let look_file = dir.join("look.toml");
-        let favorites_file = dir.join(crate::favorites::FILE_NAME);
-        let features_file = dir.join(crate::features::FILE_NAME);
+        let favorites_file = dir.join("favorites.toml");
+        let features_file = dir.join("features.toml");
         // The terminal `t2-a` of the host has the id of a local terminal: its panel must not
         // attach to the local one.
         std::fs::write(
@@ -2977,9 +3006,10 @@ mod tests {
         std::fs::write(&features_file, "hosts = true\ngit = true\n").unwrap();
         std::fs::write(dir.join("hosts.toml"), "[[host]]\nname = \"studio\"\n").unwrap();
 
-        cx.update(|cx| crate::features::install(cx, Some(features_file.clone())));
-        let favorites = cx.update(|cx| crate::favorites::install(cx, Some(favorites_file.clone())));
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        cx.update(|cx| crate::features::install(cx, Some(Doc::file(&features_file))));
+        let favorites =
+            cx.update(|cx| crate::favorites::install(cx, Some(Doc::file(&favorites_file))));
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         redraw(cx);
 
@@ -3027,7 +3057,8 @@ mod tests {
 
         // A save drops the host data of the layout. A change of the look and of the
         // favorites keeps the host entries in their files.
-        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+        f.shell
+            .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
         let text = std::fs::read_to_string(&layout_file).unwrap();
         assert!(!text.contains("studio"), "{text}");
         f.look
@@ -3057,7 +3088,7 @@ mod tests {
         let dir = folder("settings-section");
         let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
         {
-            let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+            let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
             f.shell.update(cx, |s, _| s.restored = true);
             let tabs = order(&f, cx).len();
             cx.dispatch_action(actions::OpenSettingsSection {
@@ -3078,11 +3109,12 @@ mod tests {
             redraw(cx);
             assert!(at(cx, "settings-page:data").is_some());
             assert_eq!(order(&f, cx).len(), tabs + 1, "one settings tab");
-            f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+            f.shell
+                .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
         }
-        let saved = layout::read(&layout_file).unwrap().unwrap();
+        let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
         assert_eq!(saved.settings_section.as_deref(), Some("data"));
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
         cx.dispatch_action(actions::OpenSettings);
         redraw(cx);

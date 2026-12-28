@@ -34,6 +34,7 @@ mod pane;
 mod panes;
 mod prompt;
 mod screens;
+mod shelf;
 mod shell;
 mod sidebar;
 mod tab_bar;
@@ -58,6 +59,7 @@ use crate::bench::BenchPlan;
 use crate::link::Link;
 use crate::model::CoreState;
 use crate::screens::meeting::{MeetingFeed, Meetings};
+use crate::shelf::Shelf;
 use crate::shell::{Open, Persist, Shell, register_panels};
 
 fn fail(message: impl std::fmt::Display) -> ExitCode {
@@ -90,29 +92,30 @@ fn main() -> ExitCode {
         Ok(l) => l,
         Err(e) => return fail(format!("the core does not answer: {e}")),
     };
-    let persist = match (layout::path(), bench.as_ref().map(Bench::kind)) {
-        (Some(p), None) => Persist::File(p),
-        (Some(p), Some(BenchKind::Start)) => Persist::ReadOnly(p),
+    let shelf = Shelf::open(&link);
+    let persist = match bench.as_ref().map(Bench::kind) {
+        None => Persist::Save(shelf.doc(shelf::LAYOUT)),
+        Some(BenchKind::Start) => Persist::ReadOnly(shelf.doc(shelf::LAYOUT)),
         _ => Persist::None,
     };
     let plan = bench.as_ref().and_then(|b| BenchPlan::new(b, &args));
-    // The benches run without the look file of the owner.
-    let persist_look = matches!(persist, Persist::File(_));
+    // The benches run without the names and the colors of the owner, and change no setting.
+    let normal = matches!(persist, Persist::Save(_));
     let mut events = Some(events);
 
     gpui_kit::application()
         .with_assets(agentsi_ui::kit::Assets)
         .run(move |cx| {
             agentsi_ui::init(cx);
-            appearance::install(cx, appearance::path());
-            terminal_settings::install(cx, terminal_settings::path());
-            actions::bind_from(cx, keys::path());
-            if persist_look {
-                look::install(cx, look::path());
-                favorites::install(cx, favorites::path());
-                features::install(cx, features::path());
+            appearance::install(cx, Some(shelf.doc("appearance")));
+            terminal_settings::install(cx, Some(shelf.doc("terminal")));
+            actions::bind_from(cx, Some(shelf.doc("keys")));
+            if normal {
+                look::install(cx, Some(shelf.doc("look")));
+                favorites::install(cx, Some(shelf.doc("favorites")));
+                features::install(cx, Some(shelf.doc("features")));
                 // Only the normal run plays tones: a bench or a test never opens the device.
-                alerts_file::install(cx, alerts_file::path());
+                alerts_file::install(cx, Some(shelf.doc("alerts")));
                 cx.set_global(chime::ChimeGlobal(Rc::new(RefCell::new(
                     chime::Chime::new(Box::new(chime::Speaker::new())),
                 ))));
@@ -127,6 +130,7 @@ fn main() -> ExitCode {
             let feed = cx.new(|_| MeetingFeed(Meetings::default()));
             core.update(cx, |s, _| s.meetings = Some(feed));
             git_marks::GitMarks::install(&core, cx);
+            shell::keep_settings(&shelf, &core, normal, cx);
             let open = Rc::new(RefCell::new(Open::default()));
             register_panels(&core, &open, cx);
             let opts = WindowOptions {

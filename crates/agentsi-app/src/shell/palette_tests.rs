@@ -15,6 +15,7 @@ use crate::palette::{self, FIND_DELAY, Kind, tests::OLD_ENTRIES};
 use crate::prompt::PromptEvent;
 use crate::screens::ScreenSpec;
 use crate::screens::settings::{OpenedSection, Section};
+use crate::shelf::Doc;
 use crate::tabs::SpaceId;
 
 fn product(id: &str) -> ProductRef {
@@ -192,7 +193,7 @@ fn with_no_query_the_recent_targets_come_first_and_the_layout_keeps_them(cx: &mu
     let dir = folder("palette-recent");
     let (layout_file, look_file) = (dir.join("layout.json"), dir.join("look.toml"));
     {
-        let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+        let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
         f.shell.update(cx, |s, _| s.restored = true);
         for spec in [ScreenSpec::git("a"), ScreenSpec::tickets("b")] {
             f.shell
@@ -211,12 +212,13 @@ fn with_no_query_the_recent_targets_come_first_and_the_layout_keeps_them(cx: &mu
         let first_action = rows.iter().position(|r| r.1 == Kind::Actions).unwrap();
         assert!(rows[..first_action].iter().all(|r| r.1 == Kind::Recent));
         assert_eq!(rows[first_action].0, actions::ENTRIES[0].label);
-        f.shell.read_with(cx, |s, cx| s.save_now(&layout_file, cx));
+        f.shell
+            .read_with(cx, |s, cx| s.save_now(&Doc::file(&layout_file), cx));
     }
-    let saved = layout::read(&layout_file).unwrap().unwrap();
+    let saved = layout::read(&Doc::file(&layout_file)).unwrap().unwrap();
     assert_eq!(saved.recent[0].target, "tickets");
     assert_eq!(saved.recent[1].target, "git");
-    let (f, cx) = fixture(cx, Persist::File(layout_file.clone()), &look_file);
+    let (f, cx) = fixture(cx, Persist::Save(Doc::file(&layout_file)), &look_file);
     f.shell.update_in(cx, |s, window, cx| s.restore(window, cx));
     type_in(&f, cx, "");
     assert_eq!(rows(&f, cx)[1], ("Git · a".to_string(), Kind::Recent));
@@ -582,4 +584,36 @@ fn the_restart_question_never_says_that_no_terminal_is_open_when_the_list_failed
         });
         assert!(hint.contains(words), "{hint}");
     }
+}
+
+/// Another program changes a setting: the window takes it with no restart.
+#[gpui::test]
+fn a_change_of_a_setting_by_the_cli_shows_in_the_window(cx: &mut TestAppContext) {
+    use crate::appearance::{current, install};
+    use crate::shelf::Shelf;
+    use agentsi_ui::appearance::ColorTheme;
+    let dir = folder("settings-changed");
+    let (mut f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
+    let shelf = Shelf::empty();
+    cx.update(|_, cx| {
+        install(cx, Some(shelf.doc("appearance")));
+        super::keep_settings(&shelf, &f.core, false, cx);
+    });
+    let _ = received(&mut f.core_end);
+    let changed = serde_json::json!({
+        "jsonrpc": "2.0", "method": "settings.changed", "params": {"keys": ["appearance.theme"]}
+    });
+    f._events
+        .unbounded_send(crate::link::LinkEvent::Notification(
+            serde_json::from_value(changed).unwrap(),
+        ))
+        .unwrap();
+    redraw(cx);
+    let asked = received(&mut f.core_end);
+    assert!(methods(&asked).contains(&"settings.get"), "{asked:?}");
+
+    let light = serde_json::json!({"values": {"appearance.theme": "light", "layout.version": 4}});
+    let sections = shelf.take(Ok(serde_json::from_value(light).unwrap()));
+    cx.update(|_, cx| super::palette_actions::apply_settings(&sections, cx));
+    assert_eq!(cx.update(|_, cx| current(cx).theme), ColorTheme::Light);
 }

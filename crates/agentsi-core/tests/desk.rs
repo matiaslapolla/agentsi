@@ -28,26 +28,16 @@ fn output(c: &mut Framed, id: &str) -> String {
 }
 
 #[test]
-fn product_list_is_empty_and_makes_no_file_without_a_database() {
-    let dir = TempDir::new();
-    let home = dir.0.join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", &home)]);
-    let mut c = Framed::connect(&core.socket.path);
-    assert_eq!(c.ok("product.list", json!({})), json!({"products": []}));
-    assert!(!home.join("agentsi.db").exists());
-}
-
-#[test]
 fn product_list_gives_the_id_the_name_and_the_first_path() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
     conn.execute_batch(
-        "insert into products (id, name, paths, status) values
-           ('zeta', 'Zeta', '[\"/src/zeta\", \"/src/zeta2\"]', 'active'),
-           ('alpha', null, '[]', 'active');",
+        "insert into products (id, name, status) values
+           ('zeta', 'Zeta', 'active'), ('alpha', null, 'active');
+         insert into product_folders (product, position, path) values
+           ('zeta', 0, '/src/zeta'), ('zeta', 1, '/src/zeta2');",
     )
     .unwrap();
     drop(conn);
@@ -69,8 +59,8 @@ fn product_list_marks_an_archived_product_and_only_that_one() {
     std::fs::create_dir_all(&home).unwrap();
     let conn = agentsi_store::db::open_writer(&home.join("agentsi.db")).unwrap();
     conn.execute_batch(
-        "insert into products (id, name, paths, status) values
-           ('old', 'Old', '[]', 'active'), ('live', 'Live', '[]', 'active'), ('other', 'Other', '[]', 'active');
+        "insert into products (id, name, status) values
+           ('old', 'Old', 'active'), ('live', 'Live', 'active'), ('other', 'Other', 'active');
          insert into archive_records (product, kind, ref) values
            ('old', 'product', ''), ('live', 'minutes', 'm1'), ('live', 'decision', '3');",
     )
@@ -90,19 +80,15 @@ fn product_list_marks_an_archived_product_and_only_that_one() {
 }
 
 #[test]
-fn product_list_without_a_data_root_is_unavailable() {
+fn product_list_with_a_chosen_folder_that_does_not_exist_makes_nothing() {
     let dir = TempDir::new();
-    let config = dir.0.join("config");
-    let core = CoreProc::start_with(
-        &dir,
-        &[
-            ("AGENTSI_HOME", Path::new("")),
-            ("XDG_CONFIG_HOME", &config),
-        ],
-    );
+    let home = dir.0.join("gone");
+    let core = CoreProc::start_with(&dir, &[("AGENTSI_HOME", home.as_path())]);
     let mut c = Framed::connect(&core.socket.path);
-    let r = c.call("product.list", json!({}));
+    assert_eq!(c.ok("product.list", json!({})), json!({"products": []}));
+    let r = c.call("mark.set", json!({"entries": []}));
     assert_eq!(r["error"]["data"]["kind"], "unavailable", "{r}");
+    assert!(!home.exists());
 }
 
 #[test]
@@ -214,7 +200,8 @@ fn the_child_path_finds_the_core_program_first() {
 }
 
 const DESK_ROWS: &str = "
-    insert into products (id, name, paths, status) values ('demo', 'Demo', '[\"/src/demo\"]', 'active');
+    insert into products (id, name, status) values ('demo', 'Demo', 'active');
+    insert into product_folders (product, position, path) values ('demo', 0, '/src/demo');
     insert into minutes (id, product, question, status, created_at, data, usage) values
       ('m1', 'demo', 'What now?', 'valid', '2026-11-02T10:00:00.000Z',
        '{\"id\":\"m1\",\"question\":\"What now?\",\"status\":\"valid\",\"priorities\":[{\"title\":\"P0\",\"why\":\"w\",\"sources\":[]}],\"decisions\":[{\"text\":\"Ship it\"}]}',
@@ -269,7 +256,7 @@ fn the_desk_methods_read_a_database_and_say_what_is_missing() {
 }
 
 #[test]
-fn the_desk_reads_with_no_database_file_find_nothing_and_never_make_it() {
+fn the_desk_reads_of_an_empty_data_folder_find_nothing() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -283,7 +270,7 @@ fn the_desk_reads_with_no_database_file_find_nothing_and_never_make_it() {
         c.ok("minutes.list", json!({"product": "demo"})),
         json!({"minutes": []})
     );
-    assert!(!home.join("agentsi.db").exists());
+    assert_eq!(c.ok("product.list", json!({})), json!({"products": []}));
 }
 
 fn backups(home: &Path) -> Vec<std::path::PathBuf> {

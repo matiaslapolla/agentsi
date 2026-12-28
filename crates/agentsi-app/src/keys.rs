@@ -1,5 +1,5 @@
-//! `<config>/agentsi/keys.toml`: the keys of the app that differ from the defaults, and the
-//! dictation key.
+//! The settings `keys.*`: the keys of the app that differ from the defaults, and the
+//! dictation key. The code reads and changes them in the form of the old `keys.toml`.
 //!
 //! ```toml
 //! [app]
@@ -13,16 +13,13 @@
 //! key = "SUPER + F9"              # Hyprland form: one press starts conversation mode, the next stops it
 //! ```
 //!
-//! - A missing file means the defaults. An unknown id or a refused key is skipped, with one
+//! - No setting means the defaults. An unknown id or a refused key is skipped, with one
 //!   line in [`Keys::problems`]. The app starts anyway.
-//! - The app writes the file in one step and keeps the other entries and the comments.
 //! - [`change`] and [`reset`] save one key and bind it at once, with no restart.
 //! - [`capture`] waits for the next key press. The settings screen uses it for the app keys, and
 //!   the dictation section uses it with its own rules.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use agentsi_ui::components::{Kbd, key_hint_for};
 use gpui_kit::{App, Context, Global, KeyBinding, Keystroke, Subscription, WeakEntity, Window};
@@ -30,20 +27,14 @@ use toml_edit::{DocumentMut, Item, value};
 
 use crate::actions::{BINDINGS, KEY_ACTIONS};
 use crate::dictation_bind::Mode;
+use crate::shelf::Doc;
 
 pub use gpui_kit::OperatingSystem;
 
 /// The id of the key that opens the command palette.
 pub const PALETTE: &str = "palette";
 
-pub const FILE_NAME: &str = "keys.toml";
-
-/// `<config>/agentsi/keys.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
-
-/// What the file holds, before any rule applies.
+/// What the settings hold, before any rule applies.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct KeyFile {
     /// The key of each action in `[app]`, by id.
@@ -56,27 +47,10 @@ pub struct KeyFile {
     pub conversation: Option<String>,
 }
 
-/// The threads that write the file go one at a time.
-static WRITE: Mutex<()> = Mutex::new(());
-
 impl KeyFile {
-    /// The file in `path`, with a line for each entry that cannot be used. A missing file is
-    /// empty. A file that does not parse is an error with the reason.
-    pub fn read(path: &Path) -> Result<(KeyFile, Vec<String>), String> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((KeyFile::default(), Vec::new()));
-            }
-            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-        };
-        Self::parse(&text).map_err(|e| format!("{} does not parse: {e}", path.display()))
-    }
-
-    pub fn parse(text: &str) -> Result<(KeyFile, Vec<String>), String> {
-        let doc: DocumentMut = text
-            .parse()
-            .map_err(|e: toml_edit::TomlError| e.message().to_string())?;
+    /// The keys of `from`, with a line for each entry that cannot be used.
+    pub fn read(from: &Doc) -> (KeyFile, Vec<String>) {
+        let doc = from.read();
         let (mut file, mut problems) = (KeyFile::default(), Vec::new());
         match doc.get("app") {
             None => {}
@@ -133,28 +107,29 @@ impl KeyFile {
             }
             None => {}
         }
-        Ok((file, problems))
+        (file, problems)
     }
 
     /// Writes the key of action `id` into `[app]`, or removes the entry when `keys` is `None`.
-    pub fn write_app(path: &Path, id: &str, keys: Option<&str>) -> Result<(), String> {
-        edit(path, |doc| set_entry(doc, "app", id, keys))
+    pub fn write_app(to: &Doc, id: &str, keys: Option<&str>) -> Result<(), String> {
+        to.edit(|doc| set_entry(doc, "app", id, keys))
     }
 
-    /// Writes `mode` of `[dictation]`. The default, hold, removes the entry.
-    pub fn write_dictation_mode(path: &Path, mode: Mode) -> Result<(), String> {
+    /// Writes `mode` of `[dictation]` and waits for the core, as the next two do: a bind file goes
+    /// with it. The default, hold, removes the entry.
+    pub fn write_dictation_mode(to: &Doc, mode: Mode) -> Result<(), String> {
         let text = (mode != Mode::Hold).then(|| mode.as_str());
-        edit(path, |doc| set_entry(doc, "dictation", "mode", text))
+        to.edit_and_wait(|doc| set_entry(doc, "dictation", "mode", text))
     }
 
     /// Writes `key` of `[dictation]`, or removes it when `key` is `None`.
-    pub fn write_dictation(path: &Path, key: Option<&str>) -> Result<(), String> {
-        edit(path, |doc| set_entry(doc, "dictation", "key", key))
+    pub fn write_dictation(to: &Doc, key: Option<&str>) -> Result<(), String> {
+        to.edit_and_wait(|doc| set_entry(doc, "dictation", "key", key))
     }
 
     /// Writes `key` of `[conversation]`, or removes it when `key` is `None`.
-    pub fn write_conversation(path: &Path, key: Option<&str>) -> Result<(), String> {
-        edit(path, |doc| set_entry(doc, "conversation", "key", key))
+    pub fn write_conversation(to: &Doc, key: Option<&str>) -> Result<(), String> {
+        to.edit_and_wait(|doc| set_entry(doc, "conversation", "key", key))
     }
 }
 
@@ -186,28 +161,6 @@ fn set_entry(
         }
     }
     Ok(())
-}
-
-pub(crate) fn edit(
-    path: &Path,
-    f: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
-) -> Result<(), String> {
-    let _one = WRITE.lock().unwrap_or_else(|p| p.into_inner());
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
-    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
-        format!(
-            "{} does not parse: {}. Fix it by hand first.",
-            path.display(),
-            e.message()
-        )
-    })?;
-    f(&mut doc)?;
-    crate::atomic::write(path, &doc.to_string())
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// Why the editor refuses a key. `Display` gives the one line for the owner.
@@ -321,7 +274,7 @@ pub struct Row {
 
 /// The keys in effect.
 pub struct Keys {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     os: OperatingSystem,
     /// The keys of the file that passed each rule, by id.
     overrides: BTreeMap<&'static str, Keystroke>,
@@ -334,22 +287,11 @@ pub struct Keys {
 impl Global for Keys {}
 
 impl Keys {
-    /// The keys from the file at `path`. With no path or no file, they are the defaults.
-    pub fn load(path: Option<PathBuf>, os: OperatingSystem) -> Keys {
-        let mut problems = Vec::new();
-        let file = match path.as_deref().map(KeyFile::read) {
-            None => KeyFile::default(),
-            Some(Ok((file, mut found))) => {
-                problems.append(&mut found);
-                file
-            }
-            Some(Err(e)) => {
-                problems.push(format!("{e}. The default keys stay."));
-                KeyFile::default()
-            }
-        };
+    /// The keys of `doc`. With none, they are the defaults.
+    pub fn load(doc: Option<Doc>, os: OperatingSystem) -> Keys {
+        let (file, problems) = doc.as_ref().map(KeyFile::read).unwrap_or_default();
         let mut keys = Keys {
-            path,
+            doc,
             os,
             overrides: BTreeMap::new(),
             dictation: file.dictation,
@@ -459,8 +401,8 @@ impl Keys {
         self.conversation.as_deref()
     }
 
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+    pub fn doc(&self) -> Option<&Doc> {
+        self.doc.as_ref()
     }
 
     /// The key of the dictation bind, when the file has a valid one.
@@ -552,9 +494,9 @@ const DICTATION_LABEL: &str = "Dictation key";
 /// The name of the conversation key in a refusal.
 const CONVERSATION_LABEL: &str = "Conversation key";
 
-/// Reads `path` and binds the keys in effect. The app calls this once, at start.
-pub fn install(cx: &mut App, path: Option<PathBuf>) {
-    let keys = Keys::load(path, cx.platform_info().os);
+/// Reads `doc` and binds the keys in effect. The app calls this once, at start.
+pub fn install(cx: &mut App, doc: Option<Doc>) {
+    let keys = Keys::load(doc, cx.platform_info().os);
     cx.set_global(keys);
     apply(cx);
 }
@@ -619,36 +561,36 @@ fn apply(cx: &mut App) {
     cx.bind_keys(others.into_iter().chain(bindings));
 }
 
-/// Reads the file again and binds what it holds. Call it after a write of the file.
+/// Reads the settings again and binds what they hold. Call it after a change of them.
 pub fn reload(cx: &mut App) {
-    let (path, os) = with(cx, |k| (k.path.clone(), k.os));
-    cx.set_global(Keys::load(path, os));
+    let (doc, os) = with(cx, |k| (k.doc.clone(), k.os));
+    cx.set_global(Keys::load(doc, os));
     apply(cx);
 }
 
-fn file_path(cx: &App) -> Result<PathBuf, String> {
-    with(cx, |k| k.path.clone())
-        .ok_or_else(|| "There is no config folder, so the key cannot be saved.".to_string())
+fn doc(cx: &App) -> Result<Doc, String> {
+    with(cx, |k| k.doc.clone())
+        .ok_or_else(|| "The settings are not open, so the key cannot be saved.".to_string())
 }
 
 /// Saves `ks` as the key of action `id` and binds it. The old key does nothing from now on.
 /// The error is one line for the owner.
 pub fn change(cx: &mut App, id: &str, ks: &Keystroke) -> Result<(), String> {
     with(cx, |k| k.check(id, ks)).map_err(|r| r.to_string())?;
-    let path = file_path(cx)?;
+    let doc = doc(cx)?;
     let os = with(cx, |k| k.os);
     // A key that equals the default is no change: the file holds only the differences.
     let default = with(cx, |k| k.default_of(Keys::index(id)));
     let text = (!same(ks, &default)).then(|| key_text(ks, os));
-    KeyFile::write_app(&path, id, text.as_deref())?;
+    KeyFile::write_app(&doc, id, text.as_deref())?;
     reload(cx);
     Ok(())
 }
 
 /// Removes the entry of action `id` from the file, so the default key is back.
 pub fn reset(cx: &mut App, id: &str) -> Result<(), String> {
-    let path = file_path(cx)?;
-    KeyFile::write_app(&path, id, None)?;
+    let doc = doc(cx)?;
+    KeyFile::write_app(&doc, id, None)?;
     reload(cx);
     Ok(())
 }
@@ -714,13 +656,10 @@ mod tests {
     }
 
     fn keys_of(text: &str) -> Keys {
-        let dir = tempdir("load");
-        let path = dir.join("keys.toml");
-        std::fs::write(&path, text).unwrap();
-        Keys::load(Some(path), OS)
+        Keys::load(Some(Doc::text("keys", text)), OS)
     }
 
-    fn tempdir(name: &str) -> PathBuf {
+    fn tempdir(name: &str) -> std::path::PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir =
@@ -730,9 +669,19 @@ mod tests {
     }
 
     #[test]
+    fn each_action_is_a_setting_of_the_cli() {
+        for a in KEY_ACTIONS {
+            let key = format!("keys.app.{}", a.id);
+            let value = Some("ctrl-alt-y".into());
+            let taken = agentsi_proto::settings::change(&key, value, |_| None);
+            assert_eq!(taken.unwrap().0, "keys.app", "{key}");
+        }
+    }
+
+    #[test]
     fn no_file_gives_the_default_keys_of_the_bindings() {
         let none = Keys::load(None, OS);
-        let missing = Keys::load(Some(tempdir("missing").join("keys.toml")), OS);
+        let missing = Keys::load(Some(Doc::text("keys", "")), OS);
         for keys in [none, missing] {
             assert!(keys.problems().is_empty());
             for (a, (default, _)) in KEY_ACTIONS.iter().zip(BINDINGS) {
@@ -790,14 +739,6 @@ mod tests {
         }
         let taken = lines.iter().find(|l| l.contains("settings")).unwrap();
         assert!(taken.contains("\"Front desk\""), "{taken}");
-    }
-
-    #[test]
-    fn a_broken_file_gives_the_defaults_and_one_line() {
-        let keys = keys_of("[app\nnew-terminal = ");
-        assert_eq!(keys.problems().len(), 1);
-        assert!(keys.problems()[0].contains("does not parse"));
-        assert_eq!(keys.keystroke("new-terminal"), ks("ctrl-t"));
     }
 
     #[test]
@@ -921,8 +862,8 @@ mod tests {
     fn an_app_key_cannot_take_the_key_of_the_dictation() {
         let dir = tempdir("dictation-held");
         let path = dir.join("keys.toml");
-        KeyFile::write_dictation(&path, Some("SUPER + F10")).unwrap();
-        let keys = Keys::load(Some(path), OS);
+        KeyFile::write_dictation(&Doc::file(&path), Some("SUPER + F10")).unwrap();
+        let keys = Keys::load(Some(Doc::file(&path)), OS);
         let refusal = keys.check("roles", &ks("super-f10")).unwrap_err();
         assert!(
             refusal.to_string().contains("\"Dictation key\""),
@@ -935,12 +876,11 @@ mod tests {
     fn the_conversation_key_is_read_and_written_beside_the_dictation_key() {
         let dir = tempdir("conversation");
         let path = dir.join("keys.toml");
-        std::fs::write(&path, "[dictation]\nkey = \"SUPER + F10\" # mine\n").unwrap();
-        KeyFile::write_conversation(&path, Some("SUPER + F9")).unwrap();
-        let keys = Keys::load(Some(path.clone()), OS);
+        std::fs::write(&path, "[dictation]\nkey = \"SUPER + F10\"\n").unwrap();
+        KeyFile::write_conversation(&Doc::file(&path), Some("SUPER + F9")).unwrap();
+        let keys = Keys::load(Some(Doc::file(&path)), OS);
         assert_eq!(keys.conversation(), Some("SUPER + F9"));
         assert_eq!(keys.dictation(), Some("SUPER + F10"));
-        assert!(std::fs::read_to_string(&path).unwrap().contains("# mine"));
         // Neither key may take the other, and an app key may take neither.
         assert!(
             keys.check_conversation(&ks("super-f10"))
@@ -963,41 +903,36 @@ mod tests {
         assert_eq!(keys.check_conversation(&ks("super-f8")), Ok(()));
         assert!(keys.check_conversation(&ks("ctrl-c")).is_err());
         assert!(keys.check_conversation(&ks("ctrl-shift-d")).is_err());
-        KeyFile::write_conversation(&path, None).unwrap();
+        KeyFile::write_conversation(&Doc::file(&path), None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("conversation"), "{text}");
-        let (file, problems) = KeyFile::parse("[conversation]\nkey = 3\n").unwrap();
+        let (file, problems) = KeyFile::read(&Doc::text("keys", "[conversation]\nkey = 3\n"));
         assert_eq!(file.conversation, None);
         assert_eq!(problems.len(), 1);
-        let (_, problems) = KeyFile::parse("conversation = 3\n").unwrap();
+        let (_, problems) = KeyFile::read(&Doc::text("keys", "conversation = 3\n"));
         assert_eq!(problems.len(), 1);
     }
 
     #[test]
-    fn a_saved_key_reads_back_and_the_comments_and_other_entries_stay() {
+    fn a_saved_key_reads_back_and_the_other_entries_stay() {
         let dir = tempdir("write");
         let path = dir.join("agentsi").join("keys.toml");
-        KeyFile::write_app(&path, "new-terminal", Some("ctrl-alt-y")).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "new-terminal", Some("ctrl-alt-y")).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("new-terminal = \"ctrl-alt-y\""), "{text}");
 
         std::fs::write(
             &path,
-            "# my keys\n[app]\nzzz = \"x\" # bad entry\nroles = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"SUPER + F10\"\n",
+            "[app]\nzzz = \"x\"\nroles = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"SUPER + F10\"\n",
         )
         .unwrap();
-        KeyFile::write_app(&path, "desk", Some("ctrl-alt-d")).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "desk", Some("ctrl-alt-d")).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            text.contains("# my keys") && text.contains("# bad entry"),
-            "{text}"
-        );
-        let (file, problems) = KeyFile::parse(&text).unwrap();
+        let (file, problems) = KeyFile::read(&Doc::text("keys", &text));
         assert_eq!(file.app["roles"], "ctrl-alt-r");
         assert_eq!(file.app["desk"], "ctrl-alt-d");
         assert_eq!(file.dictation.as_deref(), Some("SUPER + F10"));
         assert_eq!(problems.len(), 1);
-        assert!(!path.with_extension("toml.tmp").exists());
     }
 
     #[test]
@@ -1009,15 +944,15 @@ mod tests {
             "[app]\nroles = \"ctrl-alt-r\"\n\n[dictation]\nkey = \"F9\"\n",
         )
         .unwrap();
-        KeyFile::write_app(&path, "roles", None).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "roles", None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("roles") && !text.contains("[app]"), "{text}");
         assert!(text.contains("key = \"F9\""), "{text}");
-        KeyFile::write_dictation(&path, None).unwrap();
+        KeyFile::write_dictation(&Doc::file(&path), None).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "");
         // Removing from a missing file or a missing entry is no error.
-        KeyFile::write_app(&path, "roles", None).unwrap();
-        KeyFile::write_app(&dir.join("none.toml"), "roles", None).unwrap();
+        KeyFile::write_app(&Doc::file(&path), "roles", None).unwrap();
+        KeyFile::write_app(&Doc::text("keys", ""), "roles", None).unwrap();
     }
 
     #[test]
@@ -1025,66 +960,48 @@ mod tests {
         let dir = tempdir("dictation");
         let path = dir.join("keys.toml");
         std::fs::write(&path, "[app]\nroles = \"ctrl-alt-r\"\n").unwrap();
-        KeyFile::write_dictation(&path, Some("SUPER + F10")).unwrap();
-        let keys = Keys::load(Some(path.clone()), OS);
+        KeyFile::write_dictation(&Doc::file(&path), Some("SUPER + F10")).unwrap();
+        let keys = Keys::load(Some(Doc::file(&path)), OS);
         assert_eq!(keys.dictation(), Some("SUPER + F10"));
         assert_eq!(keys.keystroke("roles"), ks("ctrl-alt-r"));
-        KeyFile::write_dictation(&path, Some("SUPER + F11")).unwrap();
-        let (file, _) = KeyFile::read(&path).unwrap();
+        KeyFile::write_dictation(&Doc::file(&path), Some("SUPER + F11")).unwrap();
+        let (file, _) = KeyFile::read(&Doc::file(&path));
         assert_eq!(file.dictation.as_deref(), Some("SUPER + F11"));
-        let (file, problems) = KeyFile::parse("[dictation]\nkey = 3\n").unwrap();
+        let (file, problems) = KeyFile::read(&Doc::text("keys", "[dictation]\nkey = 3\n"));
         assert_eq!(file.dictation, None);
         assert_eq!(problems.len(), 1);
     }
 
     #[test]
-    fn the_dictation_mode_is_hold_unless_the_file_says_toggle() {
+    fn the_dictation_mode_is_hold_unless_the_setting_says_toggle() {
         let dir = tempdir("dictation-mode");
         let path = dir.join("keys.toml");
         assert_eq!(
-            Keys::load(Some(path.clone()), OS).dictation_mode(),
+            Keys::load(Some(Doc::file(&path)), OS).dictation_mode(),
             Mode::Hold
         );
-        std::fs::write(
-            &path,
-            "# my keys\n[dictation]\nkey = \"SUPER + F10\" # mine\n",
-        )
-        .unwrap();
-        KeyFile::write_dictation_mode(&path, Mode::Toggle).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            text.contains("# my keys") && text.contains("# mine"),
-            "{text}"
-        );
-        let keys = Keys::load(Some(path.clone()), OS);
+        std::fs::write(&path, "[dictation]\nkey = \"SUPER + F10\"\n").unwrap();
+        KeyFile::write_dictation_mode(&Doc::file(&path), Mode::Toggle).unwrap();
+        let keys = Keys::load(Some(Doc::file(&path)), OS);
         assert_eq!(
             (keys.dictation_mode(), keys.dictation()),
             (Mode::Toggle, Some("SUPER + F10"))
         );
         // Removing the key keeps the mode. Hold removes the entry, and the empty table goes.
-        KeyFile::write_dictation(&path, None).unwrap();
+        KeyFile::write_dictation(&Doc::file(&path), None).unwrap();
         assert_eq!(
-            Keys::load(Some(path.clone()), OS).dictation_mode(),
+            Keys::load(Some(Doc::file(&path)), OS).dictation_mode(),
             Mode::Toggle
         );
-        KeyFile::write_dictation_mode(&path, Mode::Hold).unwrap();
+        KeyFile::write_dictation_mode(&Doc::file(&path), Mode::Hold).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "");
         // A mode that is not one of the two is skipped with a line.
-        let (file, problems) = KeyFile::parse("[dictation]\nmode = \"sticky\"\n").unwrap();
+        let (file, problems) =
+            KeyFile::read(&Doc::text("keys", "[dictation]\nmode = \"sticky\"\n"));
         assert_eq!(file.dictation_mode, None);
         assert_eq!(problems.len(), 1);
-        let (file, problems) = KeyFile::parse("[dictation]\nmode = 1\n").unwrap();
+        let (file, problems) = KeyFile::read(&Doc::text("keys", "[dictation]\nmode = 1\n"));
         assert_eq!((file.dictation_mode, problems.len()), (None, 1));
-    }
-
-    #[test]
-    fn a_file_that_does_not_parse_is_not_overwritten() {
-        let dir = tempdir("broken");
-        let path = dir.join("keys.toml");
-        std::fs::write(&path, "[app\n").unwrap();
-        let err = KeyFile::write_app(&path, "roles", Some("ctrl-alt-r")).unwrap_err();
-        assert!(err.contains("does not parse"), "{err}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[app\n");
     }
 
     #[test]

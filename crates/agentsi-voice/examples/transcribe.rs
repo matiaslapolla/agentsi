@@ -1,36 +1,33 @@
 //! Transcribes WAV files with Parakeet and prints one JSON line for each file.
-//! `cargo run --release -p agentsi-voice --example transcribe -- [--dir <model dir>] [--vocabulary] <a.wav> ...`
+//! `cargo run --release -p agentsi-voice --example transcribe -- [--dir <model dir>] [--vocabulary <json file>] <a.wav> ...`
 //!
 //! The model folder is `<models>/catalog/parakeet-tdt-v3-int8/` unless `--dir` names another.
-//! `--vocabulary` applies `<config>/agentsi/vocabulary.toml`.
+//! `--vocabulary` applies a list as `agentsi settings get vocabulary.entry` prints it.
 
 use agentsi_voice::stt::{self, Transcriber, audio};
-use agentsi_voice::vocabulary::{self, Vocabulary};
+use agentsi_voice::vocabulary::Vocabulary;
 use std::path::PathBuf;
 use std::time::Instant;
 
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
-    let (mut dir, mut vocab, mut files) = (None, false, Vec::new());
+    let (mut dir, mut vocab, mut files) = (None, None, Vec::new());
     while let Some(a) = args.next() {
         match a.as_str() {
             "--dir" => dir = args.next().map(PathBuf::from),
-            "--vocabulary" => vocab = true,
+            "--vocabulary" => vocab = args.next(),
             _ => files.push(PathBuf::from(a)),
         }
     }
     if files.is_empty() {
-        eprintln!("usage: transcribe [--dir <model dir>] [--vocabulary] <a.wav> ...");
+        eprintln!("usage: transcribe [--dir <model dir>] [--vocabulary <json file>] <a.wav> ...");
         std::process::exit(2);
     }
     let dir = dir.or_else(stt::model_dir).expect("a model folder");
-    let words = if vocab {
-        vocabulary::path()
-            .and_then(|p| Vocabulary::load(&p).ok().flatten())
-            .unwrap_or_default()
-    } else {
-        Vocabulary::default()
-    };
+    let words = vocab.map_or_else(Vocabulary::default, |file| {
+        let text = std::fs::read_to_string(file).expect("a vocabulary file");
+        Vocabulary::of(&serde_json::from_str(&text).expect("JSON")).expect("a vocabulary")
+    });
     let started = Instant::now();
     let mut model = Transcriber::open(&dir).unwrap_or_else(|e| {
         eprintln!("transcribe: {e}");

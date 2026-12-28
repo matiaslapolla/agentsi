@@ -50,11 +50,9 @@ fn rpc(e: MarksError) -> RpcError {
             m,
             "Read the state again with mark.pending, then decide what to do.",
         ),
-        MarksError::Unavailable(m) => RpcError::new(
-            ErrorKind::Unavailable,
-            m,
-            "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-        ),
+        MarksError::Unavailable(m) => {
+            RpcError::new(ErrorKind::Unavailable, m, crate::state::NO_DATA_HINT)
+        }
     }
 }
 
@@ -69,10 +67,8 @@ fn join(e: tokio::task::JoinError) -> RpcError {
     RpcError::internal(e.to_string())
 }
 
-/// The registry of the data root, or none when it cannot be read.
-fn registry() -> Result<Registry, RpcError> {
-    let root = agentsi_store::paths::data_root(None).map_err(|e| rpc(e.into()))?;
-    Registry::load(&root).map_err(agency)
+fn registry(core: &crate::state::Core) -> Result<Registry, RpcError> {
+    core.registry().map_err(agency)
 }
 
 fn open_store(core: &crate::state::Core) -> Result<Arc<Store>, RpcError> {
@@ -80,8 +76,9 @@ fn open_store(core: &crate::state::Core) -> Result<Arc<Store>, RpcError> {
 }
 
 /// The product must be in the registry of the data root.
-async fn known_product(id: String) -> Result<(), RpcError> {
-    crate::blocking::spawn(move || registry()?.product(&id).map(|_| ()).map_err(agency))
+async fn known_product(ctx: &Ctx, id: String) -> Result<(), RpcError> {
+    let core = ctx.core.clone();
+    crate::blocking::spawn(move || registry(&core)?.product(&id).map(|_| ()).map_err(agency))
         .await
         .map_err(join)?
 }
@@ -116,7 +113,7 @@ async fn desk_note(ctx: &Ctx, product: &str, text: String) {
 
 async fn mark_pending(ctx: Ctx, p: MarkPendingParams) -> Result<MarkPendingResult, RpcError> {
     crate::blocking::spawn(move || {
-        registry()?.product(&p.product).map_err(agency)?;
+        registry(&ctx.core)?.product(&p.product).map_err(agency)?;
         let store = open_store(&ctx.core)?;
         store
             .read(|c| Ok(pending::pending(c, &p.product)))
@@ -156,8 +153,11 @@ async fn mark_set(ctx: Ctx, p: MarkSetParams) -> Result<MarkSetResult, RpcError>
 }
 
 async fn decision_decide(ctx: Ctx, p: DecideParams) -> Result<DecideResult, RpcError> {
-    let products: Vec<String> = registry()
-        .map(|r| r.products.iter().map(|x| x.id.clone()).collect())
+    let core = ctx.core.clone();
+    let products: Vec<String> = crate::blocking::spawn(move || registry(&core))
+        .await
+        .map_err(join)?
+        .map(|r| r.products.into_iter().map(|x| x.id).collect())
         .unwrap_or_default();
     let id = p.decision;
     let verdict = p.status;
@@ -193,7 +193,7 @@ async fn decision_add(ctx: Ctx, p: DecisionAddParams) -> Result<DecisionAddResul
         )));
     }
     let action = p.action.map(|a| a.trim().to_string());
-    known_product(p.product.clone()).await?;
+    known_product(&ctx, p.product.clone()).await?;
     let product = p.product;
     let note_text = text.clone();
     let id = {
@@ -218,7 +218,7 @@ async fn decision_archived(
     p: DecisionArchivedParams,
 ) -> Result<DecisionArchivedResult, RpcError> {
     crate::blocking::spawn(move || {
-        registry()?.product(&p.product).map_err(agency)?;
+        registry(&ctx.core)?.product(&p.product).map_err(agency)?;
         let store = open_store(&ctx.core)?;
         let rows = store
             .read(|c| agentsi_store::read::archived_decisions(c, &p.product))
@@ -244,7 +244,7 @@ async fn decision_archived(
 
 async fn decision_get(ctx: Ctx, p: DecisionGetParams) -> Result<DecisionGetResult, RpcError> {
     crate::blocking::spawn(move || {
-        registry()?.product(&p.product).map_err(agency)?;
+        registry(&ctx.core)?.product(&p.product).map_err(agency)?;
         let store = open_store(&ctx.core)?;
         let (product, ids) = (p.product.clone(), p.ids.clone());
         let (rows, records) = store
@@ -286,7 +286,7 @@ async fn archive_change(
     p: ArchiveParams,
     archive: bool,
 ) -> Result<ArchiveResult, RpcError> {
-    known_product(p.product.clone()).await?;
+    known_product(&ctx, p.product.clone()).await?;
     let (kind, id) = (p.kind, p.id.clone());
     let product = p.product.clone();
     write(&ctx, move |tx| {

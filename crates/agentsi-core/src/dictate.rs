@@ -5,8 +5,9 @@
 //! `voice.dictate`, and the core sends `dictation.start` or
 //! `dictation.stop` to the pill. The pill records, transcribes and calls `voice.transcript`.
 //! The core then applies the vocabulary and types the text into the focused pane.
-//! The text ends with no Return, unless `send_return = true` is in `dictation.toml`.
+//! The text ends with no Return, unless the setting `dictation.send_return` is on.
 
+use crate::settings;
 use crate::state::Core;
 use agentsi_proto::RpcError;
 use agentsi_proto::client::Client;
@@ -15,11 +16,11 @@ use agentsi_proto::events::{
     DictationEdgeParams, DictationStart, DictationStop, VoiceMic, VoiceMicParams,
 };
 use agentsi_proto::rpc::ErrorKind;
+use agentsi_proto::settings as proto_settings;
 use agentsi_proto::socket::{SOCKET_ENV, socket_path};
 use agentsi_proto::vocabulary_api::{VocabularyEntry, VocabularyList};
 use agentsi_proto::voice_api::{Dictate, DictateAction, DictateParams, TranscriptResult};
 use agentsi_voice::vocabulary::{self, Entry, Vocabulary};
-use serde::Deserialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -71,22 +72,6 @@ fn now_us() -> u64 {
         .map_or(0, |d| d.as_micros() as u64)
 }
 
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-struct Settings {
-    #[serde(default)]
-    send_return: bool,
-}
-
-/// `<config>/agentsi/dictation.toml`. A missing or broken file gives the defaults.
-fn settings() -> Settings {
-    vocabulary::path()
-        .map(|p| p.with_file_name("dictation.toml"))
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
 /// The text with each control character (Return, Escape, Tab) as a space. A transcript
 /// must never run a command or move the cursor of the program in the pane.
 pub fn plain(text: &str) -> String {
@@ -97,38 +82,34 @@ pub fn plain(text: &str) -> String {
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The product names of the registry of the data root. Empty when there is no registry.
-fn product_names() -> Option<Vec<String>> {
-    let root = agentsi_store::paths::data_root(None).ok()?;
-    let registry = agentsi_agency::registry::Registry::load(&root).ok()?;
-    Some(registry.products.into_iter().map(|p| p.name).collect())
+fn blocked(e: agentsi_store::Error) -> RpcError {
+    settings::unavailable(e.to_string())
 }
 
-fn unavailable(message: String) -> RpcError {
-    RpcError::new(
-        ErrorKind::Unavailable,
-        message,
-        "Check the vocabulary file in the config folder.",
-    )
-}
-
-/// The vocabulary and its file. A missing file is written with the seed, when the registry reads.
+/// The vocabulary. A core with none stores one entry for each product name.
 /// It blocks: call it off the event loop.
-pub fn load_vocabulary() -> Result<(Vocabulary, PathBuf), RpcError> {
-    let path = vocabulary::path().ok_or_else(|| unavailable("HOME is not set".into()))?;
-    if let Some(found) = Vocabulary::load(&path).map_err(unavailable)? {
-        return Ok((found, path));
+pub fn load_vocabulary(core: &Core) -> Result<Vocabulary, RpcError> {
+    let stored = settings::all(core)?.get(vocabulary::KEY).cloned();
+    if let Some(value) = stored {
+        return Vocabulary::of(&value).map_err(settings::unavailable);
     }
-    let names = product_names();
-    let seed = Vocabulary::seed(names.as_deref().unwrap_or(&["AgentSI".to_string()]));
-    if names.is_some() {
-        seed.save(&path).map_err(unavailable)?;
+    let products = core.registry().map(|r| r.products).unwrap_or_default();
+    if products.is_empty() {
+        return Ok(Vocabulary::seed(&["AgentSI"]));
     }
-    Ok((seed, path))
+    let names: Vec<String> = products.into_iter().map(|p| p.name).collect();
+    let seed = Vocabulary::seed(&names);
+    store_vocabulary(core, &seed)?;
+    Ok(seed)
 }
 
-pub fn list_of(v: &Vocabulary, path: &std::path::Path) -> VocabularyList {
-    VocabularyList {
+fn store_vocabulary(core: &Core, v: &Vocabulary) -> Result<(), RpcError> {
+    settings::set(core, vec![(vocabulary::KEY.into(), Some(v.to_value()))]).map(|_| ())
+}
+
+pub fn list_of(v: &Vocabulary) -> Result<VocabularyList, RpcError> {
+    let root = agentsi_store::paths::data_root(None).map_err(blocked)?;
+    Ok(VocabularyList {
         entries: v
             .entries
             .iter()
@@ -137,12 +118,14 @@ pub fn list_of(v: &Vocabulary, path: &std::path::Path) -> VocabularyList {
                 heard: e.heard.clone(),
             })
             .collect(),
-        path: path.display().to_string(),
-    }
+        path: agentsi_store::paths::db_path(&root).display().to_string(),
+    })
 }
 
-pub fn save_vocabulary(entries: Vec<VocabularyEntry>) -> Result<VocabularyList, RpcError> {
-    let path = vocabulary::path().ok_or_else(|| unavailable("HOME is not set".into()))?;
+pub fn save_vocabulary(
+    core: &Core,
+    entries: Vec<VocabularyEntry>,
+) -> Result<VocabularyList, RpcError> {
     let mut v = Vocabulary {
         entries: entries
             .into_iter()
@@ -153,16 +136,17 @@ pub fn save_vocabulary(entries: Vec<VocabularyEntry>) -> Result<VocabularyList, 
             .collect(),
     };
     v.clean();
-    v.save(&path).map_err(unavailable)?;
-    Ok(list_of(&v, &path))
+    store_vocabulary(core, &v)?;
+    list_of(&v)
 }
 
 /// Applies the vocabulary to a transcript and types it into the focused pane. One space at the
 /// start of the transcript stays: it joins a piece of toggle dictation to the piece before.
 /// It blocks: call it off the event loop.
 pub fn transcript(core: &Core, text: &str) -> Result<TranscriptResult, RpcError> {
-    // A broken vocabulary file must not lose the sentence: the text goes in as it was heard.
-    let vocab = load_vocabulary().map(|(v, _)| v).unwrap_or_else(|e| {
+    // A vocabulary that cannot be read must not lose the sentence: the text goes in as it was
+    // heard.
+    let vocab = load_vocabulary(core).unwrap_or_else(|e| {
         eprintln!("agentsi-core: the vocabulary is not applied: {}", e.message);
         Vocabulary::default()
     });
@@ -185,7 +169,7 @@ pub fn transcript(core: &Core, text: &str) -> Result<TranscriptResult, RpcError>
             terminal: None,
         });
     };
-    if converse.is_some() || settings().send_return {
+    if converse.is_some() || send_return(core) {
         term.submit(text.as_bytes())?;
     } else {
         term.input(text.as_bytes())?;
@@ -194,6 +178,13 @@ pub fn transcript(core: &Core, text: &str) -> Result<TranscriptResult, RpcError>
         terminal: focus,
         text,
     })
+}
+
+fn send_return(core: &Core) -> bool {
+    settings::all(core)
+        .ok()
+        .and_then(|v| proto_settings::read(&v, "dictation.send_return")?.as_bool())
+        .unwrap_or(false)
 }
 
 /// `agentsi-core dictate <start|stop|toggle>`. It never starts a core.

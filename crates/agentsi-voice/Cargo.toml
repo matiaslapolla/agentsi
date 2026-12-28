@@ -21,10 +21,9 @@ agentsi-models = { workspace = true, optional = true }
 ort = { workspace = true, optional = true }
 regex = { workspace = true }
 serde = { workspace = true }
-toml = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [[example]]

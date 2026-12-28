@@ -1,9 +1,9 @@
 //! The settings screen: the voice models with download and delete, the voice of each
 //! role, the vocabulary, the keys of the app. It belongs to no product.
-//! The keys are saved in `keys.toml` (see `keys.rs`).
+//! The keys are the settings `keys.*` (see `keys.rs`).
 //!
 //! The screen has two columns: the list of the settings sections at the left, and the one
-//! section that the owner picked at the right. `layout.json` keeps the last section opened.
+//! section that the owner picked at the right. the saved layout keeps the last section opened.
 //!
 //! The `models.*` events of the core reach the screen through the `ModelFeed` entity. They
 //! skip `CoreState`, so a download redraws this screen only.
@@ -12,6 +12,7 @@ use agentsi_ui::components::{ScrollY, ScrollYExt as _};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use crate::shelf::Doc;
 use agentsi_proto::Event as _;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{Lagged, ModelsDone, ModelsError, ModelsProgress};
@@ -93,7 +94,7 @@ impl Section {
         Section::Data,
     ];
 
-    /// The word in `layout.json`.
+    /// The word in the saved layout.
     pub const fn id(self) -> &'static str {
         match self {
             Section::Owner => "owner",
@@ -160,7 +161,7 @@ impl Section {
     }
 }
 
-/// The section that the owner opened last. The shell saves it in `layout.json`, and a new
+/// The section that the owner opened last. The shell saves it in the saved layout, and a new
 /// settings screen opens at it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenedSection(pub Section);
@@ -1002,11 +1003,15 @@ impl SettingsScreen {
     fn keys_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let filter = self.filter_input(window, cx);
         let query = filter.read(cx).value().trim().to_lowercase();
-        let (rows, problems, file) = keys::with(cx, |k| {
+        let (rows, problems, saved) = keys::with(cx, |k| {
             (
                 k.rows(),
-                k.problems().to_vec(),
-                k.path().map(|p| p.display().to_string()),
+                k.problems()
+                    .iter()
+                    .cloned()
+                    .chain(k.doc().and_then(Doc::error))
+                    .collect::<Vec<_>>(),
+                k.doc().is_some(),
             )
         });
         let rows: Vec<_> = rows
@@ -1108,9 +1113,10 @@ impl SettingsScreen {
                         .child("No key matches the filter."),
                 )
             })
-            .child(mono(match file {
-                Some(f) => format!("{f} · holds only the keys that differ from the defaults"),
-                None => "no config folder, so a key cannot be saved".to_string(),
+            .child(mono(if saved {
+                "AgentSI saves only the keys that differ from the defaults"
+            } else {
+                "the settings are not open, so a key cannot be saved"
             }))
     }
 
@@ -1633,6 +1639,7 @@ mod tests {
     }
 
     pub(super) mod support {
+        use crate::shelf::Doc;
         use std::cell::Cell;
         use std::path::PathBuf;
         use std::rc::Rc;
@@ -1726,10 +1733,10 @@ mod tests {
                 if let Some(env) = dictation {
                     cx.set_global(env);
                 }
-                crate::actions::bind_from(cx, Some(file.clone()));
+                crate::actions::bind_from(cx, Some(Doc::file(&file)));
                 crate::appearance::install(
                     cx,
-                    Some(file.with_file_name(crate::appearance::FILE_NAME)),
+                    Some(Doc::file(&file.with_file_name("appearance.toml"))),
                 );
                 let t = terminals.clone();
                 cx.on_action(move |_: &NewTerminal, _| t.set(t.get() + 1));
@@ -2016,10 +2023,8 @@ mod tests {
         }
 
         #[gpui::test]
-        fn reset_removes_the_entry_from_the_file_and_the_default_key_is_back(
-            cx: &mut TestAppContext,
-        ) {
-            let (t, cx) = setup(cx, Some("# mine\n[app]\nstories = \"ctrl-alt-s\"\n"));
+        fn reset_removes_the_entry_and_the_default_key_is_back(cx: &mut TestAppContext) {
+            let (t, cx) = setup(cx, Some("[app]\nstories = \"ctrl-alt-s\"\n"));
             change(&t, "roles", cx);
             cx.simulate_keystrokes("ctrl-alt-r");
             assert!(file_text(&t).contains("roles = \"ctrl-alt-r\""));
@@ -2029,10 +2034,7 @@ mod tests {
             t.screen.update(cx, |s, cx| s.reset_key("roles", cx));
             let text = file_text(&t);
             assert!(!text.contains("roles"), "{text}");
-            assert!(
-                text.contains("# mine") && text.contains("stories"),
-                "{text}"
-            );
+            assert!(text.contains("stories"), "{text}");
             cx.simulate_keystrokes("ctrl-alt-r");
             assert_eq!(t.roles.get(), 0, "the changed key is gone");
             cx.simulate_keystrokes("ctrl-shift-r");

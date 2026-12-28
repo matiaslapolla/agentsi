@@ -7,13 +7,16 @@ pub mod clear;
 pub mod db;
 pub mod desk;
 pub mod error;
+pub mod folders;
 pub mod meeting;
 pub mod paths;
 pub mod rank;
 pub mod read;
 pub mod reflection;
+pub mod relocate;
 pub mod schema;
 pub mod search;
+pub mod settings;
 pub mod stories;
 pub mod upgrade;
 

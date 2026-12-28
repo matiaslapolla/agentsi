@@ -141,12 +141,13 @@ fn migrate_prints_the_schema_version_that_the_core_applied() {
 }
 
 #[test]
-fn migrate_on_a_root_with_no_database_says_so() {
+fn migrate_on_an_empty_root_makes_the_database() {
     let w = work(false);
     let path = w.dir.path().join("bin");
-    let (code, out, _) = agentsi(&w, &["migrate"], &path);
-    assert_eq!(code, 0);
-    assert!(out.starts_with("No database yet."), "{out}");
+    let (code, out, err) = agentsi(&w, &["migrate"], &path);
+    let want = format!("Database up to date, at schema version {}.\n", latest());
+    assert_eq!((code, out.as_str(), err.as_str()), (0, want.as_str(), ""));
+    assert!(db_file(&w).exists());
 }
 
 #[test]
@@ -271,9 +272,11 @@ fn backup_writes_a_database_that_restores_to_the_same_rows() {
     }
     std::fs::write(
         w.dir.path().join("root/agentsi.config.json"),
-        "{\"products\":[]}\n",
+        r#"{"products":[{"id":"alpha","paths":["/nowhere/alpha"],"roles":["qa"]}]}"#,
     )
     .unwrap();
+    let (code, _, err) = agentsi(&w, &["settings", "set", "terminal.font_size", "15"], &path);
+    assert_eq!((code, err.as_str()), (0, ""));
 
     let (code, out, err) = agentsi(&w, &["backup"], &path);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
@@ -290,15 +293,6 @@ fn backup_writes_a_database_that_restores_to_the_same_rows() {
             .is_match(name),
         "{name}"
     );
-    let registry = out
-        .lines()
-        .find_map(|l| l.strip_prefix("Registry: "))
-        .expect("a registry line")
-        .replace("<WORK>", w.dir.path().to_str().unwrap());
-    assert_eq!(
-        std::fs::read_to_string(registry).unwrap(),
-        "{\"products\":[]}\n"
-    );
 
     // The drill of the data spec: open the file and compare the rows.
     let copy = Connection::open(&file).unwrap();
@@ -308,7 +302,17 @@ fn backup_writes_a_database_that_restores_to_the_same_rows() {
         .query_row("select text from probe where n = 37", [], |r| r.get(0))
         .unwrap();
     assert_eq!(sample, "row 37");
-    assert_eq!(out.lines().count(), 2, "{out}");
+    // The registry and the settings are in the same file.
+    let one = |sql: &str| copy.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(
+        one("select roster from products where id = 'alpha'"),
+        "[\"qa\"]"
+    );
+    assert_eq!(
+        one("select value from settings where key = 'terminal.font_size'"),
+        "15"
+    );
+    assert_eq!(out.lines().count(), 1, "{out}");
 }
 
 #[test]
@@ -375,7 +379,7 @@ fn backup_removes_the_backups_over_keep_and_lists_them() {
 }
 
 #[test]
-fn backup_refuses_a_bad_keep_a_stray_word_and_a_missing_database() {
+fn backup_refuses_a_bad_keep_and_a_stray_word() {
     let w = work(false);
     let path = w.dir.path().join("bin");
     for keep in ["0", "x", "1.5"] {
@@ -389,12 +393,6 @@ fn backup_refuses_a_bad_keep_a_stray_word_and_a_missing_database() {
     let (code, _, err) = agentsi(&w, &["backup", "now"], &path);
     assert_eq!(code, 1);
     assert!(err.contains("Usage: agentsi backup [--keep <n>]"), "{err}");
-    let (code, out, err) = agentsi(&w, &["backup"], &path);
-    assert_eq!((code, out.as_str()), (1, ""));
-    assert_eq!(
-        err,
-        "agentsi backup: <WORK>/root/agentsi.db does not exist\n"
-    );
 }
 
 #[test]
@@ -430,7 +428,7 @@ fn voice_in_a_pane_turns_the_mode_of_that_pane_on_and_off() {
         say("on"),
         (
             0,
-            "Voice mode is on for this pane.\nTranscripts: <WORK>/root/voice/transcripts\n".into(),
+            "Voice mode is on for this pane.\nTranscripts: agentsi voice transcript\n".into(),
             NO_PILL.into()
         )
     );
@@ -447,6 +445,7 @@ fn voice_in_a_pane_turns_the_mode_of_that_pane_on_and_off() {
 fn voice_in_a_plain_claude_code_session_turns_the_mode_of_that_session_on_and_off() {
     let w = work(false);
     let path = w.dir.path().join("bin");
+    let marker = |id: &str| w.dir.path().join("run/core.voice").join(id);
     let say = |action: &str, id: &str| {
         agentsi_env(
             &w,
@@ -467,8 +466,7 @@ fn voice_in_a_plain_claude_code_session_turns_the_mode_of_that_session_on_and_of
         say("on", "s-1"),
         (
             0,
-            "Voice mode is on for this session.\nTranscripts: <WORK>/root/voice/transcripts\n"
-                .into(),
+            "Voice mode is on for this session.\nTranscripts: agentsi voice transcript\n".into(),
             NO_PILL.into()
         )
     );
@@ -480,9 +478,9 @@ fn voice_in_a_plain_claude_code_session_turns_the_mode_of_that_session_on_and_of
         say("status", "s-2").1,
         "Voice mode is off for this session.\n"
     );
-    assert!(w.dir.path().join("root/voice/sessions/s-1").exists());
+    assert!(marker("s-1").exists());
     assert_eq!(say("off", "s-1").1, "Voice mode is off for this session.\n");
-    assert!(!w.dir.path().join("root/voice/sessions/s-1").exists());
+    assert!(!marker("s-1").exists());
     // An id with no letters or digits is an error of the core. A pane wins over a session.
     let (code, _, err) = say("on", "///");
     assert_eq!(code, 1);
@@ -498,7 +496,7 @@ fn voice_in_a_plain_claude_code_session_turns_the_mode_of_that_session_on_and_of
     );
     assert_eq!(code, 1);
     assert!(err.starts_with("agentsi voice: "), "{err}");
-    assert!(!w.dir.path().join("root/voice/sessions/s-1").exists());
+    assert!(!marker("s-1").exists());
 }
 
 #[test]
@@ -543,7 +541,9 @@ fn voice_outside_a_pane_says_so_and_a_wrong_word_prints_the_usage() {
         let (code, _, err) = agentsi(&w, argv, &path);
         assert_eq!(code, 1);
         assert!(
-            err.ends_with("Usage: agentsi voice on|off|status\n"),
+            err.ends_with(
+                "Usage: agentsi voice on|off|status | agentsi voice transcript [<session>]\n"
+            ),
             "{err}"
         );
     }
@@ -592,4 +592,66 @@ fn web_opens_the_desktop_app() {
     let (code, _, err) = agentsi(&w, &["web", "--port", "1"], &path);
     assert_eq!(code, 1);
     assert!(err.ends_with("Usage: agentsi web\n"), "{err}");
+}
+
+#[test]
+fn settings_lists_reads_and_changes_the_settings_and_refuses_a_wrong_value() {
+    let w = work(false);
+    let path = w.dir.path().join("bin");
+    let run = |args: &[&str]| agentsi(&w, args, &path);
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "system\n");
+    assert_eq!(
+        run(&["settings", "set", "appearance.theme", "dark"]),
+        (0, "Saved.\n".into(), String::new())
+    );
+    assert_eq!(
+        run(&["settings", "set", "appearance.theme", "dark"]).1,
+        "No change.\n"
+    );
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "dark\n");
+    assert_eq!(run(&["settings", "set", "alerts.volume", "30"]).0, 0);
+    assert_eq!(
+        run(&["settings", "set", "git.shared.user.name", "Ada"]).0,
+        0
+    );
+    assert_eq!(run(&["settings", "get", "git.shared.user.name"]).1, "Ada\n");
+    let list = run(&["settings", "list"]).1;
+    assert!(
+        list.lines()
+            .any(|l| l.starts_with("* alerts.volume") && l.ends_with("  30")),
+        "{list}"
+    );
+    assert!(
+        list.lines()
+            .any(|l| l.starts_with("  alerts.mute") && l.ends_with("  false")),
+        "{list}"
+    );
+
+    let bad = run(&["settings", "set", "appearance.theme", "purple"]);
+    assert_eq!(bad.0, 1);
+    assert!(
+        bad.2.contains("use one of system, dark, light"),
+        "{}",
+        bad.2
+    );
+    let bad = run(&["settings", "set", "look.groups", "x"]);
+    assert!(
+        bad.0 == 1 && bad.2.contains("only in the window"),
+        "{}",
+        bad.2
+    );
+    let bad = run(&["settings", "get", "theme"]);
+    assert!(
+        bad.0 == 1 && bad.2.contains("there is no setting"),
+        "{}",
+        bad.2
+    );
+    let bad = run(&["settings", "set", "appearance.theme"]);
+    assert!(bad.0 == 1 && bad.2.contains("Usage:"), "{}", bad.2);
+
+    assert_eq!(
+        run(&["settings", "set", "appearance.theme", "--default"]).1,
+        "Saved.\n"
+    );
+    assert_eq!(run(&["settings", "get", "appearance.theme"]).1, "system\n");
 }

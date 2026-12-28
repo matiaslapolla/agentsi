@@ -1,5 +1,5 @@
 # role -> engine:voice. The app speaks with Kokoro only. See VOICES.md in the repo root.
-# A voices.toml in the data root replaces this file.
+# The settings of the section `voices` replace these: agentsi settings list.
 lang = "en-us"
 default = "kokoro:af_heart"
 

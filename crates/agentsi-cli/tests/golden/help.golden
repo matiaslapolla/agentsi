@@ -6,7 +6,7 @@ Usage: agentsi <command> [options]
   doctor    Check the tools that AgentSI needs
   migrate   Apply pending SQL migrations
   data      Removed: say which version imports data from Postgres
-  backup    Dump the database and copy the registry into the backups folder of the data root
+  backup    Copy the database, which holds all the data, into its backups folder
   clear     Delete a product, old meetings, call audio, transcripts, logs or backups; --yes deletes
   whoami    Detect the product of a directory
   desk      Open the front desk: product, index, status and pending decisions as one JSON object
@@ -27,6 +27,7 @@ Usage: agentsi <command> [options]
   reset     Return an agent (or the whole product) to the global roles; --all drops brief, overlays, specialists and custom roles
   reflect   Curate each agent's memory, then propose one prompt change gated by replay (revert: undo one)
   render    Render the audio of a meeting
+  settings  List, read and change the settings
   voice     Turn voice mode on or off for the current Claude Code session
   web       Open the desktop app
   mcp       Run the MCP server on stdio

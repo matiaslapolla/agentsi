@@ -24,7 +24,7 @@ fn unavailable(e: agentsi_store::Error) -> RpcError {
     RpcError::new(
         ErrorKind::Unavailable,
         format!("the store cannot open: {e}"),
-        "Set AGENTSI_HOME to the data root.",
+        crate::state::NO_DATA_HINT,
     )
 }
 
@@ -32,15 +32,14 @@ fn unavailable(e: agentsi_store::Error) -> RpcError {
 /// database file does not exist.
 async fn read<T: Send + 'static>(
     ctx: &Ctx,
-    f: impl FnOnce(&Store, &std::path::Path) -> agentsi_store::Result<T> + Send + 'static,
+    f: impl FnOnce(&Store) -> agentsi_store::Result<T> + Send + 'static,
 ) -> Result<Option<T>, RpcError> {
     let core = ctx.core.clone();
     crate::blocking::spawn(move || {
         let Some(store): Option<Arc<Store>> = core.store()? else {
             return Ok(None);
         };
-        let root = agentsi_store::paths::data_root(None)?;
-        f(&store, &root).map(Some)
+        f(&store).map(Some)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?
@@ -48,7 +47,7 @@ async fn read<T: Send + 'static>(
 }
 
 async fn list(ctx: Ctx, _: Empty) -> Result<ProductListResult, RpcError> {
-    let rows = read(&ctx, |store, _| {
+    let rows = read(&ctx, |store| {
         store.read(|c| {
             Ok((
                 agentsi_store::read::products(c)?,
@@ -72,9 +71,8 @@ async fn list(ctx: Ctx, _: Empty) -> Result<ProductListResult, RpcError> {
 
 async fn desk(ctx: Ctx, p: ProductDeskParams) -> Result<DeskResult, RpcError> {
     let product = p.product.clone();
-    let found = read(&ctx, move |store, root| {
-        let registry = std::fs::read_to_string(root.join("agentsi.config.json")).ok();
-        store.read(|c| desk_data::desk(c, &product, registry.as_deref()))
+    let found = read(&ctx, move |store| {
+        store.read(|c| desk_data::desk(c, &product))
     })
     .await?
     // No database file yet: no product has rows, so the answer is the same as an unknown id.
@@ -89,7 +87,7 @@ async fn desk(ctx: Ctx, p: ProductDeskParams) -> Result<DeskResult, RpcError> {
 }
 
 async fn minutes_list(ctx: Ctx, p: MinutesListParams) -> Result<MinutesListResult, RpcError> {
-    let rows = read(&ctx, move |store, _| {
+    let rows = read(&ctx, move |store| {
         store.read(|c| desk_data::minutes_rows(c, &p.product))
     })
     .await?;
@@ -100,7 +98,7 @@ async fn minutes_list(ctx: Ctx, p: MinutesListParams) -> Result<MinutesListResul
 
 async fn minutes_get(ctx: Ctx, p: MinutesGetParams) -> Result<MinutesDetail, RpcError> {
     let id = p.id.clone();
-    let found = read(&ctx, move |store, _| {
+    let found = read(&ctx, move |store| {
         store.read(|c| desk_data::minutes(c, &id))
     })
     .await?

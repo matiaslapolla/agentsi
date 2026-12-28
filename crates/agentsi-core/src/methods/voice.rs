@@ -8,19 +8,18 @@ use crate::voice_session;
 use agentsi_proto::RpcError;
 use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{
-    ProgramState, VoiceModels, VoiceModelsParams, VoiceSpeak, VoiceSpeakParams, VoiceStop,
-    VoiceStopParams,
+    ProgramState, VoiceSpeak, VoiceSpeakParams, VoiceStop, VoiceStopParams,
 };
 use agentsi_proto::voice_api::{
     Converse, ConverseParams, ConverseResult, Dictate, DictateParams, FocusReport,
     FocusReportParams, HookEvent, HookEventParams, HookEventResult, HookKind, Mode, ModeParams,
     ModeResult, ModelsKeep, ModelsKeepParams, ModelsKeepResult, SessionMode, SessionModeParams,
-    SessionModeResult, Transcript, TranscriptParams, TranscriptResult,
+    SessionModeResult, Transcript, TranscriptParams, TranscriptResult, Transcripts,
+    TranscriptsParams, TranscriptsResult,
 };
+use agentsi_voice::keep;
 use agentsi_voice::{RULES, VOICE, spoken_sentences, transcript_entry, transcript_head};
 use serde_json::Value;
-use std::io::Write;
-use std::path::PathBuf;
 
 pub fn register(r: Router) -> Router {
     r.add(Mode, mode)
@@ -28,6 +27,7 @@ pub fn register(r: Router) -> Router {
         .add(Dictate, dictate)
         .add(Converse, converse)
         .add(Transcript, transcript)
+        .add(Transcripts, transcripts)
         .add(ModelsKeep, models_keep)
         .add(HookEvent, hook)
         .add(FocusReport, focus)
@@ -51,14 +51,20 @@ async fn mode(ctx: Ctx, p: ModeParams) -> Result<ModeResult, RpcError> {
 }
 
 async fn session_mode(ctx: Ctx, p: SessionModeParams) -> Result<SessionModeResult, RpcError> {
-    let root = data_root()?;
-    let was_on = voice_session::is_on(&root, &p.session);
-    let on = voice_session::set(&root, &p.session, p.on).map_err(|e| match e.kind() {
-        std::io::ErrorKind::InvalidInput => RpcError::invalid_params(
+    let (session, on) = (p.session.clone(), p.on);
+    let (was_on, on) = with_store(&ctx, move |store| {
+        let was_on = voice_session::is_on(store, &session)?;
+        if let (Some(_), Some(on)) = (was_on, on) {
+            voice_session::set(store, &session, on)?;
+        }
+        Ok((was_on, on.or(was_on)))
+    })
+    .await?;
+    let (Some(was_on), Some(on)) = (was_on, on) else {
+        return Err(RpcError::invalid_params(
             "the session id needs 1 to 100 letters, digits, _ or -, and one letter or digit at least",
-        ),
-        _ => RpcError::internal(format!("voice mode of the session: {e}")),
-    })?;
+        ));
+    };
     // A turn that began while voice mode was off is not a turn of voice mode.
     if !on || !was_on {
         ctx.core.forget_session_prompt(&p.session);
@@ -69,8 +75,16 @@ async fn session_mode(ctx: Ctx, p: SessionModeParams) -> Result<SessionModeResul
     })
 }
 
-fn data_root() -> Result<PathBuf, RpcError> {
-    agentsi_store::paths::data_root(None).map_err(|e| RpcError::internal(e.to_string()))
+/// Runs `f` off the event loop with the store.
+async fn with_store<T: Send + 'static>(
+    ctx: &Ctx,
+    f: impl FnOnce(&agentsi_store::Store) -> agentsi_store::Result<T> + Send + 'static,
+) -> Result<T, RpcError> {
+    let core = ctx.core.clone();
+    crate::blocking::spawn(move || f(&*core.store_or_create()?))
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))?
+        .map_err(|e| crate::settings::unavailable(e.to_string()))
 }
 
 async fn dictate(ctx: Ctx, p: DictateParams) -> Result<Empty, RpcError> {
@@ -89,33 +103,40 @@ async fn transcript(ctx: Ctx, p: TranscriptParams) -> Result<TranscriptResult, R
         .map_err(|e| RpcError::internal(e.to_string()))?
 }
 
-/// Writes the keep time of the voice models in `pill.toml`, and sends it to the pill. One
-/// change at a time, so the file and the last event agree.
+async fn transcripts(ctx: Ctx, p: TranscriptsParams) -> Result<TranscriptsResult, RpcError> {
+    with_store(&ctx, move |store| {
+        store.read(|c| {
+            let mut stmt = c.prepare(
+                "select session from voice_transcripts order by updated_at desc, session",
+            )?;
+            let sessions = stmt.query_map([], |r| r.get(0))?;
+            let mut text = c.prepare("select body from voice_transcripts where session = ?1")?;
+            Ok(TranscriptsResult {
+                sessions: sessions.collect::<rusqlite::Result<_>>()?,
+                text: text
+                    .query_map([p.session], |r| r.get(0))?
+                    .next()
+                    .transpose()?,
+            })
+        })
+    })
+    .await
+}
+
+/// Reads or stores the keep time of the voice models. A change goes to the pill.
 async fn models_keep(ctx: Ctx, p: ModelsKeepParams) -> Result<ModelsKeepResult, RpcError> {
-    static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let unavailable = |message: String, hint: &str| {
-        RpcError::new(agentsi_proto::rpc::ErrorKind::Unavailable, message, hint)
-    };
-    let path = crate::pill_config::path().ok_or_else(|| {
-        unavailable(
-            "no config folder: HOME is not set".into(),
-            "Set XDG_CONFIG_HOME or HOME for the core.",
-        )
-    })?;
     let core = ctx.core.clone();
-    crate::blocking::spawn(move || match p.keep {
-        Some(keep) => {
-            let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-            crate::pill_config::write_keep(&path, keep)?;
-            core.publish::<VoiceModels>(&VoiceModelsParams { keep });
-            Ok(keep)
+    crate::blocking::spawn(move || {
+        if let Some(keep) = p.keep {
+            let change = (keep::KEY.to_string(), Some(keep.key().into()));
+            crate::settings::set(&core, vec![change])?;
         }
-        None => Ok(crate::pill_config::read_keep(&path)),
+        Ok(ModelsKeepResult {
+            keep: keep::keep_of(&crate::settings::all(&core)?),
+        })
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?
-    .map(|keep| ModelsKeepResult { keep })
-    .map_err(|e: String| unavailable(e, "Fix or remove pill.toml, then choose again."))
 }
 
 /// The state that a hook event gives, or `None` when it leaves the state as it is.
@@ -189,17 +210,16 @@ async fn hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError>
         }
         return Ok(HookEventResult::default());
     }
-    voice_turn(&ctx.core, &p.terminal, &p, || Some(term.take_prompt())).await
+    voice_turn(&ctx, &p.terminal, &p, || Some(term.take_prompt())).await
 }
 
 /// A hook of a Claude Code session outside the app. Only a session with voice mode on gets
-/// here from the bridge, and the core tests its file again.
+/// here from the bridge, and the core tests its row again.
 async fn session_hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, RpcError> {
-    let root = data_root()?;
-    let Some(file) = voice_session::file(&root, &p.session).filter(|f| f.exists()) else {
+    let session = p.session.clone();
+    if !with_store(&ctx, move |store| voice_session::touch(store, &session)).await? {
         return Ok(HookEventResult::default());
-    };
-    voice_session::touch(&file);
+    }
     if p.event == HookKind::UserPromptSubmit {
         ctx.core
             .set_session_prompt(&p.session, str_field(&p.payload, "prompt").to_string());
@@ -208,7 +228,7 @@ async fn session_hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, R
         "session:{}",
         voice_session::safe_name(&p.session).unwrap_or_default()
     );
-    voice_turn(&ctx.core, &label, &p, || {
+    voice_turn(&ctx, &label, &p, || {
         ctx.core.take_session_prompt(&p.session)
     })
     .await
@@ -217,11 +237,12 @@ async fn session_hook(ctx: Ctx, p: HookEventParams) -> Result<HookEventResult, R
 /// The voice part of a hook with voice mode on, for a terminal and for a session alike.
 /// `label` names the speaker for the pill.
 async fn voice_turn(
-    core: &Core,
+    ctx: &Ctx,
     label: &str,
     p: &HookEventParams,
     take_prompt: impl FnOnce() -> Option<String>,
 ) -> Result<HookEventResult, RpcError> {
+    let core: &Core = &ctx.core;
     let mut result = HookEventResult::default();
     match p.event {
         HookKind::UserPromptSubmit => {
@@ -250,14 +271,11 @@ async fn voice_turn(
                 p.session.clone()
             };
             let to_save = sentences.clone();
-            match crate::blocking::spawn(move || {
-                save_transcript(&session, prompt.trim(), &reply, &to_save)
-            })
-            .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => eprintln!("core: transcript of {label}: {e}"),
-                Err(e) => return Err(RpcError::internal(e.to_string())),
+            let saved = with_store(ctx, move |store| {
+                save_transcript(store, &session, prompt.trim(), &reply, &to_save)
+            });
+            if let Err(e) = saved.await {
+                eprintln!("core: transcript of {label}: {}", e.message);
             }
             // Another Stop hook can force a reply. It must not cut off the reply that the owner hears.
             let forced = p
@@ -285,21 +303,14 @@ fn str_field<'a>(payload: &'a Value, key: &str) -> &'a str {
     payload.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn transcripts_dir() -> std::io::Result<PathBuf> {
-    agentsi_store::paths::data_root(None)
-        .map(|root| root.join("voice").join("transcripts"))
-        .map_err(|e| std::io::Error::other(e.to_string()))
-}
-
-/// Appends one turn to `<data root>/voice/transcripts/<session>.md`.
+/// Adds one turn to the transcript of the session.
 fn save_transcript(
+    store: &agentsi_store::Store,
     session: &str,
     prompt: &str,
     reply: &str,
     sentences: &[String],
-) -> std::io::Result<()> {
-    let dir = transcripts_dir()?;
-    std::fs::create_dir_all(&dir)?;
+) -> agentsi_store::Result<()> {
     let name: String = session
         .chars()
         .map(|c| {
@@ -311,15 +322,15 @@ fn save_transcript(
         })
         .take(100)
         .collect();
-    let file = dir.join(format!("{name}.md"));
-    let mut text = String::new();
-    if !file.exists() {
-        text.push_str(&transcript_head(&name));
-    }
-    text.push_str(&transcript_entry(&iso_now(), prompt, reply, sentences));
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)?
-        .write_all(text.as_bytes())
+    let head = transcript_head(&name);
+    let entry = transcript_entry(&iso_now(), prompt, reply, sentences);
+    store.write(move |tx| {
+        tx.execute(
+            "insert into voice_transcripts (session, body, updated_at)
+             values (?1, ?2 || ?3, unixepoch())
+             on conflict (session) do update set body = body || ?3, updated_at = unixepoch()",
+            [name, head, entry],
+        )?;
+        Ok(())
+    })
 }

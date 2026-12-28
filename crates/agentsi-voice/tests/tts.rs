@@ -136,7 +136,7 @@ fn the_real_voice_speaks_one_sentence() {
     let Some(espeak) = real_espeak() else { return };
     let options = Options {
         models: None,
-        data_root: None,
+        settings: Default::default(),
         g2p: Some(Box::new(espeak)),
     };
     let mut voice = match Voice::open(options) {

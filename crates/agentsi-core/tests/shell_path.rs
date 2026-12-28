@@ -180,10 +180,11 @@ fn a_meeting_starts_the_claude_that_only_the_login_shell_finds() {
 
     // With no shell read, the core does not find it and says where it looked.
     let off = TempDir::new();
+    let root_off = product(&off);
     let blind = CoreProc::start_with(
         &off,
         &[
-            ("AGENTSI_HOME", root.as_path()),
+            ("AGENTSI_HOME", root_off.as_path()),
             ("PATH", Path::new(&path)),
             ("HOME", &dir.0),
         ],

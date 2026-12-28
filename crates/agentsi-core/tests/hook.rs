@@ -5,10 +5,11 @@
 mod common;
 
 use common::framed::Framed;
-use common::{BIN, CoreProc, TempDir, wait_until, wait_within};
+use common::{BIN, CoreProc, TempDir, cell, wait_until, wait_within};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,7 @@ fn assert_silent_success(out: &Output) {
 /// A core whose data root is `home`.
 fn start_core(dir: &TempDir, home: &std::path::Path) -> CoreProc {
     let socket = dir.socket();
+    std::fs::create_dir_all(home).unwrap();
     let mut c = CoreProc::command(&socket);
     c.env("AGENTSI_HOME", home);
     c.stderr(std::fs::File::create(dir.0.join("core.err")).unwrap());
@@ -72,6 +74,13 @@ fn start_core(dir: &TempDir, home: &std::path::Path) -> CoreProc {
         log: dir.0.join("core.err"),
         socket,
     }
+}
+
+fn transcript_of(home: &Path, session: &str) -> String {
+    cell(
+        home,
+        &format!("select body from voice_transcripts where session = '{session}'"),
+    )
 }
 
 #[test]
@@ -429,7 +438,7 @@ sleep 30"#,
         speak,
         json!({"terminal": id, "role": "pm", "text": "The build passes now.\nI fixed two tests."})
     );
-    let md = std::fs::read_to_string(home.join("voice/transcripts/s1.md")).unwrap();
+    let md = transcript_of(&home, "s1");
     assert!(md.starts_with("# Voice session s1\n\n## "), "{md}");
     assert!(md.contains("const secret = 1;"), "the full reply is saved");
     assert!(
@@ -467,7 +476,7 @@ fn a_plain_claude_code_session_with_voice_mode_on_speaks_and_saves_its_turns() {
 
     let on = c.ok("voice.session", json!({"session": "s1", "on": true}));
     assert_eq!(on, json!({"session": "s1", "on": true}));
-    assert!(home.join("voice/sessions/s1").exists());
+    assert_eq!(cell(&home, "select id from voice_sessions"), "s1");
     let (out, _) = bridge("UserPromptSubmit", prompt, None, Some(sock), &home);
     assert_eq!(out.status.code(), Some(0));
     let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -482,7 +491,7 @@ fn a_plain_claude_code_session_with_voice_mode_on_speaks_and_saves_its_turns() {
         json!({"terminal": "session:s1"})
     );
 
-    // Another session has no file: its reply is not spoken. Only the reply of s1 reaches the pill.
+    // Another session has no voice mode: its reply is not spoken. Only the reply of s1 reaches the pill.
     let (other, _) = bridge("Stop", &stop("s2", "Not for you."), None, Some(sock), &home);
     assert_silent_success(&other);
     let (out, _) = bridge(
@@ -497,21 +506,21 @@ fn a_plain_claude_code_session_with_voice_mode_on_speaks_and_saves_its_turns() {
         c.next_event("voice.speak"),
         json!({"terminal": "session:s1", "role": "pm", "text": "Yes, it is green."})
     );
-    let md = std::fs::read_to_string(home.join("voice/transcripts/s1.md")).unwrap();
+    let md = transcript_of(&home, "s1");
     assert!(
         md.contains("Is the build green?") && md.contains("42 tests."),
         "{md}"
     );
-    assert!(!home.join("voice/transcripts/s2.md").exists());
+    assert_eq!(transcript_of(&home, "s2"), "");
     assert!(log_lines(&home).is_empty(), "{:?}", log_lines(&home));
 
-    // The state is a file: a core that restarts keeps it, and off removes it.
+    // The state is a row: a core that restarts keeps it, and off removes it.
     assert_eq!(c.ok("voice.session", json!({"session": "s1"}))["on"], true);
     assert_eq!(
         c.ok("voice.session", json!({"session": "s1", "on": false}))["on"],
         false
     );
-    assert!(!home.join("voice/sessions/s1").exists());
+    assert_eq!(cell(&home, "select id from voice_sessions"), "");
     let bad = c.call("voice.session", json!({"session": "///"}));
     assert_eq!(bad["error"]["data"]["kind"], "invalid");
 }
@@ -550,12 +559,12 @@ fn two_turns_of_a_session_make_one_transcript_with_both_prompts_and_replies() {
         "second prompt from owner",
         "Second answer is short. It has one more line.\n\nOn screen only\n\nSecond-tail-details stay written.",
     );
-    let files: Vec<_> = std::fs::read_dir(home.join("voice/transcripts"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(files, ["two.md"], "one transcript for one session");
-    let md = std::fs::read_to_string(home.join("voice/transcripts/two.md")).unwrap();
+    assert_eq!(
+        cell(&home, "select group_concat(session) from voice_transcripts"),
+        "two",
+        "one transcript for one session"
+    );
+    let md = transcript_of(&home, "two");
     for part in [
         "first prompt from owner",
         "second prompt from owner",
@@ -584,9 +593,14 @@ fn a_transcript_that_cannot_be_written_never_blocks_the_speech() {
     c.ok("core.subscribe", json!({"topics": ["voice"]}));
     let sock = &core.socket.path;
     c.ok("voice.session", json!({"session": "bad", "on": true}));
-    // A file where the folder of the transcripts should be: every write fails.
-    std::fs::create_dir_all(home.join("voice")).unwrap();
-    std::fs::write(home.join("voice/transcripts"), "not a folder").unwrap();
+    // Every write of a transcript fails.
+    rusqlite::Connection::open(home.join("agentsi.db"))
+        .unwrap()
+        .execute_batch(
+            "create trigger no_text before insert on voice_transcripts
+             begin select raise(abort, 'no'); end",
+        )
+        .unwrap();
     let p = json!({"session_id": "bad", "prompt": "go"}).to_string();
     let s = json!({"session_id": "bad", "last_assistant_message": "Still spoken."}).to_string();
     bridge("UserPromptSubmit", &p, None, Some(sock), &home);
@@ -612,13 +626,7 @@ fn a_session_id_that_is_not_a_plain_id_is_invalid() {
         let r = c.call("voice.session", json!({"session": bad, "on": true}));
         assert_eq!(r["error"]["data"]["kind"], "invalid", "{bad}");
     }
-    assert!(
-        !home.join("voice/sessions").exists()
-            || std::fs::read_dir(home.join("voice/sessions"))
-                .unwrap()
-                .next()
-                .is_none()
-    );
+    assert_eq!(cell(&home, "select id from voice_sessions"), "");
 }
 
 #[test]
@@ -635,8 +643,7 @@ fn a_session_speaks_only_a_turn_that_began_after_voice_mode_went_on() {
         let (out, _) = bridge(event, &payload, None, Some(sock), &home);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     };
-    let transcript =
-        || std::fs::read_to_string(home.join("voice/transcripts/s1.md")).unwrap_or_default();
+    let transcript = || transcript_of(&home, "s1");
 
     // Voice mode goes on in the middle of a turn: that turn is neither spoken nor saved.
     hook("UserPromptSubmit", prompt("PROMPT-MID"));
@@ -690,7 +697,8 @@ fn a_session_speaks_only_a_turn_that_began_after_voice_mode_went_on() {
 fn outside_the_app_the_bridge_serves_only_a_prompt_and_a_stop_of_a_session_with_voice_mode_on() {
     let dir = TempDir::new();
     let home = dir.0.join("home");
-    let sessions = home.join("voice/sessions");
+    // The marker of a core that stopped.
+    let sessions = dir.0.join("none.voice");
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(sessions.join("s1"), "").unwrap();
     let gone = dir.0.join("none.sock");
@@ -737,7 +745,7 @@ fn a_forced_stop_saves_the_reply_but_does_not_speak() {
     let payload = r#"{"session_id":"s2","stop_hook_active":true,"last_assistant_message":"Journal updated."}"#;
     let (out, _) = bridge("Stop", payload, Some(&id), Some(&core.socket.path), &home);
     assert_silent_success(&out);
-    assert!(home.join("voice/transcripts/s2.md").exists());
+    assert_ne!(transcript_of(&home, "s2"), "");
     // A later reply is still spoken, and it is the first voice event.
     let (out, _) = bridge(
         "Stop",
@@ -853,7 +861,7 @@ fn a_notification_of_an_unknown_type_leaves_the_state_and_a_stale_prompt_is_not_
         "Stop",
         r#"{"session_id":"s3","last_assistant_message":"Reply two."}"#,
     );
-    let md = std::fs::read_to_string(home.join("voice/transcripts/s3.md")).unwrap();
+    let md = transcript_of(&home, "s3");
     assert!(
         md.contains("second prompt") && !md.contains("first prompt"),
         "{md}"

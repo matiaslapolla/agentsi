@@ -63,6 +63,7 @@ pub enum Topic {
     Desk,
     Git,
     Files,
+    Settings,
 }
 
 impl Topic {

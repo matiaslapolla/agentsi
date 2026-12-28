@@ -67,7 +67,7 @@ fn render_item(plan: &ClearItemPlan) -> String {
         lines.push(format!("  {kind:<6} {}  ({})", f.path, size(f.bytes)));
     }
     if plan.registry {
-        lines.push("  registry  agentsi.config.json".into());
+        lines.push("  registry  the product".into());
     }
     if plan.rows == 0 && plan.files.is_empty() && !plan.registry {
         lines.push("  nothing to delete".into());
@@ -96,9 +96,6 @@ fn render_done(done: &DataClearResult) -> String {
         ),
         format!("Backup: {}", done.backup),
     ];
-    if let Some(r) = &done.registry_backup {
-        lines.push(format!("Registry backup: {r}"));
-    }
     if !done.registry_removed.is_empty() {
         lines.push(format!(
             "Removed from the registry: {}",

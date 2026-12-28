@@ -1,13 +1,12 @@
 //! `data.clear_plan` and `data.clear`: the delete of the "Data" section and
 //! `agentsi clear`. The rows and files are in `agentsi_store::clear`. This module
-//! adds the registry, the check for running work, the backup that comes first, and
+//! adds the check for running work, the backup that comes first, and
 //! the plans that a delete must match.
 
 use super::{Ctx, Router};
 use crate::state::{Core, lock};
 use agentsi_agency::meeting::running;
-use agentsi_agency::registry::{self, Registry, normalize};
-use agentsi_agency::roles::registry_edit::remove_products;
+use agentsi_agency::registry::{Registry, normalize};
 use agentsi_agency::story;
 use agentsi_proto::RpcError;
 use agentsi_proto::clear_api::{
@@ -39,11 +38,7 @@ pub fn register(r: Router) -> Router {
 }
 
 fn unavailable(message: String) -> RpcError {
-    RpcError::new(
-        ErrorKind::Unavailable,
-        message,
-        "Set AGENTSI_HOME to the data root. It holds agentsi.config.json and agentsi.db.",
-    )
+    RpcError::new(ErrorKind::Unavailable, message, crate::state::NO_DATA_HINT)
 }
 
 fn internal(e: impl ToString) -> RpcError {
@@ -89,7 +84,7 @@ fn store_items(items: &[ClearItem]) -> Result<Vec<Item>, RpcError> {
 struct Work {
     root: PathBuf,
     store: Arc<Store>,
-    /// `None` while the data root has no readable registry.
+    /// `None` when the registry does not read.
     registry: Option<Registry>,
 }
 
@@ -104,7 +99,7 @@ fn work(core: &Core) -> Result<Work, RpcError> {
                 paths::db_path(&root).display()
             ))
         })?;
-    let registry = Registry::load(&root).ok();
+    let registry = store.read(Registry::load).ok();
     Ok(Work {
         root,
         store,
@@ -310,6 +305,9 @@ async fn plan(ctx: Ctx, p: DataClearPlanParams) -> Result<DataClearPlanResult, R
         Ok(DataClearPlanResult {
             plan_id: remember(digest(&described)),
             data_root: w.root.display().to_string(),
+            old_data_root: agentsi_store::relocate::old_folder(&w.root)
+                .old
+                .map(|o| o.display().to_string()),
             root_bytes: clear::root_bytes(&w.root),
             items: described,
             rows,
@@ -468,21 +466,10 @@ fn run_clear(core: &Core, items: Vec<Item>, expected: String) -> Result<Done, Rp
         } => (backup, plans, products),
     };
 
-    let keep: Vec<PathBuf> = std::iter::once(backup.file.clone())
-        .chain(backup.registry.clone())
-        .collect();
-    let (files, mut failed) = clear::remove_files(&w.root, &plans, &keep);
-    let mut registry_removed = Vec::new();
-    let ids = w.registry_ids(&items);
-    if !ids.is_empty() {
-        match edit_registry(&w.root, &ids) {
-            Ok(()) => registry_removed = ids,
-            Err(error) => failed.push(clear::Failed {
-                path: registry::FILE.into(),
-                error,
-            }),
-        }
-    }
+    let keep = [backup.file.clone()];
+    let (files, failed) = clear::remove_files(&w.root, &plans, &keep);
+    // The registry entries are rows, so they went with the delete.
+    let registry_removed = w.registry_ids(&items);
 
     let mut touched = BTreeSet::new();
     for item in &items {
@@ -501,7 +488,6 @@ fn run_clear(core: &Core, items: Vec<Item>, expected: String) -> Result<Done, Rp
     Ok(Done {
         result: DataClearResult {
             backup: text(backup.file),
-            registry_backup: backup.registry.map(text),
             rows: plans.iter().map(ItemPlan::rows).sum(),
             files,
             bytes: plans.iter().flat_map(|p| &p.files).map(|f| f.bytes).sum(),
@@ -516,19 +502,5 @@ fn run_clear(core: &Core, items: Vec<Item>, expected: String) -> Result<Done, Rp
         },
         touched: touched.into_iter().collect(),
         store: w.store,
-    })
-}
-
-/// Takes the products out of `agentsi.config.json`, keeping every other line.
-fn edit_registry(root: &Path, ids: &[String]) -> Result<(), String> {
-    let file = root.join(registry::FILE);
-    let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let edited = remove_products(&text, &refs)?;
-    let tmp = root.join(format!("{}.{}.tmp", registry::FILE, std::process::id()));
-    std::fs::write(&tmp, edited).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &file).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
     })
 }

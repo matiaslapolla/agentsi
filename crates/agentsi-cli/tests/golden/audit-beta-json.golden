@@ -6,7 +6,7 @@ exit: 0
   "config": {
     "valid": false,
     "failures": [
-      "Agent \"scout\": Unknown role \"scout\" (no <WORK>/root/plugin/agents/scout.md)",
+      "Agent \"scout\": Unknown role \"scout\" (no role file scout.md)",
       "Overlay \"ghost.md\" belongs to an agent that is not in the roster.",
       "Overlay \"ghost.md\" extends \"nobody\", which is not a global role.",
       "Brief: product.stage \"dreaming\" is not one of idea, building, launched, growing, maintenance.",

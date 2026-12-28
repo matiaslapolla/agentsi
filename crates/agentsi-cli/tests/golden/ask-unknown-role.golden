@@ -2,5 +2,5 @@ exit: 1
 --- stdout
 
 --- stderr
-agentsi ask: Unknown role "nope" (no <WORK>/root/plugin/agents/nope.md)
+agentsi ask: Unknown role "nope" (no role file nope.md)
 

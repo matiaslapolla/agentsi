@@ -56,10 +56,56 @@ pub const TABLES: &[Table] = &[
         columns: &[
             c("id", Text),
             c("name", Text),
-            c("paths", Json),
             c("status", Text),
+            c("position", Int),
+            c("roster", Json),
+            c("stories", Json),
+            c("extra", Json),
         ],
         key: &["id"],
+    },
+    Table {
+        name: "product_folders",
+        columns: &[
+            c("product", Text),
+            c("position", Int),
+            c("path", Text),
+            c("remote", Text),
+            c("root_commit", Text),
+            c("inside", Text),
+        ],
+        key: &["product", "position"],
+    },
+    Table {
+        name: "settings",
+        columns: &[c("key", Text), c("value", Json), c("updated_at", Time)],
+        key: &["key"],
+    },
+    Table {
+        name: "imports",
+        columns: &[
+            c("source", Text),
+            c("path", Text),
+            c("state", Text),
+            c("note", Text),
+            c("at", Time),
+        ],
+        key: &["source"],
+    },
+    Table {
+        name: "role_files",
+        columns: &[c("name", Text), c("body", Text), c("updated_at", Time)],
+        key: &["name"],
+    },
+    Table {
+        name: "voice_sessions",
+        columns: &[c("id", Text), c("touched_at", Int)],
+        key: &["id"],
+    },
+    Table {
+        name: "voice_transcripts",
+        columns: &[c("session", Text), c("body", Text), c("updated_at", Int)],
+        key: &["session"],
     },
     Table {
         name: "documents",

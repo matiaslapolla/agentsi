@@ -1,22 +1,21 @@
 //! The reflection decision: `settleReflection`, `applyProposal` and `targetHash` of
-//! `reflection-decision.ts`, and the allowlist of `workspace-write.ts` for the one
-//! file path that remains. The overlays are rows, so a proposal writes a file only
-//! for a global role.
+//! `reflection-decision.ts`. A target keeps the form of a file path of the versions before
+//! 0.3.0, but the overlays and the global roles are rows.
 
 use super::text;
 use crate::meeting::log::sha256;
+use crate::roles::files::RoleFiles;
 use agentsi_store::read;
 use agentsi_store::reflection::{write_overlay, write_reflections};
 use regex::Regex;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
-use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 static OVERLAY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^workspace/([^/]+)/agents/([^/]+)\.md$").unwrap());
 static GLOBAL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^plugin/agents/[a-z][a-z-]*\.md$").unwrap());
+    LazyLock::new(|| Regex::new(r"^plugin/agents/([a-z][a-z-]*)\.md$").unwrap());
 
 /// The overlay that a target names. Overlays are rows, not files.
 fn overlay_of(target: &str) -> Option<(String, String)> {
@@ -25,69 +24,20 @@ fn overlay_of(target: &str) -> Option<(String, String)> {
 }
 
 /// sha256 of the text of the target, or `None` when it does not exist.
-pub fn target_hash(
-    c: &Connection,
-    target: &str,
-    root: &Path,
-) -> agentsi_store::Result<Option<String>> {
+pub fn target_hash(c: &Connection, target: &str) -> agentsi_store::Result<Option<String>> {
     if let Some((product, agent)) = overlay_of(target) {
         return Ok(read::overlay(c, &product, &agent)?.map(|t| sha256(&t)));
     }
-    Ok(std::fs::read_to_string(root.join(target))
-        .ok()
-        .map(|t| sha256(&t)))
+    let role = GLOBAL.captures(target).map(|m| m[1].to_string());
+    Ok(match RoleFiles::load(c)? {
+        RoleFiles::Stored(files) => role.and_then(|r| files.get(&r).map(|t| sha256(t))),
+        _ => None,
+    })
 }
 
 /// A proposal may only write the overlay of its agent in its product, or a global role file.
 fn allowed_target(product: &str, target: &str, agent: &str) -> bool {
     target == format!("workspace/{product}/agents/{agent}.md") || GLOBAL.is_match(target)
-}
-
-/// Resolves the links of the deepest ancestor that exists, so a link cannot lead a
-/// write out of the allowlist.
-fn real_path(path: &Path) -> std::io::Result<PathBuf> {
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    let mut head = path.to_path_buf();
-    while !head.exists() {
-        let Some(name) = head.file_name().map(|n| n.to_os_string()) else {
-            break;
-        };
-        tail.push(name);
-        head.pop();
-    }
-    let mut real = std::fs::canonicalize(&head)?;
-    real.extend(tail.iter().rev());
-    Ok(real)
-}
-
-/// `writeAllowed` with `allowPlugin`: only `plugin/agents/<name>.md` of the data root,
-/// and never a name with a leading `_`. Any other path is refused.
-pub fn write_role_file(root: &Path, target: &str, content: &str) -> Result<(), String> {
-    let refused = || format!("Path \"{target}\" is outside the workspace write allowlist.");
-    let plain = Path::new(target)
-        .components()
-        .all(|c| matches!(c, Component::Normal(_)));
-    if !plain {
-        return Err(refused());
-    }
-    let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
-    let full = root.join(target);
-    let real = real_path(&full).map_err(|e| e.to_string())?;
-    let relative = real.strip_prefix(&root).map_err(|_| refused())?;
-    let parts: Vec<_> = relative
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let [top, agents, file] = parts.as_slice() else {
-        return Err(refused());
-    };
-    if top != "plugin" || agents != "agents" || !file.ends_with(".md") || file.starts_with('_') {
-        return Err(refused());
-    }
-    if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&full, content).map_err(|e| e.to_string())
 }
 
 /// The insert of the decision of a pending proposal. Returns its id.
@@ -106,27 +56,10 @@ pub fn record_decision(
     )
 }
 
-/// A global role file that an approved proposal writes. The caller writes it after
-/// its last row, so a failed write rolls each row back.
-#[derive(Debug, PartialEq, Eq)]
-pub struct RoleFile {
-    target: String,
-    content: String,
-}
-
-impl RoleFile {
-    pub fn write(&self, root: &Path) -> Result<(), String> {
-        write_role_file(root, &self.target, &self.content)
-    }
-}
-
 /// How a reflection decision ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Settled {
-    Approved {
-        /// `None` for an overlay, which is a row, and for a retry.
-        role_file: Option<RoleFile>,
-    },
+    Approved,
     Rejected,
     /// The target changed since the proposal, so nothing was applied.
     Stale,
@@ -151,12 +84,8 @@ fn set_status(
 /// Approval first checks that the target still has the hash that it had when the
 /// proposal was made. Settling again with the same verdict returns the earlier
 /// outcome, so a retry works.
-///
-/// `root` is the data root. This function writes no file: `Settled::Approved` hands the
-/// caller the role file to write.
 pub fn settle(
     tx: &Transaction,
-    root: &Path,
     product: &str,
     reflection_id: &str,
     approve: bool,
@@ -175,7 +104,7 @@ pub fn settle(
     let verdict = if approve { "approved" } else { "rejected" };
     if status == verdict {
         return Ok(if approve {
-            Settled::Approved { role_file: None }
+            Settled::Approved
         } else {
             Settled::Rejected
         });
@@ -200,7 +129,7 @@ pub fn settle(
         )));
     }
     let wanted = proposal.get("target_hash").and_then(Value::as_str);
-    if target_hash(tx, target, root)?.as_deref() != wanted {
+    if target_hash(tx, target)?.as_deref() != wanted {
         set_status(tx, product, entries, index, "stale")?;
         return Ok(Settled::Stale);
     }
@@ -208,16 +137,16 @@ pub fn settle(
     let content = text(&proposal, "content");
     if let Some((owner, agent)) = overlay_of(target) {
         write_overlay(tx, &owner, &agent, content)?;
-        set_status(tx, product, entries, index, "approved")?;
-        return Ok(Settled::Approved { role_file: None });
+    } else if let Some(role) = GLOBAL.captures(target) {
+        tx.execute(
+            "insert into role_files (name, body, updated_at)
+             values (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+             on conflict (name) do update set body = excluded.body, updated_at = excluded.updated_at",
+            [&role[1], content],
+        )?;
     }
     set_status(tx, product, entries, index, "approved")?;
-    Ok(Settled::Approved {
-        role_file: Some(RoleFile {
-            target: target.into(),
-            content: content.into(),
-        }),
-    })
+    Ok(Settled::Approved)
 }
 
 #[cfg(test)]
@@ -233,14 +162,14 @@ mod tests {
     }
 
     struct Db {
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
         conn: Connection,
     }
 
     fn db() -> Db {
         let dir = tempfile::tempdir().unwrap();
         let conn = open_writer(&dir.path().join("agentsi.db")).unwrap();
-        Db { dir, conn }
+        Db { _dir: dir, conn }
     }
 
     const OVERLAY_TARGET: &str = "workspace/p/agents/dev.md";
@@ -248,11 +177,10 @@ mod tests {
     #[test]
     fn approval_writes_the_overlay_and_marks_the_proposal() {
         let mut d = db();
-        let root = d.dir.path().to_path_buf();
         let tx = d.conn.transaction().unwrap();
         write_reflections(&tx, "p", &[entry("pending", OVERLAY_TARGET, Value::Null)]).unwrap();
-        let got = settle(&tx, &root, "p", "r-1", true).unwrap();
-        assert_eq!(got, Settled::Approved { role_file: None });
+        let got = settle(&tx, "p", "r-1", true).unwrap();
+        assert_eq!(got, Settled::Approved);
         let body = read::overlay(&tx, "p", "dev").unwrap().unwrap();
         assert!(body.contains("New."));
         let stored = read::reflections(&tx, "p").unwrap();
@@ -262,42 +190,28 @@ mod tests {
     #[test]
     fn a_target_that_changed_makes_the_proposal_stale_and_applies_nothing() {
         let mut d = db();
-        let root = d.dir.path().to_path_buf();
         let tx = d.conn.transaction().unwrap();
         write_overlay(&tx, "p", "dev", "someone wrote this").unwrap();
         write_reflections(&tx, "p", &[entry("pending", OVERLAY_TARGET, Value::Null)]).unwrap();
-        assert_eq!(
-            settle(&tx, &root, "p", "r-1", true).unwrap(),
-            Settled::Stale
-        );
+        assert_eq!(settle(&tx, "p", "r-1", true).unwrap(), Settled::Stale);
         let body = read::overlay(&tx, "p", "dev").unwrap().unwrap();
         assert_eq!(body, "someone wrote this");
         assert_eq!(
             read::reflections(&tx, "p").unwrap()[0]["proposal"]["status"],
             "stale"
         );
-        assert_eq!(
-            settle(&tx, &root, "p", "r-1", true).unwrap(),
-            Settled::Stale
-        );
+        assert_eq!(settle(&tx, "p", "r-1", true).unwrap(), Settled::Stale);
     }
 
     #[test]
     fn a_rejection_writes_no_overlay_and_a_retry_gives_the_same_outcome() {
         let mut d = db();
-        let root = d.dir.path().to_path_buf();
         let tx = d.conn.transaction().unwrap();
         write_reflections(&tx, "p", &[entry("pending", OVERLAY_TARGET, Value::Null)]).unwrap();
-        assert_eq!(
-            settle(&tx, &root, "p", "r-1", false).unwrap(),
-            Settled::Rejected
-        );
+        assert_eq!(settle(&tx, "p", "r-1", false).unwrap(), Settled::Rejected);
         assert!(read::overlay(&tx, "p", "dev").unwrap().is_none());
-        assert_eq!(
-            settle(&tx, &root, "p", "r-1", false).unwrap(),
-            Settled::Rejected
-        );
-        let other = settle(&tx, &root, "p", "r-1", true).unwrap();
+        assert_eq!(settle(&tx, "p", "r-1", false).unwrap(), Settled::Rejected);
+        let other = settle(&tx, "p", "r-1", true).unwrap();
         assert_eq!(
             other,
             Settled::Refused("The proposal of \"r-1\" is already rejected.".into())
@@ -307,12 +221,11 @@ mod tests {
     #[test]
     fn a_reflection_without_a_proposal_is_reported() {
         let mut d = db();
-        let root = d.dir.path().to_path_buf();
         let tx = d.conn.transaction().unwrap();
         write_reflections(&tx, "p", &[json!({"id": "r-1", "proposal": null})]).unwrap();
         for id in ["r-1", "r-9"] {
             assert_eq!(
-                settle(&tx, &root, "p", id, true).unwrap(),
+                settle(&tx, "p", id, true).unwrap(),
                 Settled::MissingProposal(format!("Reflection \"{id}\" has no proposal in p."))
             );
         }
@@ -321,7 +234,6 @@ mod tests {
     #[test]
     fn a_proposal_may_write_only_its_overlay_or_a_global_role() {
         let mut d = db();
-        let root = d.dir.path().to_path_buf();
         let tx = d.conn.transaction().unwrap();
         for target in [
             "workspace/q/agents/dev.md",
@@ -329,51 +241,35 @@ mod tests {
             "packages/core/src/check.ts",
             "plugin/agents/../../x.md",
             "plugin/skills/agentsi/SKILL.md",
+            "plugin/agents/_shared.md",
+            "plugin/agents/dev.txt",
+            "plugin/agents/sub/dev.md",
+            "../outside.md",
+            "/etc/x.md",
         ] {
             write_reflections(&tx, "p", &[entry("pending", target, Value::Null)]).unwrap();
-            let got = settle(&tx, &root, "p", "r-1", true).unwrap();
+            let got = settle(&tx, "p", "r-1", true).unwrap();
             assert!(matches!(got, Settled::Refused(_)), "{target}: {got:?}");
         }
     }
 
     #[test]
-    fn the_allowlist_refuses_each_path_but_a_global_role_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join("plugin/agents")).unwrap();
-        for target in [
-            "packages/core/src/check.ts",
-            "plugin/agents/_shared.md",
-            "plugin/agents/dev.txt",
-            "plugin/agents/sub/dev.md",
-            "plugin/skills/agentsi/SKILL.md",
-            "../outside.md",
-            "/etc/x.md",
-        ] {
-            let got = write_role_file(root, target, "x");
-            assert_eq!(
-                got,
-                Err(format!(
-                    "Path \"{target}\" is outside the workspace write allowlist."
-                ))
-            );
-        }
-        write_role_file(root, "plugin/agents/dev.md", "new").unwrap();
-        let text = std::fs::read_to_string(root.join("plugin/agents/dev.md")).unwrap();
-        assert_eq!(text, "new");
-    }
-
-    #[test]
-    fn a_link_cannot_lead_a_write_out_of_the_allowlist() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("root");
-        let outside = dir.path().join("outside");
-        std::fs::create_dir_all(root.join("plugin")).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("plugin/agents")).unwrap();
-        let got = write_role_file(&root, "plugin/agents/dev.md", "x");
-        assert!(got.is_err());
-        assert!(!outside.join("dev.md").exists());
+    fn approval_of_a_global_role_changes_its_row() {
+        let mut d = db();
+        let tx = d.conn.transaction().unwrap();
+        let target = "plugin/agents/dev.md";
+        assert_eq!(target_hash(&tx, target).unwrap(), None, "a builtin role");
+        tx.execute(
+            "insert into role_files (name, body, updated_at) values ('dev', 'old', 'x')",
+            [],
+        )
+        .unwrap();
+        let hash = target_hash(&tx, target).unwrap();
+        assert_eq!(hash, Some(sha256("old")));
+        write_reflections(&tx, "p", &[entry("pending", target, json!(hash))]).unwrap();
+        assert_eq!(settle(&tx, "p", "r-1", true).unwrap(), Settled::Approved);
+        let files = RoleFiles::load(&tx).unwrap();
+        assert!(files.read("dev").unwrap().contains("New."));
     }
 
     #[test]

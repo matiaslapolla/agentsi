@@ -549,9 +549,17 @@ pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 /// Opens the Kokoro voice with the standard folders and `espeak-ng`.
 pub fn open_voice() -> OpenEngine {
     Box::new(|| {
-        agentsi_voice::tts::Voice::open(agentsi_voice::tts::Options::standard())
-            .map(|v| Box::new(v) as Box<dyn Engine>)
-            .map_err(|e| e.to_string())
+        use agentsi_voice::tts::{Options, Voice};
+        let settings = crate::link::settings().unwrap_or_else(|e| {
+            eprintln!("agentsi-pill: the voices of the settings were not read: {e}");
+            Default::default()
+        });
+        Voice::open(Options {
+            settings,
+            ..Options::standard()
+        })
+        .map(|v| Box::new(v) as Box<dyn Engine>)
+        .map_err(|e| e.to_string())
     })
 }
 
@@ -635,9 +643,14 @@ where
         .map_err(|e| e.to_string())
 }
 
-/// Opens the output device that `wanted` names. The stream starts paused.
-pub fn open_cpal(wanted: Option<String>) -> OpenOutput {
+/// Opens the output device that the settings name. The stream starts paused.
+pub fn open_cpal(devices: crate::config::Devices) -> OpenOutput {
     Box::new(move |shared| {
+        let wanted = devices
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .output
+            .clone();
         let device = crate::audio::output_device(wanted.as_deref())?;
         let (config, format) = pick(&device)?;
         let stream = match format {

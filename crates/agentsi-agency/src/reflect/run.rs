@@ -86,7 +86,7 @@ fn read_minutes(c: &Connection, product: &str) -> agentsi_store::Result<Vec<Valu
         .collect())
 }
 
-fn read_evidence(c: &Connection, root: &Path, product: &Product, now_ms: i64) -> Result<Evidence> {
+fn read_evidence(c: &Connection, product: &Product, now_ms: i64) -> Result<Evidence> {
     let p = &product.id;
     let reflections = read::reflections(c, p)?;
     let log = read::meeting_log(c, p)?;
@@ -107,7 +107,7 @@ fn read_evidence(c: &Connection, root: &Path, product: &Product, now_ms: i64) ->
             .collect();
         new_sources.push((agent, sources));
     }
-    let ready = audit::audit(c, root, product, now_ms)?.ready_to_reflect;
+    let ready = audit::audit(c, product, now_ms)?.ready_to_reflect;
     // A brief that does not read counts as none, as `readBriefXml` does.
     let brief_xml = read::brief(c, p).ok().flatten().map(|b| brief_xml(&b));
     Ok(Evidence {
@@ -334,7 +334,7 @@ pub fn reflect(env: &Env, product_id: &str, o: &Options) -> Result<ReflectOutcom
     let now_ms = clock::now_ms();
     let e = env
         .store
-        .read(|c| Ok(read_evidence(c, env.root, &product, now_ms)))??;
+        .read(|c| Ok(read_evidence(c, &product, now_ms)))??;
 
     let agents = agents_of(&e);
     let proposing = !o.memory_only && !e.ready.is_empty();

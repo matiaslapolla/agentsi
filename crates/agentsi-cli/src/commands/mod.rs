@@ -21,6 +21,7 @@ mod reflect;
 mod render;
 mod reset;
 mod roles;
+mod settings;
 mod snapshot;
 mod status;
 mod story;
@@ -103,7 +104,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     command(
         "backup",
-        "Dump the database and copy the registry into the backups folder of the data root",
+        "Copy the database, which holds all the data, into its backups folder",
         backup::USAGE,
         backup::run,
     ),
@@ -216,6 +217,12 @@ pub const COMMANDS: &[Command] = &[
         "Render the audio of a meeting",
         render::USAGE,
         render::run,
+    ),
+    command(
+        "settings",
+        "List, read and change the settings",
+        settings::USAGE,
+        settings::run,
     ),
     command(
         "voice",

@@ -119,6 +119,7 @@ fn a_framed_client_that_never_reads_cannot_fill_the_memory_of_the_core() {
 /// client that starts a core in that moment starts one again.
 #[test]
 fn a_client_starts_the_core_again_when_the_lock_frees_late() {
+    common::own_environment();
     let dir = TempDir::new();
     let socket = dir.socket();
     let _guard = CoreProc::adopt(socket.clone());
@@ -152,6 +153,7 @@ fn a_client_starts_the_core_again_when_the_lock_frees_late() {
 /// a core in a tight loop.
 #[test]
 fn a_client_waits_for_a_long_stop_and_does_not_start_cores_in_a_loop() {
+    common::own_environment();
     let dir = TempDir::new();
     let socket = dir.socket();
     let _guard = CoreProc::adopt(socket.clone());

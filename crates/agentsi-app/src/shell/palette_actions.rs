@@ -1,21 +1,23 @@
 //! What the shell does for the entries of `agentsi-desktop-palette-more.md`: the second steps
 //! of the palette, the open tabs, a found file, "Reopen closed tab", the next space, a restart
-//! of the core and a read of the settings files.
+//! of the core and a read of the settings.
 
 use agentsi_proto::core_api::{Empty, Shutdown};
 use agentsi_proto::git_api::{GitBranches, GitBranchesResult, GitRepoParams};
+use futures::StreamExt as _;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::{Ask, Shell, shell_argv};
 use crate::favorites::FavoritesGlobal;
 use crate::look::LookGlobal;
-use crate::model::ProductRef;
+use crate::model::{CoreState, ProductRef};
 use crate::palette::{Closed, ClosedTab, Opened};
 use crate::prompt::{Choice, Prompt};
 use crate::screens::desk_model::Field as DeskField;
 use crate::screens::git::Tab as GitTab;
 use crate::screens::parts::Live;
+use crate::shelf::{Shelf, ShelfEvent};
 use crate::tabs::SpaceId;
 use crate::tree::ItemKey;
 
@@ -308,8 +310,9 @@ impl Shell {
     /// Stops the core of this device and starts the app again, which starts a new core. The
     /// layout saves first, and the panes of the old terminals drop at the next start.
     fn restart_core(&mut self, cx: &mut Context<Self>) {
-        let call = self.core.read(cx).link.call::<Shutdown>(&Empty {});
+        // The core takes the last settings before it stops.
         self.before_quit(cx);
+        let call = self.core.read(cx).link.call::<Shutdown>(&Empty {});
         cx.spawn(async move |_, cx| {
             let stopped = call.await;
             // The core removes its socket when it exits: a new app before that would attach
@@ -341,20 +344,74 @@ impl Shell {
         .detach();
     }
 
-    /// Reads each settings file of the app again: the keys, the appearance, the terminal, the
-    /// alerts, the labels and colors, and the favorites.
-    pub(super) fn reload_settings_files(&mut self, cx: &mut Context<Self>) {
-        crate::keys::reload(cx);
-        crate::appearance::reload(cx);
-        crate::terminal_settings::reload(cx);
-        crate::alerts_file::reload(cx);
-        if let Some(look) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
-            look.update(cx, |l, cx| l.reload(cx));
+    /// Reads the settings again, for the owner who wants to be sure of what is in effect.
+    pub(super) fn reload_settings(&mut self, cx: &mut Context<Self>) {
+        let core = self.core.clone();
+        read_settings(&core, cx);
+        self.notice("Read the settings again.", cx);
+    }
+}
+
+/// Makes `shelf` the settings of the window. With `save`, each change goes to the core.
+pub fn keep_settings(shelf: &Shelf, core: &Entity<CoreState>, save: bool, cx: &mut App) {
+    cx.set_global(shelf.clone());
+    if !shelf.is_ready() {
+        read_settings(core, cx);
+    }
+    if !save {
+        return;
+    }
+    let mut events = shelf.send_to(core.read(cx).link.clone());
+    let core = core.clone();
+    cx.spawn(async move |cx| {
+        while let Some(event) = events.next().await {
+            cx.update(|cx| match event {
+                ShelfEvent::Fetch => read_settings(&core, cx),
+                // The section of the setting shows the reason.
+                ShelfEvent::Failed => cx.refresh_windows(),
+            });
         }
-        if let Some(list) = FavoritesGlobal::get(cx) {
-            list.update(cx, |l, cx| l.reload(cx));
+    })
+    .detach();
+}
+
+/// Reads the settings of the core and applies the sections that changed.
+pub(super) fn read_settings(core: &Entity<CoreState>, cx: &mut App) {
+    let Some(shelf) = cx.try_global::<Shelf>().cloned() else {
+        return;
+    };
+    let link = core.read(cx).link.clone();
+    cx.spawn(async move |cx| {
+        let changed = shelf.fetch(&link).await;
+        cx.update(|cx| apply_settings(&changed, cx));
+    })
+    .detach();
+}
+
+/// Applies the settings of `sections` to the window. The layout is not one of them: this window
+/// has its own, and the next save writes it.
+pub(super) fn apply_settings(sections: &[String], cx: &mut App) {
+    for section in sections {
+        match section.as_str() {
+            "keys" => crate::keys::reload(cx),
+            "appearance" => crate::appearance::reload(cx),
+            "terminal" => crate::terminal_settings::reload(cx),
+            "alerts" => crate::alerts_file::reload(cx),
+            "features" => crate::features::reload(cx),
+            "look" => {
+                if let Some(look) = cx.try_global::<LookGlobal>().map(|g| g.0.clone()) {
+                    look.update(cx, |l, cx| l.reload(cx));
+                }
+            }
+            "favorites" => {
+                if let Some(list) = FavoritesGlobal::get(cx) {
+                    list.update(cx, |l, cx| l.reload(cx));
+                }
+            }
+            _ => {}
         }
-        self.notice("Read the settings files again.", cx);
+    }
+    if !sections.is_empty() {
         cx.refresh_windows();
     }
 }

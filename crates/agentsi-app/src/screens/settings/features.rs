@@ -1,5 +1,5 @@
 //! The Features section: one toggle for each feature page, with one line on the feature. A click
-//! applies the toggle with no restart and saves it in `features.toml` (see `crate::features`).
+//! applies the toggle with no restart and saves it (see `crate::features`).
 //! A tab of a page that is open when its toggle goes off stays open.
 
 use agentsi_ui::components::Switch;

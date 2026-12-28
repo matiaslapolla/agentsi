@@ -1,4 +1,4 @@
-//! The Git section: the shared table of `git.toml`. A product overrides keys on its git screen.
+//! The Git section: the shared git settings. A product overrides keys on its git screen.
 
 use agentsi_ui::tokens::{size, space, text};
 use gpui_kit::*;

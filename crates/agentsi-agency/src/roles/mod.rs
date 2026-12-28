@@ -1,6 +1,6 @@
 //! The roles (U21): the roster, the overlays, the specialists, and the
 //! `apply` and `reset` that write them. Ports `roles.ts`, `overlays.ts`,
-//! `roster.ts`, `roster-apply.ts`, `reset.ts` and `registry-edit.ts` of
+//! `roster.ts`, `roster-apply.ts` and `reset.ts` of
 //! `packages/core`. `validate` is `roster::validate_roster` of U16.
 
 pub mod apply;
@@ -8,7 +8,6 @@ pub mod files;
 pub mod general;
 pub mod load;
 pub mod picker;
-pub mod registry_edit;
 pub mod reset;
 
 use crate::error::Error as AgencyError;

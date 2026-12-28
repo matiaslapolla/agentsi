@@ -13,8 +13,9 @@ pub mod voices;
 pub use audio::RATE;
 pub use kokoro::Kokoro;
 pub use phonemes::{Espeak, G2p};
-pub use voices::{Lexicon, VoiceRef, Voices};
+pub use voices::{Lexicon, VoiceRef, Voices, builtin_values};
 
+use agentsi_proto::settings::Values;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -57,18 +58,18 @@ impl std::error::Error for Error {}
 pub struct Options {
     /// `<models>/catalog/kokoro/` holds the model. `None` uses `agentsi_models::default_root`.
     pub models: Option<PathBuf>,
-    /// The data root, for `voices.toml` and `lexicon.toml`. `None` uses the default files.
-    pub data_root: Option<PathBuf>,
+    /// The settings of the sections `voices` and `lexicon`.
+    pub settings: Values,
     /// The phonemizer. `None` finds `espeak-ng`.
     pub g2p: Option<Box<dyn G2p + Send>>,
 }
 
 impl Options {
-    /// The default folders and the `espeak-ng` program.
+    /// The default folder, the voices of the build and the `espeak-ng` program.
     pub fn standard() -> Options {
         Options {
             models: None,
-            data_root: voices::data_root(),
+            settings: Values::new(),
             g2p: None,
         }
     }
@@ -85,9 +86,8 @@ impl Voice {
     /// Loads the model and the settings, and runs the model once. It takes about two
     /// seconds, so the pill does it at start.
     pub fn open(options: Options) -> Result<Voice, Error> {
-        let root = options.data_root.as_deref();
-        let voices = Voices::load(root).map_err(Error::Config)?;
-        let lexicon = Lexicon::load(root, &voices.lang).map_err(Error::Config)?;
+        let voices = Voices::of(&options.settings).map_err(Error::Config)?;
+        let lexicon = Lexicon::of(&options.settings, &voices.lang);
         let g2p: Box<dyn G2p + Send> = match options.g2p {
             Some(g) => g,
             None => Box::new(Espeak::find(&voices.lang).ok_or(Error::NoEspeak)?),

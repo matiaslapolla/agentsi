@@ -1,6 +1,5 @@
-//! `agentsi backup [--keep <n>]`: a SQLite online backup of the database and a copy of
-//! the registry, both into `<data root>/backups/`. The core makes the copy with
-//! `data.backup`, so the file is complete while the core writes.
+//! `agentsi backup [--keep <n>]`: a SQLite online backup of the database, which holds
+//! all the data, into `<data root>/backups/`. The core makes the copy with `data.backup`, so the file is complete while the core writes.
 
 use super::Fail;
 use crate::args::{self, Kind};
@@ -29,9 +28,6 @@ pub fn run(argv: &[String]) -> Result<i32, Fail> {
     let mut core = Core::connect()?;
     let done = core.call::<DataBackup>(&DataBackupParams { keep })?;
     println!("Backup: {}", done.file);
-    if let Some(registry) = done.registry {
-        println!("Registry: {registry}");
-    }
     if !done.removed.is_empty() {
         println!("Removed: {}", done.removed.join(", "));
     }

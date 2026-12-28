@@ -24,7 +24,7 @@ pub enum ClearKind {
     RoleLearning,
     /// The `audio/` folders of one product or of all, and their listens.
     CallAudio,
-    /// The files of `voice/transcripts/`, all or older than a date.
+    /// The transcripts of voice mode, all or older than a date.
     VoiceTranscripts,
     /// `logs/hook.log`.
     Logs,
@@ -71,7 +71,7 @@ pub struct ClearItemPlan {
     pub rows: u64,
     /// The sum of the bytes of `files`.
     pub bytes: u64,
-    /// True when the delete removes a product from the registry `agentsi.config.json`.
+    /// True when the delete removes a product from the registry.
     pub registry: bool,
 }
 
@@ -88,6 +88,9 @@ pub struct DataClearPlanResult {
     /// Pass it to `data.clear`. It holds for 5 minutes.
     pub plan_id: String,
     pub data_root: String,
+    /// The folder that AgentSI used before, when the data moved. No delete touches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_data_root: Option<String>,
     /// The size of the data root now, without the database file shrunk by the delete.
     pub root_bytes: u64,
     pub items: Vec<ClearItemPlan>,
@@ -129,8 +132,6 @@ pub struct ClearFailure {
 pub struct DataClearResult {
     /// The backup that ran before the delete.
     pub backup: String,
-    /// The copy of the registry in the backup folder.
-    pub registry_backup: Option<String>,
     /// The rows deleted, equal to `rows` of the plan.
     pub rows: u64,
     /// The files and folders removed.

@@ -1,4 +1,4 @@
-//! `<config>/agentsi/terminal.toml`: the terminal settings.
+//! The settings `terminal.*`, in the form of the old `terminal.toml`: the terminal settings.
 //!
 //! ```toml
 //! font_size = 13            # 9 to 24 px
@@ -13,42 +13,20 @@
 //! link_modifier = "ctrl"   # ctrl or none: what a click on a link needs to open it
 //! ```
 //!
-//! - A missing file means the defaults. An unknown key, a bad value or a file that does not
-//!   parse gives the default for that part and one line in [`note`]. The app starts anyway.
-//! - [`change`] applies a value at once and saves it. A file that does not parse is not
-//!   overwritten, as `keys.toml` is not.
+//! - No setting means the defaults. An unknown key or a bad value
+//!   gives the default for that part and one line in [`note`]. The app starts anyway.
+//! - [`change`] applies a value at once and saves it.
 //! - A `shell` that names no program on this device gives `$SHELL`, else `/bin/sh`, and one line
 //!   in [`note`].
 
-use std::path::{Path, PathBuf};
+use crate::shelf::Doc;
+use std::path::Path;
 
 use agentsi_ui::appearance::{
     CursorBlink, CursorStyle, LinkModifier, TerminalPalette, TerminalSettings,
 };
 use gpui_kit::{App, Global, SharedString};
-use toml_edit::{DocumentMut, Item, value};
-
-pub const FILE_NAME: &str = "terminal.toml";
-
-/// `<config>/agentsi/terminal.toml`.
-pub fn path() -> Option<PathBuf> {
-    crate::layout::path().map(|p| p.with_file_name(FILE_NAME))
-}
-
-/// The file in `path`, and one line for the owner when something in it cannot be used.
-pub fn read(path: &Path) -> (TerminalSettings, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (TerminalSettings::default(), None),
-        Err(e) => (
-            TerminalSettings::default(),
-            Some(format!(
-                "{} cannot be read: {e}. The default terminal settings stay.",
-                path.display()
-            )),
-        ),
-    }
-}
+use toml_edit::{Item, value};
 
 /// The value of a line height, when it is one of the steps of 0.05 from 1.0 to 1.6.
 fn line_height_of(item: &Item) -> Option<f32> {
@@ -61,21 +39,9 @@ fn line_height_of(item: &Item) -> Option<f32> {
     (on_step && TerminalSettings::LINE_HEIGHTS.contains(&v)).then_some(v)
 }
 
-fn parse(text: &str, path: &Path) -> (TerminalSettings, Option<String>) {
-    let doc: DocumentMut = match text.parse() {
-        Ok(d) => d,
-        Err(e) => {
-            let e: toml_edit::TomlError = e;
-            return (
-                TerminalSettings::default(),
-                Some(format!(
-                    "{} does not parse: {}. The default terminal settings stay.",
-                    path.display(),
-                    e.message()
-                )),
-            );
-        }
-    };
+/// The settings of `from`, and one line for the owner when something in them cannot be used.
+pub fn read(from: &Doc) -> (TerminalSettings, Option<String>) {
+    let doc = from.read();
     let mut problems = Vec::new();
     let mut t = TerminalSettings::default();
     for (key, item) in doc.iter() {
@@ -138,44 +104,47 @@ fn parse(text: &str, path: &Path) -> (TerminalSettings, Option<String>) {
     }
     let note = (!problems.is_empty()).then(|| {
         format!(
-            "{}: {} The default stays for each of these.",
-            path.display(),
+            "{} The default stays for each of these.",
             problems.join(" ")
         )
     });
     (t, note)
 }
 
-/// The file and the line about it, kept as a global so the settings screen shows them.
+/// The settings and the line about them, kept as a global so the settings screen shows them.
 #[derive(Clone, Debug, Default)]
 pub struct Setting {
-    path: Option<PathBuf>,
+    doc: Option<Doc>,
     note: Option<String>,
 }
 
 impl Global for Setting {}
 
-/// Reads the file at `path` and makes it the terminal settings of the app. The app calls this
+/// Makes the settings of `doc` the terminal settings of the app. The app calls this
 /// once, at start.
-/// Reads the file of `install` again and applies it.
+/// Reads the settings of `install` again and applies them.
 pub fn reload(cx: &mut App) {
-    let path = cx.try_global::<Setting>().and_then(|s| s.path.clone());
-    install(cx, path);
+    let doc = cx.try_global::<Setting>().and_then(|s| s.doc.clone());
+    install(cx, doc);
 }
 
-pub fn install(cx: &mut App, path: Option<PathBuf>) {
-    let (settings, note) = match &path {
-        Some(p) => read(p),
+pub fn install(cx: &mut App, doc: Option<Doc>) {
+    let (settings, note) = match &doc {
+        Some(d) => read(d),
         None => (TerminalSettings::default(), None),
     };
     let note = join(note, shell_of(&settings.shell, env_shell().as_deref()).1);
-    cx.set_global(Setting { path, note });
+    cx.set_global(Setting { doc, note });
     settings.apply(cx);
 }
 
-/// The line about the file, or none when it is whole.
+/// The line about the settings, or none when they are whole.
 pub fn note(cx: &App) -> Option<String> {
-    cx.try_global::<Setting>().and_then(|s| s.note.clone())
+    cx.try_global::<Setting>().and_then(|s| {
+        s.note
+            .clone()
+            .or_else(|| s.doc.as_ref().and_then(Doc::error))
+    })
 }
 
 /// Applies `f` to the settings in effect and saves the result. The panes change at once, even
@@ -184,9 +153,9 @@ pub fn change(cx: &mut App, f: impl FnOnce(&mut TerminalSettings)) -> Result<(),
     let mut next = TerminalSettings::get(cx);
     f(&mut next);
     next.clone().apply(cx);
-    let saved = match cx.try_global::<Setting>().and_then(|s| s.path.clone()) {
-        Some(path) => write(&path, &next),
-        None => Err("There is no config folder, so the terminal settings cannot be saved.".into()),
+    let saved = match cx.try_global::<Setting>().and_then(|s| s.doc.clone()) {
+        Some(doc) => write(&doc, &next),
+        None => Err("The settings are not open, so the terminal settings cannot be saved.".into()),
     };
     let mut setting = cx.try_global::<Setting>().cloned().unwrap_or_default();
     setting.note = join(
@@ -249,8 +218,8 @@ pub fn scrollback_bytes(cx: &App) -> usize {
     usize::from(TerminalSettings::get(cx).scrollback_mb) * 1_000_000
 }
 
-fn write(path: &Path, t: &TerminalSettings) -> Result<(), String> {
-    crate::keys::edit(path, |doc| {
+fn write(to: &Doc, t: &TerminalSettings) -> Result<(), String> {
+    to.edit(|doc| {
         doc["font_size"] = value(i64::from(t.font_size));
         // The steps of 0.05 keep two decimals, so the file shows 1.25 and not 1.2500000476837158.
         doc["line_height"] = value((f64::from(t.line_height) * 100.).round() / 100.);
@@ -270,7 +239,7 @@ fn write(path: &Path, t: &TerminalSettings) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn tempdir(name: &str) -> PathBuf {
+    fn tempdir(name: &str) -> std::path::PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -282,12 +251,19 @@ mod tests {
     }
 
     fn of(text: &str) -> (TerminalSettings, Option<String>) {
-        parse(text, Path::new("terminal.toml"))
+        read(&Doc::text("terminal", text))
+    }
+
+    #[test]
+    fn the_choices_and_the_defaults_are_the_ones_of_the_cli() {
+        let doc = Doc::text("terminal", "");
+        write(&doc, &TerminalSettings::default()).unwrap();
+        doc.agrees_with_the_catalogue(|d| read(d).1);
     }
 
     #[test]
     fn no_file_gives_the_defaults_of_the_spec_and_no_note() {
-        let (t, note) = read(&tempdir("missing").join(FILE_NAME));
+        let (t, note) = read(&Doc::file(&tempdir("missing").join("terminal.toml")));
         assert_eq!(note, None);
         assert_eq!(t, TerminalSettings::default());
         assert_eq!(
@@ -372,16 +348,9 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_does_not_parse_gives_the_defaults_and_one_note() {
-        let (t, note) = of("font_size = = 3");
-        assert_eq!(t, TerminalSettings::default());
-        assert!(note.unwrap().contains("does not parse"));
-    }
-
-    #[test]
-    fn a_saved_value_reads_back_and_comments_stay() {
-        let path = tempdir("save").join(FILE_NAME);
-        std::fs::write(&path, "# my terminal\nfont_size = 15\n").unwrap();
+    fn a_saved_value_reads_back() {
+        let path = tempdir("save").join("terminal.toml");
+        std::fs::write(&path, "font_size = 15\n").unwrap();
         let t = TerminalSettings {
             font_size: 18,
             line_height: 1.35,
@@ -389,10 +358,9 @@ mod tests {
             palette: TerminalPalette::AgentsiDark,
             ..TerminalSettings::default()
         };
-        write(&path, &t).unwrap();
-        assert_eq!(read(&path), (t, None));
+        write(&Doc::file(&path), &t).unwrap();
+        assert_eq!(read(&Doc::file(&path)), (t, None));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("# my terminal"));
         assert!(text.contains("line_height = 1.35"), "{text}");
     }
 
@@ -417,10 +385,10 @@ mod tests {
 
     #[gpui::test]
     fn a_bad_shell_in_the_file_gives_one_note_line(cx: &mut gpui::TestAppContext) {
-        let path = tempdir("shell").join(FILE_NAME);
+        let path = tempdir("shell").join("terminal.toml");
         std::fs::write(&path, "shell = \"/no/such/fish\"\nfont_size = 99\n").unwrap();
         cx.update(agentsi_ui::init);
-        cx.update(|cx| install(cx, Some(path)));
+        cx.update(|cx| install(cx, Some(Doc::file(&path))));
         let line = cx.update(|cx| note(cx)).expect("a note");
         assert_eq!(line.lines().count(), 1, "{line}");
         assert!(line.contains("font_size must be"), "{line}");
@@ -429,13 +397,5 @@ mod tests {
             "{line}"
         );
         assert_ne!(cx.update(|cx| local_shell(cx)), "/no/such/fish");
-    }
-
-    #[test]
-    fn a_file_that_does_not_parse_is_not_overwritten() {
-        let path = tempdir("broken").join(FILE_NAME);
-        std::fs::write(&path, "font_size = = x").unwrap();
-        assert!(write(&path, &TerminalSettings::default()).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "font_size = = x");
     }
 }

@@ -38,6 +38,10 @@ fn write_and_read(name: &'static str) {
     assert_eq!(read, vec![written], "{name} gives back the row it took");
 }
 
+fn newest() -> i64 {
+    agentsi_store::db::MIGRATIONS.last().unwrap().0.into()
+}
+
 macro_rules! table_tests {
     ($($name:ident),* $(,)?) => {
         $(#[test] fn $name() { write_and_read(stringify!($name)); })*
@@ -53,6 +57,12 @@ macro_rules! table_tests {
 
 table_tests!(
     products,
+    product_folders,
+    settings,
+    imports,
+    role_files,
+    voice_sessions,
+    voice_transcripts,
     documents,
     index_state,
     minutes,
@@ -201,7 +211,7 @@ fn the_store_sets_wal_foreign_keys_and_the_migration_number() {
             ))
         })
         .unwrap();
-    assert_eq!((mode.as_str(), version, fk), ("wal", 4, 1));
+    assert_eq!((mode.as_str(), version, fk), ("wal", newest(), 1));
     drop(store);
     // A second open applies nothing and keeps the rows.
     let again = Store::open(&dir.path().join("agentsi.db")).unwrap();
@@ -209,7 +219,7 @@ fn the_store_sets_wal_foreign_keys_and_the_migration_number() {
         again
             .read(|c| Ok(c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?))
             .unwrap(),
-        4
+        newest()
     );
 }
 
@@ -236,7 +246,7 @@ fn a_database_of_the_first_migration_opens_with_the_later_migrations() {
             ))
         })
         .unwrap();
-    assert_eq!((version, tickets, desk, products), (4, 0, 0, 1));
+    assert_eq!((version, tickets, desk, products), (newest(), 0, 0, 1));
 }
 
 #[test]

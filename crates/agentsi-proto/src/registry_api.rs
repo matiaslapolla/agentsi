@@ -1,6 +1,6 @@
-//! `registry.get` and `registry.update`: the owner block and the products of
-//! `agentsi.config.json`, for the settings and the setup screen. The registry stays a
-//! file (ADR 0003). `registry.update` makes no commit.
+//! The `registry` namespace: the owner, the products and their folders. The data is in
+//! `agentsi.db`. A folder that moved is found again with `registry.candidates`, and
+//! `registry.relink` gives it to the product. Nothing relinks a folder alone.
 
 use crate::agency_api::Owner;
 use crate::method::{Catalog, Method};
@@ -9,7 +9,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub fn register(c: &mut Catalog) {
-    c.method::<RegistryGet>().method::<RegistryUpdate>();
+    c.method::<RegistryGet>()
+        .method::<RegistryUpdate>()
+        .method::<RegistryCandidates>()
+        .method::<RegistryRelink>();
 }
 
 /// A product of the registry. The roster and the stories block have their own methods.
@@ -20,6 +23,30 @@ pub struct RegistryProduct {
     /// Absolute folders. The first one is the main folder.
     pub paths: Vec<String>,
     pub status: String,
+    /// The state of each folder of `paths`, in the same order.
+    #[serde(default)]
+    pub folders: Vec<RegistryFolder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RegistryFolder {
+    /// The absolute folder.
+    pub path: String,
+    pub state: FolderState,
+    /// The git remote `origin`, with no user and no password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The first commit of the repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_commit: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderState {
+    Found,
+    /// There is no folder at the path: the repo moved, or its disk is not connected.
+    NotFound,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -35,7 +62,7 @@ pub struct RegistryGet;
 impl Method for RegistryGet {
     const NAME: &'static str = "registry.get";
     const DESCRIPTION: &'static str =
-        "Gives the owner block and the products of `agentsi.config.json`. It only reads.";
+        "Gives the owner, and the products with the state of each folder. It only reads.";
     const ERRORS: &'static [ErrorKind] = &[ErrorKind::Unavailable];
     type Params = crate::core_api::Empty;
     type Result = RegistryResult;
@@ -73,15 +100,69 @@ pub struct RegistryUpdate;
 
 impl Method for RegistryUpdate {
     const NAME: &'static str = "registry.update";
-    const DESCRIPTION: &'static str = "Changes the owner block, or the name and the paths of \
-        one product, in `agentsi.config.json`. Each other key stays. The file changes in one \
-        step, so a failed write leaves it as it was. A product change also writes its \
-        `products` row and sends `data.changed` of kind `product`. It makes no commit.";
+    const DESCRIPTION: &'static str = "Changes the owner, or the name and the folders of \
+        one product, in one step. A product change sends `data.changed` of kind `product`.";
     const ERRORS: &'static [ErrorKind] = &[
         ErrorKind::NotFound,
         ErrorKind::Invalid,
         ErrorKind::Unavailable,
     ];
     type Params = RegistryUpdateParams;
+    type Result = RegistryResult;
+}
+
+/// One folder of a product: its id, and the place in `paths`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FolderParams {
+    pub product: String,
+    /// The place of the folder in `paths`. The default is the first one.
+    #[serde(default)]
+    pub position: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CandidatesResult {
+    /// The absolute folders of the repos that match, the nearest to the old place first.
+    pub paths: Vec<String>,
+    /// False when the search stopped at its limit of time, so a match can be missing.
+    pub complete: bool,
+}
+
+pub struct RegistryCandidates;
+
+impl Method for RegistryCandidates {
+    const NAME: &'static str = "registry.candidates";
+    const DESCRIPTION: &'static str = "Searches the home folder for a repo with the same git \
+        remote and the same first commit as a folder of a product. A folder that a product \
+        has is not in the list. It only reads, and it can take some seconds. A folder with no \
+        fingerprint has no candidates: the owner picks its new place.";
+    const ERRORS: &'static [ErrorKind] = &[ErrorKind::NotFound, ErrorKind::Unavailable];
+    type Params = FolderParams;
+    type Result = CandidatesResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RelinkParams {
+    pub product: String,
+    /// The place of the folder in `paths`. The default is the first one.
+    #[serde(default)]
+    pub position: u32,
+    /// The new place: an existing absolute folder.
+    pub path: String,
+}
+
+pub struct RegistryRelink;
+
+impl Method for RegistryRelink {
+    const NAME: &'static str = "registry.relink";
+    const DESCRIPTION: &'static str = "Gives a folder of a product its new place. A repo with \
+        another first commit or another remote is `invalid`: `registry.update` sets a different \
+        repo. It sends `data.changed` of kind `product`.";
+    const ERRORS: &'static [ErrorKind] = &[
+        ErrorKind::NotFound,
+        ErrorKind::Invalid,
+        ErrorKind::Unavailable,
+    ];
+    type Params = RelinkParams;
     type Result = RegistryResult;
 }

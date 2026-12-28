@@ -12,6 +12,7 @@ use agentsi_proto::RpcError;
 use agentsi_proto::events::{DataChanged, DataChangedParams, GitProgress, GitProgressParams};
 use agentsi_proto::git_api::*;
 use agentsi_proto::rpc::ErrorKind;
+use agentsi_proto::settings_api::{SettingsChanged, SettingsKeys};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -50,12 +51,9 @@ fn rpc(e: PanelError) -> RpcError {
     }
 }
 
-/// The registry, read from the data root.
-fn registry() -> Result<Registry, RpcError> {
-    let hint = "Set AGENTSI_HOME to the data root. It holds agentsi.config.json.";
-    let root =
-        agentsi_store::paths::data_root(None).map_err(|e| unavailable(e.to_string(), hint))?;
-    Registry::load(&root).map_err(|e| unavailable(e.to_string(), hint))
+fn registry(core: &Core) -> Result<Registry, RpcError> {
+    core.registry()
+        .map_err(|e| unavailable(e.to_string(), crate::state::NO_DATA_HINT))
 }
 
 fn product_of(registry: &Registry, id: &str) -> Result<Product, RpcError> {
@@ -77,12 +75,14 @@ fn changed(core: &Core, product: &str) {
 
 /// Runs `f` off the event loop with the repo of the request.
 async fn in_repo<T: Send + 'static>(
+    ctx: &Ctx,
     product: String,
     repo: Option<String>,
     f: impl FnOnce(PathBuf) -> Result<T, PanelError> + Send + 'static,
 ) -> Result<T, RpcError> {
+    let core = ctx.core.clone();
     crate::blocking::spawn(move || {
-        let product = product_of(&registry()?, &product)?;
+        let product = product_of(&registry(&core)?, &product)?;
         let repo = gitpanel::resolve_repo(&product, repo.as_deref()).map_err(rpc)?;
         f(repo).map_err(rpc)
     })
@@ -90,12 +90,12 @@ async fn in_repo<T: Send + 'static>(
     .map_err(|e| RpcError::internal(e.to_string()))?
 }
 
-async fn status(_: Ctx, p: GitRepoParams) -> Result<GitStatusResult, RpcError> {
-    in_repo(p.product, p.repo, |repo| gitpanel::status(&repo)).await
+async fn status(ctx: Ctx, p: GitRepoParams) -> Result<GitStatusResult, RpcError> {
+    in_repo(&ctx, p.product, p.repo, |repo| gitpanel::status(&repo)).await
 }
 
-async fn diff(_: Ctx, p: GitDiffParams) -> Result<GitDiffResult, RpcError> {
-    in_repo(p.product, p.repo, move |repo| {
+async fn diff(ctx: Ctx, p: GitDiffParams) -> Result<GitDiffResult, RpcError> {
+    in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::diff(&repo, &p.path, p.staged)
     })
     .await
@@ -103,7 +103,7 @@ async fn diff(_: Ctx, p: GitDiffParams) -> Result<GitDiffResult, RpcError> {
 
 async fn stage(ctx: Ctx, p: GitPathsParams) -> Result<GitDone, RpcError> {
     let product = p.product.clone();
-    in_repo(p.product, p.repo, move |repo| {
+    in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::stage(&repo, &p.paths)
     })
     .await?;
@@ -113,7 +113,7 @@ async fn stage(ctx: Ctx, p: GitPathsParams) -> Result<GitDone, RpcError> {
 
 async fn unstage(ctx: Ctx, p: GitPathsParams) -> Result<GitDone, RpcError> {
     let product = p.product.clone();
-    in_repo(p.product, p.repo, move |repo| {
+    in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::unstage(&repo, &p.paths)
     })
     .await?;
@@ -123,7 +123,7 @@ async fn unstage(ctx: Ctx, p: GitPathsParams) -> Result<GitDone, RpcError> {
 
 async fn commit(ctx: Ctx, p: GitCommitParams) -> Result<GitCommitResult, RpcError> {
     let product = p.product.clone();
-    let result = in_repo(p.product, p.repo, move |repo| {
+    let result = in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::commit(&repo, &p.message)
     })
     .await?;
@@ -133,14 +133,14 @@ async fn commit(ctx: Ctx, p: GitCommitParams) -> Result<GitCommitResult, RpcErro
     Ok(result)
 }
 
-async fn log(_: Ctx, p: GitLogParams) -> Result<GitLogResult, RpcError> {
-    in_repo(p.product, p.repo, move |repo| {
+async fn log(ctx: Ctx, p: GitLogParams) -> Result<GitLogResult, RpcError> {
+    in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::log(&repo, p.limit).map(|commits| GitLogResult { commits })
     })
     .await
 }
 
-async fn summary(_: Ctx, p: GitSummaryParams) -> Result<GitSummaryResult, RpcError> {
+async fn summary(ctx: Ctx, p: GitSummaryParams) -> Result<GitSummaryResult, RpcError> {
     let invalid = || {
         RpcError::new(
             ErrorKind::Invalid,
@@ -150,7 +150,7 @@ async fn summary(_: Ctx, p: GitSummaryParams) -> Result<GitSummaryResult, RpcErr
     };
     let dir = match (p.product, p.cwd) {
         (Some(product), None) => {
-            return in_repo(product, None, |repo| {
+            return in_repo(&ctx, product, None, |repo| {
                 gitpanel::summary(&repo).map(|summary| GitSummaryResult { summary })
             })
             .await;
@@ -170,20 +170,20 @@ async fn summary(_: Ctx, p: GitSummaryParams) -> Result<GitSummaryResult, RpcErr
     .map_err(|e| RpcError::internal(e.to_string()))?
 }
 
-async fn show(_: Ctx, p: GitShowParams) -> Result<GitShowResult, RpcError> {
-    in_repo(p.product, p.repo, move |repo| {
+async fn show(ctx: Ctx, p: GitShowParams) -> Result<GitShowResult, RpcError> {
+    in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::show(&repo, &p.commit)
     })
     .await
 }
 
-async fn branches(_: Ctx, p: GitRepoParams) -> Result<GitBranchesResult, RpcError> {
-    in_repo(p.product, p.repo, |repo| gitpanel::branches(&repo)).await
+async fn branches(ctx: Ctx, p: GitRepoParams) -> Result<GitBranchesResult, RpcError> {
+    in_repo(&ctx, p.product, p.repo, |repo| gitpanel::branches(&repo)).await
 }
 
 async fn branch_create(ctx: Ctx, p: GitBranchCreateParams) -> Result<GitDone, RpcError> {
     let product = p.product.clone();
-    in_repo(p.product, p.repo, move |repo| {
+    in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::branch_create(&repo, &p.name, p.from.as_deref())
     })
     .await?;
@@ -193,7 +193,7 @@ async fn branch_create(ctx: Ctx, p: GitBranchCreateParams) -> Result<GitDone, Rp
 
 async fn switch(ctx: Ctx, p: GitSwitchParams) -> Result<GitSwitchResult, RpcError> {
     let product = p.product.clone();
-    let result = in_repo(p.product, p.repo, move |repo| {
+    let result = in_repo(&ctx, p.product, p.repo, move |repo| {
         gitpanel::switch(&repo, &p.name)
     })
     .await?;
@@ -203,8 +203,8 @@ async fn switch(ctx: Ctx, p: GitSwitchParams) -> Result<GitSwitchResult, RpcErro
     Ok(result)
 }
 
-async fn outgoing(_: Ctx, p: GitRepoParams) -> Result<GitOutgoingResult, RpcError> {
-    in_repo(p.product, p.repo, |repo| gitpanel::outgoing(&repo)).await
+async fn outgoing(ctx: Ctx, p: GitRepoParams) -> Result<GitOutgoingResult, RpcError> {
+    in_repo(&ctx, p.product, p.repo, |repo| gitpanel::outgoing(&repo)).await
 }
 
 /// Runs a fetch, a pull or a push, sends its progress lines, then `data.changed`: a failed
@@ -218,7 +218,7 @@ async fn network(
     + 'static,
 ) -> Result<GitSyncResult, RpcError> {
     let (core, product, id) = (ctx.core.clone(), p.product.clone(), p.product.clone());
-    let result = in_repo(id, p.repo, move |repo| {
+    let result = in_repo(&ctx, id, p.repo, move |repo| {
         let mut progress = |line: &str| {
             core.publish::<GitProgress>(&GitProgressParams {
                 product: product.clone(),
@@ -268,25 +268,15 @@ fn entries(list: &[(String, String)]) -> Vec<GitConfigEntry> {
         .collect()
 }
 
-fn config_file() -> Result<PathBuf, RpcError> {
-    git_env::path().ok_or_else(|| {
-        unavailable(
-            "no config folder: HOME is not set",
-            "Set XDG_CONFIG_HOME or HOME for the core.",
-        )
-    })
+fn store(core: &Core) -> Result<Arc<agentsi_store::Store>, RpcError> {
+    core.store_or_create()
+        .map_err(|e| unavailable(e.to_string(), crate::state::NO_DATA_HINT))
 }
 
-fn config_result(
-    file: &std::path::Path,
-    product: Option<&str>,
-) -> Result<GitConfigResult, RpcError> {
-    let config = GitConfig::read(file).map_err(|e| {
-        unavailable(
-            e,
-            "Fix or remove the file, or save the tables again from the git screen.",
-        )
-    })?;
+fn config_result(core: &Core, product: Option<&str>) -> Result<GitConfigResult, RpcError> {
+    let config = store(core)?
+        .read(GitConfig::load)
+        .map_err(|e| unavailable(e.to_string(), crate::state::NO_DATA_HINT))?;
     let (own, result) = match product {
         Some(id) => (
             config.product(id).to_vec(),
@@ -303,19 +293,22 @@ fn config_result(
         None => (Vec::new(), Vec::new()),
     };
     Ok(GitConfigResult {
-        path: file.to_string_lossy().into_owned(),
+        path: agentsi_store::paths::data_root(None)
+            .map(|root| agentsi_store::paths::db_path(&root).display().to_string())
+            .unwrap_or_default(),
         shared: entries(&config.shared),
         product: entries(&own),
         result,
     })
 }
 
-async fn config_get(_: Ctx, p: GitConfigGetParams) -> Result<GitConfigResult, RpcError> {
+async fn config_get(ctx: Ctx, p: GitConfigGetParams) -> Result<GitConfigResult, RpcError> {
+    let core = ctx.core.clone();
     crate::blocking::spawn(move || {
         if let Some(id) = &p.product {
-            product_of(&registry()?, id)?;
+            product_of(&registry(&core)?, id)?;
         }
-        config_result(&config_file()?, p.product.as_deref())
+        config_result(&core, p.product.as_deref())
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?
@@ -327,30 +320,41 @@ async fn config_set(ctx: Ctx, p: GitConfigSetParams) -> Result<GitConfigResult, 
         // The shared table changes the result of each product.
         let touched: Vec<String> = match &p.product {
             Some(id) => {
-                product_of(&registry()?, id)?;
+                product_of(&registry(&core)?, id)?;
                 vec![id.clone()]
             }
-            None => registry()
+            None => registry(&core)
                 .map(|r| r.products.into_iter().map(|x| x.id).collect())
                 .unwrap_or_default(),
         };
-        let file = config_file()?;
         let list: Vec<(String, String)> = p
             .entries
             .iter()
             .map(|e| (e.key.clone(), e.value.clone()))
             .collect();
-        git_env::set_table(&file, p.product.as_deref(), &list).map_err(|e| {
-            RpcError::new(
-                ErrorKind::Invalid,
-                e,
-                "Check the keys (section.name) and the values, then save again.",
-            )
-        })?;
+        let product = p.product.clone();
+        store(&core)?
+            .try_write(move |tx| git_env::set_entries(tx, product.as_deref(), &list))
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(|e| {
+                RpcError::new(
+                    ErrorKind::Invalid,
+                    e,
+                    "Check the keys (section.name) and the values, then save again.",
+                )
+            })?;
+        let key = if p.product.is_some() {
+            "git.product"
+        } else {
+            "git.shared"
+        };
+        core.publish::<SettingsChanged>(&SettingsKeys {
+            keys: vec![key.into()],
+        });
         for id in &touched {
             changed(&core, id);
         }
-        config_result(&file, p.product.as_deref())
+        config_result(&core, p.product.as_deref())
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?

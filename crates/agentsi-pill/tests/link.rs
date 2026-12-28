@@ -21,6 +21,7 @@ fn serve(stream: UnixStream, seen: mpsc::Sender<Value>, after_subscribe: Vec<Val
         let result = match request["method"].as_str().unwrap() {
             "core.hello" => json!({"protocol": 1, "version": "0.0.0", "features": ["core"]}),
             "core.subscribe" => json!({"topics": request["params"]["topics"]}),
+            "settings.get" => json!({"values": {"pill.models": {"keep": "1h"}}}),
             _ => json!({}),
         };
         let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
@@ -38,12 +39,9 @@ fn the_pill_subscribes_reads_voice_events_and_sends_stop() {
     let dir = std::env::temp_dir().join(format!("agentsi-pill-link-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let socket = dir.join("core.sock");
-    std::fs::create_dir_all(dir.join("agentsi")).unwrap();
-    std::fs::write(dir.join("agentsi/pill.toml"), "[models]\nkeep = \"1h\"\n").unwrap();
     // SAFETY: this is the only test of this process, and no other thread runs yet.
     unsafe {
         std::env::set_var("AGENTSI_CORE_SOCKET", &socket);
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
     }
     let listener = UnixListener::bind(&socket).unwrap();
     let (seen_tx, seen) = mpsc::channel();
@@ -60,9 +58,9 @@ fn the_pill_subscribes_reads_voice_events_and_sends_stop() {
     });
 
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
-    link::spawn(tx.clone());
+    link::spawn(tx.clone(), link::Follow::default());
     let mut next = || futures::executor::block_on(within_10_seconds(rx.next())).flatten();
-    // Each new connection reads the keep time of the file, in case an event was lost.
+    // Each new connection reads the settings, in case an event was lost.
     assert_eq!(
         next(),
         Some(LinkEvent::Keep(agentsi_proto::voice_api::KeepTime::OneHour))
@@ -86,7 +84,12 @@ fn the_pill_subscribes_reads_voice_events_and_sends_stop() {
     assert_eq!(hello["method"], "core.hello");
     assert_eq!(hello["params"]["client"], "agentsi-pill");
     let subscribe = seen.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(subscribe["params"]["topics"], json!(["voice", "dictation"]));
+    assert_eq!(
+        subscribe["params"]["topics"],
+        json!(["voice", "dictation", "settings"])
+    );
+    let settings = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(settings["method"], "settings.get");
 
     link::stop_recording(tx);
     let mut methods = Vec::new();
