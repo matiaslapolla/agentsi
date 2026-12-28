@@ -16,6 +16,7 @@ use agentsi_proto::voice_api::{HookEvent, HookEventParams, HookKind};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::process::ExitCode;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The whole run of the bridge. The limit of the spec is 200 ms.
@@ -36,14 +37,14 @@ pub fn run(args: &[&str]) -> ExitCode {
     let log_terminal = terminal.clone();
     std::thread::spawn(move || {
         std::thread::sleep(BUDGET);
-        log(&log_terminal, &log_name, "no answer within the time limit");
+        end(&log_terminal, &log_name, "no answer within the time limit");
         std::process::exit(0);
     });
     match event {
-        None => log(&terminal, &name, "unknown hook event"),
+        None => end(&terminal, &name, "unknown hook event"),
         Some(event) => {
             if let Err(e) = forward(&terminal, event, start) {
-                log(&terminal, &name, &e);
+                end(&terminal, &name, &e);
             }
         }
     }
@@ -97,6 +98,17 @@ fn forward(terminal: &str, event: HookKind, start: Instant) -> Result<(), String
         let _ = stdout.flush();
     }
     Ok(())
+}
+
+/// Logs why the run ended, once: the deadline and the time limit of the socket come at almost the
+/// same moment. The second caller waits for the line of the first one, because it ends the
+/// process next.
+fn end(terminal: &str, event: &str, message: &str) {
+    static ENDED: Mutex<bool> = Mutex::new(false);
+    let mut ended = ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    if !std::mem::replace(&mut *ended, true) {
+        log(terminal, event, message);
+    }
 }
 
 /// One line in `<data root>/logs/hook.log`. It never fails.
