@@ -3,9 +3,9 @@ name: Rust
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "plugin/**", "CHANGELOG.md", "scripts/changelog.sh", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "plugin/**", "CHANGELOG.md", "scripts/changelog.sh", "packaging/**", "scripts/dist.sh", ".claude-plugin/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", ".github/workflows/rust.yml", ".github/workflows/release.yml"]
   pull_request:
-    paths: ["crates/**", "plugin/**", "CHANGELOG.md", "scripts/changelog.sh", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "plugin/**", "CHANGELOG.md", "scripts/changelog.sh", "packaging/**", "scripts/dist.sh", ".claude-plugin/**", "Cargo.*", "rust-toolchain.toml", "mise.toml", ".config/nextest.toml", "deny.toml", ".github/workflows/rust.yml", ".github/workflows/release.yml"]
 
 permissions:
   contents: read

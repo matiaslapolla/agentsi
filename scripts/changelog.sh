@@ -3,6 +3,11 @@
 #
 #   scripts/changelog.sh release <version> [<date>]
 #       Folds the fragments into a new version entry of CHANGELOG.md and deletes them.
+#   scripts/changelog.sh notes <version>
+#       Prints the entry of the version, without its heading.
+#   scripts/changelog.sh tag <tag>
+#       Fails unless the tag is v<version> and Cargo.toml, plugin.json and the newest entry of
+#       CHANGELOG.md have that version. Prints the version.
 #   scripts/changelog.sh check <base>
 #       Fails when a fragment has a wrong format, or when the commits since <base> change
 #       crates/, plugin/ or packaging/ and add or change no fragment.
@@ -95,6 +100,25 @@ release() {
   echo "changelog.sh: CHANGELOG.md has $version. Set the same version in Cargo.toml and plugin/.claude-plugin/plugin.json."
 }
 
+notes() {
+  found=$(V="## [$1]" awk 'index($0, ENVIRON["V"]) == 1 { on = 1; next } /^## \[|^\[[^]]*\]: / { on = 0 } on' CHANGELOG.md)
+  printf '%s\n' "$found" | grep -q '[^ \t]' || die "CHANGELOG.md has no entry for $1"
+  printf '%s\n' "$found" | sed '/./,$!d'
+}
+
+tag() {
+  version=${1#v}
+  echo "$1" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || die "$1 is not a tag such as v0.3.0"
+  cargo=$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+  [ "$cargo" = "$version" ] || die "Cargo.toml has $cargo, and the tag is $1"
+  plugin=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' plugin/.claude-plugin/plugin.json)
+  [ "$plugin" = "$version" ] || die "plugin.json has $plugin, and the tag is $1"
+  newest=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)
+  [ "$newest" = "$version" ] || die "the newest entry of CHANGELOG.md is $newest, and the tag is $1"
+  notes "$version" >/dev/null
+  echo "$version"
+}
+
 check() {
   validate
   code=$(git diff --no-renames --name-only "$1...HEAD" -- crates plugin packaging)
@@ -112,6 +136,8 @@ check() {
 
 case "${1:-}" in
   release) [ $# -ge 2 ] || die "usage: changelog.sh release <version> [<date>]"; release "$2" "${3:-}" ;;
+  notes) [ $# -eq 2 ] || die "usage: changelog.sh notes <version>"; notes "$2" ;;
+  tag) [ $# -eq 2 ] || die "usage: changelog.sh tag <tag>"; tag "$2" ;;
   check) [ $# -eq 2 ] || die "usage: changelog.sh check <base>"; check "$2" ;;
-  *) die "usage: changelog.sh release <version> [<date>] | check <base>" ;;
+  *) die "usage: changelog.sh release <version> [<date>] | notes <version> | tag <tag> | check <base>" ;;
 esac

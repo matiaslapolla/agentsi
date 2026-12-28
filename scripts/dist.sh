@@ -1,7 +1,7 @@
 #!/bin/sh
 # Packs AgentSI for another Linux machine: one tarball that installs with no Rust, Zig or build.
 #
-#   scripts/dist.sh [--portable] [--out <dir>]
+#   scripts/dist.sh [--portable] [--out <dir>] [--tag <tag>]
 #
 #   (default)    Packs target/release of this machine. The programs need the glibc of this
 #                machine or newer.
@@ -10,24 +10,31 @@
 #                volumes agentsi-dist-cargo, agentsi-dist-target and agentsi-dist-cache keep the
 #                build between runs.
 #   --out <dir>  Where the tarball goes. Default: dist/ of this checkout.
+#   --tag <tag>  The tag of a release, v<version>. The installer then takes the Claude Code plugin
+#                from that tag, so it has the version of the programs.
 #
 # The tarball holds: bin/ (the 4 programs), install.sh, the folders of packaging/ in `assets=`,
-# the Claude Code plugin, INSTALL.md, VERSION and SHA256SUMS.
+# INSTALL.md, VERSION and SHA256SUMS. The Claude Code plugin comes from GitHub, not from the tarball.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 portable=0
 out="$root/dist"
+tag=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --portable) portable=1; shift ;;
     --out) out=${2:?--out needs a folder}; shift 2 ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --tag) tag=${2:?--tag needs a tag}; shift 2 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "dist.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
 die() { echo "dist.sh: $*" >&2; exit 1; }
 programs="agentsi agentsi-core agentsi-app agentsi-pill"
 
+version=$(sed -n '/^\[workspace.package\]/,/^\[dependencies\]/s/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
+[ -n "$version" ] || die "Cargo.toml has no version."
+[ -z "$tag" ] || [ "$tag" = "v$version" ] || die "the tag $tag is not v$version, the version of Cargo.toml."
 sha=$(git -C "$root" rev-parse --short HEAD)
 dirty=$(git -C "$root" status --porcelain --untracked-files=no | head -c1)
 [ -z "$dirty" ] || sha="$sha-dirty"
@@ -60,17 +67,17 @@ chown -R '"$(id -u):$(id -g)"' /built'
     ubuntu:24.04 sh -c "$inner"
   from="$work/built"
 else
-  from="$root/target/release"
+  from="${CARGO_TARGET_DIR:-$root/target}/release"
   for p in $programs; do
     [ -x "$from/$p" ] || die "$from/$p is missing. Run make release first."
   done
 fi
 
-name="agentsi-$sha-linux-$(uname -m)"
+name="agentsi-v$version-linux-$(uname -m)"
 pkg="$work/$name"
 # Folders of packaging/ that go into the tarball unchanged.
 assets="systemd applications icons"
-mkdir -p "$pkg/bin" "$pkg/.claude-plugin"
+mkdir -p "$pkg/bin"
 for p in $programs; do
   cp "$from/$p" "$pkg/bin/$p"
   strip "$pkg/bin/$p" 2>/dev/null || true
@@ -82,14 +89,13 @@ for f in $(cd "$root/packaging" && git ls-files $assets); do
   cp "$root/packaging/$f" "$pkg/$f"
 done
 
-cp -R "$root/plugin" "$pkg/plugin"
-cp "$root/.claude-plugin/marketplace.json" "$pkg/.claude-plugin/marketplace.json"
-
 cp "$root/packaging/INSTALL.md" "$pkg/INSTALL.md"
 cp "$root/LICENSE" "$pkg/LICENSE" 2>/dev/null || true
 
 glibc=$(for p in $programs; do objdump -T "$pkg/bin/$p"; done | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | sed 's/GLIBC_//')
 {
+  echo "version $version"
+  [ -z "$tag" ] || echo "tag $tag"
   echo "commit $sha"
   echo "built $(date -u +%Y-%m-%dT%H:%MZ)"
   echo "glibc $glibc or newer"
