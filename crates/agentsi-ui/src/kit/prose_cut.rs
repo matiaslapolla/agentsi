@@ -191,7 +191,7 @@ fn starts(line: &str, ends: bool, list: bool) -> Start {
                 (_, None) if !ends => Start::Unsure,
                 (Some(' ' | '\t'), Some(_)) if rule || list => Start::Same,
                 (Some(' ' | '\t'), Some(_)) => blocks,
-                (Some(b), Some(c)) if Some(b) == line.chars().next() && b == c => Start::Same,
+                (Some(b), Some(c)) if line.starts_with(b) && b == c => Start::Same,
                 (Some(_), Some(_)) => blocks,
                 _ => Start::Same,
             }
