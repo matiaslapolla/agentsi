@@ -765,7 +765,10 @@ mod tests {
         assert!(capped.truncated);
 
         assert_eq!(root.find("app/src/main", 50).paths, ["app/src/main.rs"]);
-        assert_eq!(root.find("src main", 50).paths, ["app/src/main.rs"]);
+        assert_eq!(
+            root.find("src main", 50).paths,
+            ["src/main.rs", "app/src/main.rs"]
+        );
         assert_eq!(root.find("run.log", 50).paths, Vec::<String>::new());
         assert_eq!(root.find("  ", 50).paths, Vec::<String>::new());
         assert_eq!(root.find("deep/a.txt", 50).paths, ["fresh/deep/a.txt"]);

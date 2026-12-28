@@ -55,6 +55,10 @@ fn fold(c: char) -> impl Iterator<Item = char> {
 }
 
 fn folded(text: &str) -> String {
+    // Most text, and much faster.
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.chars().flat_map(fold).collect()
 }
 

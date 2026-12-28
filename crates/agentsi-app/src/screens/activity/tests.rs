@@ -194,6 +194,14 @@ fn each_entry_opens_what_it_names(cx: &mut TestAppContext) {
             json!({"kind": "meeting", "minutes": "m1"}),
             ScreenRequest::minute("demo", "m1"),
         ),
+        (
+            json!({"kind": "decision", "id": 7, "minutes": "m1", "thread": "c1"}),
+            ScreenRequest::minute("demo", "m1"),
+        ),
+        (
+            json!({"kind": "decision", "id": 8}),
+            ScreenRequest::desk("demo"),
+        ),
         (json!({"kind": "chat"}), ScreenRequest::desk("demo")),
     ] {
         assert_eq!(go(cx, what), Some(request));
@@ -408,6 +416,12 @@ fn shots_of_activity() {
                 json!({"state": "valid"}),
             ),
             entry(13, "branch", "fix/retry", json!({"state": "created"})),
+            entry(
+                21,
+                "decision",
+                "Decision proposed: Ship the retry before the launch",
+                json!({"state": "pending", "actor": by("agent", "Dev")}),
+            ),
             entry(
                 12,
                 "ci",

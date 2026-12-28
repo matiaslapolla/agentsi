@@ -175,7 +175,7 @@ impl ActivityScreen {
         let events = cx.subscribe(&core, |this, _, n: &ActivityNotice, cx| {
             this.heard(n.0.clone(), cx)
         });
-        let list = ListState::new(0, ListAlignment::Top, Pixels::ZERO);
+        let list = ListState::new(0, ListAlignment::Top, Default::default());
         let me = cx.weak_entity();
         list.set_scroll_handler(move |e, _, cx| {
             let end = e.visible_range.end;

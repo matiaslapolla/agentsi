@@ -722,6 +722,12 @@ fn ring_in_view(cx: &mut VisualTestContext) -> bool {
     shows_focus(cx) && ring.top() >= px(0.) && ring.bottom() <= px(400.)
 }
 
+/// The palette has its field over a list of at most 440 px. The 30 rows need more than that.
+fn ring_in_palette(cx: &mut VisualTestContext) -> bool {
+    let ring = bounds(cx, "kit-focus-ring".into()).expect("a focus ring");
+    shows_focus(cx) && ring.top() >= px(0.) && ring.bottom() <= px(490.)
+}
+
 fn many() -> Vec<String> {
     (0..30).map(|i| format!("item {i}")).collect()
 }
@@ -760,7 +766,7 @@ fn the_cursor_of_a_long_list_stays_in_view(cx: &mut TestAppContext) {
     });
     press(shown, "tab");
     press(shown, "up");
-    assert!(ring_in_view(shown), "up goes round to the last one");
+    assert!(ring_in_palette(shown), "up goes round to the last one");
 }
 
 #[gpui::test]
