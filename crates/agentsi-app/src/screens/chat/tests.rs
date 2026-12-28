@@ -718,6 +718,8 @@ fn one_press_decides_with_the_delay_of_the_core_and_undo_takes_it_back(cx: &mut 
     verdicts.read_with(r.cx, |v, _| {
         assert_eq!(v.now(3, "pending"), Decision::Rejected)
     });
+    // The owner approved it, but its target had changed: nothing applied, and nobody rejected it.
+    verdicts.read_with(r.cx, |v, _| assert_eq!(v.now(4, "stale"), Decision::Stale));
 }
 
 /// Each component, also the ones of older versions.

@@ -345,7 +345,7 @@ In a meeting, the PM asks each agent of the roster one question. Each agent answ
 Use any of these four ways:
 
 - In a chat, write `@all` and the question. The chat shows the state of each agent and the answers one by one, and then a card.
-- In the app, write the question in the start row of the Meetings page (`Ctrl+Shift+G`) and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
+- In the app, write the question in the start row of the Meetings page and press "Start". Or open the Meeting screen from the palette, write the question and press "Start the meeting".
 - In a terminal, run `agentsi meet --question "What should we focus on this week?"` in the product repo.
 - In Claude Code, run `/agentsi` and ask for a meeting.
 
@@ -376,7 +376,7 @@ After step 6, you decide.
 
 ### The Meetings page
 
-The Meetings page shows the meetings of one product. `Ctrl+Shift+G` opens it for the active product, or shows it when it is open.
+The Meetings page shows the meetings of one product. "Details", "Meetings" opens it.
 
 From the top, the page shows:
 
@@ -386,7 +386,7 @@ From the top, the page shows:
 
 ### Read the minutes
 
-Open the Meetings page with `Ctrl+Shift+L` or `Ctrl+Shift+G`. Each row of the minutes shows the question, the id, the date, the counts of its decisions and the status. Press `Enter` or click to open one minutes.
+Open the Meetings page. Each row of the minutes shows the question, the id, the date, the counts of its decisions and the status. Press `Enter` or click to open one minutes.
 
 One minutes has five views: Priorities, Disagreements, Decisions, Agents and Usage. The header shows the check result and the cost.
 
@@ -451,7 +451,7 @@ The story sessions run the `test` and `gate` commands through `sh -c`. Write onl
 4. Review. The Stories screen shows the diff, the checks and the session log.
 5. Accept or reject. "Accept and merge" merges the branch into the main branch of the project, locally. "Reject the session" removes its worktree and its branch.
 
-The Stories screen opens with `Ctrl+Shift+S`. A merge, a delete and an action that costs money show what they will do first, and run after you press Confirm.
+"Details", "Stories" opens the Stories screen. A merge, a delete and an action that costs money show what they will do first, and run after you press Confirm.
 
 The story screen has more buttons. "Request changes" opens a form with a note and the box "The PM rewrites the story". "Record a merge" takes the commit hash and the choice "merged unchanged" or "merged with changes", for a merge that happened outside the app. "Archive" hides the story, and "Restore" brings it back. Archive is off while a session runs.
 

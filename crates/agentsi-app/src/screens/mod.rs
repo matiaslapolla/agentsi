@@ -29,7 +29,6 @@ pub mod changes;
 pub mod chat;
 pub mod decisions;
 pub mod detail;
-pub mod form;
 pub mod git;
 pub mod git_config;
 pub mod guide;
@@ -625,6 +624,7 @@ impl Focusable for ScreenPanel {
             ScreenView::Stories(v) => v.read(cx).focus_handle(),
             ScreenView::Changes(v) => v.read(cx).focus_handle(),
             ScreenView::Decisions(v) => v.read(cx).focus_handle(),
+            ScreenView::Roles(v) => v.read(cx).focus_handle(),
             ScreenView::Agent(v) => v.read(cx).focus_handle(),
             ScreenView::Git(v) => v.read(cx).focus_handle(),
             ScreenView::Settings(v) => v.read(cx).focus_handle(),

@@ -309,7 +309,16 @@ fn shots_of_the_changes_and_the_decisions() {
                 };
                 let view = cx.new(|cx| ChangesScreen::new("c1".into(), core, cx));
                 if ask {
-                    view.update(cx, |v, _| v.ask_apply());
+                    // The dialog is about what shows, so it opens after the changes came.
+                    cx.observe(&view, |v, cx| {
+                        v.update(cx, |v, cx| {
+                            if !v.asks() {
+                                v.ask_apply();
+                                cx.notify();
+                            }
+                        })
+                    })
+                    .detach();
                 }
                 (view.into(), kept)
             },

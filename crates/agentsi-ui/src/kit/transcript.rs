@@ -153,7 +153,7 @@ impl RenderOnce for Transcript {
             })
             .child(
                 list(self.place.list.clone(), move |i, window, cx| {
-                    div()
+                    let column = div()
                         .w_full()
                         .max_w(measure::CONVERSATION)
                         .mx_auto()
@@ -162,8 +162,9 @@ impl RenderOnce for Transcript {
                         .pb(Gap::Medium.px())
                         .when(i == 0, |el| el.pt(Gap::Large.px()))
                         .when(i + 1 == count, |el| el.pb(Gap::Large.px()))
-                        .child(row(i, window, cx))
-                        .into_any_element()
+                        .child(row(i, window, cx));
+                    // The list ignores the margins of a row itself, which put it in the middle.
+                    div().w_full().child(column).into_any_element()
                 })
                 .size_full(),
             )

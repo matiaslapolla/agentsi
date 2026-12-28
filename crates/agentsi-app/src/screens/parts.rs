@@ -3,7 +3,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use agentsi_proto::marks_api::{DecideResult, Outcome};
 use agentsi_ui::style::StyleExt as _;
 use agentsi_ui::tokens::{
     Status, WorkState, control, font, radius, size, space, status, text, weight,
@@ -147,20 +146,6 @@ pub fn role_label(role: &str) -> String {
 pub enum Flash {
     Done(String),
     Failed(String),
-}
-
-/// The line of a write on a decision. A proposal whose target changed applies nothing.
-pub fn decision_flash(id: i64, reply: &DecideResult) -> Flash {
-    if let Some(reason) = &reply.refused {
-        return Flash::Failed(reason.clone());
-    }
-    match reply.status {
-        Outcome::Approved => Flash::Done(format!("Decision {id} approved.")),
-        Outcome::Rejected => Flash::Done(format!("Decision {id} rejected.")),
-        Outcome::Stale => Flash::Failed(format!(
-            "Decision {id} not applied: the target changed since the proposal, so it is now stale."
-        )),
-    }
 }
 
 /// The line that tells the owner what the last write did.
@@ -370,47 +355,5 @@ mod tests {
         assert!(matches!(l, Load::Ready(1)));
         l.settle(Err("no".into()));
         assert!(matches!(l, Load::Failed(ref e) if e == "no"));
-    }
-}
-
-#[cfg(test)]
-mod decision_tests {
-    use agentsi_proto::marks_api::{DecideResult, Outcome};
-
-    use super::{Flash, decision_flash};
-
-    #[test]
-    fn a_stale_decision_says_that_nothing_was_applied() {
-        let reply = |status| DecideResult {
-            product: "demo".into(),
-            minutes_id: None,
-            status,
-            action: None,
-            refused: None,
-            applies_at: None,
-        };
-        let refused = DecideResult {
-            refused: Some("Decision 9 rejected: no proposal.".into()),
-            ..reply(Outcome::Rejected)
-        };
-        assert_eq!(
-            decision_flash(9, &refused),
-            Flash::Failed("Decision 9 rejected: no proposal.".into())
-        );
-        assert_eq!(
-            decision_flash(9, &reply(Outcome::Stale)),
-            Flash::Failed(
-                "Decision 9 not applied: the target changed since the proposal, so it is now stale."
-                    .into()
-            )
-        );
-        assert_eq!(
-            decision_flash(9, &reply(Outcome::Approved)),
-            Flash::Done("Decision 9 approved.".into())
-        );
-        assert_eq!(
-            decision_flash(9, &reply(Outcome::Rejected)),
-            Flash::Done("Decision 9 rejected.".into())
-        );
     }
 }
