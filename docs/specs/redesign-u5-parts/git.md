@@ -38,10 +38,19 @@ The git screen has no control for a merge, and none that deletes. Push keeps its
 
 ### Acceptance criteria
 
-- [ ] Every function above works.
-- [ ] git.rs, git/*.rs and git_config.rs are in `MOVED`.
-- [ ] Each tab has loading, empty (one sentence and one button), error (what, why, try again) and stale states.
-- [ ] Under 640 px the file list is above the diff, and the history list is above the commit. Wide, they are side by side with the column that the owner drags.
-- [ ] Every action works with the keyboard alone.
-- [ ] A patch and a hook output have a copy button. Long content draws only the lines in view.
-- [ ] Images at 280, 520 and 880 px, light, dark and 200% text, were looked at.
+- [x] Every function above works.
+- [x] git.rs, git/*.rs and git_config.rs are in `MOVED`.
+- [x] Each tab has loading, empty (one sentence and one button), error (what, why, try again) and stale states.
+- [x] Under 640 px the file list is above the diff, and the history list is above the commit. Wide, they are side by side with the column that the owner drags.
+- [x] Every action works with the keyboard alone.
+- [x] A patch and a hook output have a copy button. Long content draws only the lines in view.
+- [x] Images at 280, 520 and 880 px, light, dark and 200% text, were looked at.
+
+### Notes
+
+- Keys: the file list keeps its arrows, Home, End and Space. The commit, file and branch lists are each one stop of the Tab key. The diff viewer scrolls with its own keys. Esc closes the form of a new branch.
+- A diff stays fast: the viewer and the patch as text draw only the lines in view, and the file list draws only the rows in view. The list of the files of one commit draws all of its rows.
+- A patch that the viewer refuses now shows all of its lines, not the first 400. A hook output shows all of its lines, not the first 40.
+- Words: "product" is now "project", "pane" is now "terminal".
+- Known limit: at 280 px with text at 200% and a height of 760 px, the file list and the diff each show only a few lines.
+- Images: `AGENTSI_SHOTS=<dir> cargo test -p agentsi-app --bin agentsi-app -- --ignored shots_of_git --test-threads 1`, with `VK_ICD_FILENAMES` as in `crates/agentsi-ui/README.md`.

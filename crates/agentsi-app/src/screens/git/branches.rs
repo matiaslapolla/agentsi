@@ -2,17 +2,14 @@
 //! the worktrees. The selected branch has Switch, New branch from here and Copy name. A
 //! switch with changes in the tree shows `dirty` and the files.
 
-use super::GitScreen;
-use crate::screens::parts::{Load, mono, notice, section};
+use super::{GitScreen, press};
+use crate::screens::detail;
 use agentsi_proto::git_api::{
     GitBranch, GitBranchCreate, GitBranchCreateParams, GitBranches, GitBranchesResult, GitDone,
     GitFile, GitOutcome, GitSwitch, GitSwitchParams, GitSwitchResult,
 };
-use agentsi_ui::components::ScrollYExt as _;
-use agentsi_ui::components::{Button, ListRow};
-use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{Status, radius, shadow, size, space, surface, text};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use agentsi_ui::kit::{self, Gap, Icon, Text, Tone, layout};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -66,7 +63,7 @@ impl GitScreen {
         cx: &mut Context<Self>,
     ) {
         self.branches.settle(result);
-        if let Load::Ready(b) = &self.branches {
+        if let Some(b) = self.branches.value() {
             let known = |name: &str| b.local.iter().chain(&b.remote).any(|x| x.name == name);
             if !self.branch.selected.as_deref().is_some_and(known) {
                 self.branch.selected = b.local.first().map(|x| x.name.clone());
@@ -205,62 +202,55 @@ impl GitScreen {
         &self,
         list: &[GitBranch],
         id: &'static str,
+        name: &'static str,
         cx: &mut Context<Self>,
-    ) -> Vec<Div> {
-        list.iter()
-            .enumerate()
-            .map(|(i, b)| {
-                let name = b.name.clone();
-                let title = if b.current {
-                    format!("{} (current)", b.name)
-                } else {
-                    b.name.clone()
-                };
-                div().pad_x(space(1)).child(
-                    ListRow::new((id, i), title)
-                        .meta(meta(b))
-                        .selected(self.branch.selected.as_deref() == Some(b.name.as_str()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.select_branch(&name, cx))),
-                )
-            })
-            .collect()
+    ) -> kit::Rows {
+        let rows = list.iter().enumerate().map(|(i, b)| {
+            let name = b.name.clone();
+            let title = if b.current {
+                format!("{} (current)", b.name)
+            } else {
+                b.name.clone()
+            };
+            kit::Row::new((id, i), title)
+                .detail(meta(b))
+                .selected(self.branch.selected.as_deref() == Some(b.name.as_str()))
+                .on_open(press(cx, move |this: &mut Self, _, cx| {
+                    this.select_branch(&name, cx)
+                }))
+        });
+        kit::Rows::new(id, name).rows(rows)
     }
 
     fn branch_actions(&self, b: &GitBranch, cx: &mut Context<Self>) -> Div {
         let (switch, from, copy) = (b.name.clone(), b.name.clone(), b.name.clone());
-        div()
-            .flex()
-            .items_center()
-            .gap(space(2))
-            .pad_x(space(3))
-            .py(space(2))
-            .child(mono(b.name.clone()))
-            .child(div().flex_1())
+        layout::column(Gap::Small)
+            .child(Text::mono(b.name.clone()).path())
             .child(
-                Button::new("git-branch-switch")
-                    .primary()
-                    .small()
-                    .label("Switch")
-                    .disabled(b.current || self.busy)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.switch_to(switch.clone(), cx)),
+                layout::line(Gap::Small)
+                    .child(
+                        kit::Button::primary("git-branch-switch", "Switch")
+                            .small()
+                            .disabled(b.current || self.busy)
+                            .on_press(press(cx, move |this: &mut Self, _, cx| {
+                                this.switch_to(switch.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        kit::Button::secondary("git-branch-new", "New branch from here")
+                            .small()
+                            .on_press(press(cx, move |this: &mut Self, window, cx| {
+                                this.open_new_branch(Some(from.clone()), window, cx)
+                            })),
+                    )
+                    .child(
+                        kit::Button::quiet("git-branch-copy", "Copy name")
+                            .small()
+                            .with_icon(Icon::Copy)
+                            .on_press(press(cx, move |this: &mut Self, _, cx| {
+                                this.copy_name(&copy, cx)
+                            })),
                     ),
-            )
-            .child(
-                Button::new("git-branch-new")
-                    .secondary()
-                    .small()
-                    .label("New branch from here")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_new_branch(Some(from.clone()), window, cx)
-                    })),
-            )
-            .child(
-                Button::new("git-branch-copy")
-                    .ghost()
-                    .small()
-                    .label("Copy name")
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_name(&copy, cx))),
             )
     }
 
@@ -269,37 +259,31 @@ impl GitScreen {
         let empty = form.input.read(cx).value().trim().is_empty();
         let from = form.from.clone().unwrap_or_else(|| "the head".into());
         Some(
-            div()
+            layout::column(Gap::Small)
                 .debug_selector(|| "git-new-branch".into())
-                .flex()
-                .flex_col()
-                .gap(space(2))
-                .m(space(3))
-                .p(space(3))
-                .rounded(radius::lg())
-                .shadow(shadow::sm())
-                .bg(surface::raised())
-                .child(section(&format!("New branch from {from}"), None))
+                .child(Text::ui(format!("New branch from {from}")).strong())
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(2))
-                        .child(div().flex_1().min_w_0().child(Input::new(&form.input)))
+                    kit::Field::line("git-branch-name", "Name", &form.input)
+                        .on_cancel(press(cx, |this: &mut Self, _, cx| {
+                            this.close_new_branch(cx)
+                        })),
+                )
+                .child(
+                    layout::line(Gap::Small)
                         .child(
-                            Button::new("git-branch-create")
-                                .primary()
+                            kit::Button::primary("git-branch-create", "Create")
                                 .small()
-                                .label("Create")
                                 .disabled(empty || self.busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.create_branch(cx))),
+                                .on_press(press(cx, |this: &mut Self, _, cx| {
+                                    this.create_branch(cx)
+                                })),
                         )
                         .child(
-                            Button::new("git-branch-cancel")
-                                .secondary()
+                            kit::Button::secondary("git-branch-cancel", "Cancel")
                                 .small()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| this.close_new_branch(cx))),
+                                .on_press(press(cx, |this: &mut Self, _, cx| {
+                                    this.close_new_branch(cx)
+                                })),
                         ),
                 ),
         )
@@ -307,40 +291,32 @@ impl GitScreen {
 
     fn dirty_card(&self) -> Option<Div> {
         let (name, files) = self.branch.dirty.as_ref()?;
+        let files = files
+            .iter()
+            .map(|f| {
+                let letter = f.staged.clone().or_else(|| f.unstaged.clone());
+                format!("{} {}", letter.unwrap_or_default(), f.path)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(
-            div()
+            layout::column(Gap::Small)
                 .debug_selector(|| "git-dirty".into())
-                .flex()
-                .flex_col()
-                .gap(space(1))
-                .m(space(3))
-                .p(space(3))
-                .rounded(radius::lg())
-                .shadow(shadow::sm())
-                .bg(surface::raised())
                 .child(
-                    div()
-                        .text_size(size::sm())
-                        .text_color(Status::Danger.color())
-                        .child(format!(
-                            "dirty: the tree has changes, so the switch to {name} did not run. \
-                             Commit or stash them first."
-                        )),
+                    Text::ui(format!(
+                        "The tree is dirty, so the switch to {name} did not run. Commit or stash \
+                         the changes first."
+                    ))
+                    .tone(Tone::Danger),
                 )
-                .children(files.iter().map(|f| {
-                    let letter = f.staged.clone().or_else(|| f.unstaged.clone());
-                    mono(format!("{} {}", letter.unwrap_or_default(), f.path))
-                })),
+                .child(kit::Code::new("git-dirty-files", "Changed files", files)),
         )
     }
 
-    pub(super) fn branches_view(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let b = match &self.branches {
-            Load::Loading => return notice("Reading the branches…", None).into_any_element(),
-            Load::Failed(e) => {
-                return notice(format!("The branches did not load: {e}"), None).into_any_element();
-            }
-            Load::Ready(b) => b.clone(),
+    pub(super) fn branches_view(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(b) = self.branches.value().cloned() else {
+            let again = press(cx, |this: &mut Self, _, cx| this.reload(cx));
+            return layout::rest().child(detail::not_loaded(&self.branches, "the branches", again));
         };
         let selected = b
             .local
@@ -348,60 +324,48 @@ impl GitScreen {
             .chain(&b.remote)
             .find(|x| self.branch.selected.as_deref() == Some(x.name.as_str()))
             .cloned();
-        let local = self.branch_rows(&b.local, "git-local-branch", cx);
-        let remote = self.branch_rows(&b.remote, "git-remote-branch", cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
+        if b.local.is_empty() && b.remote.is_empty() && self.branch.form.is_none() {
+            let new = kit::Button::secondary("git-branch-first", "New branch")
+                .on_press(press(cx, |this: &mut Self, window, cx| {
+                    this.open_new_branch(None, window, cx)
+                }));
+            return layout::rest().child(detail::empty("No branch yet.", new));
+        }
+        let local = self.branch_rows(&b.local, "git-local-branch", "Local branches", cx);
+        let remote = self.branch_rows(&b.remote, "git-remote-branch", "Remote branches", cx);
+        let worktrees = b.worktrees.iter().map(|w| {
+            let branch = w
+                .branch
+                .clone()
+                .unwrap_or_else(|| format!("detached at {}", w.head));
+            layout::line(Gap::Small)
+                .debug_selector(|| "git-worktree".into())
+                .child(Text::ui(branch))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Text::mono(w.path.clone()).path()),
+                )
+        });
+        let content = layout::column(Gap::Wide)
             .children(self.new_branch_form(cx))
             .children(self.dirty_card())
             .when_some(selected, |el, s| el.child(self.branch_actions(&s, cx)))
+            .child(kit::Section::new("Local").count(b.local.len()).child(local))
             .child(
-                div()
-                    .id("git-branches")
-                    .debug_selector(|| "git-branches".into())
-                    .flex_1()
-                    .min_h_0()
-                    .scroll_y()
-                    .p(space(1))
-                    .child(
-                        div()
-                            .pad_x(space(2))
-                            .child(section("Local", Some(b.local.len()))),
-                    )
-                    .children(local)
-                    .child(
-                        div()
-                            .pad_x(space(2))
-                            .child(section("Remote", Some(b.remote.len()))),
-                    )
-                    .children(remote)
-                    .child(
-                        div()
-                            .pad_x(space(2))
-                            .child(section("Worktrees", Some(b.worktrees.len()))),
-                    )
-                    .children(b.worktrees.iter().map(|w| {
-                        let branch = w
-                            .branch
-                            .clone()
-                            .unwrap_or_else(|| format!("detached at {}", w.head));
-                        div()
-                            .debug_selector(|| "git-worktree".into())
-                            .flex()
-                            .gap(space(2))
-                            .pad_x(space(3))
-                            .py(space(1))
-                            .child(
-                                div()
-                                    .text_size(size::sm())
-                                    .text_color(text::primary())
-                                    .child(branch),
-                            )
-                            .child(mono(w.path.clone()))
-                    })),
+                kit::Section::new("Remote")
+                    .count(b.remote.len())
+                    .child(remote)
+                    .when(b.remote.is_empty(), |el| {
+                        el.child(Text::meta("No remote branch."))
+                    }),
             )
-            .into_any_element()
+            .child(
+                kit::Section::new("Worktrees")
+                    .count(b.worktrees.len())
+                    .children(worktrees),
+            );
+        detail::body("git-branches", "Branches", content).debug_selector(|| "git-branches".into())
     }
 }
