@@ -1,6 +1,6 @@
 # crates
 
-The code of AgentSI. Spec: `docs/specs/agentsi-desktop.md`. Plan: `docs/plans/agentsi-desktop.md`.
+The code of AgentSI. The decisions of version 0.3 are in `docs/research/redesign-0.3/decisions.md`, and each part has its spec in `docs/specs/redesign-*.md`.
 
 ## Licenses
 
@@ -12,14 +12,14 @@ Each crate declares `license = "Apache-2.0"` (ADR 0008). The rest of the repo us
 |---|---|---|
 | `agentsi-proto` | lib | Protocol types, framing, OpenRPC schema |
 | `agentsi-store` | lib | SQLite schema, migrations, stores |
-| `agentsi-agency` | lib | The agency: registry, roles, meetings, stories, reflection |
+| `agentsi-agency` | lib | The agency: projects, agents, providers, meetings, stories, triggers, reflection |
 | `agentsi-pty` | lib | Own PTY code |
 | `agentsi-vt` | lib | libghostty-vt FFI, `build.rs`, safe wrapper |
 | `agentsi-core` | bin `agentsi-core` | Daemon |
 | `agentsi-cli` | bin `agentsi` | CLI client |
 | `agentsi-models` | lib | Model catalog and downloads |
 | `agentsi-voice` | lib | Speech in and out |
-| `agentsi-ui` | lib | Design system on `gpui-component` |
+| `agentsi-ui` | lib | The kit: the components and the palette |
 | `agentsi-term-view` | lib | GPUI terminal pane |
 | `agentsi-app` | bin `agentsi-app` | Window and screens |
 | `agentsi-pill` | bin `agentsi-pill` | Pill window and voice |
