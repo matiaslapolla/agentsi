@@ -12,7 +12,7 @@ use agentsi_proto::events::ProgramState;
 use agentsi_proto::terminal_api::{AgentRecord, AgentTokens};
 use agentsi_ui::components::StateMark;
 use agentsi_ui::style::StyleExt as _;
-use agentsi_ui::tokens::{WorkState, control, grid, radius, size, space, surface, text, weight};
+use agentsi_ui::tokens::{WorkState, control, radius, size, space, surface, text, weight};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -68,9 +68,9 @@ pub fn badge_mark(b: Badge, id: &str) -> AnyElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .h(grid(4))
-        .min_w(grid(4))
-        .pad_x(grid(1))
+        .h(space(4))
+        .min_w(space(4))
+        .pad_x(space(1))
         .rounded(radius::FULL)
         .bg(b.state.tint())
         .text_size(size::xs())
@@ -156,10 +156,7 @@ fn trees(core: &CoreState, product: &str, cx: &App) -> Vec<Tree> {
                 .is_some_and(|t| t.product.as_deref() == Some(product))
         })
         .map(|(id, agents)| Tree {
-            pane: PaneRef {
-                host: core.remote.clone(),
-                id: id.clone(),
-            },
+            pane: PaneRef { id: id.clone() },
             title: crate::pane::shown(core, id, cx).title,
             rows: ordered(agents)
                 .into_iter()
@@ -407,8 +404,8 @@ mod tests {
         use std::{cell::Cell, rc::Rc};
 
         cx.update(agentsi_ui::init);
-        let t = crate::model::two_cores::two_cores(cx);
-        let core = t.cores.local.clone();
+        let t = crate::model::test_core::test_core(cx);
+        let core = t.core.clone();
         let tree = |id: &str, n: usize| AgentTree {
             id: id.into(),
             agents: (0..n)

@@ -19,7 +19,6 @@ AgentSI is open source and free forever. It is made in Argentina. This file list
 
 - Run the core on a server, so meetings and stories continue while your laptop is off.
 - Make the setup of a new server one command.
-- Improve the screens of an SSH host. The app already connects to the core of an SSH host.
 
 ## Cost monitoring and optimization
 

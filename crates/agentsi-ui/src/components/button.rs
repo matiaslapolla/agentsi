@@ -8,13 +8,13 @@ use super::{
     ClickHandler, Force, Look, fade, focus_handle, focus_ring, look, use_interaction, wire,
 };
 use crate::tokens::{
-    Color, Status, accent, control, danger_fill_hover, danger_fill_press, line, radius, size,
-    state, status, surface, text, weight,
+    Color, Status, control, danger_fill_hover, danger_fill_press, ink, line, radius, size, state,
+    status, surface, text, weight,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
-    /// The one main action of an area. Accent fill.
+    /// The one main action of an area. Ink fill.
     #[default]
     Primary,
     /// A normal action. Raised fill and a border.
@@ -37,11 +37,11 @@ pub(crate) fn colors(v: ButtonVariant, look: Look) -> (Hsla, Hsla) {
     let c = |c: Color| c.hsla();
     let (rest, hover, press, fg_rest, fg_hover) = match v {
         ButtonVariant::Primary => (
-            c(accent::base()),
-            c(accent::hover()),
-            c(accent::pressed()),
-            accent::on(),
-            accent::on(),
+            c(ink::base()),
+            c(ink::hover()),
+            c(ink::pressed()),
+            ink::on(),
+            ink::on(),
         ),
         ButtonVariant::Secondary => (
             c(surface::raised()),

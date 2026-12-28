@@ -1,0 +1,160 @@
+//! The measures of the kit: type, space, radius, size and time. This is the only file of the kit
+//! with a raw number. The colors are in `palette.json`.
+use std::time::Duration;
+
+use gpui_kit::{BoxShadow, FontWeight, Pixels, black, point, px};
+
+use crate::appearance::current;
+use crate::palette::{Palette, current_palette};
+
+/// The palette in effect.
+pub(super) fn ink() -> &'static Palette {
+    current_palette()
+}
+
+/// One step of the type scale: the size and the height of a line. Both follow the text size
+/// that the owner picks.
+#[derive(Clone, Copy)]
+pub(super) struct Type {
+    size: f32,
+    line: f32,
+    pub(super) weight: FontWeight,
+}
+
+impl Type {
+    pub(super) const META: Type = Type::of(12., 16., FontWeight::NORMAL);
+    pub(super) const UI: Type = Type::of(14., 20., FontWeight::NORMAL);
+    pub(super) const READING: Type = Type::of(15., 24., FontWeight::NORMAL);
+    pub(super) const HEADING: Type = Type::of(16., 24., FontWeight::SEMIBOLD);
+    pub(super) const TITLE: Type = Type::of(20., 28., FontWeight::SEMIBOLD);
+    pub(super) const STRONG: FontWeight = FontWeight::MEDIUM;
+
+    const fn of(size: f32, line: f32, weight: FontWeight) -> Type {
+        Type { size, line, weight }
+    }
+
+    pub(super) fn size(self) -> Pixels {
+        px(self.size + f32::from(current().text_offset))
+    }
+
+    pub(super) fn line(self) -> Pixels {
+        let grown = self.line * f32::from(self.size()) / self.size;
+        px(grown.round())
+    }
+}
+
+/// The steps between elements: 4, 8, 12, 16, 24 and 32 px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gap {
+    /// Parts of one thing: an icon and its word.
+    Tight,
+    /// Things of one group: two buttons.
+    Small,
+    /// Lines of a form.
+    Medium,
+    /// The edge of an area.
+    Large,
+    /// Two groups.
+    Wide,
+    /// Two parts of a page.
+    Page,
+}
+
+impl Gap {
+    pub(super) const fn px(self) -> Pixels {
+        px(match self {
+            Gap::Tight => 4.,
+            Gap::Small => 8.,
+            Gap::Medium => 12.,
+            Gap::Large => 16.,
+            Gap::Wide => 24.,
+            Gap::Page => 32.,
+        })
+    }
+}
+
+pub(super) mod radius {
+    use super::*;
+    pub const CONTROL: Pixels = px(6.);
+    pub const SURFACE: Pixels = px(10.);
+    pub const FULL: Pixels = px(9999.);
+}
+
+pub(super) mod measure {
+    use super::*;
+    /// The least height of a control and of a row. Larger text makes them higher.
+    pub const CONTROL: Pixels = px(32.);
+    pub const CONTROL_SMALL: Pixels = px(28.);
+    pub const ROW: Pixels = px(32.);
+    pub const ROW_TWO_LINES: Pixels = px(48.);
+    pub const HEADER: Pixels = px(44.);
+    pub const LINE: Pixels = px(1.);
+    /// The focus ring, and the gap between it and the control.
+    pub const RING: Pixels = px(2.);
+    pub const RING_GAP: Pixels = px(2.);
+    /// The side line of a pending decision and of the selected row.
+    pub const SIDE_LINE: Pixels = px(2.);
+    pub const CHECKBOX: Pixels = px(16.);
+    pub const SWITCH_WIDTH: Pixels = px(32.);
+    pub const SWITCH_HEIGHT: Pixels = px(18.);
+    pub const SWITCH_THUMB: Pixels = px(12.);
+    pub const SWITCH_INSET: Pixels = px(2.);
+    pub const MENU_MIN: Pixels = px(200.);
+    pub const MENU_MAX: Pixels = px(360.);
+    pub const LIST_MAX_HEIGHT: Pixels = px(320.);
+    pub const DIALOG: Pixels = px(440.);
+    pub const PALETTE: Pixels = px(560.);
+    pub const TOAST: Pixels = px(360.);
+    pub const TAB_MAX: Pixels = px(220.);
+    /// The label column of the label and value rows.
+    pub const LABEL: Pixels = px(140.);
+    pub const CONVERSATION: Pixels = px(680.);
+    pub const PAGE: Pixels = px(880.);
+    pub const CHART_LABEL: Pixels = px(120.);
+    pub const CHART_BAR: Pixels = px(8.);
+    /// A line of a loading block.
+    pub const SKELETON: Pixels = px(10.);
+}
+
+/// An icon beside UI text, and one beside meta text. It grows with the text.
+pub(super) fn icon(small: bool) -> Pixels {
+    let offset = f32::from(current().text_offset).max(0.);
+    px(if small { 14. } else { 16. } + offset)
+}
+
+pub(super) const DISABLED: f32 = 0.45;
+/// How far a hovered and a pressed ink fill move to the surface.
+pub(super) const INK_HOVER: f32 = 0.12;
+pub(super) const INK_PRESS: f32 = 0.22;
+/// How far a pressed quiet fill moves to the text, and a danger fill to the danger color.
+pub(super) const PRESS: f32 = 0.04;
+pub(super) const DANGER_PRESS: f32 = 0.08;
+/// The canvas behind a dialog.
+pub(super) const SCRIM: f32 = 0.7;
+
+pub(super) mod motion {
+    use super::Duration;
+    pub const HOVER: Duration = Duration::from_millis(100);
+    pub const OVERLAY_IN: Duration = Duration::from_millis(160);
+    pub const EASE: (f32, f32, f32, f32) = (0.2, 0., 0., 1.);
+    /// A load that ends before this shows nothing.
+    pub const LOADING_DELAY: Duration = Duration::from_millis(300);
+    pub const TOAST: Duration = Duration::from_secs(6);
+    pub const COPIED: Duration = Duration::from_secs(2);
+}
+
+/// The one shadow. Only what floats has it.
+pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
+    let dark = std::ptr::eq(ink(), Palette::dark());
+    vec![BoxShadow {
+        color: black().opacity(if dark { 0.40 } else { 0.16 }),
+        offset: point(px(0.), px(8.)),
+        blur_radius: px(24.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
+pub(super) const NONE: Pixels = px(0.);
+/// The part keeps its place and does not show.
+pub(super) const HIDDEN: f32 = 0.;

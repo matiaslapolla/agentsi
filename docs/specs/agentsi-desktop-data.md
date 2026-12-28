@@ -1,5 +1,7 @@
 # AgentSI desktop: data in SQLite
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** approved 2026-11-02 · **Source:** `docs/specs/agentsi-desktop.md`, `packages/core/sql/001_init.sql` to `008_minutes_logs_archive.sql`, ADR 0003
 
 ## Problem

@@ -4,17 +4,17 @@
 
 ## Problem
 
-The app, the pill, the CLI, the MCP server and the Claude Code hooks all talk to the core, locally and over SSH. Each client needs one contract that does not break when the core changes. The terminals need a byte stream with flow control next to the requests.
+The app, the pill, the CLI, the MCP server and the Claude Code hooks all talk to the core, on this device. Each client needs one contract that does not break when the core changes. The terminals need a byte stream with flow control next to the requests.
 
 ## Goal
 
-- One protocol for each client of the core, on a Unix socket and over SSH.
+- One protocol for each client of the core, on a Unix socket.
 - A schema file that a test keeps current. From M2, a second test fails on a change that breaks a client.
 - A hook bridge that gives each Claude Code event to the core of its terminal.
 
 ## Non-goals
 
-- Network sockets, TLS or a login. SSH gives the transport and the identity for a remote host.
+- Network sockets, TLS or a login.
 - Windows named pipes.
 
 ## Terms
@@ -80,7 +80,7 @@ Each method that the CLI uses returns the same JSON as the `--json` output of th
 | `reflect` | `run`, `revert`, `cancel` |
 | `archive` | `archive`, `restore` |
 | `data` | `backup`, `audit`, `snapshot` |
-| `voice` | `mode {terminal, on?}`, `session {session, on?}`, `dictate {start\|stop}`, `transcript {text}` (U14), `relay {host, terminal, role?, text?}` (U17) |
+| `voice` | `mode {terminal, on?}`, `session {session, on?}`, `dictate {start\|stop}`, `transcript {text}` (U14) |
 | `vocabulary` | `get`, `set {entries}` (U14) |
 | `hook` | `event {terminal, session, event, payload}` |
 | `focus` | `report {terminal?}` |
@@ -177,8 +177,8 @@ Decided 2026-11-07. `agentsi voice on` in a plain Claude Code session (no `AGENT
 
 These additions are also part of protocol 1:
 
-- `product.list` returns `{products}`, in the order of their ids. A product has `id`, `name` and `path`. `name` is the id when the store has no name. `path` is the first folder of the product, or null. `archived` is true when the archive record holds the product. The core leaves the field out when it is false, and a client reads a missing field as false. The app lists no archived product in its sidebar. It reads the list again at `data.changed` with `kind` `product` (an archive or a restore of a product, also by the CLI), and when a host connects again. If the active product leaves the list, the first product of the sidebar becomes active. The start does the same for the saved active product.
-- If `<data root>/agentsi.db` does not exist, `product.list` returns no products, and the core does not make the file. Thus `import-postgres --fresh` can still make it. Without a data root, `product.list` returns `unavailable`.
+- `product.list` returns `{products}`, in the order of their ids. A product has `id`, `name` and `path`. `name` is the id when the store has no name. `path` is the first folder of the product, or null. `archived` is true when the archive record holds the product. The core leaves the field out when it is false, and a client reads a missing field as false. The app lists no archived product in its sidebar. It reads the list again at `data.changed` with `kind` `product` (an archive or a restore of a product, also by the CLI). If the active product leaves the list, the first product of the sidebar becomes active. The start does the same for the saved active product.
+- If `<data root>/agentsi.db` does not exist, `product.list` returns no products, and the core does not make the file. Without a data root, `product.list` returns `unavailable`.
 - `focus.report {terminal?}` returns `{}`. The app sends it when the focused pane changes, and without `terminal` when no pane has the focus. When the terminal changes, the core sends `dictation.target {terminal}`. An unknown terminal returns `not_found`.
 
 #### Voice models (U15c)
@@ -242,8 +242,8 @@ These additions are also part of protocol 1. The methods only read.
 - `product.status`, `data.snapshot` and `data.audit` return `not_found` for an unknown product, and `unavailable` when `agentsi.db` does not exist.
 - The global role files are found by one rule (U21): `<data root>/plugin/agents/` when it exists, else `$AGENTSI_PLUGIN_DIR/agents/` when the variable is set, else the five role files that the build holds. After the switch-over the plugin stays in Claude Code and the programs are on the `PATH`, so a program has no checkout to read. The built-in files are the files of `plugin/agents/` of this repo at build time.
 - Roles (U21). `roles.list {product, agent?}` returns `{product, roster?, agent?, overlays, globals, warnings}`: the roster as `{id, role, source, model, effort, error}` for each agent, or the resolved definition of one agent, `source` being `global`, `overlay` or `custom`. `roles.validate {product}` returns `{product, valid, failures, agents, warnings}`. `warnings` holds what the TypeScript code prints on stderr: tools that a meeting does not allow.
-- `roles.apply {product, stage_dir?, stage?, yes?, register?: {name, path}}` and `roles.reset {product, agent?, memory?, yes?}` plan first. Without `yes` they write nothing and return the plan. With `yes` they write the database in one transaction (a failed registry edit rolls it back), write the roster in `agentsi.config.json`, and commit that file alone with git. The result holds `applied` and `commit {committed, error?}`. A failed commit does not undo the write. `roles.apply` returns `plan: null` and `failures` for a stage that is not valid. `roles.reset` returns `invalid` for an unknown agent and for a reset that would empty the roster.
-- `roles.apply` and `roles.reset` write only these files: the rows of `briefs`, `agent_overlays` and `memory` of the product, and `agentsi.config.json` of the data root. The golden cases compare the registry, the commits of the data root and the list of files after each write.
+- `roles.apply {product, stage_dir?, stage?, yes?, register?: {name, path}}` and `roles.reset {product, agent?, memory?, yes?}` plan first. Without `yes` they write nothing and return the plan. With `yes` they write the database in one transaction (a failed registry edit rolls it back), and write the roster in `agentsi.config.json`. They make no git commit. The result holds `applied`. `roles.apply` returns `plan: null` and `failures` for a stage that is not valid. `roles.reset` returns `invalid` for an unknown agent and for a reset that would empty the roster.
+- `roles.apply` and `roles.reset` write only these files: the rows of `briefs`, `agent_overlays` and `memory` of the product, and `agentsi.config.json` of the data root. The golden cases compare the registry, the commits of the data root (no write adds one) and the list of files after each write.
 
 #### Setup and registry
 - `roles.apply` takes `stage`, a map from the name of a stage file to its text, in place of `stage_dir`. Send one of the two. Both or neither returns `invalid`. The keys are `brief.json`, `roster.json`, `stories.json` and `agents/<id>.md`. With `yes`, the call also writes the `products` row and sends `data.changed {product, kind: "product"}`.
@@ -287,10 +287,9 @@ These additions are also part of protocol 1. The methods write. Each write runs 
 - `decision.decide {decision, status}` returns `{product, minutes_id, status, action}`. `status` in the params is `approved` or `rejected`. The `decisions` row (`status`, `decided_at`) and the decision at the same position inside `minutes.data` change together.
   - An unknown id returns `not_found`. An archived decision returns `conflict` with the text `Decision <id> is archived. Run agentsi restore <id> first, then decide.`.
   - A decision may be decided again, as in TypeScript.
-  - A reflection decision settles its reflection in the same transaction (U25). The result has `minutes_id` and `action` null, and `status` can be `stale`. A role file and its commit come after the last row, so a failed file write rolls each row back.
+  - A reflection decision settles its reflection in the same transaction (U25). The result has `minutes_id` and `action` null, and `status` can be `stale`. A role file comes after the last row, so a failed file write rolls each row back.
   - A reflection decision on a proposal that is settled in another way returns `invalid`.
   - A reflection with no proposal can never be applied. The decision is rejected and stays so. The result has `status` `rejected` and `refused`, the text of the reason, and a client reports that text as an error.
-  - A commit of a global role that fails does not undo the approval. The result holds its text in `commit_error`.
   - If the minutes of the decision has no stored body, the whole write fails with `not_found`. TypeScript wrote the decision row first and then failed.
 - `decision.add {product, text, why, action?}` returns `{id}`. It records a pending decision of kind `product`. An empty text or why returns `invalid`. An unknown product returns `not_found`.
 - `archive.archive {product, kind, id?}` and `archive.restore` return `{product, kind, id}`. `kind` is `minutes`, `decision`, `story` or `product`. A product needs no `id`.
@@ -316,7 +315,7 @@ These additions are also part of protocol 1.
   - The escape check also runs after each test and gate command, not only after each Claude session.
   - The commits of the runner and the merge of `story.accept` run with `core.hooksPath=/dev/null`, so no hook of the repo runs.
   - `story.accept` and `story.reject` check that the story can be saved before they change git.
-- Stories run only on Linux hosts. On another system `story.run` returns `invalid` with the text "Story sessions run only on a Linux host". macOS has no bubblewrap. The candidate is `sandbox-exec` with a profile: deny `network*`, allow `file-write*` only under the worktree and the temp dir, and deny `file-read*` of the masked paths. U18 tests it on the MacBook before stories run on macOS. Claude Code itself already uses Seatbelt for the Bash sandbox of the session on macOS.
+- Stories run only on Linux. On another system `story.run` returns `invalid` with the text "Story sessions run only on Linux". macOS has no bubblewrap. The candidate is `sandbox-exec` with a profile: deny `network*`, allow `file-write*` only under the worktree and the temp dir, and deny `file-read*` of the masked paths. U18 tests it on the MacBook before stories run on macOS. Claude Code itself already uses Seatbelt for the Bash sandbox of the session on macOS.
 
 #### Reflection and memory (U25)
 
@@ -399,104 +398,11 @@ Each error is a JSON-RPC error with a stable `data.kind`: `not_found`, `invalid`
 
 ### SSH
 
-- `agentsi-core connect` joins its stdin and stdout to the local socket. If no core runs, it starts one.
-- The app keeps its hosts in `<config>/agentsi/hosts.toml`, with the last product list of each host.
-- If `connect` fails or stops, the app shows each product of that host as "device off". Then it tries again after 1, 2, 4 and up to 60 seconds.
-- Voice events of a remote core go to the app. The app sends them to the local core, and the local pill speaks them.
-
-#### SSH hosts (U17)
-
-These additions are also part of protocol 1:
-
-- `hosts.toml` has one `[[host]]` table for each host:
-  - `name` is the name in the sidebar. It is unique. It holds no `/` and no control character.
-  - `ssh` is the SSH destination. The default is `name`.
-  - `args` adds options to `ssh`. `command` replaces the remote command `agentsi-core connect`.
-  - `products` is the product list of the last connection. The app writes it, and keeps the comments and the other keys.
-- The app reads `hosts.toml` at start. A file that does not parse gives no hosts, and the settings screen shows the reason. An unknown key is not an error.
-- The app runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 <args> <ssh> <command>`. One end of a socket pair is its stdin and stdout.
-- Each host has its own thread. A slow or dead host never blocks the window or the local panes.
-- A host that gives no `core.hello` reply in 20 seconds is "device off". The app kills its `ssh` process.
-- When the app quits, it kills the `ssh` process of each host, also an `ssh` that starts after the quit. Then the threads of the hosts end. An `ssh` whose remote command never ends does not stop at the end of its input.
-- If `ssh` stops with a code other than 0, the reason of "device off" is the last line that it wrote to stderr. Otherwise the reason is the reason of the link. Thus an old warning of `ssh` never hides the real reason.
-- After a connection that read the products and stayed up for 10 seconds, the waits start at 1 second again. A host that closes each connection at once still waits up to 60 seconds.
-- Between two tries, the window draws nothing. It draws only when the state or the reason changes.
-- `voice.relay {host, terminal, role?, text?}` returns `{}`. With `text`, the core sends `voice.speak {terminal: "<host>/<terminal>", role, text}` to its subscribers. Without `text`, it sends `voice.stop {terminal: "<host>/<terminal>"}`. `role` is `pm` by default.
-- The pill reads the voice of the role from its own data root. Thus the voice of a role comes from the local device.
-- The app relays only the events whose terminal holds no `/`. Thus two hosts that list each other do not loop.
-- `voice.relay` of a terminal of this core returns `conflict`. Thus a host that is this device speaks each reply once. The settings screen tells it.
-- Errors: `invalid` for a host that breaks the rule of `name`, and for an empty terminal or one with `/`. `conflict` as above.
-
-#### Remote screens and panes (U17b)
-
-These rules add no method. Each screen and pane uses the methods above on the core of its product's host.
-
-- The app subscribes to `voice`, `terminal`, `data`, `meeting` and `desk` on each host. It relays a `voice.*` event to the local core. It keeps each other event with the state of that host.
-- Each host has its own state: its link, its products and its terminals. A product id and a terminal id name something on one core only, so a local product and a product of a host can have the same id. A product of the app is the pair of host and id.
-- A screen or a pane holds the state of its host and no other. It reads the link at each call. So a write of a screen reaches only the core of the product on that screen. The app never uses the local core in place of a host that `hosts.toml` does not list.
-- A screen opened from a screen stays on the same host.
-- Each core has its own meeting feed. A `meeting.*` event of a core reaches only the meeting screens of that core, so a local product and a product of a host with the same id share no meeting. When the link breaks, the running meetings of that host show a failure. The meeting can still run on the host.
-- A palette write acts on the screen in view that the owner used last. A hidden tab is no target, because it can be on another host. With no such screen in view, the action does nothing.
-- A tab of a terminal of a host starts with the name of the host.
-- The links of the hosts write through a thread, so a stalled host never blocks the window. The link of this device writes at once, so its last frames leave before a quit.
-- `data.changed` and `lagged` of a core reload the open screens of that host only. So does a write of a screen, and the return of the host. The settings screen belongs to this device and follows the local core.
-- Before the first connection, each call of a host fails at once.
-- While a host is not up, each of its screens shows "connecting" or "device off" with the reason, in place of its content. A call fails at once with the reason of the loss. Local screens and panes do not change.
-- When the link breaks, each pane of the host keeps its last screen, takes no input and shows "device off". The terminal keeps running on the host while its core runs.
-- When the host answers again, the app takes the new link, reads `terminal.list` and reloads the screens of the host. Each pane of the host attaches again. A pane whose terminal the core no longer knows shows "the terminal ended".
-- A tab that the owner closes while the host is off ends its terminal when the host answers: the app sends `terminal.kill` for each listed terminal of a closed tab.
-- A stream channel belongs to one link. A pane never sends a channel number on a later link.
-- A new terminal of a product of a host starts in the folder of the product on that host. Only that core checks the folder. The program is `/bin/sh -c 'exec "${SHELL:-/bin/sh}"'`, because the `SHELL` of this device may not exist on the host. A product with no folder gives a notice and no terminal.
-- `layout.json` saves `host` in each panel of a host and `active_host` next to `active_product`. A panel of a listed host stays at start, also when the host is off. A panel of a host that `hosts.toml` no longer lists goes, and the sidebar says so. A `hosts.toml` that does not parse drops no panel: those panels stay off.
-- The keys `Ctrl+1` to `Ctrl+9` and the palette follow the order of the sidebar: the local products, then the products of each host.
-- Limits:
-  - The settings screen shows this device only.
-  - The local pill cannot dictate into a pane of a host. `focus.report` of such a pane reaches the core of the host. That core does not reach the local pill.
-  - `roles.apply` with `stage_dir` reads the stage folder on the host. The setup screen sends the stage as text in `stage`, so it works for a product on a host too. Its folder dialog opens on this device only.
-  - The app keeps the closed tabs of a host in memory. After a quit while the host is off, the terminal of such a tab keeps running.
-
-### The desk conversation
-
-The desk conversation is the right column of the front desk. Its spec is `agentsi-desktop-conversation.md`. These additions are also part of protocol 1.
-
-- The core keeps at most one desk session for each product: one `claude -p` process that plays the `pm` agent. The core stores the items in the tables `desk_sessions` and `desk_items` (`agentsi-desktop-data.md`).
-- The first desk request (`desk.history`, `desk.auth` or `desk.send`) runs `claude auth status --json` with a limit of 5 s. The core never reads the credentials.
-
-| Method | Params | Result | Errors |
-|---|---|---|---|
-| `desk.history` | `product, before?, limit?` (default 200) | `{session?, state, message?, items: [{seq, at, item}]}`, oldest first | `not_found`, `unavailable` |
-| `desk.send` | `product, text` | `{seq}` of the owner item | `not_found`, `invalid`, `busy`, `unavailable` |
-| `desk.stop` | `product` | `{stopped}`. False when no process ran | `not_found` |
-| `desk.reset` | `product` | `{session}`: a new uuid. The items go | `not_found`, `unavailable` |
-| `desk.show` | `session, view` | `{view_id}`: the `seq` of the `view` item | `not_found`, `invalid`, `unavailable` |
-| `desk.auth` | `recheck?` | `{state, message?}` | none |
-| `desk.check` | `product, seq, checked` | `{seq}`. Stores the checked items of a checklist view and a desk note | `not_found`, `invalid`, `unavailable` |
-| `desk.page` | `product, seq` | `{title, html}` of a page view | `not_found`, `invalid`, `unavailable` |
-| `decision.get` | `product, ids` | `{decisions: [{id, kind, minutes_id, text, why, action, status, archived}]}` in the order of `ids`. An unknown id is left out | `not_found`, `unavailable` |
-
-- `item.kind` is `owner`, `reply`, `tool`, `view`, `note`, `end` or `error`. A field that the catalog does not know gives `invalid`.
-- `view.kind` is `decisions`, `priorities`, `story`, `diff`, `table`, `chart`, `checklist`, `page` or `tickets`. `agentsi-desktop-conversation-views.md` gives the fields and the limits of each. A `view` item of a checklist also holds `checked`.
-- `desk.item` and `desk.history` give a page with an empty `html` and its length in `html_len`. `desk.page` gives the HTML.
-- `state` is `stopped`, `starting`, `idle`, `working`, `auth` or `failed`. `seq` counts from 1 for each product, and starts again after `desk.reset`.
-- `desk.send` returns `busy` while a reply runs. It returns `unavailable`, sends `desk.state auth` and starts no process while the login is not `ready`.
-- `desk.delta` carries one text delta of the reply that streams. The `reply` item that follows holds the whole text. One assistant message can give several `reply` items.
-- `decision.get` only reads. A view of the desk conversation reads the decisions with it, and reads them again after `data.changed` of kind `decision` or `minutes`.
-- Auth states: `ready`, `signed_out`, `missing`, `not_read` and `unknown`. `agentsi-desktop-conversation.md` lists their messages.
-- With `AGENTSI_DESK_SESSION` set, `agentsi mcp` lists one `show_<kind>` tool for each variant of `View`. Each tool calls `desk.show`. The desk session also gets `list_tickets` and `get_ticket`. A desk session has no tool that writes product data.
-- After `decision.decide`, `decision.add`, `mark.set` or `archive.*`, the core stores a desk note if the product has a desk session. The next `desk.send` carries the unsent notes before the owner text.
-
-### Hook bridge
-
-- In M1 the plugin gets 6 hook entries, one for each event: `SessionStart`, `UserPromptSubmit`, `Notification`, `PermissionRequest`, `PostToolUse` and `Stop`. Each entry runs `agentsi-core hook <event>` if `agentsi-core` is on the `PATH`.
-- If `AGENTSI_TERMINAL` is not set, the bridge stops at once with exit code 0, unless a session outside the app has voice mode on (see "Voice mode outside the app"). Thus a Claude session outside the app is not changed.
-- Otherwise the bridge reads the hook JSON from stdin and sends `hook.event` to `AGENTSI_CORE_SOCKET`.
-- The bridge always stops with exit code 0, in 200 ms or less. It writes each error to `<data root>/logs/hook.log`.
-- `plugin/hooks/voice-mode.mjs` does nothing when `AGENTSI_TERMINAL` is set. Thus a reply is not spoken two times. The file leaves the plugin at the switch-over, and the bridge takes over its work for a plain session.
+Version 0.3.0 removed the SSH hosts: `agentsi-core connect`, `voice.relay`, `hosts.toml` and the screens of a host. The app talks to the core of this device only. The tag `v0.2.0` holds the earlier text of this section.
 
 ## Acceptance criteria
 
 - [ ] `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{}}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/agentsi/core.sock` prints a result with `"protocol":1`.
-- [ ] The same line through `ssh -T localhost agentsi-core connect` prints the same result.
 - [ ] `stat -c %a` gives `700` for the socket folder and `600` for the socket.
 - [ ] A connection from a second user account is closed before any reply.
 - [ ] `cargo test -p agentsi-proto` passes. After a manual edit of `schema/core.openrpc.json`, it fails.
@@ -504,4 +410,3 @@ The desk conversation is the right column of the front desk. Its spec is `agents
 - [ ] A test pane prints 100 MB with no reader. The memory of the core grows by less than 4 MB.
 - [ ] `echo '{}' | agentsi-core hook stop` with no `AGENTSI_TERMINAL` stops with exit code 0 in less than 50 ms.
 - [ ] With the core stopped, `agentsi-core hook stop` in a pane stops with exit code 0 in less than 200 ms and writes one line to `hook.log`.
-- [ ] Stop the SSH host's core. Within 2 seconds, the app shows its products as "device off". Start it again. Within 60 seconds, the products come back.

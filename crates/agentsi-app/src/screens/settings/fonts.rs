@@ -1,11 +1,12 @@
-//! The Fonts section: the family of the text of the app and the family of the terminals.
+//! The Fonts section: the family of the terminals and the code. The text of the app has the font
+//! of the design.
 //!
-//! Each picker lists the bundled families first, then the families of the system, with a
-//! search field. The monospace filter of the terminal picker reads the family names, because a
-//! measure of each family would load each font file. A click applies the family to the whole
-//! app at once and saves it in `appearance.toml` (see `crate::appearance`).
+//! The picker lists the bundled families first, then the families of the system, with a search
+//! field. The monospace filter reads the family names, because a measure of each family would
+//! load each font file. A click applies the family at once and saves it in `appearance.toml`
+//! (see `crate::appearance`).
 
-use agentsi_ui::appearance::Fonts;
+use agentsi_ui::appearance::MonoFont;
 use agentsi_ui::components::ScrollYExt as _;
 use agentsi_ui::components::{ItemRow, Switch};
 use agentsi_ui::tokens::{Status, control, font, radius, size, space, surface, text};
@@ -43,27 +44,12 @@ pub(super) fn matching<'a>(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Which {
-    Ui,
-    Mono,
-}
-
-impl Which {
-    fn key(self) -> &'static str {
-        match self {
-            Which::Ui => "ui",
-            Which::Mono => "mono",
-        }
-    }
-}
-
 /// What the section keeps between draws.
 pub(super) struct FontsState {
     /// The families of the text system. The first draw of the section reads them.
     names: Option<Vec<SharedString>>,
-    /// The search fields, made at the first draw, which has the window.
-    queries: Option<(Entity<InputState>, Entity<InputState>)>,
+    /// The search field, made at the first draw, which has the window.
+    query: Option<Entity<InputState>>,
     mono_only: bool,
     /// The error of the last save.
     error: Option<String>,
@@ -73,7 +59,7 @@ impl Default for FontsState {
     fn default() -> Self {
         FontsState {
             names: None,
-            queries: None,
+            query: None,
             mono_only: true,
             error: None,
         }
@@ -81,59 +67,44 @@ impl Default for FontsState {
 }
 
 impl SettingsScreen {
-    fn font_queries(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Entity<InputState>, Entity<InputState>) {
-        if let Some(q) = &self.fonts.queries {
+    fn font_query(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(q) = &self.fonts.query {
             return q.clone();
         }
-        let mut make = |placeholder: &'static str, this: &mut Self| {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-            this._inputs.push(
-                cx.subscribe_in(&input, window, |_, _, e: &InputEvent, _, cx| {
-                    if let InputEvent::Change = e {
-                        cx.notify();
-                    }
-                }),
-            );
-            input
-        };
-        let ui = make("Search the families", self);
-        let mono = make("Search the families", self);
-        self.fonts.queries = Some((ui.clone(), mono.clone()));
-        (ui, mono)
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search the families"));
+        self._inputs.push(
+            cx.subscribe_in(&input, window, |_, _, e: &InputEvent, _, cx| {
+                if let InputEvent::Change = e {
+                    cx.notify();
+                }
+            }),
+        );
+        self.fonts.query = Some(input.clone());
+        input
     }
 
-    fn pick_font(&mut self, which: Which, name: SharedString, cx: &mut Context<Self>) {
-        let result = crate::appearance::change(cx, |look| match which {
-            Which::Ui => look.fonts.ui = name,
-            Which::Mono => look.fonts.mono = name,
-        });
+    fn pick_font(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        let result = crate::appearance::change(cx, |look| look.mono_font = MonoFont(name));
         self.fonts.error = result.err();
         cx.notify();
     }
 
     fn font_picker(
         &self,
-        which: Which,
         current: &SharedString,
         query: &Entity<InputState>,
         cx: &mut Context<Self>,
     ) -> Div {
         let names = self.fonts.names.as_deref().unwrap_or_default();
         let q = query.read(cx).value().trim().to_lowercase();
-        let mono_only = which == Which::Mono && self.fonts.mono_only;
-        let found: Vec<SharedString> = matching(names, &q, mono_only).cloned().collect();
+        let found: Vec<SharedString> = matching(names, &q, self.fonts.mono_only).cloned().collect();
         let more = found.len().saturating_sub(SHOWN);
-        let key = which.key();
         let rows = found.into_iter().take(SHOWN).map(|name| {
-            let id = SharedString::from(format!("font-{key}-{name}"));
+            let id = SharedString::from(format!("font-mono-{name}"));
             let picked = name == *current;
-            ItemRow::new(id, name.clone()).selected(picked).on_click(
-                cx.listener(move |this, _, _, cx| this.pick_font(which, name.clone(), cx)),
-            )
+            ItemRow::new(id, name.clone())
+                .selected(picked)
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_font(name.clone(), cx)))
         });
         div()
             .flex()
@@ -142,11 +113,11 @@ impl SettingsScreen {
             .child(Input::new(query))
             .child(
                 div()
-                    .id(SharedString::from(format!("font-list-{key}")))
-                    .debug_selector(move || format!("font-list:{key}"))
+                    .id("font-list-mono")
+                    .debug_selector(|| "font-list:mono".into())
                     .h(control::DESK_CHART_HEIGHT)
                     .scroll_y()
-                    .scroll_id(SharedString::from(format!("font-scroll-{key}")))
+                    .scroll_id("font-scroll-mono")
                     .p(space(1))
                     .rounded(radius::md())
                     .bg(surface::base())
@@ -167,21 +138,13 @@ impl SettingsScreen {
         if self.fonts.names.is_none() {
             self.fonts.names = Some(crate::appearance::families(cx));
         }
-        let (ui_query, mono_query) = self.font_queries(window, cx);
-        let now = Fonts::get(cx);
+        let query = self.font_query(window, cx);
+        let now = MonoFont::get(cx).0;
         let note = self
             .fonts
             .error
             .clone()
             .or_else(|| crate::appearance::note(cx));
-        let sample = |family: SharedString, selector: &'static str| {
-            div()
-                .debug_selector(move || selector.into())
-                .font_family(family)
-                .text_size(size::base())
-                .text_color(text::primary())
-                .child("The quick brown fox jumps over 0123456789 {}[]")
-        };
         div()
             .flex()
             .flex_col()
@@ -191,18 +154,15 @@ impl SettingsScreen {
                 div()
                     .text_size(size::sm())
                     .text_color(text::secondary())
-                    .child("A click applies the family to the whole app at once. The list shows the bundled families first, then the families of this system."),
+                    .child("A click applies the family at once. The list shows the bundled families first, then the families of this system."),
             )
-            .child(pair("Text of the app", div().child(now.ui.clone())))
-            .child(self.font_picker(Which::Ui, &now.ui, &ui_query, cx))
-            .child(sample(font::ui(), "font-sample:ui"))
             .child(pair(
                 "Terminals and code",
                 div()
                     .flex()
                     .items_center()
                     .gap(space(3))
-                    .child(now.mono.clone())
+                    .child(now.clone())
                     .child(
                         Switch::new("font-mono-only")
                             .checked(self.fonts.mono_only)
@@ -219,8 +179,15 @@ impl SettingsScreen {
                             .child("Monospace only"),
                     ),
             ))
-            .child(self.font_picker(Which::Mono, &now.mono, &mono_query, cx))
-            .child(sample(font::mono(), "font-sample:mono"))
+            .child(self.font_picker(&now, &query, cx))
+            .child(
+                div()
+                    .debug_selector(|| "font-sample:mono".into())
+                    .font_family(font::mono())
+                    .text_size(size::base())
+                    .text_color(text::primary())
+                    .child("The quick brown fox jumps over 0123456789 {}[]"),
+            )
             .when_some(note, |el, n| {
                 el.child(
                     div()
@@ -253,10 +220,10 @@ mod tests {
         ] {
             assert!(looks_monospace(name), "{name}");
         }
-        for name in ["Inter", "Noto Sans", "Cantarell"] {
+        for name in ["Atkinson Hyperlegible Next", "Noto Sans", "Cantarell"] {
             assert!(!looks_monospace(name), "{name}");
         }
-        let all: Vec<SharedString> = ["Inter", "JetBrains Mono", "Noto Sans", "Noto Sans Mono"]
+        let all: Vec<SharedString> = ["Cantarell", "JetBrains Mono", "Noto Sans", "Noto Sans Mono"]
             .map(SharedString::from)
             .to_vec();
         let names = |q, mono| {
@@ -271,26 +238,29 @@ mod tests {
 
     #[gpui::test]
     fn a_click_on_a_family_applies_it_and_saves_it(cx: &mut TestAppContext) {
-        use agentsi_ui::appearance::Fonts;
+        use agentsi_ui::appearance::MonoFont;
         let (t, cx) = setup(cx, None);
         t.open(cx, Section::Fonts);
         // The test text system lists no family of its own: the bundled ones show.
-        let row = cx
-            .debug_bounds("tree-row:font-ui-JetBrains Mono")
-            .expect("the bundled mono family is in the list of the text");
+        let app_font = "tree-row:font-mono-Atkinson Hyperlegible Next";
         assert!(
-            cx.debug_bounds("tree-row:font-mono-Inter").is_none(),
-            "the monospace filter hides Inter"
+            cx.debug_bounds(app_font).is_none(),
+            "the monospace filter hides the font of the app"
         );
-        cx.simulate_click(row.center(), Modifiers::none());
+        cx.debug_bounds("tree-row:font-mono-JetBrains Mono")
+            .expect("the bundled mono family is in the list");
+        t.screen.update(cx, |s, cx| {
+            s.fonts.mono_only = false;
+            cx.notify();
+        });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(
-            cx.update(|_, cx| Fonts::get(cx).ui.to_string()),
-            "JetBrains Mono"
-        );
-        assert_eq!(agentsi_ui::tokens::font::ui().as_ref(), "JetBrains Mono");
+        let row = cx.debug_bounds(app_font).expect("the filter is off");
+        cx.simulate_click(row.center(), Modifiers::none());
+        let family = "Atkinson Hyperlegible Next";
+        assert_eq!(cx.update(|_, cx| MonoFont::get(cx).0.to_string()), family);
+        assert_eq!(agentsi_ui::tokens::font::mono().as_ref(), family);
         let file = t.file.with_file_name(crate::appearance::FILE_NAME);
         let (look, note) = crate::appearance::read(&file);
-        assert_eq!((look.fonts.ui.as_ref(), note), ("JetBrains Mono", None));
+        assert_eq!((look.mono_font.0.as_ref(), note), (family, None));
     }
 }

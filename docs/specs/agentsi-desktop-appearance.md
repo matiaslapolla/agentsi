@@ -1,5 +1,7 @@
 # AgentSI desktop: appearance settings
 
+> Replaced in part by `redesign-k1-kit.md` (2026-12-28): density and corners are gone.
+
 **Status:** approved 2026-11-07 · **Source:** owner request of 2026-11-07, after the navigation mockup
 
 ## Problem

@@ -13,7 +13,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::minutes_list::MinutesList;
-use crate::model::CoreState;
 
 use super::desk::DeskScreen;
 use super::minute::MinuteScreen;
@@ -275,12 +274,10 @@ pub fn failed_text(message: impl Into<SharedString>) -> Div {
 /// refuses a second write while one waits. Its `reload` clears the busy flag.
 pub trait Writes: Sized + 'static {
     fn state(&mut self) -> (&mut bool, &mut Option<Flash>);
-    /// The core of the screen: its host holds the data that the write changed.
-    fn core(&self) -> &Entity<CoreState>;
 }
 
 /// Sends one write and shows its outcome. When the core accepts it, `done` is the
-/// line to show and each screen of that core reads its data again.
+/// line to show and each screen reads its data again.
 pub fn write_through<T: Writes, R: 'static>(
     this: &mut T,
     call: impl std::future::Future<Output = Result<R, crate::link::CallError>> + 'static,
@@ -297,7 +294,6 @@ pub fn write_through_with<T: Writes, R: 'static>(
     done: impl FnOnce(R) -> String + 'static,
     cx: &mut Context<T>,
 ) {
-    let core = this.core().clone();
     let (busy, flash) = this.state();
     if *busy {
         return;
@@ -318,17 +314,17 @@ pub fn write_through_with<T: Writes, R: 'static>(
             });
             cx.notify();
         });
-        // Each screen of the core reads again, this one too. It cannot run inside the update
+        // Each screen reads again, this one too. It cannot run inside the update
         // above.
-        cx.update(|cx| Live::reload_core(&core, cx));
+        cx.update(Live::reload_all);
     })
     .detach();
 }
 
 /// The screens that write, so a palette action finds its target and a write
-/// makes each of them on the same core read again. The palette closes with the focus on a pane,
+/// makes each of them read the core again. The palette closes with the focus on a pane,
 /// so an action cannot rely on the focus. The target is the screen in view that
-/// the owner used last. A hidden tab is no target: it can be on another host.
+/// the owner used last. A hidden tab is no target.
 #[derive(Default)]
 pub struct Live {
     desks: Vec<WeakEntity<DeskScreen>>,
@@ -385,31 +381,18 @@ impl Live {
             .max_by_key(|m| m.read(cx).stamp())
     }
 
-    /// Makes each screen of this module on `core` read it again, after a write. The screens
-    /// of another host keep their data: the write did not reach it.
-    pub fn reload_core(core: &Entity<CoreState>, cx: &mut App) {
+    /// Makes each screen of this module read the core again, after a write.
+    pub fn reload_all(cx: &mut App) {
         let Some(live) = cx.try_global::<Live>() else {
             return;
         };
-        let id = core.entity_id();
-        let desks: Vec<_> = live
-            .desks
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .filter(|s| s.read(cx).core().entity_id() == id)
-            .collect();
+        let desks: Vec<_> = live.desks.iter().filter_map(WeakEntity::upgrade).collect();
         let minutes: Vec<_> = live
             .minutes
             .iter()
             .filter_map(WeakEntity::upgrade)
-            .filter(|s| s.read(cx).core().entity_id() == id)
             .collect();
-        let lists: Vec<_> = live
-            .lists
-            .iter()
-            .filter_map(WeakEntity::upgrade)
-            .filter(|s| s.read(cx).core().entity_id() == id)
-            .collect();
+        let lists: Vec<_> = live.lists.iter().filter_map(WeakEntity::upgrade).collect();
         for d in desks {
             d.update(cx, |s, cx| s.reload(cx));
         }

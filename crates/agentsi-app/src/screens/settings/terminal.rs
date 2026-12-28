@@ -28,8 +28,7 @@ const SAMPLE: &[u8] = b"\x1b[1mAgentSI\x1b[0m terminal \x1b[2m(faint)\x1b[0m \x1
 
 /// The hints of the two settings that a terminal reads when it opens.
 const SCROLLBACK_HINT: &str = "Applies to new terminals. Open terminals keep their scrollback.";
-const SHELL_HINT: &str =
-    "Applies to new terminals. Enter saves. A terminal of an SSH host uses the shell of the host.";
+const SHELL_HINT: &str = "Applies to new terminals. Enter saves.";
 
 /// The steps of the scrollback buttons, in MB. A value of the file between two steps stays.
 const SCROLLBACK_STEPS: [u16; 6] = [1, 5, 10, 25, 50, 100];
@@ -410,10 +409,8 @@ mod tests {
             .is_some()
         );
         assert!(
-            cx.debug_bounds(
-                "terminal-hint:Applies to new terminals. Enter saves. A terminal of an SSH host uses the shell of the host."
-            )
-            .is_some()
+            cx.debug_bounds("terminal-hint:Applies to new terminals. Enter saves.")
+                .is_some()
         );
     }
 

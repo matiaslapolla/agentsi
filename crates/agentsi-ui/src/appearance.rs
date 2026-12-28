@@ -1,12 +1,11 @@
-//! The choices of the Appearance setting: density, corners, the text offset and the font
-//! families.
+//! The choices of the Appearance setting: the color theme, the text size and the motion. The
+//! settings of the terminal are here too.
 //!
-//! The choice lives in the gpui global [`Appearance`]. The token functions `space`,
-//! `size::*`, `radius::*` and `control::*` read it through [`current`], with no `cx`, so a
-//! helper that builds an element needs no extra argument. [`Appearance::apply`] is the only
-//! writer. It sets the global and the copy that `current` reads in the same call.
-//! GPUI draws all views on the main thread, so the copy is thread-local. Each test thread
-//! then has its own.
+//! The text size lives in the gpui global [`Appearance`]. The token functions `size::*` and
+//! `control::*` read it through [`current`], with no `cx`, so a helper that builds an element
+//! needs no extra argument. [`Appearance::apply`] is the only writer. It sets the global and the
+//! copy that `current` reads in the same call. GPUI draws all views on the main thread, so the
+//! copy is thread-local. Each test thread then has its own.
 use std::cell::{Cell, RefCell};
 
 use gpui_kit::component::ThemeMode;
@@ -57,24 +56,6 @@ macro_rules! choice {
 }
 
 choice! {
-    /// How much room rows, controls and gaps take.
-    Density {
-        Compact = "compact", "Compact";
-        Normal = "normal", "Normal";
-        Comfortable = "comfortable", "Comfortable";
-    } default Normal
-}
-
-choice! {
-    /// How round the corners of buttons, cards and panels are.
-    Corners {
-        Square = "square", "Square";
-        Subtle = "subtle", "Subtle";
-        Round = "round", "Round";
-    } default Subtle
-}
-
-choice! {
     /// The colors of the app. System follows the window appearance of the system.
     ColorTheme {
         System = "system", "System";
@@ -101,13 +82,13 @@ impl ColorTheme {
     }
 
     /// The palette that this choice gives now. System reads the window appearance.
-    pub fn palette(self, cx: &App) -> Palette {
+    pub fn palette(self, cx: &App) -> &'static Palette {
         match self {
-            ColorTheme::Dark => Palette::DARK,
-            ColorTheme::Light => Palette::LIGHT,
+            ColorTheme::Dark => Palette::dark(),
+            ColorTheme::Light => Palette::light(),
             ColorTheme::System => match cx.window_appearance() {
-                WindowAppearance::Light | WindowAppearance::VibrantLight => Palette::LIGHT,
-                WindowAppearance::Dark | WindowAppearance::VibrantDark => Palette::DARK,
+                WindowAppearance::Light | WindowAppearance::VibrantLight => Palette::light(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => Palette::dark(),
             },
         }
     }
@@ -127,7 +108,7 @@ impl ColorTheme {
         set_palette(palette);
         theme::apply(
             cx,
-            if palette == Palette::LIGHT {
+            if palette == Palette::light() {
                 ThemeMode::Light
             } else {
                 ThemeMode::Dark
@@ -166,11 +147,9 @@ pub fn text_offset_of_size(word: &str) -> Option<i8> {
     }
 }
 
-/// The three choices together. The default gives the look that the app had before the setting.
+/// The text size. The default gives the sizes of the design.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Appearance {
-    pub density: Density,
-    pub corners: Corners,
     /// One of [`TEXT_OFFSETS`]: the px added to each text size, and that moves the icons.
     pub text_offset: i8,
 }
@@ -178,18 +157,13 @@ pub struct Appearance {
 impl Global for Appearance {}
 
 /// The height of the ink of one line of text, in em: from the top of an ascender to the bottom
-/// of a descender. Inter measures 0.94 em from "l" to "g", and 1.16 em with an accented capital.
-/// 1.1 em keeps a margin for the plain letters. The fit tests use it,
+/// of a descender. 1.1 em keeps a margin for the plain letters. The fit tests use it,
 /// because the test platform of GPUI has no real font to measure.
 pub const INK_EM: f32 = 1.1;
 
 thread_local! {
     static CURRENT: Cell<Appearance> = const {
-        Cell::new(Appearance {
-            density: Density::Normal,
-            corners: Corners::Subtle,
-            text_offset: 0,
-        })
+        Cell::new(Appearance { text_offset: 0 })
     };
 }
 
@@ -205,17 +179,9 @@ pub(crate) fn set_for_test(a: Appearance) {
 }
 
 impl Appearance {
-    /// The 63 combinations: 3 densities, 3 corners and 7 text offsets.
+    /// Each text size.
     pub fn all() -> impl Iterator<Item = Appearance> {
-        Density::ALL.into_iter().flat_map(|density| {
-            Corners::ALL.into_iter().flat_map(move |corners| {
-                TEXT_OFFSETS.map(move |text_offset| Appearance {
-                    density,
-                    corners,
-                    text_offset,
-                })
-            })
-        })
+        TEXT_OFFSETS.map(|text_offset| Appearance { text_offset })
     }
 
     /// The appearance in the global of `cx`.
@@ -236,46 +202,43 @@ impl Appearance {
     }
 }
 
-/// The family of the text of the app, and the family of the terminals and the ids.
+/// The family of the terminals, the ids and the code. The text of the app has one font, which is
+/// part of the design.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fonts {
-    pub ui: SharedString,
-    pub mono: SharedString,
-}
+pub struct MonoFont(pub SharedString);
 
-impl Default for Fonts {
+impl Default for MonoFont {
     fn default() -> Self {
-        Fonts {
-            ui: crate::tokens::font::UI_DEFAULT.into(),
-            mono: crate::tokens::font::MONO_DEFAULT.into(),
-        }
+        MonoFont(crate::tokens::font::MONO_DEFAULT.into())
     }
 }
 
-impl Global for Fonts {}
+impl Global for MonoFont {}
 
 thread_local! {
-    static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
+    static MONO_FONT: RefCell<Option<SharedString>> = const { RefCell::new(None) };
 }
 
-/// The fonts in effect on this thread. Before the first [`Fonts::apply`], the default.
-pub fn current_fonts() -> Fonts {
-    FONTS.with_borrow(|f| f.clone()).unwrap_or_default()
+/// The family in effect on this thread. Before the first [`MonoFont::apply`], the default.
+pub fn current_mono_font() -> SharedString {
+    MONO_FONT
+        .with_borrow(|f| f.clone())
+        .unwrap_or_else(|| MonoFont::default().0)
 }
 
-impl Fonts {
-    pub fn get(cx: &App) -> Fonts {
-        cx.try_global::<Fonts>().cloned().unwrap_or_default()
+impl MonoFont {
+    pub fn get(cx: &App) -> MonoFont {
+        cx.try_global::<MonoFont>().cloned().unwrap_or_default()
     }
 
-    /// Makes `self` the fonts of the app. Each window draws again, and only when a family
+    /// Makes `self` the font of the terminals. Each window draws again, and only when the family
     /// changes, so the idle app draws nothing. The caller checks that the text system knows
-    /// each family: GPUI stops at the first line in a family that it cannot find.
+    /// the family: GPUI stops at the first line in a family that it cannot find.
     pub fn apply(self, cx: &mut App) {
-        if Fonts::get(cx) == self && current_fonts() == self {
+        if MonoFont::get(cx) == self && current_mono_font() == self.0 {
             return;
         }
-        FONTS.with_borrow_mut(|f| *f = Some(self.clone()));
+        MONO_FONT.with_borrow_mut(|f| *f = Some(self.0.clone()));
         cx.set_global(self);
         theme::apply_fonts(cx);
         cx.refresh_windows();
@@ -472,10 +435,7 @@ mod tests {
         let _sub = cx.update(|cx| cx.observe_global::<Appearance>(move |_| s.set(s.get() + 1)));
         cx.update(|cx| Appearance::default().apply(cx));
         assert_eq!(seen.get(), 0, "the default is in effect already");
-        let large = Appearance {
-            text_offset: 2,
-            ..Appearance::default()
-        };
+        let large = Appearance { text_offset: 2 };
         cx.update(|cx| large.apply(cx));
         cx.update(|cx| large.apply(cx));
         assert_eq!(seen.get(), 1);
@@ -495,7 +455,11 @@ mod tests {
             cx.update(|cx| cx.observe_global::<TerminalSettings>(move |_| s.set(s.get() + 1)));
         cx.update(|cx| TerminalSettings::default().apply(cx));
         assert_eq!(seen.get(), 0, "the default is in effect already");
-        assert_eq!(terminal::colors(), terminal::Colors::DARK, "the dark theme");
+        assert_eq!(
+            terminal::colors(),
+            terminal::Colors::of(Palette::dark()),
+            "the dark theme"
+        );
         let light = TerminalSettings {
             palette: TerminalPalette::AgentsiLight,
             font_size: 16,
@@ -504,14 +468,14 @@ mod tests {
         cx.update(|cx| light.clone().apply(cx));
         cx.update(|cx| light.clone().apply(cx));
         assert_eq!(seen.get(), 1);
-        assert_eq!(terminal::colors(), terminal::Colors::LIGHT);
+        assert_eq!(terminal::colors(), terminal::Colors::of(Palette::light()));
         assert_eq!(size::mono(), gpui::px(16.));
         // Follow the theme: the light color theme gives the light palette.
         cx.update(|cx| TerminalSettings::default().apply(cx));
         cx.update(|cx| ColorTheme::Light.apply(cx));
-        assert_eq!(terminal::colors(), terminal::Colors::LIGHT);
+        assert_eq!(terminal::colors(), terminal::Colors::of(Palette::light()));
         cx.update(|cx| ColorTheme::Dark.apply(cx));
-        assert_eq!(terminal::colors(), terminal::Colors::DARK);
-        assert_eq!(crate::tokens::current_palette(), Palette::DARK);
+        assert_eq!(terminal::colors(), terminal::Colors::of(Palette::dark()));
+        assert_eq!(crate::tokens::current_palette(), Palette::dark());
     }
 }

@@ -47,10 +47,7 @@ fn feature_pages_all_off_hide_their_rows_and_settings_sections_and_git_comes_bac
     let dir = folder("feature-pages-off");
     let (f, cx) = fixture(cx, Persist::None, &dir.join("look.toml"));
     apply(cx, Features::default());
-    let a = ProductRef {
-        host: None,
-        id: "a".into(),
-    };
+    let a = ProductRef { id: "a".into() };
     f.shell.update_in(cx, |s, window, cx| {
         for spec in [
             ScreenSpec::desk(&a),
@@ -136,9 +133,6 @@ fn feature_pages_open_from_the_palette_with_all_toggles_off(cx: &mut TestAppCont
         at(cx, "settings-page:voice-models").is_some(),
         "the section shows though its toggle is off"
     );
-    run_palette(&f, cx, "Page: Hosts");
-    assert_eq!(active_tab(&f, cx), "screen:settings");
-    assert_eq!(opened_section(cx), Some(Section::Hosts));
 }
 
 #[gpui::test]

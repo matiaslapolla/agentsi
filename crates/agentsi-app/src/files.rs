@@ -263,12 +263,12 @@ impl FileTree {
         }
     }
 
-    /// Takes the focused product. A product of a host has no tree yet.
+    /// Takes the focused product.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let core = self.core.read(cx);
         let active = self.focused.clone();
         // The product list can come after the selection.
-        let root = active.as_ref().filter(|p| p.host.is_none()).and_then(|p| {
+        let root = active.as_ref().and_then(|p| {
             let path = core.product(&p.id)?.path.as_deref()?;
             Some(PathBuf::from(crate::format::expand_home(path)))
         });
@@ -293,9 +293,7 @@ impl FileTree {
 
     /// The product, when its tree can be read: it is on this device and has a folder.
     fn local(&self) -> Option<&ProductRef> {
-        self.product
-            .as_ref()
-            .filter(|p| p.host.is_none() && self.root.is_some())
+        self.product.as_ref().filter(|_| self.root.is_some())
     }
 
     /// The absolute path of `path`.
@@ -857,9 +855,6 @@ impl Render for FileTree {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let message = match (&self.product, &self.root) {
             (None, _) => Some("Pick a product to see its files."),
-            (Some(p), _) if p.host.is_some() => {
-                Some("The files of a product on a host come in a later version.")
-            }
             (Some(_), None) => Some("This product has no folder."),
             _ => None,
         };

@@ -10,7 +10,7 @@ use super::tests::{
 use super::{Ask, Persist};
 use crate::actions;
 use crate::layout;
-use crate::model::{ProductRef, two_cores::received};
+use crate::model::{ProductRef, test_core::received};
 use crate::palette::{self, FIND_DELAY, Kind, tests::OLD_ENTRIES};
 use crate::prompt::PromptEvent;
 use crate::screens::ScreenSpec;
@@ -18,10 +18,7 @@ use crate::screens::settings::{OpenedSection, Section};
 use crate::tabs::SpaceId;
 
 fn product(id: &str) -> ProductRef {
-    ProductRef {
-        host: None,
-        id: id.into(),
-    }
+    ProductRef { id: id.into() }
 }
 
 /// Opens the palette and types `query` in it.
@@ -84,9 +81,8 @@ fn a_tab_prefix_lists_the_tab_of_each_product_and_enter_focuses_it_in_its_space(
         s.put(terminal("tb-b", "b", "build"));
     });
     for (id, p) in [("tb-a", "a"), ("tb-b", "b")] {
-        let core = f.core.clone();
         f.shell.update_in(cx, |s, window, cx| {
-            s.add_terminal_panel_in(SpaceId::Product(product(p)), id.into(), core, window, cx)
+            s.add_terminal_panel_in(SpaceId::Product(product(p)), id.into(), window, cx)
         });
     }
     redraw(cx);

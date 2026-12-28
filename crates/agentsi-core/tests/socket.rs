@@ -128,66 +128,24 @@ fn sigterm_stops_the_core_and_removes_the_socket() {
 }
 
 #[test]
-fn connect_relays_stdin_and_stdout_to_a_running_core() {
-    let dir = TempDir::new();
-    let core = CoreProc::start(&dir);
-    let direct = exchange(&core.socket.path, &[HELLO]);
-    let mut relay = Command::new(BIN)
-        .arg("connect")
-        .env("AGENTSI_CORE_SOCKET", &core.socket.path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    writeln!(relay.stdin.take().unwrap(), "{HELLO}").unwrap();
-    let out = relay.wait_with_output().unwrap();
-    assert!(out.status.success());
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), direct);
-}
-
-#[test]
-fn connect_starts_a_core_when_none_runs() {
+fn a_client_starts_a_core_when_none_runs() {
     let dir = TempDir::new();
     let socket = dir.socket();
     let core = CoreProc::adopt(socket.clone());
-    let mut relay = Command::new(BIN)
-        .arg("connect")
-        .env("AGENTSI_CORE_SOCKET", &socket.path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let relay_pid = relay.id() as i32;
-    writeln!(relay.stdin.take().unwrap(), "{HELLO}").unwrap();
-    let out = relay.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        json(String::from_utf8(out.stdout).unwrap().trim())["result"]["protocol"],
-        1
-    );
+    let stream =
+        agentsi_proto::client::connect_or_start(&socket, std::path::Path::new(BIN)).unwrap();
+    drop(stream);
 
-    // The started core runs on after the relay, in its own session.
+    // The started core runs on after the client, in its own session.
     let pid = core.pid();
-    assert_ne!(pid, relay_pid);
     assert!(alive(pid));
     // SAFETY: getsid only reads the session id of a process.
+    assert_eq!(unsafe { libc::getsid(pid) }, pid);
+    assert!(core.stderr().contains("listening on"), "{}", core.stderr());
     assert_eq!(
-        unsafe { libc::getsid(pid) },
-        pid,
-        "the core leads a new session"
+        json(exchange(&socket.path, &[HELLO]).trim())["result"]["protocol"],
+        1
     );
-    assert!(
-        std::fs::read_to_string(socket.log())
-            .unwrap()
-            .contains("listening on")
-    );
-    drop(core);
-    assert!(!alive(pid), "the guard stops the started core");
 }
 
 #[test]

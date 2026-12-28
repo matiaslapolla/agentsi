@@ -14,10 +14,7 @@ const STORY: &str = "tree-row:product-a-story-S1";
 const MEETING: &str = "tree-row:product-a-meeting";
 
 fn a() -> ProductRef {
-    ProductRef {
-        host: None,
-        id: "a".into(),
-    }
+    ProductRef { id: "a".into() }
 }
 
 /// Drags the row `from` and drops it on the row `to`.

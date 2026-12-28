@@ -1,5 +1,7 @@
 # AgentSI desktop: settings sections, fonts and the terminal
 
+**Update (0.3.0):** the SSH hosts are removed (decision red-1). What this spec says about hosts no longer applies.
+
 **Status:** approved 2026-11-21 · **Source:** owner request of 2026-11-21 (settings sidebar, terminal settings, font size and families)
 
 ## Problem
