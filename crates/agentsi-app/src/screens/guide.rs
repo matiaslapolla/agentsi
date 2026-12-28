@@ -1,11 +1,10 @@
 //! The Guide screen: the page of `docs/guide/README.md`, drawn as Markdown with its images.
 //! It belongs to no product. The page scrolls, and Page Up, Page Down, Home and End scroll it.
 
-use agentsi_ui::tokens::surface;
+use agentsi_ui::kit::layout;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
 
-use super::parts::column;
 use crate::guide::{self, Link};
 
 pub struct GuideScreen {
@@ -19,11 +18,16 @@ pub struct GuideScreen {
 }
 
 impl GuideScreen {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let (page, observe) = Self::load(guide::PAGE, cx);
+    /// Opens at `page`, the name of a file of the guide, or at the guide itself.
+    pub fn new(page: Option<&str>, cx: &mut Context<Self>) -> Self {
+        let source = match page.map(guide::link) {
+            Some(Link::Page(source)) => source,
+            _ => guide::PAGE,
+        };
+        let (page, observe) = Self::load(source, cx);
         GuideScreen {
             page,
-            source: guide::PAGE,
+            source,
             focus: cx.focus_handle(),
             pending: None,
             _page: observe,
@@ -104,10 +108,7 @@ impl GuideScreen {
         match k.key.as_str() {
             "pagedown" => list.scroll_by(page),
             "pageup" => list.scroll_by(-page),
-            "home" => list.scroll_to(ListOffset {
-                item_ix: 0,
-                offset_in_item: Pixels::ZERO,
-            }),
+            "home" => list.scroll_to(ListOffset::default()),
             "end" => list.scroll_to_end(),
             _ => return,
         }
@@ -136,20 +137,17 @@ impl Render for GuideScreen {
             .on_link_click(move |url, _, _, cx| {
                 this.update(cx, |this, cx| this.open_link(url, cx)).ok();
             });
-        div()
+        layout::fill()
             .id("guide")
             .debug_selector(|| "guide-root".into())
-            .size_full()
-            .bg(surface::panel())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.scroll_key(e, cx)))
-            .child(column().h_full().child(view))
+            .child(layout::page().h_full().child(view))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use agentsi_ui::tokens::control::WINDOW_WIDTH;
     use gpui::{Entity, ListOffset, Pixels, TestAppContext, VisualTestContext, size};
 
     use super::GuideScreen;
@@ -157,8 +155,8 @@ mod tests {
 
     fn open(cx: &mut TestAppContext) -> (Entity<GuideScreen>, &mut VisualTestContext) {
         cx.update(agentsi_ui::init);
-        let (screen, cx) = cx.add_window_view(|_, cx| GuideScreen::new(cx));
-        cx.simulate_resize(size(WINDOW_WIDTH, Pixels::from(700.)));
+        let (screen, cx) = cx.add_window_view(|_, cx| GuideScreen::new(None, cx));
+        cx.simulate_resize(size(Pixels::from(1280.), Pixels::from(700.)));
         let focus = screen.read_with(cx, |s, _| s.focus_handle());
         cx.update(|window, cx| window.focus(&focus, cx));
         screen.update(cx, |_, cx| cx.notify());

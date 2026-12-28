@@ -17,8 +17,8 @@ use agentsi_proto::marks_api::{
     DELAY_MAX_MS, DecideParams, DecideResult, DecisionAdd, DecisionAddParams, DecisionAddResult,
     DecisionArchived, DecisionArchivedParams, DecisionArchivedResult, DecisionDecide, DecisionGet,
     DecisionGetParams, DecisionGetResult, DecisionPending, DecisionPendingParams,
-    DecisionPendingResult, DecisionShares, DecisionSharesParams, DecisionSharesResult,
-    DecisionUndo, DecisionUndoParams, DecisionUndoResult, Outcome, REASON_MAX,
+    DecisionPendingResult, DecisionUndo, DecisionUndoParams, DecisionUndoResult, Outcome,
+    REASON_MAX,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::Store;
@@ -30,7 +30,6 @@ pub fn register(r: Router) -> Router {
     r.add(DecisionPending, decision_pending)
         .add(DecisionDecide, decision_decide)
         .add(DecisionUndo, decision_undo)
-        .add(DecisionShares, decision_shares)
         .add(DecisionAdd, decision_add)
         .add(DecisionArchived, decision_archived)
         .add(DecisionGet, decision_get)
@@ -123,21 +122,6 @@ async fn decision_pending(
             .map_err(|e| rpc(e.into()))?
             .map(|decisions| DecisionPendingResult { decisions })
             .map_err(rpc)
-    })
-    .await
-    .map_err(join)?
-}
-
-async fn decision_shares(
-    ctx: Ctx,
-    p: DecisionSharesParams,
-) -> Result<DecisionSharesResult, RpcError> {
-    known_product(&ctx, p.product.clone()).await?;
-    crate::blocking::spawn(move || {
-        open_store(&ctx.core)?
-            .read(|c| Ok(decide::shares(c, &p.product)?))
-            .map(|agents| DecisionSharesResult { agents })
-            .map_err(|e| rpc(e.into()))
     })
     .await
     .map_err(join)?

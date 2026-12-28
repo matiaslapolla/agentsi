@@ -22,11 +22,7 @@ use agentsi_proto::voice_api::{
 };
 use agentsi_term_view::{Link as PaneLink, PaneEvent, PaneOptions, PaneOutput, TerminalPane};
 use agentsi_ui::bench::Bench;
-use agentsi_ui::components::{StateMark, status_tag};
-use agentsi_ui::kit::{self, Gap, Work};
-use agentsi_ui::style::{self, StyleExt as _};
-use agentsi_ui::tokens::WorkState;
-use agentsi_ui::tokens::{Status, control, size, space, surface};
+use agentsi_ui::kit::{self, Gap, Work, layout};
 use futures::StreamExt;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -38,6 +34,7 @@ use crate::layout::{TERMINAL_PANEL, terminal_info};
 use crate::link::{CallError, Link, StreamItem};
 use crate::model::{CoreState, Term};
 use crate::palette::{Closed, ClosedTerminal};
+use crate::work::WorkState;
 
 fn resize_of(item: &StreamItem) -> Option<(u16, u16)> {
     match item {
@@ -102,7 +99,7 @@ pub fn glow_of(t: Option<&Term>) -> Option<WorkState> {
     t.and_then(Term::attention).map(|_| WorkState::Blocked)
 }
 
-/// The glow of pane `id` and the id of its alert: the state with the lowest rank of the
+/// The glow of pane `id` and the id of its alert: the state that matters most of the
 /// program (id 0) and of the alert that the owner did not open. A new alert has a new id, so
 /// its glow pulses again.
 pub fn glow_with_alert(t: Option<&Term>, id: &str, cx: &App) -> Option<(WorkState, u64)> {
@@ -110,7 +107,7 @@ pub fn glow_with_alert(t: Option<&Term>, id: &str, cx: &App) -> Option<(WorkStat
     [alert, glow_of(t).map(|s| (s, 0))]
         .into_iter()
         .flatten()
-        .min_by_key(|(s, _)| s.rank())
+        .min_by_key(|(s, _)| *s)
 }
 
 pub fn pane_target(id: &str) -> AlertTarget {
@@ -599,20 +596,12 @@ impl Render for PaneNotice {
         if closed.is_none() && attention.is_none() {
             return div().debug_selector(|| "pane-notice:none".into());
         }
-        div()
+        layout::zone_line()
             .debug_selector(|| "pane-notice".into())
-            .w_full()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(space(2))
-            .h(control::height_md())
-            .pad_x(space(2))
-            .bg(surface::raised())
-            .text_size(size::sm())
-            .when_some(closed, |el, why| el.child(status_tag(why, Status::Off)))
+            .children(closed.map(|why| kit::Status::tag(Work::Idle).text(why)))
             .when_some(attention, |el, msg| {
-                el.child(StateMark::new(WorkState::Blocked).reason(msg))
+                let word = Work::NeedsYou.word();
+                el.child(kit::Status::word(Work::NeedsYou).text(format!("{word}: {msg}")))
                     .when_some(probe, |el, probe| el.child(probe.element(Marker::Pane)))
             })
     }
@@ -698,7 +687,7 @@ impl Panel for TerminalPanel {
         let core = self.core.read(cx);
         let state = core.terminals.get(&self.id).and_then(work);
         let git = git_marks::of_terminal(core, &self.id, cx).map(git_marks::meta);
-        kit::layout::line(Gap::Small)
+        layout::line(Gap::Small)
             .flex_nowrap()
             .debug_selector(|| format!("terminal-title:{}", self.id))
             .children(state.map(|w| kit::Status::mark(w).into_any_element()))
@@ -725,27 +714,17 @@ impl Render for TerminalPanel {
             }
             None => (None, false),
         };
-        let key = glow.map_or(0, |g| g.1);
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(surface::base())
-            .glow(format!("pane-glow:{}:{key}", self.id), glow.map(|g| g.0))
+        layout::ground()
             .child(self.notice.clone())
             .child(div().flex_1().min_h_0().child(self.pane.clone()))
-            .when_some(fade, |el, (state, alert)| {
-                el.child(style::tint_fade(
-                    format!("pane-tint:{}:{alert}", self.id),
-                    state,
-                ))
-            })
+            .children(glow.and_then(|(state, alert)| {
+                kit::glow(format!("pane-glow:{}:{alert}", self.id), state.shown())
+            }))
+            .children(fade.map(|(state, alert)| {
+                kit::tint_fade(format!("pane-tint:{}:{alert}", self.id), state.shown())
+            }))
             .when(listening, |el| {
-                el.child(style::edge(
-                    format!("pane-listen:{}", self.id),
-                    WorkState::Listening,
-                ))
+                el.child(kit::listening(format!("pane-listen:{}", self.id)))
             })
     }
 }

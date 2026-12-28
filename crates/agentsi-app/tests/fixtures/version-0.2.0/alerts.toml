@@ -1,0 +1,5 @@
+mute = false
+volume = 30
+done = true
+system = true
+quiet = ["22:00", "08:00"]

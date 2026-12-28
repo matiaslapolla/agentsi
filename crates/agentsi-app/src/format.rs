@@ -104,16 +104,38 @@ pub fn when(iso: &str) -> String {
     unix_secs(iso).map_or_else(String::new, |at| when_at(at, now_secs()))
 }
 
+/// A date and its time on the local clock, for a fact: `28 Dec 2026, 14:32`. A text that is no
+/// date stays.
+pub fn moment(iso: &str) -> String {
+    let Some(at) = unix_secs(iso) else {
+        return iso.into();
+    };
+    let [year, _, month, date, hour, minute] = local(at);
+    let month = MONTHS.get(month as usize).copied().unwrap_or_default();
+    format!("{date} {month} {}, {hour:02}:{minute:02}", 1900 + year)
+}
+
+/// `word` as one word of a command line.
+pub fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.into()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 /// The time on the local clock now.
 pub fn clock_now() -> String {
     let [.., hour, minute] = local(now_secs());
     format!("{hour:02}:{minute:02}")
 }
 
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 fn when_at(at: i64, now: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     let ([year, day, month, date, hour, minute], today) = (local(at), local(now));
     if (year, day) == (today[0], today[1]) {
         return format!("{hour:02}:{minute:02}");

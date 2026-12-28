@@ -17,9 +17,9 @@ use agentsi_proto::core_api::Empty;
 use agentsi_proto::events::{DataChanged, DataChangedParams, MeetingEvent, MeetingEventParams};
 use agentsi_proto::meeting_api::{
     MeetingAsk, MeetingAskParams, MeetingAskResult, MeetingBrief, MeetingBriefParams,
-    MeetingCancel, MeetingCancelParams, MeetingCancelResult, MeetingCardGet, MeetingCardParams,
-    MeetingCardResult, MeetingProgress, MeetingProgressParams, MeetingStart, MeetingStartParams,
-    MeetingStartResult, MinutesCheck, MinutesCheckParams, MinutesCheckResult,
+    MeetingCancel, MeetingCancelParams, MeetingCancelResult, MeetingProgress,
+    MeetingProgressParams, MeetingStart, MeetingStartParams, MeetingStartResult, MinutesCheck,
+    MinutesCheckParams, MinutesCheckResult,
 };
 use agentsi_proto::rpc::ErrorKind;
 use agentsi_store::{Store, read};
@@ -63,7 +63,6 @@ pub fn register(r: Router) -> Router {
         .add(MeetingAsk, ask)
         .add(MeetingCancel, cancel)
         .add(MinutesCheck, check)
-        .add(MeetingCardGet, card)
         .add(MeetingBrief, brief)
 }
 
@@ -223,29 +222,6 @@ async fn cancel(_ctx: Ctx, p: MeetingCancelParams) -> Result<MeetingCancelResult
     Ok(MeetingCancelResult {
         canceled: running::cancel(&p.meeting),
     })
-}
-
-async fn card(ctx: Ctx, p: MeetingCardParams) -> Result<MeetingCardResult, RpcError> {
-    let missing = RpcError::new(
-        ErrorKind::NotFound,
-        format!("There are no minutes \"{}\".", p.minutes),
-        "Use minutes.list for the minutes of a project.",
-    );
-    crate::blocking::spawn(move || {
-        crate::threads::open_store(&ctx.core)?
-            .read(|c| {
-                let Some(card) = meeting::card::card(c, &p.minutes, usize::MAX)? else {
-                    return Ok(None);
-                };
-                let link = agentsi_store::meeting::thread_of(c, &p.minutes)?;
-                let (thread, turn) = link.unzip();
-                Ok(Some(MeetingCardResult { card, thread, turn }))
-            })
-            .map_err(crate::threads::rpc_store)
-    })
-    .await
-    .map_err(|e| RpcError::internal(e.to_string()))??
-    .ok_or(missing)
 }
 
 async fn brief(ctx: Ctx, p: MeetingBriefParams) -> Result<Empty, RpcError> {

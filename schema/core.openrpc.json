@@ -2582,6 +2582,11 @@
             "description": "True while the pill is connected. Only the pill subscribes to the dictation topic.",
             "type": "boolean"
           },
+          "updated_data": {
+            "default": false,
+            "description": "The data comes from an older version: it was moved or updated. False for a new install.",
+            "type": "boolean"
+          },
           "version": {
             "description": "The version of the core program.",
             "type": "string"
@@ -3041,21 +3046,6 @@
           "approved",
           "rejected",
           "pending"
-        ],
-        "type": "object"
-      },
-      "DecisionSharesResult": {
-        "properties": {
-          "agents": {
-            "description": "Each agent that proposed a decision, by its id.",
-            "items": {
-              "$ref": "#/components/schemas/DecisionShare"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "agents"
         ],
         "type": "object"
       },
@@ -5214,7 +5204,7 @@
             "type": "number"
           },
           "decisions": {
-            "description": "The most important first. In a conversation at most 3, and `meeting.card` gives all.",
+            "description": "The most important first. In a conversation at most 3, and the minutes have all.",
             "items": {
               "$ref": "#/components/schemas/CardDecision"
             },
@@ -5275,33 +5265,6 @@
           "missing",
           "failures",
           "cost_usd"
-        ],
-        "type": "object"
-      },
-      "MeetingCardResult": {
-        "properties": {
-          "card": {
-            "$ref": "#/components/schemas/MeetingCard",
-            "description": "The card with all its decisions."
-          },
-          "thread": {
-            "description": "The conversation of the meeting. Null for a meeting outside a conversation.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "turn": {
-            "description": "The `seq` of its owner message there.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "card"
         ],
         "type": "object"
       },
@@ -14963,69 +14926,6 @@
       }
     },
     {
-      "description": "Changes the order of the queue.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "threads.queue_order",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "The messages that come first, in this order. The others follow as they were.",
-          "name": "ids",
-          "required": true,
-          "schema": {
-            "description": "The messages that come first, in this order. The others follow as they were.",
-            "items": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "array"
-          }
-        },
-        {
-          "name": "thread",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/QueueResult"
-        }
-      }
-    },
-    {
       "description": "Takes one message out of the queue. `not_found` when it was sent in the meantime.",
       "errors": [
         {
@@ -16760,56 +16660,6 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/DecisionUndoResult"
-        }
-      }
-    },
-    {
-      "description": "The share of the decisions of each agent that the owner approved in a project, with the counts. A decision with no agent counts for nobody.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "decision.shares",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "product",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DecisionSharesResult"
         }
       }
     },
@@ -19598,58 +19448,6 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/MinutesCheckResult"
-        }
-      }
-    },
-    {
-      "description": "Gives the card of any minutes with all the decisions, also of a meeting of the CLI or of an old version. It only reads.",
-      "errors": [
-        {
-          "code": -32602,
-          "data": {
-            "kind": "invalid"
-          },
-          "message": "invalid"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "unavailable"
-          },
-          "message": "unavailable"
-        }
-      ],
-      "name": "meeting.card",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "The id of the minutes.",
-          "name": "minutes",
-          "required": true,
-          "schema": {
-            "description": "The id of the minutes.",
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/MeetingCardResult"
         }
       }
     },

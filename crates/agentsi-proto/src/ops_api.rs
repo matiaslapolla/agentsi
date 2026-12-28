@@ -36,6 +36,9 @@ pub struct CoreStatusResult {
     /// The data folder of an older version that the data came from. AgentSI never changes it.
     #[serde(default)]
     pub old_data_root: Option<String>,
+    /// The data comes from an older version: it was moved or updated. False for a new install.
+    #[serde(default)]
+    pub updated_data: bool,
     /// What the owner must know about the data: an old file that does not parse, or an older
     /// AgentSI that still writes in the old folder.
     #[serde(default)]

@@ -13,6 +13,7 @@ pub(super) struct ScrollArea {
     content: Div,
     fill: bool,
     most: Option<Pixels>,
+    follows: bool,
 }
 
 impl ScrollArea {
@@ -23,7 +24,14 @@ impl ScrollArea {
             content,
             fill: false,
             most: None,
+            follows: false,
         }
+    }
+
+    /// Stays at its end while the content grows, until the owner scrolls up.
+    pub(super) fn follows(mut self, follows: bool) -> ScrollArea {
+        self.follows = follows;
+        self
     }
 
     /// With no ground of its own, and at most `most` high.
@@ -72,6 +80,10 @@ impl RenderOnce for ScrollArea {
             .use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
+        // The offset and its limit are the ones of the last draw.
+        if self.follows && -scroll.offset().y >= scroll.max_offset().y {
+            scroll.scroll_to_bottom();
+        }
         let scrolls = window.use_keyed_state((self.id.clone(), "scrolls"), cx, |_, _| false);
         let on = *scrolls.read(cx);
         let ring = on && focus.is_focused(window) && window.last_input_was_keyboard();

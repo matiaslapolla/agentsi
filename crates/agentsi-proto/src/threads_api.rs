@@ -31,7 +31,6 @@ pub fn register(c: &mut Catalog) {
         .method::<ThreadsSend>()
         .method::<ThreadsStop>()
         .method::<ThreadsQueueEdit>()
-        .method::<ThreadsQueueOrder>()
         .method::<ThreadsQueueRemove>()
         .method::<ThreadsQueueClear>()
         .method::<ThreadsQueueRun>()
@@ -794,23 +793,6 @@ impl Method for ThreadsQueueEdit {
         sent in the meantime.";
     const ERRORS: &'static [ErrorKind] = QUEUE_ERRORS;
     type Params = ThreadsQueueEditParams;
-    type Result = QueueResult;
-}
-
-pub struct ThreadsQueueOrder;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ThreadsQueueOrderParams {
-    pub thread: String,
-    /// The messages that come first, in this order. The others follow as they were.
-    pub ids: Vec<i64>,
-}
-
-impl Method for ThreadsQueueOrder {
-    const NAME: &'static str = "threads.queue_order";
-    const DESCRIPTION: &'static str = "Changes the order of the queue.";
-    const ERRORS: &'static [ErrorKind] = QUEUE_ERRORS;
-    type Params = ThreadsQueueOrderParams;
     type Result = QueueResult;
 }
 

@@ -1,0 +1,95 @@
+{
+  "version": 4,
+  "active_product": "demo",
+  "active_host": "studio",
+  "tree": { "orchard": false, "@studio/demo": true },
+  "shown": "lumen",
+  "spaces": {
+    "lumen": {
+      "dock": {
+        "version": null,
+        "center": {
+          "panel_name": "StackPanel",
+          "children": [
+            {
+              "panel_name": "TabPanel",
+              "children": [
+                { "panel_name": "screen", "children": [], "info": { "panel": { "kind": "desk", "product": "lumen" } } },
+                { "panel_name": "terminal", "children": [], "info": { "panel": { "terminal": "t1" } } },
+                { "panel_name": "screen", "children": [], "info": { "panel": { "kind": "setup", "product": "lumen" } } }
+              ],
+              "info": { "tabs": { "active_index": 2 } }
+            },
+            {
+              "panel_name": "TabPanel",
+              "children": [
+                { "panel_name": "terminal", "children": [], "info": { "panel": { "terminal": "t2" } } },
+                { "panel_name": "terminal", "children": [], "info": { "panel": { "terminal": "t8-of-an-older-core" } } },
+                { "panel_name": "terminal", "children": [], "info": { "panel": { "terminal": "t1", "host": "studio" } } }
+              ],
+              "info": { "tabs": { "active_index": 1 } }
+            },
+            {
+              "panel_name": "TabPanel",
+              "children": [
+                { "panel_name": "screen", "children": [], "info": { "panel": { "kind": "call", "product": "lumen", "arg": "2026-12-01-launch" } } }
+              ],
+              "info": { "tabs": { "active_index": 0 } }
+            }
+          ],
+          "info": { "stack": { "sizes": [420.0, 520.0, 300.0], "axis": 0 } }
+        }
+      },
+      "tab_groups": [
+        { "name": "Work", "color": "teal", "collapsed": true, "tabs": ["terminal:{\"terminal\":\"t1\"}", "screen:{\"kind\":\"desk\",\"product\":\"lumen\"}"] }
+      ]
+    },
+    "@home": {
+      "dock": {
+        "version": null,
+        "center": {
+          "panel_name": "TabPanel",
+          "children": [
+            { "panel_name": "screen", "children": [], "info": { "panel": { "kind": "hosts", "product": "" } } },
+            { "panel_name": "terminal", "children": [], "info": { "panel": { "terminal": "t7" } } }
+          ],
+          "info": { "tabs": { "active_index": 0 } }
+        }
+      }
+    },
+    "@studio/demo": {
+      "dock": {
+        "version": null,
+        "center": {
+          "panel_name": "TabPanel",
+          "children": [
+            { "panel_name": "terminal", "children": [], "info": { "panel": { "terminal": "t3", "host": "studio" } } }
+          ],
+          "info": { "tabs": { "active_index": 0 } }
+        }
+      }
+    }
+  },
+  "settings_section": "hosts",
+  "panes": {
+    "stacks": [
+      { "column": "left", "share": 1.0, "panes": ["products", "alerts"], "front": "alerts" },
+      { "column": "right", "share": 1.0, "panes": ["files"], "front": "files" }
+    ],
+    "open": ["products", "files", "alerts"],
+    "left_width": 280.0,
+    "right_width": 320.0,
+    "stashed": ["tickets"],
+    "folders": { "lumen": [{ "name": "Agents", "open": true, "items": ["tab:t1", "meeting:2026-12-01-launch"] }] },
+    "collapsed": ["right"]
+  },
+  "columns": { "settings-nav": 240.0, "git-list": 300.0, "desk-side": 320.0 },
+  "hide_ignored": true,
+  "recent": [
+    { "label": "Front desk", "product": "lumen", "kind": "screen", "target": "desk" },
+    { "label": "README.md", "product": "lumen", "kind": "file", "target": "README.md" },
+    { "label": "Setup", "product": "lumen", "kind": "screen", "target": "setup" },
+    { "label": "Build", "product": "@studio/demo", "kind": "command", "target": "cargo build", "folder": "/home/ana/demo" }
+  ],
+  "pinned": ["t2", "t8-of-an-older-core"]
+}

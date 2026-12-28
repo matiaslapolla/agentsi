@@ -4,8 +4,8 @@
 
 **Agent Super Intelligence**
 
-An agency of role agents for your own products.<br>
-A PM, a dev, a QA, a scout and a social role read your product, meet and rank what to do next.<br>
+An agency of agents for your own projects.<br>
+You chat with them, they meet and rank what to do next, and they change code in a copy of your project.<br>
 You approve every change.
 
 [![Rust](https://github.com/matiaslapolla/agentsi/actions/workflows/rust.yml/badge.svg)](https://github.com/matiaslapolla/agentsi/actions/workflows/rust.yml)
@@ -22,10 +22,10 @@ You approve every change.
 
 ## Why AgentSI
 
-- **You decide.** The roles read and propose. Nothing changes in a product until you approve it.
-- **One place for each product.** Terminals, meetings, stories, tickets, git and voice sit in one native Linux app.
-- **Voice on your device.** You dictate, and the roles talk back. The speech models run on your machine.
-- **It works with Claude Code.** Run `/agentsi` in the repo of a product, and the same front desk opens in your terminal.
+- **You decide.** An agent reads and proposes. It changes files only in a copy of the project, and you apply the changes. A merge, a push and a delete always ask.
+- **One place for each project.** Chats, terminals, meetings, stories, tickets and git sit in one native Linux app.
+- **Voice on your device.** You dictate, and the agents talk back. The speech models run on your machine.
+- **It works with Claude Code.** Run `/agentsi` in the repo of a project to work with its agents from your terminal.
 
 ## A tour
 
@@ -44,7 +44,7 @@ You approve every change.
   </tr>
   <tr>
     <td><b>Changes in a copy.</b> You read the diff before anything reaches your branch.</td>
-    <td><b>Tickets.</b> Notes, todos and questions of a project.</td>
+    <td><b>Tickets.</b> Notes, todos and questions of a project, from you and from the agents.</td>
   </tr>
   <tr>
     <td width="50%"><img alt="A story that is ready to review, with the buttons Accept and merge and Reject the session." src="docs/guide/img/story.png"></td>
@@ -68,35 +68,15 @@ You approve every change.
 
 </details>
 
-## What exists today
+## What it does
 
-The desktop app:
-
-- One sidebar with what needs you in all projects, and with the chats and the terminals of each project.
-- One chat or up to four terminals in the middle, and one detail beside it: files, git, a ticket, a story or minutes.
-- The window opens with no core, and connects again by itself.
-- Chats with your agents. An agent reads the product, and the answer shows plans, decisions, stories, changes, tickets, tables and charts. You approve or reject a decision in place.
-- Tickets: notes, todos and questions, with filters. You promote a ticket to a story.
-- Meetings in a chat: write `@all` and a question. The answers come one by one, and then a card with the decisions.
-- Play on each message, with one voice for each agent.
-- Alerts: a border in the state color, toasts, tones, the list "Needs you", and system notifications.
-- A project from one click on its folder, one search for everything in it, and a record of what happened.
-- Actions that needed a command before: new decisions, archive and restore, reflect, and "Run in Claude".
-- Settings: owner, appearance (theme, text size, motion), health checks, backups, alerts and "Clear data". "Clear data" makes a backup first.
-- A git panel with a git config for each product, and context menus on projects, chats, terminals, stories and meetings.
-
-Voice, on your device:
-
-- Dictation into a terminal pane, by holding a key or by toggle.
-- Talk: you speak to a Claude Code pane, and the pill speaks the reply.
-- The models are Parakeet for speech in, Kokoro for speech out and Silero for the voice detector. They run on your machine. ElevenLabs is an option for speech out. It is off by default, because it sends the text to elevenlabs.io.
-
-The agency:
-
-- Meetings in which each role answers one question. The PM writes the minutes, and Play reads the answers aloud.
-- Stories that run in sandboxed git worktrees. You review the diff before anything merges.
-- MCP tools for tickets, so a Claude Code session can add and update tickets.
-- The Claude Code plugin. Run `/agentsi` in the repo of a product to open the front desk.
+- **Chats** with an agent in charge, in the modes Read, Ask and Auto-edit. Before a command or a change that needs you, you see exactly what it is.
+- **"Needs you"**: one list of what waits, failed or is ready to review, in all projects.
+- **Agents** from a template or from one sentence, with versions, memory that you can edit, and triggers: a schedule, a commit, a CI result or a ticket.
+- **Up to four terminals** side by side, and one detail beside them: files, git, a ticket, a story, minutes or the activity of the project.
+- **Voice**: dictation into a terminal, Talk with a Claude Code terminal, and Play on each message. Parakeet, Kokoro and Silero run on your machine. ElevenLabs is an option, and it is off by default because it sends the text away.
+- **Codex** can run an agent in place of Claude. This is experimental.
+- **MCP tools and a Claude Code plugin**, so a session in your terminal sees the tickets, the minutes and the decisions.
 
 ## Status
 
@@ -108,7 +88,7 @@ AgentSI is a personal tool, shared as it is. Linux is the only tested platform. 
 |---|---|
 | `agentsi` | The command line client of the core. |
 | `agentsi-core` | The daemon. It holds the data, the meetings, the stories and the terminals. |
-| `agentsi-app` | The desktop app. It starts the core when no core runs. |
+| `agentsi-app` | The desktop app. It starts the core when none runs. |
 | `agentsi-pill` | The small voice window. It listens for dictation and Talk, and it speaks. |
 
 ## Install

@@ -162,6 +162,7 @@ mod tests {
             version: "0.1.0".into(),
             data_root: "/data".into(),
             old_data_root: None,
+            updated_data: false,
             notices: Vec::new(),
             database: Some(DatabaseStatus {
                 path: "/data/agentsi.db".into(),

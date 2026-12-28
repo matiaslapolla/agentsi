@@ -93,6 +93,7 @@ On a machine with no desktop libraries, the installer names the Vulkan, sound an
 The command installs the programs in `~/.local/bin`, the systemd user services, the desktop entry and the Claude Code plugin. It changes nothing outside your home folder, and it never replaces a file that AgentSI did not write.
 
 - To update, run the same command again. A core that runs stays the old one until you restart it. Choose "Restart the core" in the window. Your terminals end.
+- After an update, "What's new" shows one time. The palette opens it again with "What's new in this version".
 - To remove AgentSI and keep your data, run `agentsi-uninstall`.
 
 To install your own build, follow [CONTRIBUTING.md](https://github.com/matiaslapolla/agentsi/blob/main/CONTRIBUTING.md), then run `make release` and `make install`.

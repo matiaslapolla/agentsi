@@ -596,6 +596,39 @@ fn letter_tone(letter: &str) -> Tone {
     }
 }
 
+/// A file by its path from the top of the repo, for any folder of it.
+fn from_top(path: &str) -> String {
+    crate::format::shell_word(&format!(":(top,literal){path}"))
+}
+
+/// The command that shows the whole diff of a file of the working tree. It works in any folder.
+/// `repo` is the folder of the project, which can be below the top of its repo.
+fn whole_diff(repo: &str, path: &str, staged: bool, new: bool) -> String {
+    let repo = crate::format::shell_word(repo);
+    if new && !staged {
+        let path = crate::format::shell_word(path);
+        return format!(
+            "(cd {repo} && cd \"$(git rev-parse --show-toplevel)\" && git diff --no-index -- /dev/null {path})"
+        );
+    }
+    let cached = if staged { " --cached" } else { "" };
+    format!("git -C {repo} diff{cached} -- {}", from_top(path))
+}
+
+/// The line of a diff that is cut, with the command that shows the rest.
+fn cut_line(command: String) -> Div {
+    layout::column(Gap::Tight)
+        .child(
+            Text::meta("The diff is cut at 512 KiB. This command shows all of it in a terminal:")
+                .tone(Tone::Warn),
+        )
+        .child(
+            layout::line(Gap::Small)
+                .child(Text::mono(command.clone()))
+                .child(CopyButton::new("git-whole-diff", command)),
+        )
+}
+
 /// The diff of one file: the path, what it is, its buttons, and the patch below.
 struct DiffPane<'a> {
     id: &'static str,
@@ -606,6 +639,8 @@ struct DiffPane<'a> {
     truncated: bool,
     /// The selector of the line of a cut diff.
     cut: &'static str,
+    /// The command that shows the whole diff.
+    whole: String,
     /// Long lines wrap: the panel is narrow.
     wrap: bool,
 }
@@ -661,12 +696,9 @@ impl DiffPane<'_> {
             )
             .when(self.truncated, |el| {
                 el.child(
-                    layout::edge().debug_selector(move || cut.into()).child(
-                        Text::meta(
-                            "The diff is cut at 512 KiB. Read the rest with git in a terminal.",
-                        )
-                        .tone(Tone::Warn),
-                    ),
+                    layout::edge()
+                        .debug_selector(move || cut.into())
+                        .child(cut_line(self.whole)),
                 )
             })
             .child(layout::rest().child(body))
@@ -674,6 +706,13 @@ impl DiffPane<'_> {
 }
 
 impl GitScreen {
+    /// The folder of the project, from the last read.
+    fn folder(&self) -> String {
+        self.status
+            .value()
+            .map_or_else(|| ".".into(), |s| s.repo.clone())
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> kit::Header {
         let status = self.status.value();
         let name = status.map_or("Git".to_string(), |s| {
@@ -813,6 +852,10 @@ impl GitScreen {
         } else {
             "Stage this file"
         };
+        let new = self.status.value().is_some_and(|s| {
+            let mut files = s.files.iter();
+            files.any(|f| f.path == shown.path && f.unstaged.as_deref() == Some("?"))
+        });
         let pane = DiffPane {
             id: "git-text",
             title: format!(
@@ -825,6 +868,7 @@ impl GitScreen {
             state: self.diff.as_ref(),
             truncated: shown.truncated,
             cut: "git-cut",
+            whole: whole_diff(&self.folder(), &shown.path, shown.staged, new),
             wrap: !self.room.side_by_side(),
         };
         let button = kit::Button::secondary("git-toggle", toggle)
@@ -1280,6 +1324,39 @@ mod tests {
             ui.can_commit(),
             "the owner fixes the hook and commits again"
         );
+    }
+
+    #[test]
+    fn the_command_of_a_cut_diff_shows_that_file() {
+        use super::whole_diff;
+        assert_eq!(
+            whole_diff("/w/app", "app/a.rs", false, false),
+            "git -C /w/app diff -- ':(top,literal)app/a.rs'"
+        );
+        assert_eq!(
+            whole_diff("/w", "it's.rs", true, false),
+            r"git -C /w diff --cached -- ':(top,literal)it'\''s.rs'"
+        );
+        let dir = std::env::temp_dir().join(format!("agentsi-whole-{}", std::process::id()));
+        let app = dir.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let sh = |line: &str| {
+            let out = std::process::Command::new("sh")
+                .args(["-c", line])
+                .current_dir("/")
+                .output();
+            String::from_utf8(out.unwrap().stdout).unwrap()
+        };
+        std::fs::write(app.join("new.rs"), "one\n").unwrap();
+        sh(&format!("git init -q {}", dir.display()));
+        // The project is a folder below the top of the repo.
+        let repo = app.to_str().unwrap();
+        assert!(sh(&whole_diff(repo, "app/new.rs", false, true)).contains("+one"));
+        sh(&format!("git -C {repo} add new.rs"));
+        assert!(sh(&whole_diff(repo, "app/new.rs", true, false)).contains("+one"));
+        std::fs::write(app.join("new.rs"), "two\n").unwrap();
+        assert!(sh(&whole_diff(repo, "app/new.rs", false, false)).contains("+two"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[gpui::test]

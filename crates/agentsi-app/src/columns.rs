@@ -1,12 +1,11 @@
 //! The screen columns: the side columns inside a screen whose width the owner drags.
 //!
-//! A drag works like the edge of a pane column: the same handle, the same limits and a double
-//! click that gives the first width again. One width is kept for each screen column, in the
+//! A double click on the edge gives the first width again. One width is kept for each screen column, in the
 //! global [`ScreenColumns`], and the saved layout saves it.
 
 use std::collections::BTreeMap;
 
-use agentsi_ui::tokens::control;
+use agentsi_ui::kit::layout;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::*;
@@ -44,8 +43,8 @@ impl ScreenColumn {
     /// The width before a drag, and the width that a double click on the edge gives.
     pub fn first_width(self) -> Pixels {
         match self {
-            ScreenColumn::SettingsNav => control::SETTINGS_NAV_WIDTH,
-            ScreenColumn::GitList | ScreenColumn::GitHistory => control::SIDEBAR_WIDTH,
+            ScreenColumn::SettingsNav => layout::places_width(),
+            ScreenColumn::GitList | ScreenColumn::GitHistory => layout::list_width(),
         }
     }
 }
@@ -78,25 +77,23 @@ impl ScreenColumns {
             .collect()
     }
 
-    /// The width of the column, at least `PANE_COLUMN_MIN`. The element keeps it to
-    /// `PANE_COLUMN_MAX` of its row.
+    /// The width of the column. The element keeps it to a half of its row.
     pub fn width(&self, column: ScreenColumn) -> Pixels {
-        let w = self
+        let wanted = self
             .widths
             .get(&column)
-            .copied()
-            .unwrap_or(f32::from(column.first_width()));
-        Pixels::from(w.max(f32::from(control::PANE_COLUMN_MIN)))
+            .map_or(column.first_width(), |w| (*w).into());
+        layout::column_width(wanted, None)
     }
 
     /// Sets the width from the width of the row. Returns false when it stays. A row too narrow
     /// for the minimum stores the minimum, and the element shows the half of the row.
-    pub fn set(&mut self, column: ScreenColumn, width: f32, row: f32) -> bool {
-        let width = clamp_width(width, row).max(f32::from(control::PANE_COLUMN_MIN));
-        if f32::from(self.width(column)) == width {
+    pub fn set(&mut self, column: ScreenColumn, wanted: Pixels, row: Pixels) -> bool {
+        let width = layout::column_width(wanted, Some(row));
+        if self.width(column) == width {
             return false;
         }
-        self.widths.insert(column, width);
+        self.widths.insert(column, width.into());
         true
     }
 
@@ -131,13 +128,6 @@ fn change(cx: &mut App, f: impl FnOnce(&mut ScreenColumns) -> bool) {
 }
 
 /// The shown width of `column`.
-/// The width of a column in a row `row` px wide: between `PANE_COLUMN_MIN` and `PANE_COLUMN_MAX` of
-/// the row. A row too narrow for both gives the half.
-fn clamp_width(width: f32, row: f32) -> f32 {
-    let max = row * control::PANE_COLUMN_MAX;
-    width.max(f32::from(control::PANE_COLUMN_MIN)).min(max)
-}
-
 pub fn width(column: ScreenColumn, cx: &App) -> Pixels {
     cx.try_global::<ScreenColumns>().map_or_else(
         || ScreenColumns::default().width(column),
@@ -163,13 +153,8 @@ pub fn screen_column<T: 'static>(
     .debug_selector(move || format!("column-edge:{key}"))
     .on_drag(ColumnDrag { column, owner }, |d, _, _, cx| cx.new(|_| *d))
     .on_double_click(move |_, _, cx| change(cx, |c| c.reset(column)));
-    div()
+    layout::side_column(width(column, cx))
         .debug_selector(move || format!("screen-column:{key}"))
-        .relative()
-        .flex_none()
-        .h_full()
-        .w(width(column, cx))
-        .max_w(relative(control::PANE_COLUMN_MAX))
         .child(content)
         .child(edge)
 }
@@ -187,10 +172,9 @@ pub fn on_column_drag<E: InteractiveElement, T: 'static>(
         if drag.owner != owner || drag.column != column {
             return;
         }
-        let (x, row) = (e.event.position.x, e.bounds);
-        let w = x - row.left();
-        let row = f32::from(row.size.width);
-        change(cx, |c| c.set(column, f32::from(w), row));
+        let wanted = e.event.position.x - e.bounds.left();
+        let row = e.bounds.size.width;
+        change(cx, |c| c.set(column, wanted, row));
     })
 }
 
@@ -203,14 +187,13 @@ pub fn observe<T: 'static>(cx: &mut Context<T>) -> Subscription {
 mod tests {
     use std::collections::BTreeMap;
 
-    use gpui_kit::Pixels;
-
-    use agentsi_ui::tokens::control;
+    use agentsi_ui::kit::layout;
+    use gpui_kit::{Pixels, px};
 
     use super::{ScreenColumn, ScreenColumns};
 
     fn min() -> f32 {
-        f32::from(control::PANE_COLUMN_MIN)
+        layout::column_width(px(0.), None).into()
     }
 
     #[test]
@@ -230,16 +213,22 @@ mod tests {
     fn columns_set_clamps_to_the_min_and_the_half_of_the_row() {
         let mut c = ScreenColumns::default();
         let col = ScreenColumn::GitList;
-        assert!(c.set(col, 500., 1200.));
+        assert!(c.set(col, px(500.), px(1200.)));
         assert_eq!(c.width(col), Pixels::from(500.));
-        assert!(!c.set(col, 500., 1200.), "the same width changes nothing");
-        assert!(c.set(col, 40., 1200.));
+        assert!(
+            !c.set(col, px(500.), px(1200.)),
+            "the same width changes nothing"
+        );
+        assert!(c.set(col, px(40.), px(1200.)));
         assert_eq!(c.width(col), Pixels::from(min()));
-        assert!(c.set(col, 1000., 1200.));
+        assert!(c.set(col, px(1000.), px(1200.)));
         assert_eq!(c.width(col), Pixels::from(600.));
         // A row narrower than two minimums stores the minimum once.
-        assert!(c.set(col, 200., 300.));
-        assert!(!c.set(col, 200., 300.), "a second move changes nothing");
+        assert!(c.set(col, px(200.), px(300.)));
+        assert!(
+            !c.set(col, px(200.), px(300.)),
+            "a second move changes nothing"
+        );
         assert_eq!(c.save(), BTreeMap::from([(col.key().to_string(), min())]));
     }
 
@@ -248,7 +237,7 @@ mod tests {
         let mut c = ScreenColumns::default();
         let col = ScreenColumn::SettingsNav;
         assert!(!c.reset(col), "nothing to reset");
-        c.set(col, 320., 1200.);
+        c.set(col, px(320.), px(1200.));
         assert!(c.reset(col));
         assert_eq!(c.width(col), col.first_width());
         assert!(c.save().is_empty());

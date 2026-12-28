@@ -35,12 +35,19 @@ impl Default for Detail {
 }
 
 impl Detail {
+    /// "What's new" opens one time, so the next start gets the screen before it.
     pub fn save(&self, cx: &App) -> DetailSave {
+        let spec = self.screen.as_ref().map(|p| p.read(cx).spec());
+        let news = spec.as_ref().is_some_and(|s| s.kind == ScreenKind::News);
         DetailSave {
-            open: self.open,
+            open: self.open && !news,
             wide: self.wide,
             width: (self.width != kit::Frame::DETAIL).then_some(self.width),
-            screen: self.screen.as_ref().map(|p| p.read(cx).spec()),
+            screen: if news {
+                self.back.last().cloned()
+            } else {
+                spec
+            },
         }
     }
 }
@@ -64,6 +71,7 @@ fn has_title(kind: ScreenKind) -> bool {
             | ScreenKind::Decisions
             | ScreenKind::Roles
             | ScreenKind::Agent
+            | ScreenKind::Agents
     )
 }
 
@@ -93,6 +101,8 @@ impl Shell {
         self.detail.screen.as_ref().filter(|_| self.detail.open)
     }
 
+    /// Closes the detail. After "What's new", the screen that was there before comes back with the
+    /// next open.
     pub fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.detail_screen().cloned() else {
             return;
@@ -102,6 +112,10 @@ impl Shell {
         panel.update(cx, |p, cx| p.set_shown(false, cx));
         if focused {
             self.focus_centre(window, cx);
+        }
+        if panel.read(cx).kind == ScreenKind::News {
+            let before = self.detail.back.pop();
+            self.detail.screen = before.map(|spec| self.screen(spec, window, cx));
         }
         self.schedule_save(cx);
         cx.notify();
@@ -173,7 +187,7 @@ impl Shell {
             return;
         };
         let mut spec = panel.read(cx).spec();
-        if spec.arg.is_some() || spec.product == product.id {
+        if spec.arg.is_some() || spec.kind.of_no_product() || spec.product == product.id {
             return;
         }
         spec.product = product.id.clone();

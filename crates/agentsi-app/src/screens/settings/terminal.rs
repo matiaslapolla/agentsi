@@ -292,7 +292,10 @@ mod tests {
         let now = cx.update(|_, cx| TerminalSettings::get(cx));
         assert_eq!((now.font_size, now.cursor_style), (15, CursorStyle::Bar));
         assert_eq!(now.link_modifier, LinkModifier::None);
-        assert_eq!(agentsi_ui::tokens::size::mono(), gpui::Pixels::from(15.));
+        assert_eq!(
+            agentsi_ui::tokens::terminal::font_size(),
+            gpui::Pixels::from(15.)
+        );
         assert_eq!(
             crate::terminal_settings::read(&Doc::file(&file)),
             (now, None)
