@@ -109,4 +109,31 @@ It writes `<state>-<width>-<light|dark>.png`. `AGENTSI_SHOTS_ONLY=<part of a nam
 
 ## Speed
 
-NUMBERS
+Measured on 2026-12-28, release build of commit `19aa229`, on a cloud machine with no screen: Intel Xeon 2.10 GHz, 4 threads, 16 GB, Linux 6.18, Xvfb at 1920x1200 with no window manager, and the CPU as the GPU (llvmpipe, Mesa 25.2.8). The core had one project in an empty data folder. Each bench ran once.
+
+```sh
+agentsi-app --bench <name and flags> --unfocused --json
+```
+
+`--unfocused` is there because a window never gets the focus without a window manager.
+
+| Bench and flags | Result |
+|---|---|
+| `start --runs 10` | first paint p50 194 ms, p95 230 ms (line: 400 ms) |
+| `idle --seconds 60` | 0 frames, 160 ms of CPU time, RSS 165 MB |
+| `idle --seconds 60 --screen desk` | 0 frames, 170 ms of CPU time, RSS 166 MB |
+| `idle --panes 8 --seconds 60` | 0 frames, 300 ms of CPU time, RSS 167 MB |
+| `alert --seconds 30` | 0 frames after the glow |
+| `attention --seconds 12` | state to paint p95 16 ms, 30 samples (line: 100 ms) |
+| `open --panes 20 --seconds 60` | open to prompt p50 14 ms, p99 64 ms (line: 100 ms). 49 samples of 50, so the bench says "fail" |
+| `keys --panes 20 --seconds 36` | key to echo p50 31 ms, p99 37 ms, 996 samples (line: 16 ms, not met here) |
+| `terminal --seconds 10` | PTY read to paint p95 50 ms (line: 16 ms, not met here) |
+| `stream --seconds 10` | frame up to the present p95 38 ms, render and layout p95 27 ms (line: 16 ms on a real GPU, not met here) |
+
+The one missing sample of `open` is probably the first terminal, which opens 0.8 s after the start, before the warm-up of 1 s ends. This was not checked.
+
+A grid has at most four zones, so the benches with 20 panes keep them in four zones. Do not compare them with numbers of 0.2.0.
+
+**Not measured.** `tui`: the repo has no recorded replay. `scroll`: it needs about 1,000 minutes, and the screen reported no refresh rate. No build of 0.2.0 was measured on this machine, so these numbers say nothing about a change in speed.
+
+**Needs a real screen with a GPU:** the verdicts of `keys`, `terminal`, `tui`, `stream` and `scroll`, the start time, and the RSS with the real driver. Here the CPU draws each frame.
