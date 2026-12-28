@@ -229,6 +229,7 @@ pub(crate) fn published(core: &Core, product: &str, entries: Vec<ActivityEntry>)
     if entries.is_empty() {
         return;
     }
+    core.triggers.entries(product, &entries);
     for entry in entries {
         core.publish::<ActivityEntryEvent>(&ActivityEntryParams { entry });
     }
@@ -510,7 +511,10 @@ pub(crate) fn scan(core: &Core, product: &str, repo: &Path) {
     }
     // The head may be another one, and the line shows its checks.
     core.activity.send(Msg::Line(product.to_string()));
-    if !pushed.is_empty() && core.has_subscriber(Topic::Activity) {
+    core.triggers.scanned(product, repo);
+    if !pushed.is_empty()
+        && (core.has_subscriber(Topic::Activity) || core.triggers.wants_checks(product))
+    {
         core.activity.github.pushed(product, repo, pushed);
     }
 }
