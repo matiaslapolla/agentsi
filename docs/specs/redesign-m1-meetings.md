@@ -103,6 +103,7 @@ New columns: `decisions.agent` and `reason`, `minutes.thread` and `turn`. New ta
 
 ## Limits
 
+- A meeting reads the project folder in each mode. Changes in the work copy of its conversation are not in it until the owner applies them.
 - A conversation that read the memory of an agent before the switch still has it in its earlier messages at the provider.
 - Other words for a deleted item from a new meeting can come back as a new item.
 - A `url` source is checked for its form only.

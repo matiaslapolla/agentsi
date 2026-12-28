@@ -3,6 +3,7 @@
 
 use super::{Happened, Watched, offer, own_stories};
 use crate::story::git::{git_limited, main_branch};
+use crate::worktrees::AGENT_TRAILER;
 use agentsi_proto::agents_api::Trigger;
 use agentsi_proto::triggers_api::Reason;
 use agentsi_store::{Result, triggers as store};
@@ -61,6 +62,8 @@ pub struct Commit {
     pub author: String,
     pub subject: String,
     pub merge: bool,
+    /// The agent whose work an apply brought with this commit. Empty for any other commit.
+    pub agent: String,
     /// The stat and the diff, cut at a limit.
     pub changes: String,
 }
@@ -98,12 +101,16 @@ fn changes(repo: &Path, sha: &str) -> String {
 
 fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Option<Vec<Commit>> {
     let count = format!("--max-count={COMMITS}");
+    let format = format!(
+        "--format=%H%x1f%ae%x1f%at%x1f%ct%x1f%an%x1f%P%x1f%s%x1f\
+         %(trailers:key={AGENT_TRAILER},valueonly)%x1e"
+    );
     let mut args = vec![
         "log",
         &count,
         "--ignore-missing",
         "--no-show-signature",
-        "--format=%H%x1f%ae%x1f%at%x1f%ct%x1f%an%x1f%P%x1f%s%x1e",
+        &format,
     ];
     args.extend(heads.iter().map(String::as_str));
     args.push("--not");
@@ -121,6 +128,7 @@ fn new_commits(repo: &Path, heads: &[String], known: &[String]) -> Option<Vec<Co
                 author: f.next()?.to_string(),
                 merge: f.next()?.contains(' '),
                 subject: f.next()?.to_string(),
+                agent: f.next()?.trim().to_string(),
                 changes: String::new(),
             })
         })
@@ -240,11 +248,12 @@ pub fn record(
         };
         let stories = &by_agent[w.agent.id.as_str()];
         let mine = |commit: &Commit| {
-            stories.iter().any(|id| {
-                ["feat", "test"]
-                    .iter()
-                    .any(|kind| commit.subject.starts_with(&format!("{kind}({id}):")))
-            })
+            commit.agent == w.agent.id
+                || stories.iter().any(|id| {
+                    ["feat", "test"]
+                        .iter()
+                        .any(|kind| commit.subject.starts_with(&format!("{kind}({id}):")))
+                })
         };
         // The merge of its own story brings nothing but itself and its own commits.
         let own = look.commits.iter().any(mine);
