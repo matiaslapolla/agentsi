@@ -321,44 +321,39 @@ impl StoriesScreen {
         [suggest, new]
     }
 
-    fn list(&self, shows: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn list(&self, shows: bool, cx: &mut Context<Self>) -> Div {
         let count = self.rows().len();
-        layout::rest()
-            .id("stories-body")
-            .track_focus(&self.focus)
-            .key_context("StoriesList")
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
-            .child(
-                uniform_list(
-                    "stories-list",
-                    count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .filter_map(|i| {
-                                let s = this.rows().get(i)?;
-                                let entity = cx.entity();
-                                let (id, product) = (s.id.clone(), this.product.clone());
-                                let row = Row::new(("stories-row", i), s.title.clone())
-                                    .detail(format!("{} · {}", story_state(s), story_meta(s)))
-                                    .selected(this.cursor == i)
-                                    .cursor(shows && this.cursor == i)
-                                    .on_open(move |window, cx| {
-                                        entity.update(cx, |this, cx| {
-                                            this.cursor = i;
-                                            window.focus(&this.focus, cx);
-                                            Nav::open(cx, ScreenRequest::story(&product, &id));
-                                            cx.notify();
-                                        })
-                                    });
-                                Some(layout::inset().w_full().child(row))
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0(),
+        layout::rest().child(
+            uniform_list(
+                "stories-list",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .filter_map(|i| {
+                            let s = this.rows().get(i)?;
+                            let entity = cx.entity();
+                            let (id, product) = (s.id.clone(), this.product.clone());
+                            let row = Row::new(("stories-row", i), s.title.clone())
+                                .detail(format!("{} · {}", story_state(s), story_meta(s)))
+                                .selected(this.cursor == i)
+                                .cursor(shows && this.cursor == i)
+                                .on_open(move |window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.cursor = i;
+                                        window.focus(&this.focus, cx);
+                                        Nav::open(cx, ScreenRequest::story(&product, &id));
+                                        cx.notify();
+                                    })
+                                });
+                            Some(layout::inset().w_full().child(row))
+                        })
+                        .collect::<Vec<_>>()
+                }),
             )
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0(),
+        )
     }
 }
 
@@ -428,7 +423,14 @@ impl Render for StoriesScreen {
             .children(stale.map(|n| layout::inset().child(n)))
             .children(form)
             .children(flash)
-            .child(layout::rest().child(body))
+            .child(
+                layout::rest()
+                    .id("stories-body")
+                    .track_focus(&self.focus)
+                    .key_context("StoriesList")
+                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
+                    .child(body),
+            )
             .children(self.cost_dialogs(cx))
     }
 }

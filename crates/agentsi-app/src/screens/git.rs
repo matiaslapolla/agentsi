@@ -14,6 +14,8 @@ mod branches;
 mod history;
 mod sync;
 
+use std::rc::Rc;
+
 use agentsi_proto::events::{GitChanged, GitProgress};
 use agentsi_proto::git_api::{
     GitBranchesResult, GitCommit, GitCommitInfo, GitCommitParams, GitCommitResult, GitDiff,
@@ -116,6 +118,8 @@ pub struct GitScreen {
     product: String,
     core: Entity<CoreState>,
     status: Fetch<GitStatusResult>,
+    /// The rows and the items of the file list, built once for each status.
+    files_of: Rc<(Vec<Row>, Vec<Item>)>,
     log: Fetch<Vec<GitCommitInfo>>,
     tab: Tab,
     cursor: usize,
@@ -152,6 +156,7 @@ impl GitScreen {
             product,
             core,
             status: Fetch::default(),
+            files_of: Rc::new((Vec::new(), items_of(&[]))),
             log: Fetch::default(),
             tab: Tab::Changes,
             cursor: 0,
@@ -239,6 +244,9 @@ impl GitScreen {
     ) {
         let was = self.row().map(|r| (r.path, r.staged));
         self.status.settle(result);
+        let rows = self.status.value().map(rows_of).unwrap_or_default();
+        let items = items_of(&rows);
+        self.files_of = Rc::new((rows, items));
         let rows = self.rows();
         self.cursor = was
             .and_then(|(path, staged)| {
@@ -252,11 +260,11 @@ impl GitScreen {
     }
 
     pub fn rows(&self) -> Vec<Row> {
-        self.status.value().map(rows_of).unwrap_or_default()
+        self.files_of.0.clone()
     }
 
     fn row(&self) -> Option<Row> {
-        self.rows().into_iter().nth(self.cursor)
+        self.files_of.0.get(self.cursor).cloned()
     }
 
     /// Shows the diff of the file under the cursor. It reads the diff again when the
@@ -437,7 +445,7 @@ impl GitScreen {
 
     /// The button is off with no staged file, an empty message, or an action in flight.
     pub fn can_commit(&self, cx: &App) -> bool {
-        !self.busy && self.rows().iter().any(|r| r.staged) && !self.text(cx).is_empty()
+        !self.busy && self.files_of.0.iter().any(|r| r.staged) && !self.text(cx).is_empty()
     }
 
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -497,12 +505,9 @@ impl GitScreen {
         if k.key == "space" {
             self.toggle_selected(cx);
             cx.stop_propagation();
-        } else if let Some(to) = cursor_after(&k.key, self.cursor, self.rows().len()) {
+        } else if let Some(to) = cursor_after(&k.key, self.cursor, self.files_of.0.len()) {
             self.cursor = to;
-            if let Some(i) = items_of(&self.rows())
-                .iter()
-                .position(|it| *it == Item::File(to))
-            {
+            if let Some(i) = self.files_of.1.iter().position(|it| *it == Item::File(to)) {
                 self.files.scroll_to_reveal_item(i);
             }
             self.select(cx);
@@ -698,8 +703,9 @@ impl GitScreen {
     }
 
     fn file_row(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.rows();
-        match items_of(&rows).get(i) {
+        let list = self.files_of.clone();
+        let (rows, items) = (&list.0, &list.1);
+        match items.get(i) {
             Some(Item::Head { staged, count }) => self.head(*staged, *count, cx).into_any_element(),
             Some(Item::File(n)) => {
                 let n = *n;
@@ -754,7 +760,7 @@ impl GitScreen {
     }
 
     fn file_list(&mut self, cx: &mut Context<Self>) -> Div {
-        let count = items_of(&self.rows()).len();
+        let count = self.files_of.1.len();
         if self.files.item_count() != count {
             self.files.reset(count);
         }
@@ -878,11 +884,12 @@ impl GitScreen {
         }
         let wide = self.room.side_by_side();
         // With no changed file, a narrow panel has no room for two empty lists.
-        if !wide && self.rows().is_empty() {
+        if !wide && self.files_of.0.is_empty() {
             return layout::rest()
                 .track_focus(&self.focus)
                 .child(self.no_change(cx))
-                .child(layout::panel(Gap::Small).children(self.note_line()));
+                .child(layout::separator())
+                .child(self.commit_bar(window, cx));
         }
         let list = self.file_list(cx);
         let body = columns::on_column_drag(div().id("git-body"), ScreenColumn::GitList, cx)
@@ -904,14 +911,6 @@ impl GitScreen {
                 }
             });
         let view = layout::rest().child(body);
-        // With nothing to commit, only the line of the last commit stays.
-        if self.rows().is_empty() {
-            return view.child(
-                layout::panel(Gap::Small)
-                    .flex_none()
-                    .children(self.note_line()),
-            );
-        }
         view.child(layout::separator())
             .child(self.commit_bar(window, cx))
     }

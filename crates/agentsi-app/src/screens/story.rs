@@ -5,6 +5,8 @@
 //! request. "Request changes" opens a form with a note and the check box "The PM rewrites the
 //! story". "Record a merge" opens a form with the commit. Archive and Restore write at once.
 
+use std::rc::Rc;
+
 use agentsi_proto::marks_api::{ArchiveArchive, ArchiveKind, ArchiveParams, ArchiveRestore};
 use agentsi_proto::story_api::{
     Story, StoryAccept, StoryApprove, StoryChanges, StoryChangesParams, StoryConfig,
@@ -35,8 +37,8 @@ const LOG_LINES: usize = 80;
 pub struct StoryData {
     pub get: StoryGetResult,
     pub config: Option<StoryConfig>,
-    pub stat: String,
-    pub diff: String,
+    pub stat: SharedString,
+    pub diff: SharedString,
 }
 
 /// An action that waits for the owner to confirm it.
@@ -64,7 +66,7 @@ pub struct StoryScreen {
     product: String,
     id: String,
     core: Entity<CoreState>,
-    data: Fetch<StoryData>,
+    data: Fetch<Rc<StoryData>>,
     pending: Option<Pending>,
     message: Option<Result<String, String>>,
     busy: bool,
@@ -210,14 +212,14 @@ impl StoryScreen {
                     Ok(StoryData {
                         get,
                         config,
-                        stat,
-                        diff,
+                        stat: stat.into(),
+                        diff: diff.into(),
                     })
                 }
                 Err(e) => Err(e.to_string()),
             };
             let _ = this.update(cx, |this, cx| {
-                this.data.settle(result);
+                this.data.settle(result.map(Rc::new));
                 this.forget_closed(cx);
                 first_screen_ready();
                 cx.notify();
@@ -243,6 +245,12 @@ impl StoryScreen {
         let closed = match delayed::shared(cx).read(cx).decision(&self.key()) {
             Some(Decision::Approved) => !d.get.actions.iter().any(|a| a == "approve"),
             Some(Decision::Rejected) => !d.get.actions.iter().any(|a| a == "discard"),
+            // A verdict that failed has no use once the proposal is closed.
+            Some(Decision::Failed(..)) => !d
+                .get
+                .actions
+                .iter()
+                .any(|a| a == "approve" || a == "discard"),
             _ => false,
         };
         if closed {
@@ -1094,12 +1102,12 @@ mod tests {
                 stat: if session {
                     "src/mail.rs | 3 ++-".into()
                 } else {
-                    String::new()
+                    String::new().into()
                 },
                 diff: if session {
-                    diff.to_string()
+                    diff.to_string().into()
                 } else {
-                    String::new()
+                    String::new().into()
                 },
             }
         }
@@ -1112,7 +1120,7 @@ mod tests {
             let screen = cx.new(|cx| StoryScreen::new("demo".into(), "S001".into(), core, cx));
             screen.update(cx, |s, cx| {
                 for d in reads {
-                    s.data.settle(d);
+                    s.data.settle(d.map(std::rc::Rc::new));
                 }
                 if let Some(a) = act {
                     s.act(a, cx);

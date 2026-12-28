@@ -556,7 +556,8 @@ impl Render for TicketsScreen {
             move |_: &mut Window, cx: &mut App| entity.update(cx, |this, cx| this.reload(cx));
         let root = detail::frame().child(header);
         if self.data.value().is_none() {
-            return root.child(detail::not_loaded(&self.data, "the tickets", retry));
+            let notice = detail::not_loaded(&self.data, "the tickets", retry);
+            return root.child(layout::rest().track_focus(&self.focus).child(notice));
         }
         let stale = detail::stale(&self.data, &self.core, cx, retry);
         let form = self.add_form(window, cx);

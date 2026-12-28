@@ -19,7 +19,7 @@ The five screens use the kit, work from 280 px to the full center, and take a ve
 ## Design
 
 - A screen is a view that does not know where the shell shows it. `screens/detail.rs` has what they share: `Fetch` (loading, ready, stale, failed), the frame, the body that scrolls, the Markdown with copy buttons, and `Room`, which measures the panel.
-- `delayed.rs` holds each verdict for 5 s, outside the views. So a view that closes loses nothing, and at quit each waiting verdict goes to the core at once. The chat can use `delayed::block` as it is. A process that a signal kills sends nothing.
+- `delayed.rs` holds each verdict for 5 s, outside the views. So a view that closes loses nothing, and at quit each waiting verdict goes to the core at once. The chat can use `delayed::block` as it is. A process that a signal kills sends nothing. A restart of the core sends each waiting verdict first. A verdict that failed offers "Try again" and the other verdict.
 - Approve and Reject take one press: the decisions of a minutes, and a story proposal (Reject is the former Discard). "Accept and merge", "Reject the session" (it deletes a worktree and a branch), a cost, a push and a move to trash keep their confirmation.
 - The kit has no syntax highlighting, because `gpui-component` is built with no `tree-sitter` grammar. Code is text of the palette; a patch has the added and removed colors.
 - A diff, a patch, a hook output and the file lists draw only the rows in view.
